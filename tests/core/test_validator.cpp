@@ -841,15 +841,13 @@ std::string xml_attribute_text(const std::string& text) {
 
 }  // namespace
 
-TEST_CASE("validator: table ids are xs:ID exactly where ncnames.json says",
-          "[validator][tables]") {
+TEST_CASE("validator: table ids are xs:ID exactly where ncnames.json says", "[validator][tables]") {
     // The UI's isNcName (ui/src/editor/table/attrs.ts) decides every name of the shared list as
     // its `valid` says (ui/tests/unit/features/tables-ids.test.ts); here each name is the id of a
     // one-cell table of a minimal valid book, and the schema accepts it exactly when `valid` is
     // true: XML 1.0 Fifth Edition's productions [4], [4a] and [5] without `:`, which libxml2
     // applies to xs:ID (xmlValidateNCName) - so the two checks cannot drift.
-    const std::string list_text =
-        test::read_text(test::fixtures_dir() / "tables" / "ncnames.json");
+    const std::string list_text = test::read_text(test::fixtures_dir() / "tables" / "ncnames.json");
     const nlohmann::json list = nlohmann::json::parse(list_text, nullptr, false);
     REQUIRE_FALSE(list.is_discarded());
     REQUIRE(list.at("version").get<int>() == 1);
@@ -860,9 +858,9 @@ TEST_CASE("validator: table ids are xs:ID exactly where ncnames.json says",
         const std::string name = entry.at("name").get<std::string>();
         const bool valid = entry.at("valid").get<bool>();
         INFO(name << ": " << entry.at("note").get<std::string>());
-        const std::string text = test::minimal_book("<section><table id=\"" +
-                                                    xml_attribute_text(name) +
-                                                    "\"><tr><td>cell</td></tr></table></section>");
+        const std::string text =
+            test::minimal_book("<section><table id=\"" + xml_attribute_text(name) +
+                               "\"><tr><td>cell</td></tr></table></section>");
         const auto report = validation::validate_xml_text(text);
         const auto invalid = with_code(report, "schema.invalid");
         CHECK(invalid.empty() == valid);
@@ -881,7 +879,8 @@ TEST_CASE("validator: description.emptyAuthor warns when no author has a name or
           "[validator][persons]") {
     MemoryBinaryStore store;
     model::NodeIdAllocator ids;
-    fb2::ReadResult r = fb2::read_file(test::fixtures_dir() / "books" / "modern-utf8.fb2", store, ids);
+    fb2::ReadResult r =
+        fb2::read_file(test::fixtures_dir() / "books" / "modern-utf8.fb2", store, ids);
     const auto has_empty_author = [&](const model::Document& d) {
         const auto report = validation::validate_document(d, &store, r.xlink_prefix);
         bool found = false;
@@ -905,4 +904,39 @@ TEST_CASE("validator: description.emptyAuthor warns when no author has a name or
     nick.nickname = "N";
     r.document.description.titleInfo.authors = {empty, nick};
     CHECK_FALSE(has_empty_author(r.document).first);
+}
+
+TEST_CASE("validator: schema.invalid resolves exact UTF-16 column for nested tags and attributes",
+          "[validator]") {
+    const std::string line = "\t\t\t<p>Привет мир.<p/>Продолжение.</p>";
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\">\n"
+        "<description><title-info><genre>sf</genre><author><first-name>A</first-name>"
+        "<last-name>B</last-name></author><book-title>T</book-title><lang>ru</lang>"
+        "</title-info><document-info><author><nickname>n</nickname></author>"
+        "<date>2026-11-28</date><id>ok-id</id><version>1.0</version></document-info>"
+        "</description>\n"
+        "<body>\n"
+        "\t<section>\n" +
+        line +
+        "\n\t</section>\n"
+        "</body>\n"
+        "\t<binary id=\"4bad.png\" content-type=\"image/png\">AAAA</binary>\n"
+        "</FictionBook>\n";
+
+    const auto report = validation::validate_xml_text(xml);
+    const auto issues = with_code(report, "schema.invalid");
+    REQUIRE(issues.size() == 2);
+
+    // Nested `<p/>` starts after "\t\t\t<p>Привет мир." (3 + 3 + 11 = 17 UTF-16 code units -> col
+    // 18).
+    CHECK(param(*issues[0], "element") == "p");
+    CHECK(issues[0]->line == 6);
+    CHECK(issues[0]->column == 18);
+
+    // Invalid `id` attribute starts after "\t<binary " (9 UTF-16 code units -> col 10).
+    CHECK(param(*issues[1], "element") == "binary");
+    CHECK(issues[1]->line == 9);
+    CHECK(issues[1]->column == 10);
 }

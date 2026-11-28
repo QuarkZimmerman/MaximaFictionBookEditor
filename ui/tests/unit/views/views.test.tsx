@@ -285,6 +285,29 @@ describe('ValidationPanel (T053)', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it('opens a right-click context menu on an issue row and copies a single-line error text', async () => {
+    await initI18n({ language: 'en' });
+    await changeLanguage('en');
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<ValidationPanel report={report} onNavigate={vi.fn()} onClose={vi.fn()} />);
+
+    const row = screen.getByTestId('validation-issue-0');
+    fireEvent.contextMenu(row, { clientX: 100, clientY: 120 });
+    const menu = await screen.findByTestId('validation-context-menu');
+    expect(menu).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('validation-context-menu-copyError'));
+    expect(writeText).toHaveBeenCalledWith(
+      'Error, Line 42, Column 7: section: missing p body[1]/section[3]',
+    );
+    expect(screen.queryByTestId('validation-context-menu')).not.toBeInTheDocument();
+  });
+
   it('shows "No errors found." for a clean report and is docked in the shell by the store', async () => {
     const { store, user } = await renderApp();
     act(() => actions.setValidation(store, CLEAN_REPORT));

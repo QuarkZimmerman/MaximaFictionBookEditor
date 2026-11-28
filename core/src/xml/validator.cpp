@@ -27,6 +27,7 @@
 #include <set>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace mfbe::validation {
@@ -90,7 +91,70 @@ fs::path default_schema_dir() {
     return source_dir;
 }
 
-void collect_schema_error(void* user_data, const xmlError* error) {
+struct SchemaErrorWithNode {
+    SchemaError error;
+    const xmlNode* element_node = nullptr;
+    std::string attr_local_name;
+};
+
+void collect_schema_error_with_node(void* user_data, const xmlError* error) {
+    auto* out = static_cast<std::vector<SchemaErrorWithNode>*>(user_data);
+    if (out == nullptr || error == nullptr || error->level == XML_ERR_WARNING) {
+        return;
+    }
+    SchemaErrorWithNode rec;
+    SchemaError& e = rec.error;
+    e.line = error->line;
+    e.column = error->int2;
+    e.code = error->code;
+    if (error->message != nullptr) {
+        e.message = error->message;
+        while (!e.message.empty() && (e.message.back() == '\n' || e.message.back() == ' ')) {
+            e.message.pop_back();
+        }
+    }
+    if (error->node != nullptr) {
+        auto* node = static_cast<xmlNodePtr>(error->node);
+        if (node->type == XML_ELEMENT_NODE) {
+            rec.element_node = node;
+            e.element = reinterpret_cast<const char*>(node->name);
+            const long line = xmlGetLineNo(node);
+            if (line > 0) {
+                e.line = static_cast<int>(line);
+            }
+            // libxml2 reports attribute-value XSD errors on the owning element node with
+            // ", attribute 'name':" in the message; extract the attribute name so column lookup
+            // lands on that attribute instead of the element start tag.
+            constexpr std::string_view kAttrPrefix = ", attribute '";
+            const std::size_t at = e.message.find(kAttrPrefix);
+            if (at != std::string::npos) {
+                const std::size_t start = at + kAttrPrefix.size();
+                const std::size_t end = e.message.find('\'', start);
+                if (end != std::string::npos && end > start) {
+                    const std::string_view raw_attr(e.message.data() + start, end - start);
+                    const std::size_t brace = raw_attr.rfind('}');
+                    rec.attr_local_name = std::string(
+                        brace == std::string_view::npos ? raw_attr : raw_attr.substr(brace + 1));
+                }
+            }
+        } else if (node->type == XML_ATTRIBUTE_NODE && node->parent != nullptr) {
+            rec.element_node = node->parent;
+            if (node->name != nullptr) {
+                rec.attr_local_name = reinterpret_cast<const char*>(node->name);
+            }
+            e.element = reinterpret_cast<const char*>(node->parent->name);
+            const long line = xmlGetLineNo(node->parent);
+            if (line > 0) {
+                e.line = static_cast<int>(line);
+            }
+        }
+    }
+    if (out->size() < 1000) {
+        out->push_back(std::move(rec));
+    }
+}
+
+void collect_parser_error(void* user_data, const xmlError* error) {
     auto* out = static_cast<std::vector<SchemaError>*>(user_data);
     if (out == nullptr || error == nullptr || error->level == XML_ERR_WARNING) {
         return;
@@ -105,29 +169,249 @@ void collect_schema_error(void* user_data, const xmlError* error) {
             e.message.pop_back();
         }
     }
-    if (error->node != nullptr) {
-        auto* node = static_cast<xmlNodePtr>(error->node);
-        if (node->type == XML_ELEMENT_NODE) {
-            e.element = reinterpret_cast<const char*>(node->name);
-            const long line = xmlGetLineNo(node);
-            if (line > 0) {
-                e.line = static_cast<int>(line);
-            }
-        } else if (node->type == XML_ATTRIBUTE_NODE && node->parent != nullptr) {
-            e.element = reinterpret_cast<const char*>(node->parent->name);
-            const long line = xmlGetLineNo(node->parent);
-            if (line > 0) {
-                e.line = static_cast<int>(line);
-            }
-        }
-    }
     if (out->size() < 1000) {
         out->push_back(std::move(e));
     }
 }
 
-void collect_parser_error(void* user_data, const xmlError* error) {
-    collect_schema_error(user_data, error);
+std::string_view local_xml_name(std::string_view qualified) {
+    const std::size_t colon = qualified.rfind(':');
+    return colon == std::string_view::npos ? qualified : qualified.substr(colon + 1);
+}
+
+// Finds the 1-based UTF-16 column of the `occurrence`-th opening tag matching `elem_local` on
+// `line` (or its `attr_local` attribute when non-empty). Returns 0 if the tag is not on `line`.
+int find_xml_tag_column_in_line(std::string_view line, std::string_view elem_local,
+                                std::size_t occurrence, std::string_view attr_local) {
+    std::size_t seen = 0;
+    std::size_t i = 0;
+    const std::size_t n = line.size();
+    while (i < n) {
+        if (line[i] != '<') {
+            ++i;
+            continue;
+        }
+        if (i + 4 <= n && line.compare(i, 4, "<!--") == 0) {
+            const std::size_t end = line.find("-->", i + 4);
+            i = end == std::string_view::npos ? n : end + 3;
+            continue;
+        }
+        if (i + 9 <= n && line.compare(i, 9, "<![CDATA[") == 0) {
+            const std::size_t end = line.find("]]>", i + 9);
+            i = end == std::string_view::npos ? n : end + 3;
+            continue;
+        }
+        if (i + 2 <= n && line[i + 1] == '?') {
+            const std::size_t end = line.find("?>", i + 2);
+            i = end == std::string_view::npos ? n : end + 2;
+            continue;
+        }
+        if (i + 2 <= n && (line[i + 1] == '/' || line[i + 1] == '!')) {
+            char quote = '\0';
+            std::size_t j = i + 2;
+            while (j < n) {
+                const char ch = line[j];
+                if (quote != '\0') {
+                    if (ch == quote) {
+                        quote = '\0';
+                    }
+                } else if (ch == '"' || ch == '\'') {
+                    quote = ch;
+                } else if (ch == '>') {
+                    break;
+                }
+                ++j;
+            }
+            i = j < n ? j + 1 : n;
+            continue;
+        }
+
+        const std::size_t tag_start = i;
+        std::size_t name_end = i + 1;
+        while (name_end < n) {
+            const unsigned char ch = static_cast<unsigned char>(line[name_end]);
+            if (std::isspace(ch) != 0 || ch == '/' || ch == '>') {
+                break;
+            }
+            ++name_end;
+        }
+        const std::string_view raw_name = line.substr(tag_start + 1, name_end - (tag_start + 1));
+        if (raw_name.empty()) {
+            ++i;
+            continue;
+        }
+
+        char quote = '\0';
+        std::size_t tag_end = name_end;
+        while (tag_end < n) {
+            const char ch = line[tag_end];
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+            } else if (ch == '"' || ch == '\'') {
+                quote = ch;
+            } else if (ch == '>') {
+                break;
+            }
+            ++tag_end;
+        }
+
+        if (local_xml_name(raw_name) == elem_local) {
+            if (seen == occurrence) {
+                if (!attr_local.empty()) {
+                    std::size_t a = name_end;
+                    while (a < tag_end) {
+                        while (a < tag_end &&
+                               std::isspace(static_cast<unsigned char>(line[a])) != 0) {
+                            ++a;
+                        }
+                        if (a >= tag_end || line[a] == '/') {
+                            break;
+                        }
+                        const std::size_t attr_start = a;
+                        while (a < tag_end &&
+                               std::isspace(static_cast<unsigned char>(line[a])) == 0 &&
+                               line[a] != '=' && line[a] != '/') {
+                            ++a;
+                        }
+                        const std::string_view attr_name = line.substr(attr_start, a - attr_start);
+                        while (a < tag_end &&
+                               std::isspace(static_cast<unsigned char>(line[a])) != 0) {
+                            ++a;
+                        }
+                        if (a < tag_end && line[a] == '=') {
+                            ++a;
+                            while (a < tag_end &&
+                                   std::isspace(static_cast<unsigned char>(line[a])) != 0) {
+                                ++a;
+                            }
+                            if (a < tag_end && (line[a] == '"' || line[a] == '\'')) {
+                                const char aq = line[a++];
+                                while (a < tag_end && line[a] != aq) {
+                                    ++a;
+                                }
+                                if (a < tag_end) {
+                                    ++a;
+                                }
+                            }
+                            if (local_xml_name(attr_name) == attr_local) {
+                                return 1 + static_cast<int>(
+                                               fb2::utf16_length(line.substr(0, attr_start)));
+                            }
+                        }
+                    }
+                }
+                return 1 + static_cast<int>(fb2::utf16_length(line.substr(0, tag_start)));
+            }
+            ++seen;
+        }
+        i = tag_end < n ? tag_end + 1 : n;
+    }
+    return 0;
+}
+
+std::unordered_map<int, std::string_view> extract_xml_lines(
+    std::string_view utf8_xml, const std::unordered_set<int>& wanted_lines) {
+    std::unordered_map<int, std::string_view> out;
+    if (wanted_lines.empty()) {
+        return out;
+    }
+    int max_line = 0;
+    for (int ln : wanted_lines) {
+        if (ln > max_line) {
+            max_line = ln;
+        }
+    }
+    int cur = 1;
+    std::size_t start = 0;
+    while (start <= utf8_xml.size() && cur <= max_line) {
+        const std::size_t nl = utf8_xml.find('\n', start);
+        const std::size_t end = nl == std::string_view::npos ? utf8_xml.size() : nl;
+        if (wanted_lines.count(cur) != 0) {
+            std::size_t trimmed_end = end;
+            if (trimmed_end > start && utf8_xml[trimmed_end - 1] == '\r') {
+                --trimmed_end;
+            }
+            out.emplace(cur, utf8_xml.substr(start, trimmed_end - start));
+        }
+        if (nl == std::string_view::npos) {
+            break;
+        }
+        start = nl + 1;
+        ++cur;
+    }
+    return out;
+}
+
+// libxml2's xmlSchemaValidateDoc validates an already-parsed DOM tree, so `error->int2` (column)
+// is always 0. Using the exact `error->node` pointer and a single pre-order walk, we resolve the
+// 1-based UTF-16 column of the offending tag (or attribute) on its source line.
+void resolve_schema_error_columns(xmlDocPtr doc, std::string_view utf8_xml,
+                                  std::vector<SchemaErrorWithNode>& collected) {
+    if (doc == nullptr || utf8_xml.empty() || collected.empty()) {
+        return;
+    }
+    std::unordered_set<const xmlNode*> targets;
+    std::unordered_set<int> target_lines;
+    for (const auto& rec : collected) {
+        if (rec.error.column <= 0 && rec.error.line > 0 && rec.element_node != nullptr &&
+            !rec.error.element.empty()) {
+            targets.insert(rec.element_node);
+            target_lines.insert(rec.error.line);
+        }
+    }
+    if (targets.empty()) {
+        return;
+    }
+
+    // Iterative pre-order walk to count same-named elements on each targeted line.
+    std::unordered_map<const xmlNode*, std::size_t> occurrence;
+    std::unordered_map<int, std::unordered_map<std::string, std::size_t>> counts;
+    std::vector<const xmlNode*> stack;
+    if (const xmlNode* root = xmlDocGetRootElement(doc); root != nullptr) {
+        stack.push_back(root);
+    }
+    while (!stack.empty()) {
+        const xmlNode* cur = stack.back();
+        stack.pop_back();
+        if (cur->type == XML_ELEMENT_NODE && cur->name != nullptr) {
+            const long ln = xmlGetLineNo(cur);
+            if (ln > 0 && target_lines.count(static_cast<int>(ln)) != 0) {
+                auto& cnt = counts[static_cast<int>(ln)][reinterpret_cast<const char*>(cur->name)];
+                if (targets.count(cur) != 0) {
+                    occurrence.emplace(cur, cnt);
+                }
+                ++cnt;
+            }
+        }
+        std::vector<const xmlNode*> children;
+        for (const xmlNode* ch = cur->children; ch != nullptr; ch = ch->next) {
+            if (ch->type == XML_ELEMENT_NODE) {
+                children.push_back(ch);
+            }
+        }
+        for (auto it = children.rbegin(); it != children.rend(); ++it) {
+            stack.push_back(*it);
+        }
+    }
+
+    const auto line_views = extract_xml_lines(utf8_xml, target_lines);
+    for (auto& rec : collected) {
+        if (rec.error.column > 0 || rec.error.line <= 0 || rec.element_node == nullptr) {
+            continue;
+        }
+        const auto occ_it = occurrence.find(rec.element_node);
+        const auto line_it = line_views.find(rec.error.line);
+        if (occ_it == occurrence.end() || line_it == line_views.end()) {
+            continue;
+        }
+        const int col = find_xml_tag_column_in_line(line_it->second, rec.error.element,
+                                                    occ_it->second, rec.attr_local_name);
+        if (col > 0) {
+            rec.error.column = col;
+        }
+    }
 }
 
 void load_genres_locked(SchemaCache& c) {
@@ -323,7 +607,7 @@ void attach_table_lines(std::vector<ValidationIssue>& issues, const fb2::LineMap
 /* Internal API (validator_internal.hpp)                                                     */
 /* ----------------------------------------------------------------------------------------- */
 
-std::vector<SchemaError> schema_validate(xmlDocPtr doc) {
+std::vector<SchemaError> schema_validate(xmlDocPtr doc, std::string_view utf8_xml) {
     SchemaCache& c = cache();
     xmlSchemaPtr schema = nullptr;
     fs::path main_file;
@@ -375,9 +659,15 @@ std::vector<SchemaError> schema_validate(xmlDocPtr doc) {
         errors.push_back(SchemaError{0, 0, 0, "cannot create validation context", ""});
         return errors;
     }
-    xmlSchemaSetValidStructuredErrors(vctxt, collect_schema_error, &errors);
+    std::vector<SchemaErrorWithNode> collected;
+    xmlSchemaSetValidStructuredErrors(vctxt, collect_schema_error_with_node, &collected);
     const int rc = xmlSchemaValidateDoc(vctxt, doc);
     xmlSchemaFreeValidCtxt(vctxt);
+    resolve_schema_error_columns(doc, utf8_xml, collected);
+    errors.reserve(collected.size());
+    for (auto& rec : collected) {
+        errors.push_back(std::move(rec.error));
+    }
     if (rc != 0 && errors.empty()) {
         errors.push_back(SchemaError{0, 0, rc, "document is not valid", ""});
     }
@@ -543,7 +833,7 @@ ValidationReport validate_xml_text(std::string_view utf8_xml, const fb2::LineMap
         }
         report.issues.push_back(std::move(issue));
     } else {
-        for (const auto& e : schema_validate(doc)) {
+        for (const auto& e : schema_validate(doc, utf8_xml)) {
             // Genre enumeration violations are replaced by the effective-list check below.
             if (e.element == "genre" && e.code == XML_SCHEMAV_CVC_ENUMERATION_VALID) {
                 continue;

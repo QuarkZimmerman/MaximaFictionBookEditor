@@ -120,8 +120,15 @@
 }
 
 /* Navigation target line (validation issue, parse error, wrong tag). */
-.mfbe-source-editor .mfbe-source-target-line {
+.mfbe-source-editor .mfbe-source-target-line:not(.mfbe-source-target-has-token) {
   background: var(--mfbe-color-warning-soft);
+}
+
+/* Specific offending tag or attribute highlighted inside the target line. */
+.mfbe-source-editor .mfbe-source-target-token {
+  background: var(--mfbe-color-warning-soft);
+  outline: 1px solid var(--mfbe-color-danger);
+  border-radius: 2px;
 }
 
 /* Collapsed <binary> placeholder. */

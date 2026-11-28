@@ -72,6 +72,58 @@ export function issueMessage(
   return issue.code;
 }
 
+/**
+ * Formats a validation issue as a single plain-text line carrying Severity, Line, Column, and
+ * Message (with optional path), ready for pasting into logs or bug reports.
+ */
+export function formatValidationIssueText(
+  issue: ValidationIssue,
+  t: TFunction,
+  i18n?: Pick<I18n, 'exists'>,
+): string {
+  const severity =
+    issue.severity === 'error' ? t('dialog.validation.error') : t('dialog.validation.warning');
+  const locationParts: string[] = [];
+  if (issue.line !== undefined) {
+    locationParts.push(`${t('dialog.validation.line')} ${issue.line}`);
+  }
+  if (issue.column !== undefined) {
+    locationParts.push(`${t('dialog.validation.column')} ${issue.column}`);
+  }
+  const msg = issueMessage(issue, t, i18n);
+  const fullMessage = (issue.path ? `${msg} ${issue.path}` : msg).replace(/\s+/g, ' ').trim();
+  const header = locationParts.length > 0 ? `${severity}, ${locationParts.join(', ')}` : severity;
+  return `${header}: ${fullMessage}`;
+}
+
+/** Writes plain text to the system clipboard, falling back to execCommand when async clipboard is unavailable. */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to legacy textarea copy below (e.g. headless Chromium without clipboard-write grant).
+  }
+  if (typeof document === 'undefined' || !document.body) return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
+
 /** "Validation failed ... save anyway?" prompt; resolves true when the user insists. */
 export async function confirmSaveWithErrors(
   dialogs: Dialogs,

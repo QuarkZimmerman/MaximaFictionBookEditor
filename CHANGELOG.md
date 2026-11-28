@@ -51,6 +51,16 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - *File -> Open* now clearly refuses bare `.docx` files and `.docx`-only `.zip` archives pointing
   to *File -> Import -> DOCX File...*, while continuing to open `.zip` archives pairing `.docx` +
   `.fbd` seamlessly in FBD ZIP Package mode.
+- Validation panel error rows now have a right-click *Copy error* context menu (and `Ctrl+C` /
+  `Cmd+C` shortcut) that copies the full issue as a single plain-text line (severity, line, column,
+  and message).
+
+### Changed
+
+- Schema validation (`schema.invalid`) now resolves exact 1-based UTF-16 columns for offending XML
+  elements and attributes, and navigating to a positioned validation error in Source view places the
+  caret directly on and highlights the offending tag or attribute (such as a nested `<p/>` or bad
+  attribute) instead of highlighting the entire outer paragraph line.
 
 ## 0.0.15 - 2026-11-27
 

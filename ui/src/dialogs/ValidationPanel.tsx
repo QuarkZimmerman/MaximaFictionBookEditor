@@ -12,12 +12,13 @@
  * `validation.ts`.
  */
 
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { PopupMenu } from '@/app/PopupMenu';
 import type { ValidationIssue, ValidationReport } from '@/model/document';
 
-import { issueMessage } from './validation';
+import { copyTextToClipboard, formatValidationIssueText, issueMessage } from './validation';
 
 import './validation.css';
 
@@ -44,6 +45,20 @@ export function ValidationPanel({ report, title, onNavigate, onClose }: Validati
     });
   const listRef = useRef<HTMLTableSectionElement>(null);
   const issues = report.issues;
+  const [contextMenu, setContextMenu] = useState<{
+    report: ValidationReport;
+    x: number;
+    y: number;
+    index: number;
+  } | null>(null);
+  const activeMenu = contextMenu && contextMenu.report === report ? contextMenu : null;
+
+  const copyIssue = useCallback(
+    (issue: ValidationIssue) => {
+      void copyTextToClipboard(formatValidationIssueText(issue, t, i18n));
+    },
+    [i18n, t],
+  );
 
   const navigate = useCallback(
     (index: number) => {
@@ -53,8 +68,26 @@ export function ValidationPanel({ report, title, onNavigate, onClose }: Validati
     [issues, onNavigate],
   );
 
+  const onRowContextMenu = (index: number, event: MouseEvent<HTMLTableRowElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelected(index);
+    setContextMenu({ report, x: event.clientX, y: event.clientY, index });
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (issues.length === 0) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+      const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+      if (!sel || sel.isCollapsed) {
+        const issue = issues[selected];
+        if (issue) {
+          event.preventDefault();
+          copyIssue(issue);
+        }
+      }
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setSelected((i) => Math.min(issues.length - 1, i + 1));
@@ -134,6 +167,7 @@ export function ValidationPanel({ report, title, onNavigate, onClose }: Validati
                   data-column={issue.column ?? ''}
                   data-node-id={issue.nodeId ?? ''}
                   onClick={() => setSelected(index)}
+                  onContextMenu={(event) => onRowContextMenu(index, event)}
                   onDoubleClick={() => navigate(index)}
                   onFocus={() => setSelected(index)}
                 >
@@ -162,6 +196,23 @@ export function ValidationPanel({ report, title, onNavigate, onClose }: Validati
           </table>
         </div>
       )}
+      {activeMenu && issues[activeMenu.index] ? (
+        <PopupMenu
+          testId="validation-context-menu"
+          position={{ x: activeMenu.x, y: activeMenu.y }}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: 'copyError',
+              label: t('dialog.validation.copyError'),
+              run: () => {
+                const target = issues[activeMenu.index];
+                if (target) copyIssue(target);
+              },
+            },
+          ]}
+        />
+      ) : null}
     </section>
   );
 }

@@ -88,6 +88,7 @@ import {
   collapseLevel,
   eolMarksExtension,
   expandLevel,
+  findTargetTokenRange,
   highlightExtension,
   highlightLineEffect,
   highlightedLineField,
@@ -937,7 +938,11 @@ export class SourceEditorController {
     this.target.dispatch({ selection: { anchor: pos } });
     // Feature 011 (US4, D9): a tree row's click shows the element and leaves the focus in the tree.
     this.revealSelection(options.focus ?? true);
-    if (options.highlight) this.highlightLine(this.state.doc.lineAt(pos).number);
+    if (options.highlight) {
+      const tokenRange =
+        column !== undefined && column > 0 ? findTargetTokenRange(this.state, pos) : null;
+      this.highlightLine(this.state.doc.lineAt(pos).number, tokenRange);
+    }
     return true;
   }
 
@@ -959,9 +964,9 @@ export class SourceEditorController {
     if (focus) view.focus();
   }
 
-  /** Highlights a line for a moment (navigation target); editing or moving the cursor ends it. */
-  highlightLine(line: number): void {
-    this.target.dispatch({ effects: highlightLineEffect.of(line) });
+  /** Highlights a line (or an offending tag/attribute on it) for a moment; editing or moving ends it. */
+  highlightLine(line: number, range?: { from: number; to: number } | null): void {
+    this.target.dispatch({ effects: highlightLineEffect.of(range ? { line, range } : line) });
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = setTimeout(() => {
       this.highlightTimer = null;

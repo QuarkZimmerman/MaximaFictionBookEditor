@@ -914,7 +914,8 @@
       "warning": "Warning",
       "summary": "{{errors}} {{warnings}}",
       "warningsFound_one": "{{count}} warning.",
-      "warningsFound_other": "{{count}} warnings."
+      "warningsFound_other": "{{count}} warnings.",
+      "copyError": "&Copy error"
     }
   },
   "validation": {
