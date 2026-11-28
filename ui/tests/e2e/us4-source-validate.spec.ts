@@ -534,4 +534,73 @@ test.describe('US4 - edit the XML source and validate', () => {
     await expect(activeLine(page)).toContainText('<?XML! version=');
     await expect(page).toHaveTitle(`invalid.fb2* - ${APP_TITLE}`);
   });
+
+  test('9. nested <p/> highlights only the offending tag in Source and right-click copies error text', async ({
+    core,
+    page,
+  }) => {
+    const nestedFile = path.join(dir, 'nested-p.fb2');
+    writeFileSync(
+      nestedFile,
+      [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">',
+        '  <description>',
+        '    <title-info>',
+        '      <genre>sf</genre>',
+        '      <author><first-name>A</first-name><last-name>B</last-name></author>',
+        '      <book-title>Nested P</book-title>',
+        '      <lang>en</lang>',
+        '    </title-info>',
+        '    <document-info>',
+        '      <author><nickname>tester</nickname></author>',
+        '      <date value="2026-11-28">2026-11-28</date>',
+        '      <id>nested-p-test-id</id>',
+        '      <version>1.0</version>',
+        '    </document-info>',
+        '  </description>',
+        '  <body>',
+        '    <section>',
+        '      <p>First sentence before nested paragraph.<p></p>Second sentence after nested paragraph.</p>',
+        '    </section>',
+        '  </body>',
+        '</FictionBook>',
+      ].join('\n'),
+      'utf8',
+    );
+    await core.openApp(page);
+    await openViaDialog(core, page, nestedFile);
+    await showSource(page);
+    await validate(page);
+
+    const errRow = page.locator('[data-testid^="validation-issue-"][data-severity="error"]');
+    await expect(errRow).toHaveCount(1);
+    const col = Number(await errRow.getAttribute('data-column'));
+    expect(col).toBeGreaterThan(20);
+
+    // Double-clicking the error highlights ONLY the offending nested `<p/>` token, not the whole line.
+    await errRow.dblclick();
+    const token = page.locator('.mfbe-source-target-token');
+    await expect(token).toHaveCount(1);
+    await expect(token).toHaveText('<p/>');
+    await expect(page.locator('.mfbe-source-target-line.mfbe-source-target-has-token')).toHaveCount(
+      1,
+    );
+
+    // Right-clicking the error row opens the context menu and copies the single-line error text.
+    await page.evaluate(`(() => {
+      window.__copiedValidationText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text) => { window.__copiedValidationText = text; } },
+        configurable: true,
+      });
+    })()`);
+    await errRow.click({ button: 'right' });
+    await expect(page.getByTestId('validation-context-menu')).toBeVisible();
+    await page.getByTestId('validation-context-menu-copyError').click();
+    await expect(page.getByTestId('validation-context-menu')).toBeHidden();
+    const copied = await page.evaluate<string>(`window.__copiedValidationText ?? ''`);
+    expect(copied).toMatch(/^Error, Line \d+, Column \d+: Schema: Element 'p'/);
+    expect(copied).not.toContain('\n');
+  });
 });

@@ -15,10 +15,12 @@ import {
   elementFoldRangesAtDepth,
   expandLevel,
   findTagPair,
+  findTargetTokenRange,
   firstSyntaxError,
   highlightLineEffect,
   highlightedLine,
   highlightedLineField,
+  highlightedTokenRange,
   lineColumnAt,
   matchedTagDecorations,
   matchingTagPosition,
@@ -232,6 +234,33 @@ describe('navigation line highlight', () => {
     // out of range lines are ignored
     target.dispatch({ effects: highlightLineEffect.of(9999) });
     expect(highlightedLine(target.state)).toBeNull();
+  });
+
+  it('highlights only the offending nested tag or attribute when a token range is supplied', () => {
+    const xml =
+      '<section>\n\t<p>First sentence.<p/>Second sentence.</p>\n\t<binary id="4bad.png" content-type="image/png">A</binary>\n</section>';
+    const target = headless(stateOf(xml));
+
+    const nestedCol = '\t<p>First sentence.'.length + 1;
+    const nestedPos = offsetForLineColumn(target.state, 2, nestedCol);
+    const nestedRange = findTargetTokenRange(target.state, nestedPos);
+    expect(nestedRange).not.toBeNull();
+    expect(target.state.doc.sliceString(nestedRange!.from, nestedRange!.to)).toBe('<p/>');
+
+    target.dispatch({ effects: highlightLineEffect.of({ line: 2, range: nestedRange }) });
+    expect(highlightedLine(target.state)).toBe(2);
+    expect(highlightedTokenRange(target.state)).toEqual(nestedRange);
+
+    const attrCol = '\t<binary '.length + 1;
+    const attrPos = offsetForLineColumn(target.state, 3, attrCol);
+    const attrRange = findTargetTokenRange(target.state, attrPos);
+    expect(attrRange).not.toBeNull();
+    expect(target.state.doc.sliceString(attrRange!.from, attrRange!.to)).toBe('id="4bad.png"');
+
+    // Plain line highlight carries no inline token range.
+    target.dispatch({ effects: highlightLineEffect.of(2) });
+    expect(highlightedLine(target.state)).toBe(2);
+    expect(highlightedTokenRange(target.state)).toBeNull();
   });
 });
 

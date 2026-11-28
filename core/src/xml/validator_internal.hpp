@@ -7,6 +7,7 @@
 #include <libxml/tree.h>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mfbe::validation {
@@ -20,8 +21,9 @@ struct SchemaError {
 };
 
 // XSD-validates `doc` against the bundled FictionBook schema. Returns the structured errors
-// (empty = valid). When the schema cannot be loaded a single error describes why.
-std::vector<SchemaError> schema_validate(xmlDocPtr doc);
+// (empty = valid). When `utf8_xml` is provided, resolves 1-based UTF-16 columns for DOM schema
+// errors where libxml2 leaves `int2` as 0.
+std::vector<SchemaError> schema_validate(xmlDocPtr doc, std::string_view utf8_xml = {});
 
 // Converts schema errors to issues (code "schema.invalid" or "schema.unavailable").
 std::vector<model::ValidationIssue> to_issues(const std::vector<SchemaError>& errors);

@@ -936,7 +936,8 @@
       "warningsFound_one": "{{count}} попередження.",
       "warningsFound_few": "{{count}} попередження.",
       "warningsFound_many": "{{count}} попереджень.",
-      "warningsFound_other": "{{count}} попередження."
+      "warningsFound_other": "{{count}} попередження.",
+      "copyError": "&Копіювати помилку"
     }
   },
   "validation": {

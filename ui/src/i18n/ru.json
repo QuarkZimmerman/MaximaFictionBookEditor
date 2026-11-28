@@ -936,7 +936,8 @@
       "warningsFound_one": "{{count}} предупреждение.",
       "warningsFound_few": "{{count}} предупреждения.",
       "warningsFound_many": "{{count}} предупреждений.",
-      "warningsFound_other": "{{count}} предупреждения."
+      "warningsFound_other": "{{count}} предупреждения.",
+      "copyError": "&Копировать ошибку"
     }
   },
   "validation": {

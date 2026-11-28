@@ -850,17 +850,97 @@ export function overtypeExtension(isOvertype: () => boolean): Extension {
 }
 
 /* ------------------------------------------------------------------------ */
-/* Transient line highlight (navigation target)                             */
+/* Transient target highlight (navigation target)                           */
 /* ------------------------------------------------------------------------ */
 
-/** Sets (1-based line number) or clears (null) the navigation highlight. */
-export const highlightLineEffect = StateEffect.define<number | null>();
+export interface SourceHighlightTarget {
+  line: number;
+  /** Optional inline span (e.g. an offending XML tag or attribute) to highlight on `line`. */
+  range?: { from: number; to: number } | null;
+}
+
+/** Sets (1-based line number or line + token range) or clears (null) the navigation highlight. */
+export const highlightLineEffect = StateEffect.define<number | SourceHighlightTarget | null>();
 
 const targetLineDecoration = Decoration.line({ class: 'mfbe-source-target-line' });
+const targetLineWithTokenDecoration = Decoration.line({
+  class: 'mfbe-source-target-line mfbe-source-target-has-token',
+});
+const targetTokenDecoration = Decoration.mark({ class: 'mfbe-source-target-token' });
 
-function targetLineSet(state: EditorState, line: number): DecorationSet {
+/**
+ * Returns the inline character span of an XML tag (`<p/>`, `<p ...>`, `</p>`) or attribute
+ * (`id="..."`) starting at `pos` on its line, or null when `pos` does not start a tag/attribute.
+ */
+export function findTargetTokenRange(
+  state: EditorState,
+  pos: number,
+): { from: number; to: number } | null {
+  if (pos < 0 || pos >= state.doc.length) return null;
+  const line = state.doc.lineAt(pos);
+  const rel = pos - line.from;
+  const text = line.text;
+  if (rel < 0 || rel >= text.length) return null;
+
+  if (text[rel] === '<') {
+    let quote: string | null = null;
+    for (let i = rel + 1; i < text.length; i++) {
+      const ch = text[i]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        return { from: pos, to: line.from + i + 1 };
+      }
+    }
+    return null;
+  }
+
+  // Attribute inside an opening tag (e.g. `id="4ee58f01-..."`): verify an unclosed `<` precedes `rel`.
+  if (/[A-Za-z_]/.test(text[rel]!)) {
+    let insideTag = false;
+    let quote: string | null = null;
+    for (let i = 0; i < rel; i++) {
+      const ch = text[i]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '<') {
+        insideTag = text[i + 1] !== '/' && text[i + 1] !== '!' && text[i + 1] !== '?';
+      } else if (ch === '>') {
+        insideTag = false;
+      }
+    }
+    if (insideTag && !quote) {
+      const match = /^[A-Za-z_][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?/.exec(text.slice(rel));
+      if (match && match[0].length > 0) {
+        return { from: pos, to: pos + match[0].length };
+      }
+    }
+  }
+  return null;
+}
+
+function targetDecorationSet(
+  state: EditorState,
+  target: number | SourceHighlightTarget,
+): DecorationSet {
+  const line = typeof target === 'number' ? target : target.line;
+  const range = typeof target === 'number' ? null : (target.range ?? null);
   if (line < 1 || line > state.doc.lines) return Decoration.none;
-  return Decoration.set([targetLineDecoration.range(state.doc.line(line).from)]);
+  const lineFrom = state.doc.line(line).from;
+  if (range && range.from >= 0 && range.to > range.from && range.to <= state.doc.length) {
+    return Decoration.set(
+      [
+        targetLineWithTokenDecoration.range(lineFrom),
+        targetTokenDecoration.range(range.from, range.to),
+      ],
+      true,
+    );
+  }
+  return Decoration.set([targetLineDecoration.range(lineFrom)]);
 }
 
 export const highlightedLineField = StateField.define<DecorationSet>({
@@ -870,7 +950,8 @@ export const highlightedLineField = StateField.define<DecorationSet>({
     let set = false;
     for (const effect of tr.effects) {
       if (effect.is(highlightLineEffect)) {
-        next = effect.value === null ? Decoration.none : targetLineSet(tr.state, effect.value);
+        next =
+          effect.value === null ? Decoration.none : targetDecorationSet(tr.state, effect.value);
         set = true;
       }
     }
@@ -889,6 +970,18 @@ export function highlightedLine(state: EditorState): number | null {
   if (!set) return null;
   const cursor = set.iter();
   return cursor.value ? state.doc.lineAt(cursor.from).number : null;
+}
+
+/** The current navigation highlight inline token range, or null when only the whole line is marked. */
+export function highlightedTokenRange(state: EditorState): { from: number; to: number } | null {
+  const set = state.field(highlightedLineField, false);
+  if (!set) return null;
+  const cursor = set.iter();
+  while (cursor.value) {
+    if (cursor.to > cursor.from) return { from: cursor.from, to: cursor.to };
+    cursor.next();
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------------ */
