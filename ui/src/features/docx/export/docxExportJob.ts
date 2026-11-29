@@ -17,6 +17,7 @@ import {
   collectDocxPictures,
   type StagedDocxPicture,
 } from './docxDocumentBuilder';
+import { buildOdtPackage } from './odtDocumentBuilder';
 
 class Cancelled extends Error {}
 
@@ -60,6 +61,7 @@ export async function exportDocx(
         docId,
         path: run.path,
         zip: run.zip,
+        format: run.format,
       })
     ).token;
 
@@ -83,6 +85,7 @@ export async function exportDocx(
 
     const placed = new Map<string, StagedDocxPicture>();
     const picSummary: DocxSummaryItem[] = [];
+    const mediaPrefix = run.format === 'odt' ? 'Pictures' : 'word/media';
 
     for (let i = 0; i < picList.length; i++) {
       if (run.cancelled()) throw new Cancelled();
@@ -90,7 +93,7 @@ export async function exportDocx(
       const res = await rpc.call('docx.write.picture', {
         token,
         binaryId: pic.id,
-        mediaName: `word/media/image${i + 1}.jpg`,
+        mediaName: `${mediaPrefix}/image${i + 1}.jpg`,
       });
       if ('missing' in res || 'unreadable' in res) {
         picSummary.push({ kind: 'missingPicture', detail: `#${pic.id}` });
@@ -113,14 +116,16 @@ export async function exportDocx(
     run.modal.progress(++done, totalSteps);
     await nextTask();
 
-    const built = await buildDocxPackage({
+    const buildOpts = {
       document,
       pictures: placed,
       settings: run.settings,
       fallbackTitle: proposedStem(document.description, ctx.t('app.untitled')),
       appVersion: ctx.version || '0.0.16',
       genreNames: genres,
-    });
+    };
+    const built =
+      run.format === 'odt' ? await buildOdtPackage(buildOpts) : await buildDocxPackage(buildOpts);
 
     if (run.cancelled()) throw new Cancelled();
     run.modal.progress(++done, totalSteps);

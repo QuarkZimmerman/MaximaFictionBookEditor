@@ -152,7 +152,11 @@ struct Services {
         std::optional<std::filesystem::path> archive_path;
         std::optional<std::string> archive_entry;
         std::filesystem::path folder;
+        docx::DocumentInputFormat input_format = docx::DocumentInputFormat::docx;
         std::optional<docx::DocxOpenedArchive> opened;
+        // Virtual parts for core-parsed DOC/RTF imports (`__mfbe_ir.json` + `media/imageN.*`) so
+        // binary picture bytes transfer directly into BinaryStore without crossing JSON-RPC.
+        std::unordered_map<std::string, std::string> virtual_parts;
         std::vector<std::string> fbd_entries;
     };
     struct DocxState {

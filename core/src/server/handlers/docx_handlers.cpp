@@ -287,6 +287,16 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         const std::string doc_id = rpc::params::string(params, "docId");
         const std::string path = rpc::params::string(params, "path");
         const bool zip = rpc::params::boolean_or(params, "zip", false);
+        const std::string format_str = rpc::params::string_or(params, "format", "docx");
+
+        docx::DocumentPackageFormat pkg_format = docx::DocumentPackageFormat::docx;
+        if (format_str == "docx") {
+            pkg_format = docx::DocumentPackageFormat::docx;
+        } else if (format_str == "odt") {
+            pkg_format = docx::DocumentPackageFormat::odt;
+        } else {
+            throw write_failed("badFormat", json{{"format", format_str}});
+        }
 
         const fs::path target = platform::path_from_utf8(path);
         const session::DocumentSession& doc = services.documents.require(doc_id);
@@ -296,7 +306,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
 
         const std::string token = new_token();
         auto session = std::make_shared<Services::DocxWriteSession>();
-        session->writer = std::make_unique<docx::DocxPackageWriter>(target, zip);
+        session->writer = std::make_unique<docx::DocxPackageWriter>(target, zip, pkg_format);
         session->doc_id = doc_id;
         session->work_dir = services.dirs.state / "docx-write" / token;
 
@@ -413,7 +423,10 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
                     const std::string msg = e.what();
                     if (msg.find("malformed OOXML") != std::string::npos ||
                         msg.find("missing required OOXML") != std::string::npos ||
-                        msg.find("missing staged DOCX media") != std::string::npos) {
+                        msg.find("missing staged DOCX media") != std::string::npos ||
+                        msg.find("malformed ODF") != std::string::npos ||
+                        msg.find("missing required ODF") != std::string::npos ||
+                        msg.find("missing staged ODT media") != std::string::npos) {
                         throw write_failed("checkFailed", json{{"detail", msg}});
                     }
                     throw write_failed("ioError", json{{"detail", msg}});
@@ -457,19 +470,27 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
             case docx::DocxSniffKind::encrypted_office:
                 throw refused("encrypted", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::legacy_doc:
+            case docx::DocxSniffKind::legacy_doc_95:
                 throw refused("legacyDoc", json{{"path", path_str}, {"detail", sniff.detail}});
+            case docx::DocxSniffKind::unsupported_old_doc:
+                throw refused("unsupportedOldDoc",
+                              json{{"path", path_str}, {"detail", sniff.detail}});
+            case docx::DocxSniffKind::unsupported_odf:
+                throw refused("unsupportedOdf", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::macro_enabled_docm:
                 throw refused("macroEnabled", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::fiction_book:
                 throw refused("fictionBook", json{{"path", path_str}});
             case docx::DocxSniffKind::other_archive:
                 throw refused("otherArchive", json{{"path", path_str}, {"kind", sniff.detail}});
+            case docx::DocxSniffKind::rtf:
             case docx::DocxSniffKind::not_docx:
                 if (archive::detect_kind(source_path) == archive::Kind::zip) {
                     throw refused("noDocxInArchive", json{{"path", path_str}});
                 }
                 throw refused("notDocx", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::docx:
+            case docx::DocxSniffKind::odt:
             case docx::DocxSniffKind::outer_zip_with_docx:
                 break;
         }
@@ -559,6 +580,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
             }
             json result = {
                 {"token", token},
+                {"format", docx::document_input_format_name(session->input_format)},
                 {"entries", std::move(entry_names)},
                 {"strayMacros", session->opened->stray_macro_entries},
                 {"outside", session->opened->outside_entries},
@@ -572,10 +594,13 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
             return result;
         }
 
-        // Bare `.docx` file.
+        // Bare `.docx` or `.odt` ZIP document container.
+        const docx::DocumentInputFormat bare_fmt =
+            sniff.kind == docx::DocxSniffKind::odt ? docx::DocumentInputFormat::odt
+                                                   : docx::DocumentInputFormat::docx;
         docx::DocxOpenedArchive opened;
         try {
-            opened = docx::open_docx_archive(source_path);
+            opened = docx::open_docx_archive(source_path, {}, bare_fmt);
         } catch (const docx::DocxRefused& e) {
             throw refused(docx::docx_refusal_name(e.reason),
                           json{{"path", path_str}, {"detail", e.what()}});
@@ -588,6 +613,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         auto session = std::make_shared<Services::DocxImportSession>();
         session->source_path = source_path;
         session->folder = folder;
+        session->input_format = bare_fmt;
         session->opened = std::move(opened);
 
         json entry_names = json::array();
@@ -596,6 +622,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         }
         json result = {
             {"token", token},
+            {"format", docx::document_input_format_name(bare_fmt)},
             {"entries", std::move(entry_names)},
             {"strayMacros", session->opened->stray_macro_entries},
             {"outside", session->opened->outside_entries},

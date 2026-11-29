@@ -108,6 +108,8 @@ struct SaveFileResult {
     std::optional<std::string> path;  // nullopt = cancelled
     std::optional<std::string> encoding;
     std::optional<bool> zip;  // feature 009: nullopt when the dialog could not carry the box
+    // Feature 024: 0-based index of the active filter when confirmed; nullopt when unavailable.
+    std::optional<int> selectedFilter;
     // Feature 017 (DP-5): the boxes' final states by id; nullopt when the dialog could not show
     // them.
     std::optional<std::vector<std::pair<std::string, bool>>> checks;

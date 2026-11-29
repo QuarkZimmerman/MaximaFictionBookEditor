@@ -5,9 +5,16 @@
  * the main bundle without pulling lazy DOCX chunks.
  */
 import { PDF_PAGE_SIZES } from '@/features/pdf/pageSizes';
-import type { DocxFontFamilyPreset, PdfPageSizeId, Settings } from '@/rpc/types';
+import type {
+  DocumentExportFormat,
+  DocxFontFamilyPreset,
+  PdfPageSizeId,
+  Settings,
+} from '@/rpc/types';
 
-export type DocxSettings = NonNullable<Settings['docx']>;
+export type DocxSettings = NonNullable<Settings['docx']> & {
+  defaultFormat: DocumentExportFormat;
+};
 
 export const DOCX_FONT_FAMILIES: readonly Exclude<DocxFontFamilyPreset, 'custom'>[] = [
   'Georgia',
@@ -24,6 +31,7 @@ export const DOCX_FONT_FAMILIES: readonly Exclude<DocxFontFamilyPreset, 'custom'
 export const DOCX_TEXT_SIZES_PT: readonly number[] = [10, 11, 12, 13, 14] as const;
 
 export const DOCX_DEFAULTS: DocxSettings = {
+  defaultFormat: 'docx',
   defaultPageSize: 'a4',
   margins: 'standard',
   customMargin: 22,
@@ -34,6 +42,10 @@ export const DOCX_DEFAULTS: DocxSettings = {
   notesPlacement: 'footnotes',
   zip: false,
 };
+
+export function isDocumentExportFormat(value: string | undefined): value is DocumentExportFormat {
+  return value === 'docx' || value === 'odt';
+}
 
 const STANDARD_MARGIN_MM: Record<PdfPageSizeId, number> = {
   a4: 22,
@@ -79,9 +91,12 @@ export function resolveDocxFontFamily(settings: Partial<DocxSettings> | undefine
   return preset;
 }
 
-export function resolveDocxSettings(raw: Partial<DocxSettings> | undefined): DocxSettings {
+export function resolveDocxSettings(raw: Partial<Settings['docx']> | undefined): DocxSettings {
   return {
     ...DOCX_DEFAULTS,
     ...raw,
+    defaultFormat: isDocumentExportFormat(raw?.defaultFormat)
+      ? raw.defaultFormat
+      : DOCX_DEFAULTS.defaultFormat,
   };
 }

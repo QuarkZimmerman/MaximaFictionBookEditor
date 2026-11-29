@@ -6,7 +6,7 @@
  * defaults of Settings > Exports serve again. Never stored anywhere.
  */
 
-import type { MobiFormat } from '@/rpc/types';
+import type { DocumentExportFormat, MobiFormat } from '@/rpc/types';
 
 export interface PdfKept {
   pageSize: string;
@@ -25,6 +25,7 @@ export interface MobiKept {
   zip: boolean;
 }
 export interface DocxKept {
+  format?: DocumentExportFormat;
   pageSize: string;
   zip: boolean;
 }

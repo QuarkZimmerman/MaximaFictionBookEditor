@@ -309,6 +309,10 @@ export type MobiTocPlacement = 'afterTitle' | 'end' | 'none';
 export type MobiSeriesInTitle = 'off' | 'numberBefore' | 'seriesAndNumber';
 export type MobiOpenAt = 'titlePage' | 'mainText';
 
+export type DocumentExportFormat = 'docx' | 'odt';
+export type DocumentInputFormat = 'docx' | 'odt' | 'doc' | 'rtf';
+export type TxtImagePlaceholdersMode = 'none' | 'titledOnly' | 'all';
+
 export type DocxFontFamilyPreset =
   | 'Georgia'
   | 'Times New Roman'
@@ -436,12 +440,13 @@ export interface Settings {
   };
   /** Feature 017 (D21): the default of the one-file Markdown export's *Include pictures*; default true. */
   markdown?: { includePictures: boolean };
-  /** Feature 017 (D19, contracts/settings.md): the TXT export's defaults. */
+  /** Feature 017/024 (D19, contracts/settings.md): the TXT export's defaults. */
   txt?: {
     encodingMode: 'utf-8' | 'language';
     encodings: { en: string; ru: string; uk: string; other: string };
     bom: boolean;
     zip: boolean;
+    imagePlaceholders?: TxtImagePlaceholdersMode;
   };
   /** Feature 018 (contracts/settings.md): the MOBI export's defaults. */
   mobi?: {
@@ -452,8 +457,9 @@ export interface Settings {
     kf8PopupFootnotes: boolean;
     zip: boolean;
   };
-  /** Feature 023 (contracts/settings.md): the DOCX export's defaults. */
+  /** Feature 023/024 (contracts/settings.md): Document (DOCX / ODT) export defaults. */
   docx?: {
+    defaultFormat?: DocumentExportFormat;
     defaultPageSize: PdfPageSizeId;
     margins: 'narrow' | 'standard' | 'wide' | 'custom';
     customMargin: number;
@@ -1779,9 +1785,9 @@ export interface RpcMethods {
     };
   };
   'mobi.write.abort': { params: { token: string }; result: Record<string, never> };
-  /** Feature 023 (contracts/rpc-api.md §3–§4): DOCX export & import sessions. */
+  /** Feature 023/024 (contracts/rpc-api.md §2–§3): Document (DOCX/ODT/DOC/RTF) export & import sessions. */
   'docx.write.begin': {
-    params: { docId: string; path: string; zip: boolean };
+    params: { docId: string; path: string; zip: boolean; format?: DocumentExportFormat };
     result: { token: string };
   };
   'docx.write.picture': {
@@ -1810,6 +1816,7 @@ export interface RpcMethods {
       | { archive: true; entries: string[]; fbdEntries: string[] }
       | {
           token: string;
+          format?: DocumentInputFormat;
           entries: string[];
           strayMacros: string[];
           outside: string[];
@@ -2172,6 +2179,7 @@ export interface RpcMethods {
       path?: string;
       encoding?: string;
       zip?: boolean;
+      selectedFilter?: number;
       checks?: Record<string, boolean>;
       selects?: Record<string, string>;
     };

@@ -38,6 +38,13 @@ export interface DocxMappedCss {
   paragraphStyleFor: (fb2StyleName: string) => string | undefined;
   /** Character style ID lookup by FB2 `<style name="...">` name. */
   characterStyleFor: (fb2StyleName: string) => string | undefined;
+  /** Parsed class style definitions keyed by FB2 style name (reused by ODT export). */
+  classStyles: ReadonlyArray<{
+    fb2Name: string;
+    pId: string;
+    cId: string;
+    props: DocxStyleProperties;
+  }>;
   /** Style overrides targeted at built-in FB2 element types (e.g. `p`, `cite`, `epigraph`). */
   typeOverrides: ReadonlyMap<string, DocxStyleProperties>;
 }
@@ -500,12 +507,19 @@ export function mapFb2CssToWordStyles(
   const cssStyleMap: Record<string, string> = {};
   const pStyleByName = new Map<string, string>();
   const cStyleByName = new Map<string, string>();
+  const classStyleList: Array<{
+    fb2Name: string;
+    pId: string;
+    cId: string;
+    props: DocxStyleProperties;
+  }> = [];
 
   let idx = 0;
   for (const [fb2Name, props] of classStyles) {
     idx++;
     const pId = `MfbeStyle_${idx}`;
     const cId = `MfbeCharStyle_${idx}`;
+    classStyleList.push({ fb2Name, pId, cId, props });
     const label = escapeXmlAttr(`FB2 ${fb2Name}`);
     const pPr = buildParagraphPropsXml(props);
     const rPrP = buildRunPropsXml(props, false);
@@ -537,6 +551,7 @@ export function mapFb2CssToWordStyles(
     cssStyleMap,
     paragraphStyleFor: (name) => pStyleByName.get(name),
     characterStyleFor: (name) => cStyleByName.get(name),
+    classStyles: classStyleList,
     typeOverrides,
   };
 }

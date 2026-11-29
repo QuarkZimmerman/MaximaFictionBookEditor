@@ -73,6 +73,8 @@ struct FileDialogResult {
     std::vector<std::string> paths;  // UTF-8; one entry except for kOpenMultiple
     std::string encoding;            // Save As: the chosen encoding ("" when none was offered)
     int zip = -1;  // feature 009: the checkbox's final state (0/1); -1 = the dialog had none
+    // Feature 024: 0-based index of the active filter on confirmation (-1 = unavailable).
+    int selected_filter = -1;
     // Feature 017 (DP-5): the further boxes' final states by id; `checks_shown` false when the
     // dialog could not show them (the interface then asks in its own window).
     std::vector<std::pair<std::string, bool>> checks;
@@ -83,6 +85,9 @@ struct FileDialogResult {
 };
 
 using FileDialogCallback = std::function<void(FileDialogResult)>;
+
+// First bare non-wildcard extension of `request.filters[filter_index]`, or "" when none.
+std::string filterExtension(const FileDialogRequest& request, std::size_t filter_index);
 
 // The index of the type selected when the dialog opens: `selected_filter` when it names a type,
 // otherwise 0.

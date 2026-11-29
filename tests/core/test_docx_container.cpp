@@ -467,3 +467,141 @@ TEST_CASE("docx.* settings validation, defaults, and Batch Converter DOCX scan/s
     CHECK(bset["importFormats"]["docx"] == true);
     CHECK(bset["exportSettings"]["docx"]["defaultPageSize"] == "a5");
 }
+
+TEST_CASE("DocxPackageWriter ODT mode writes uncompressed mimetype first, self-checks XML & media, "
+          "and validates docx.write.begin format",
+          "[docx][odt][writer][rpc]") {
+    test::TempDir tmp{"mfbe-odt-writer"};
+    const std::string png = tiny_png_bytes();
+
+    const std::string manifest_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" "
+        "manifest:version=\"1.2\">"
+        "<manifest:file-entry manifest:full-path=\"/\" "
+        "manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"meta.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"Pictures/image1.png\" "
+        "manifest:media-type=\"image/png\"/>"
+        "</manifest:manifest>";
+    const std::string meta_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><office:meta><dc:title>ODT "
+        "Book</dc:title></office:meta></office:document-meta>";
+    const std::string styles_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-styles "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>";
+    const std::string content_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-content "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" "
+        "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" "
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+        "<office:body><office:text><text:p>Hello ODT</text:p>"
+        "<text:p><draw:frame><draw:image xlink:href=\"Pictures/image1.png\"/></draw:frame></text:p>"
+        "</office:text></office:body></office:document-content>";
+
+    // Missing referenced media fails pre-write self-check and never touches disk.
+    {
+        const fs::path bad_target = tmp.path() / "missing-pic.odt";
+        docx::DocxPackageWriter writer(bad_target, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        CHECK_THROWS(writer.commit());
+        CHECK_FALSE(fs::exists(bad_target));
+    }
+
+    // Malformed XML fails pre-write self-check and never touches disk.
+    {
+        const fs::path bad_xml = tmp.path() / "malformed.odt";
+        docx::DocxPackageWriter writer(bad_xml, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", "<office:document-content><unclosed>");
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK_THROWS(writer.commit());
+        CHECK_FALSE(fs::exists(bad_xml));
+    }
+
+    // Valid bare `.odt`: entry 0 is uncompressed `mimetype`, media stored, XML deflated.
+    const fs::path bare_odt = tmp.path() / "out.odt";
+    {
+        docx::DocxPackageWriter writer(bare_odt, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK(writer.commit() > 0);
+    }
+    const auto odt_listing = archive::list(bare_odt);
+    REQUIRE(odt_listing.entries.size() >= 6);
+    CHECK(odt_listing.entries[0].name == "mimetype");
+    CHECK(odt_listing.entries[0].method == 0);
+    CHECK(archive::read_entry_at(bare_odt, odt_listing.entries[0]) ==
+          "application/vnd.oasis.opendocument.text");
+    bool saw_pic_stored = false;
+    bool saw_content_deflated = false;
+    for (const auto& e : odt_listing.entries) {
+        if (e.name == "Pictures/image1.png") {
+            CHECK(e.method == 0);
+            saw_pic_stored = true;
+        }
+        if (e.name == "content.xml") {
+            CHECK(e.method == 8);
+            saw_content_deflated = true;
+        }
+    }
+    CHECK(saw_pic_stored);
+    CHECK(saw_content_deflated);
+
+    // Valid `.zip` containing `<stem>.odt` stored + `<stem>.fbd` deflated.
+    const fs::path zip_odt = tmp.path() / "chronicle.zip";
+    {
+        docx::DocxPackageWriter writer(zip_odt, true, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK(writer.commit(minimal_fbd_bytes()) > 0);
+    }
+    const auto zip_listing = archive::list(zip_odt);
+    REQUIRE(zip_listing.entries.size() == 2);
+    CHECK(zip_listing.entries[0].name == "chronicle.odt");
+    CHECK(zip_listing.entries[0].method == 0);
+    CHECK(zip_listing.entries[1].name == "chronicle.fbd");
+    CHECK(zip_listing.entries[1].method == 8);
+
+    // RPC `docx.write.begin` accepts `"odt"` and rejects unknown format with `badFormat`.
+    ServerFixture f;
+    const json created = f.ws.call("doc.new", json::object());
+    REQUIRE(created.contains("result"));
+    const std::string doc_id = created["result"]["docId"];
+
+    const json bad_fmt = f.ws.call("docx.write.begin",
+                                   {{"docId", doc_id},
+                                    {"path", platform::utf8_from_path(tmp.path() / "x.rtf")},
+                                    {"zip", false},
+                                    {"format", "rtf"}});
+    REQUIRE(bad_fmt.contains("error"));
+    CHECK(bad_fmt["error"]["code"] == rpc::codes::kDocxWriteFailed);
+    CHECK(bad_fmt["error"]["data"]["reason"] == "badFormat");
+
+    const json ok_odt = f.ws.call("docx.write.begin",
+                                  {{"docId", doc_id},
+                                   {"path", platform::utf8_from_path(tmp.path() / "ok.odt")},
+                                   {"zip", false},
+                                   {"format", "odt"}});
+    REQUIRE(ok_odt.contains("result"));
+    const std::string tok = ok_odt["result"]["token"];
+    CHECK(f.ws.call("docx.write.abort", {{"token", tok}}).contains("result"));
+}

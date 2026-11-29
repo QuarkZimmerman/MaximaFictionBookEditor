@@ -721,6 +721,9 @@ public:
                 if (result.zip >= 0) {
                     out.zip = result.zip == 1;
                 }
+                if (result.selected_filter >= 0) {
+                    out.selectedFilter = result.selected_filter;
+                }
                 if (result.checks_shown) {
                     out.checks = std::move(result.checks);
                 }

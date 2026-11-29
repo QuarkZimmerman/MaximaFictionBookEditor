@@ -1,43 +1,52 @@
 {
-  "$comment": "DOCX export and import (feature 023): File > Export > Export as DOCX..., File > Import > DOCX File..., File > Open refusal, Save dialog & fallback options, Settings > Exports > DOCX, archive/FBD prompts, refusals, progress, and summaries.",
+  "$comment": "Unified Document export (DOCX, ODT) and import (DOCX, DOC, ODT, RTF) (features 023/024): File > Export > Export as Document..., File > Import > Document File..., File > Open refusals, Save dialog & fallback options, Settings > Exports > Document, archive/FBD prompts, refusals, progress, and summaries.",
   "menu": {
     "file": {
-      "exportDocx": "Export as &DOCX...",
-      "importDocx": "D&OCX File..."
+      "exportDocx": "Export as &Document...",
+      "importDocx": "D&ocument File..."
     }
   },
   "cmd": {
     "file": {
       "exportDocx": {
-        "tooltip": "Export as DOCX",
-        "description": "Write the book as a standalone Microsoft Word (.docx) document with page layout, table of contents, footnotes or endnotes, and optional ZIP + FBD archive"
+        "tooltip": "Export as Document",
+        "description": "Write the book as a standalone Word (.docx) or OpenDocument Text (.odt) document with page layout, table of contents, footnotes or endnotes, and optional ZIP + FBD archive"
       },
       "importDocx": {
-        "tooltip": "Import DOCX",
-        "description": "Make a new book from a standalone Microsoft Word (.docx) document or a ZIP archive holding one; the editor's own exports round-trip cleanly"
+        "tooltip": "Import Document",
+        "description": "Make a new book from a DOCX, legacy DOC, ODT, or RTF document or a ZIP archive holding one; the editor's own DOCX and ODT exports round-trip cleanly"
       }
     }
   },
   "exports": {
     "settings": {
       "formats": {
-        "docx": "DOCX"
+        "docx": "Document"
       }
     }
   },
   "docx": {
+    "formats": {
+      "docx": "DOCX (.docx)",
+      "odt": "ODT (.odt)"
+    },
     "filterDocx": "Word documents (*.docx)",
+    "filterOdt": "OpenDocument Text (*.odt)",
+    "filterDoc": "Legacy Word documents (*.doc)",
+    "filterRtf": "Rich Text Format (*.rtf)",
     "filterZip": "ZIP archives (*.zip)",
-    "filterImportAll": "Word documents and ZIP archives (*.docx, *.zip)",
+    "filterSupportedDocuments": "Supported documents (*.docx;*.doc;*.odt;*.rtf)",
+    "filterImportAll": "Documents and ZIP archives (*.docx;*.doc;*.odt;*.rtf;*.zip)",
     "filterAnyFile": "All files",
+    "formatLabel": "Format:",
     "pageSizeLabel": "Page size:",
     "zipChoice": "Save in ZIP archive",
-    "exportTitle": "Export as DOCX",
-    "exportCaption": "DOCX export",
-    "optionsCaption": "DOCX export options",
-    "exporting": "Exporting as DOCX…",
+    "exportTitle": "Export as Document",
+    "exportCaption": "Document export",
+    "optionsCaption": "Document export options",
+    "exporting": "Exporting as document…",
     "exportDone": "Exported to {{path}}: {{sections}} sections, {{pictures}} pictures, {{tables}} tables, {{notes}} notes.",
-    "exportCancelled": "The DOCX export was cancelled; no file was written.",
+    "exportCancelled": "The document export was cancelled; no file was written.",
     "exportFailed": "{{path}} was not written: {{detail}}",
     "exportSummaryIntro": "Not everything was carried over as written:",
     "summaryMore": "… and {{count}} more",
@@ -55,29 +64,33 @@
     "writeFailed": {
       "targetIsSource": "it is the book's own file, or the archive it was opened from.",
       "badPageSize": "the requested page size is not recognised.",
+      "badFormat": "the requested document format is not recognised.",
       "badPart": "a required part of the document could not be staged ({{detail}}).",
-      "checkFailed": "the finished DOCX failed its own XML check ({{detail}}).",
+      "checkFailed": "the finished document failed its own XML check ({{detail}}).",
       "ioError": "the file could not be written ({{detail}}).",
       "unknownToken": "the export session was no longer known to the core."
     },
-    "openRefused": "{{path}} is a Microsoft Word (.docx) document. File > Open takes FictionBook (FB2) books, FBD files and ZIP archives holding FB2 books or FBD packages; import a DOCX document with File > Import > DOCX File....",
-    "openRefusedInArchive": "{{path}} holds a Word (.docx) document but no FictionBook book. Import it with File > Import > DOCX File....",
-    "openTitle": "Import a DOCX document",
-    "importCaption": "DOCX import",
-    "importing": "Importing the DOCX document…",
-    "importDone": "Imported from DOCX: {{sections}} sections, {{pictures}} pictures, {{tables}} tables, {{notes}} notes.",
-    "importCancelled": "The DOCX import was cancelled; the book in the window is unchanged.",
+    "openRefused": "{{path}} is a Microsoft Word (.docx) document. File > Open takes FictionBook (FB2) books, FBD files and ZIP archives holding FB2 books or FBD packages; import it with File > Import > Document File....",
+    "openRefusedOdt": "{{path}} is an OpenDocument Text (.odt) document. File > Open takes FictionBook (FB2) books, FBD files and ZIP archives holding FB2 books or FBD packages; import it with File > Import > Document File....",
+    "openRefusedDoc": "{{path}} is a legacy Microsoft Word (.doc) document. File > Open takes FictionBook (FB2) books, FBD files and ZIP archives holding FB2 books or FBD packages; import it with File > Import > Document File....",
+    "openRefusedRtf": "{{path}} is a Rich Text Format (.rtf) document. File > Open takes FictionBook (FB2) books, FBD files and ZIP archives holding FB2 books or FBD packages; import it with File > Import > Document File....",
+    "openRefusedInArchive": "{{path}} holds a document file but no FictionBook book. Import it with File > Import > Document File....",
+    "openTitle": "Import a document",
+    "importCaption": "Document import",
+    "importing": "Importing the document…",
+    "importDone": "Imported from document: {{sections}} sections, {{pictures}} pictures, {{tables}} tables, {{notes}} notes.",
+    "importCancelled": "The document import was cancelled; the book in the window is unchanged.",
     "importFailed": "{{path}} could not be imported: {{reason}}",
     "importSummaryIntro": "Not everything came over as written:",
     "importSummary": {
       "fbdApplied": "Book description loaded from companion FBD: {{detail}}",
-      "externallyModified": "The DOCX was modified outside the editor; your text and picture edits were kept along with the saved FB2 description.",
-      "mfbeDamagedFallback": "The editor's round-trip metadata could not be read; imported as a standard DOCX document.",
+      "externallyModified": "The document was modified outside the editor; your text and picture edits were kept along with the saved FB2 description.",
+      "mfbeDamagedFallback": "The editor's round-trip metadata could not be read; imported as a standard document.",
       "skippedDeletions": "Tracked deletions omitted: {{detail}}",
-      "skippedComments": "Word comments dropped: {{detail}}",
-      "equationsAsText": "Word equations converted to plain text: {{detail}}",
+      "skippedComments": "Document comments dropped: {{detail}}",
+      "equationsAsText": "Formulas converted to plain text: {{detail}}",
       "svgRasterized": "Embedded SVG pictures converted to PNG/JPEG: {{detail}}",
-      "droppedStyling": "Custom Word fonts, colors, or borders omitted for clean FB2 output ({{detail}})",
+      "droppedStyling": "Custom fonts, colors, or borders omitted for clean FB2 output ({{detail}})",
       "droppedUnsupportedDrawings": "Unsupported drawings, charts, or WMF/EMF graphics omitted: {{detail}}",
       "droppedHeadersFooters": "Headers, footers, or page numbers omitted: {{detail}}",
       "droppedOleOrMedia": "Embedded objects, audio, or video omitted: {{detail}}",
@@ -89,34 +102,37 @@
       "outsideArchiveEntry": "Unsafe path inside archive ignored: {{detail}}"
     },
     "refused": {
-      "notDocx": "it is not a valid Word (.docx) document.",
-      "encrypted": "password-protected or encrypted DOCX documents cannot be imported.",
-      "legacyDoc": "legacy Word 97–2003 (.doc) files are not supported; save the document as .docx first.",
-      "macroEnabled": "macro-enabled Word (.docm) files are not supported; save the document as standard .docx first.",
-      "tooLarge": "the file is larger than the editor allows for DOCX import.",
+      "notDocx": "it is not a supported document (.docx, .doc, .odt, or .rtf).",
+      "encrypted": "password-protected or encrypted documents cannot be imported.",
+      "legacyDoc": "this legacy Word document could not be read; save it as .docx, .odt, or .rtf first.",
+      "unsupportedOldDoc": "very old Word files (earlier than Word 6.0) are not supported; save the document as .docx, .odt, or .rtf first.",
+      "unsupportedOdf": "this OpenDocument file is not an OpenDocument Text (.odt) document.",
+      "macroEnabled": "macro-enabled Word (.docm) files are not supported; save the document as .docx or .odt first.",
+      "tooLarge": "the file is larger than the editor allows for document import.",
       "tooManyEntries": "the archive contains too many entries.",
       "zipBomb": "the unpacked document exceeds safe size or compression limits.",
-      "damaged": "the DOCX document is damaged or unreadable.",
-      "empty": "the DOCX document contains no importable text, tables, or images.",
+      "damaged": "the document is damaged or unreadable.",
+      "empty": "the document contains no importable text, tables, or images.",
       "fictionBook": "it is already a FictionBook file; open it with File > Open.",
-      "noDocxInArchive": "the ZIP archive contains no DOCX document.",
+      "noDocxInArchive": "the ZIP archive contains no supported document (.docx, .doc, .odt, or .rtf).",
       "otherArchive": "only ZIP archives are supported.",
       "archiveEncrypted": "the ZIP archive is password-protected.",
       "archiveTooLarge": "the ZIP archive exceeds safe size limits.",
       "archiveDamaged": "the ZIP archive is damaged or unreadable."
     },
     "archive": {
-      "chooseBookTitle": "Choose a DOCX document from the archive",
-      "chooseBookPrompt": "{{path}} holds more than one DOCX document. Choose which one to import:",
+      "chooseBookTitle": "Choose a document from the archive",
+      "chooseBookPrompt": "{{path}} holds more than one document. Choose which one to import:",
       "chooseFbdTitle": "Use an FBD description from the archive?",
       "chooseFbdPrompt": "Choose an FBD description from {{path}} to apply to the imported book, or keep the document's own metadata:",
-      "fbdNone": "Do not use an FBD (keep DOCX metadata)",
-      "fbdConflictTitle": "Archive FBD differs from DOCX description",
-      "fbdConflictPrompt": "{{fbd}} in the archive differs from the FB2 description stored inside the DOCX. Which description should be kept?",
-      "keepDocxDescription": "Keep DOCX description",
+      "fbdNone": "Do not use an FBD (keep document metadata)",
+      "fbdConflictTitle": "Archive FBD differs from document description",
+      "fbdConflictPrompt": "{{fbd}} in the archive differs from the FB2 description stored inside the document. Which description should be kept?",
+      "keepDocxDescription": "Keep document description",
       "useArchiveFbd": "Use archive FBD"
     },
     "settings": {
+      "defaultFormat": "Default format:",
       "pageSize": "Default page size:",
       "margins": "Margins:",
       "marginPresets": {
@@ -143,26 +159,30 @@
         "footnotes": "Footnotes (bottom of page)",
         "endnotes": "Endnotes (end of document)"
       },
-      "zip": "Save in ZIP archive (DOCX + FBD)",
+      "zip": "Save in ZIP archive (Document + FBD)",
       "defaultHint": "Default: {{value}}",
       "reset": "Reset",
       "resetAll": "Reset all"
     }
   },
   "tip": {
+    "docx": {
+      "format": "Document format to write: Word (.docx) or OpenDocument Text (.odt)"
+    },
     "settings": {
       "docx": {
-        "pageSize": "Default page size used when exporting a book to DOCX",
+        "defaultFormat": "Default document format used when exporting a book (DOCX or ODT)",
+        "pageSize": "Default page size used when exporting a book as a document",
         "margins": "Page margin preset (reuses PDF export proportions) or custom millimetres",
         "customMargin": "Page margin width in millimetres (5 to 50 mm)",
-        "fontFamily": "Default body font family referenced by name in the DOCX without embedding font files",
-        "customFontFamily": "Custom font family name written into Word styles (falls back to Georgia if blank)",
+        "fontFamily": "Default body font family referenced by name in exported documents without embedding font files",
+        "customFontFamily": "Custom font family name written into document styles (falls back to Georgia if blank)",
         "textSizePt": "Default body text size in points (10 to 14 pt)",
-        "tocPlacement": "Where to place the pre-populated clickable Table of contents in exported DOCX files",
-        "notesPlacement": "Whether referenced FB2 notes become Word footnotes at page bottom or endnotes at document end",
-        "zip": "Pack exported DOCX and companion FBD metadata into a single ZIP archive by default",
+        "tocPlacement": "Where to place the pre-populated clickable Table of contents in exported documents",
+        "notesPlacement": "Whether referenced FB2 notes become footnotes at page bottom or endnotes at document end",
+        "zip": "Pack exported document and companion FBD metadata into a single ZIP archive by default",
         "reset": "Restore this option to its built-in default",
-        "resetAll": "Restore every DOCX export option to its built-in default"
+        "resetAll": "Restore every document export option to its built-in default"
       }
     }
   }

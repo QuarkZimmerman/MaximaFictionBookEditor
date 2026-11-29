@@ -256,3 +256,27 @@ TEST_CASE("file dialogs: Open dialog carries checks alongside filters (feature 0
     CHECK(gtkPatterns(pdf.filters[0]) == std::vector<std::string>{"*.[pP][dD][fF]"});
     CHECK(macExtensions(pdf.filters[0]) == std::vector<std::string>{"pdf"});
 }
+
+TEST_CASE("Document save dialog 2-filter independent ZIP helpers (feature 024)", "[shell]") {
+    FileDialogRequest doc;
+    doc.mode = FileDialogMode::kSave;
+    doc.filters = {
+        {"Word documents (*.docx)", {"docx"}},
+        {"OpenDocument Text (*.odt)", {"odt"}},
+    };
+    doc.selected_filter = 0;
+    doc.zip_label = "Save in ZIP archive";
+    doc.zip_rename = FileDialogRequest::ZipRename::kReplace;
+    doc.zip_filter = -1;
+
+    CHECK(filterExtension(doc, 0) == "docx");
+    CHECK(filterExtension(doc, 1) == "odt");
+    CHECK(filterExtension(doc, 2).empty());
+
+    // Switching filter updates plain extension when ZIP is unticked and preserves .zip when ticked.
+    CHECK(selectFollowName(doc, "Book.docx", "odt", false) == "Book.odt");
+    CHECK(selectFollowName(doc, "Book.odt", "docx", false) == "Book.docx");
+    CHECK(selectFollowName(doc, "Book.odt", "odt", true) == "Book.zip");
+    CHECK(selectFollowName(doc, "Book.zip", "odt", false) == "Book.odt");
+    CHECK(selectFollowName(doc, "Book.zip", "docx", true) == "Book.zip");
+}

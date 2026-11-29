@@ -7,7 +7,10 @@
 export const RPC_API_VERSION = 1;
 /**
  * Additive contract revision within RPC_API_VERSION (`app.info().apiMinor`; absent = 0). The
- * revision this UI was written for (21 since feature 023: `docx.write.*`, `docxImport.*`, routes
+ * revision this UI was written for (22 since feature 024: `dialog.saveFile` `selectedFilter`,
+ * `docx.write.begin` `format`, `docxImport.begin` `format` for DOCX/ODT/DOC/RTF + virtual IR/media,
+ * `doc.open` `odt`/`doc`/`rtf` refusals, `docx.defaultFormat`, `txt.imagePlaceholders`, and unified
+ * Batch `"docx"` discovery for `.docx`/`.doc`/`.odt`/`.rtf`; 21 since feature 023: `docx.write.*`, `docxImport.*`, routes
  * `/docx-write/{token}/parts` and `/docx-import/{token}/part`, `docx.*` settings, Batch `"docx"`,
  * `doc.open` `docx`/`docxInArchive` refusals, and errors `1125`–`1127`; 20 since feature 022;
  * 19 since feature 021: `maximaLibrary` settings and
@@ -45,4 +48,4 @@ export const RPC_API_VERSION = 1;
  * and requires >= 5 since feature 006 (`AI_REQUIRED_API_MINOR` in `ui/src/ai/index.ts`; 4
  * before).
  */
-export const RPC_API_MINOR = 21;
+export const RPC_API_MINOR = 22;

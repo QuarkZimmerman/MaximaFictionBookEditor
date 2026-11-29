@@ -166,15 +166,32 @@ public:
     }
     IFACEMETHODIMP OnTypeChange(IFileDialog* dialog) override {
         UINT type = 0;
-        if (following_ || request_.zip_filter < 0 || FAILED(dialog->GetFileTypeIndex(&type)) ||
-            type == 0) {
+        if (following_ || FAILED(dialog->GetFileTypeIndex(&type)) || type == 0) {
             return S_OK;
         }
-        const bool zip = static_cast<int>(type) - 1 == request_.zip_filter;
+        const std::size_t filter_idx = static_cast<std::size_t>(type) - 1;
         ComRef<IFileDialogCustomize> customize;
-        if (FAILED(dialog->QueryInterface(IID_PPV_ARGS(customize.put())))) {
+        const bool has_customize = SUCCEEDED(dialog->QueryInterface(IID_PPV_ARGS(customize.put())));
+        if (request_.zip_filter < 0) {
+            // Feature 024 (2-filter Document export with independent ZIP checkbox): changing the
+            // filter selects the document format extension without unticking ZIP.
+            const std::string ext = filterExtension(request_, filter_idx);
+            if (!ext.empty()) {
+                active_plain_ext_ = ext;
+                BOOL checked = FALSE;
+                const bool zip = !request_.zip_label.empty() && has_customize &&
+                                 SUCCEEDED(customize->GetCheckButtonState(kZipCheck, &checked)) &&
+                                 checked == TRUE;
+                following_ = true;
+                rename(dialog, zip);
+                following_ = false;
+            }
             return S_OK;
         }
+        if (!has_customize) {
+            return S_OK;
+        }
+        const bool zip = static_cast<int>(filter_idx) == request_.zip_filter;
         BOOL checked = FALSE;
         customize->GetCheckButtonState(kZipCheck, &checked);
         if ((checked == TRUE) != zip) {
@@ -414,7 +431,11 @@ bool showDialog(HWND owner, const FileDialogRequest& request, FileDialogResult& 
         dialog->SetFileTypes(static_cast<UINT>(types.size()), types.data());
         dialog->SetFileTypeIndex(windowsFileTypeIndex(request));
     }
-    const std::string extension = defaultExtension(request);
+    const std::string extension =
+        (save && request.zip_checked && request.zip_filter < 0 &&
+         request.zip_rename != FileDialogRequest::ZipRename::kNone)
+            ? std::string("zip")
+            : defaultExtension(request);
     if (!extension.empty()) {
         dialog->SetDefaultExtension(wideText(extension).c_str());
     }
@@ -493,6 +514,12 @@ bool showDialog(HWND owner, const FileDialogRequest& request, FileDialogResult& 
         return true;  // cancelled (ERROR_CANCELLED) or not shown: no file
     }
     collectResults(dialog.get(), request, result);
+    if (save && !request.filters.empty()) {
+        UINT type = 0;
+        if (SUCCEEDED(dialog->GetFileTypeIndex(&type)) && type >= 1) {
+            result.selected_filter = static_cast<int>(type) - 1;
+        }
+    }
     if (offers_encodings) {
         DWORD item = 0;
         if (SUCCEEDED(customize->GetSelectedControlItem(kEncodingCombo, &item))) {

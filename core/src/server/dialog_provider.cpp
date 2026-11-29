@@ -233,6 +233,9 @@ json to_json(const SaveFileResult& r) {
     if (r.zip) {
         j["zip"] = *r.zip;
     }
+    if (r.selectedFilter) {
+        j["selectedFilter"] = *r.selectedFilter;
+    }
     if (r.checks) {
         json checks = json::object();
         for (const auto& [id, value] : *r.checks) {
@@ -388,6 +391,10 @@ SaveFileResult save_file_result_from_json(const json& j) {
     r.encoding = opt_str(o, "encoding");
     if (const auto it = o.find("zip"); it != o.end() && it->is_boolean()) {
         r.zip = it->get<bool>();
+    }
+    if (const auto it = o.find("selectedFilter");
+        it != o.end() && it->is_number_integer() && it->get<int>() >= 0) {
+        r.selectedFilter = it->get<int>();
     }
     if (const auto it = o.find("checks"); it != o.end() && it->is_object()) {
         std::vector<std::pair<std::string, bool>> checks;

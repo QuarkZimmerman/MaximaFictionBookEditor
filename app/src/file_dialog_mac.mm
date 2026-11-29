@@ -83,8 +83,26 @@
 }
 - (void)typeChosen:(NSPopUpButton*)sender {
     const NSInteger index = sender.indexOfSelectedItem;
+    if (index < 0) {
+        return;
+    }
+    if (_request.zip_filter < 0) {
+        const std::string ext =
+            mfbe::shell::filterExtension(_request, static_cast<std::size_t>(index));
+        if (!ext.empty()) {
+            _activePlainExt = ext;
+        }
+        const BOOL zip = self.zipBox != nil && self.zipBox.state == NSControlStateValueOn;
+        if (zip) {
+            self.panel.allowedContentTypes = @[ UTTypeZIP ];
+        } else {
+            [self showType:index];
+            [self renameFor:NO];
+        }
+        return;
+    }
     [self showType:index];
-    if (self.zipBox == nil || _request.zip_filter < 0 || index < 0) {
+    if (self.zipBox == nil) {
         return;
     }
     const BOOL zip = index == _request.zip_filter;
@@ -95,6 +113,11 @@
 }
 - (void)zipToggled:(NSButton*)sender {
     const BOOL zip = sender.state == NSControlStateValueOn;
+    if (_activePlainExt.empty() && self.typePopup != nil &&
+        self.typePopup.indexOfSelectedItem >= 0) {
+        _activePlainExt = mfbe::shell::filterExtension(
+            _request, static_cast<std::size_t>(self.typePopup.indexOfSelectedItem));
+    }
     [self renameFor:zip];
     if (self.typePopup != nil && _request.zip_filter >= 0) {
         const NSInteger index = static_cast<NSInteger>(
@@ -103,6 +126,12 @@
                 : mfbe::shell::selectFollowFilter(_request, _activePlainExt, zip));
         [self.typePopup selectItemAtIndex:index];
         [self showType:index];
+    } else if (_request.zip_filter < 0) {
+        if (zip) {
+            self.panel.allowedContentTypes = @[ UTTypeZIP ];
+        } else if (self.typePopup != nil) {
+            [self showType:self.typePopup.indexOfSelectedItem];
+        }
     }
 }
 @end
@@ -185,9 +214,10 @@ bool runPlatformFileDialog(std::uintptr_t owner, const FileDialogRequest& reques
 
     NSMutableArray<NSView*>* rows = [NSMutableArray array];
     MFBEFileTypeSwitch* type_switch = nil;
+    NSPopUpButton* type_popup = nil;
     if (mode != FileDialogMode::kFolder && !request.filters.empty()) {
         NSMutableArray<NSArray<UTType*>*>* types = [NSMutableArray array];
-        NSPopUpButton* type_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        type_popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
         for (const auto& filter : request.filters) {
             [type_popup addItemWithTitle:toNSString(filter.name)];
             [types addObject:contentTypes(filter)];
@@ -201,7 +231,10 @@ bool runPlatformFileDialog(std::uintptr_t owner, const FileDialogRequest& reques
         [type_switch followRequest:request];
         type_popup.target = type_switch;
         type_popup.action = @selector(typeChosen:);
-        panel.allowedContentTypes = types[selected];
+        panel.allowedContentTypes =
+            (mode == FileDialogMode::kSave && request.zip_checked && request.zip_filter < 0)
+                ? @[ UTTypeZIP ]
+                : types[selected];
         [rows addObject:type_popup];
     }
     NSPopUpButton* encoding_popup = nil;
@@ -327,6 +360,9 @@ bool runPlatformFileDialog(std::uintptr_t owner, const FileDialogRequest& reques
               if (!path.empty()) {
                   result.paths.push_back(std::move(path));
               }
+          }
+          if (type_popup != nil && type_popup.indexOfSelectedItem >= 0) {
+              result.selected_filter = static_cast<int>(type_popup.indexOfSelectedItem);
           }
           if (encoding_popup != nil && encoding_popup.titleOfSelectedItem != nil) {
               result.encoding = encoding_popup.titleOfSelectedItem.UTF8String;

@@ -33,8 +33,9 @@
       "txtUtf8": "Encoding: UTF-8",
       "txtByLang": "Encoding: by book language",
       "txtBom": "with BOM",
+      "txtImages": "images: {{mode}}",
       "mobiSummary": "Format: {{format}}, TOC: {{toc}}, open at: {{openAt}}",
-      "docxSummary": "Page: {{page}}, font: {{font}} ({{size}}), margins: {{margins}}, notes: {{notes}}"
+      "docxSummary": "Format: {{format}}, Page: {{page}}, font: {{font}} ({{size}}), margins: {{margins}}, notes: {{notes}}"
     },
     "import": {
       "formatsLabel": "Formats to convert:",
@@ -212,6 +213,7 @@
       "fixBroken": "Repair broken FB2 XML in memory before conversion and log it as Fixed without modifying source files; when unchecked, broken XML files are skipped",
       "importAll": "Convert every supported import format found in the source folder",
       "importFormat": "Include {{format}} files when importing to FB2",
+      "importFormatDocx": "Include Word (.docx, .doc), OpenDocument Text (.odt), and RTF (.rtf) documents when importing to FB2",
       "sourceDir": "Folder containing the source books to convert",
       "browseSource": "Browse for the source folder",
       "includeSubfolders": "Scan nested subfolders inside the source folder",
