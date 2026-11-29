@@ -1,5 +1,7 @@
 // Feature 023 (T010; contracts/rpc-api.md §3–§4): DOCX export & import JSON-RPC handlers and
 // authenticated loopback HTTP routes (`/docx-write/:token/parts`, `/docx-import/:token/part`).
+#include "docx/doc_reader.hpp"
+#include "docx/rtf_reader.hpp"
 #include "server/loopback_server.hpp"
 #include "server/services.hpp"
 #include "util/sha256.hpp"
@@ -129,6 +131,9 @@ std::shared_ptr<Services::DocxWriteSession> require_writer(Services& services,
 }
 
 std::string content_type_for_part(std::string_view name) {
+    if (ends_with_ci(name, ".json")) {
+        return "application/json; charset=utf-8";
+    }
     if (ends_with_ci(name, ".xml") || ends_with_ci(name, ".rels")) {
         return "application/xml; charset=utf-8";
     }
@@ -252,8 +257,28 @@ void handle_get_import_part(LoopbackServer& server, Services& services,
     }
 
     std::lock_guard slock(session->mutex);
+    if (!session->virtual_parts.empty()) {
+        auto vit = session->virtual_parts.find(name);
+        if (vit == session->virtual_parts.end()) {
+            const std::string folded = docx::fold_docx_entry_name(name);
+            for (auto it = session->virtual_parts.begin(); it != session->virtual_parts.end();
+                 ++it) {
+                if (docx::fold_docx_entry_name(it->first) == folded) {
+                    vit = it;
+                    break;
+                }
+            }
+        }
+        if (vit != session->virtual_parts.end()) {
+            res->writeStatus("200 OK");
+            res->writeHeader("Content-Type", content_type_for_part(name));
+            res->writeHeader("Cache-Control", "no-store");
+            res->end(vit->second);
+            return;
+        }
+    }
     if (!session->opened.has_value()) {
-        end_plain(res, "404 Not Found", "DOCX archive not opened");
+        end_plain(res, "404 Not Found", "document entry not found");
         return;
     }
     try {
@@ -465,13 +490,52 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         const std::optional<std::string> requested_entry = rpc::params::opt_string(params, "entry");
         const fs::path source_path = platform::path_from_utf8(path_str);
 
+        auto load_single_document =
+            [&](const fs::path& doc_path, const docx::DocxSniffResult& doc_sniff,
+                const std::shared_ptr<Services::DocxImportSession>& session, json& entry_names,
+                std::vector<std::string>& stray_macros, std::vector<std::string>& outside) {
+                if (doc_sniff.kind == docx::DocxSniffKind::legacy_doc ||
+                    doc_sniff.kind == docx::DocxSniffKind::legacy_doc_95) {
+                    docx::ParsedDocumentIrResult ir = docx::parse_doc_file(doc_path);
+                    session->input_format = docx::DocumentInputFormat::doc;
+                    session->virtual_parts["__mfbe_ir.json"] = std::move(ir.ir_json);
+                    entry_names.push_back("__mfbe_ir.json");
+                    for (auto& [k, v] : ir.virtual_media) {
+                        entry_names.push_back(k);
+                        session->virtual_parts.emplace(k, std::move(v));
+                    }
+                    stray_macros = std::move(ir.stray_macros);
+                    return;
+                }
+                if (doc_sniff.kind == docx::DocxSniffKind::rtf) {
+                    docx::ParsedDocumentIrResult ir = docx::parse_rtf_file(doc_path);
+                    session->input_format = docx::DocumentInputFormat::rtf;
+                    session->virtual_parts["__mfbe_ir.json"] = std::move(ir.ir_json);
+                    entry_names.push_back("__mfbe_ir.json");
+                    for (auto& [k, v] : ir.virtual_media) {
+                        entry_names.push_back(k);
+                        session->virtual_parts.emplace(k, std::move(v));
+                    }
+                    stray_macros = std::move(ir.stray_macros);
+                    return;
+                }
+                const docx::DocumentInputFormat pkg_fmt =
+                    doc_sniff.kind == docx::DocxSniffKind::odt ? docx::DocumentInputFormat::odt
+                                                               : docx::DocumentInputFormat::docx;
+                docx::DocxOpenedArchive opened = docx::open_docx_archive(doc_path, {}, pkg_fmt);
+                session->input_format = pkg_fmt;
+                for (const auto& info : opened.entries) {
+                    entry_names.push_back(info.name);
+                }
+                stray_macros = opened.stray_macro_entries;
+                outside = opened.outside_entries;
+                session->opened = std::move(opened);
+            };
+
         const docx::DocxSniffResult sniff = docx::sniff_docx_file(source_path);
         switch (sniff.kind) {
             case docx::DocxSniffKind::encrypted_office:
                 throw refused("encrypted", json{{"path", path_str}, {"detail", sniff.detail}});
-            case docx::DocxSniffKind::legacy_doc:
-            case docx::DocxSniffKind::legacy_doc_95:
-                throw refused("legacyDoc", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::unsupported_old_doc:
                 throw refused("unsupportedOldDoc",
                               json{{"path", path_str}, {"detail", sniff.detail}});
@@ -483,7 +547,6 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
                 throw refused("fictionBook", json{{"path", path_str}});
             case docx::DocxSniffKind::other_archive:
                 throw refused("otherArchive", json{{"path", path_str}, {"kind", sniff.detail}});
-            case docx::DocxSniffKind::rtf:
             case docx::DocxSniffKind::not_docx:
                 if (archive::detect_kind(source_path) == archive::Kind::zip) {
                     throw refused("noDocxInArchive", json{{"path", path_str}});
@@ -491,11 +554,14 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
                 throw refused("notDocx", json{{"path", path_str}, {"detail", sniff.detail}});
             case docx::DocxSniffKind::docx:
             case docx::DocxSniffKind::odt:
+            case docx::DocxSniffKind::legacy_doc:
+            case docx::DocxSniffKind::legacy_doc_95:
+            case docx::DocxSniffKind::rtf:
             case docx::DocxSniffKind::outer_zip_with_docx:
                 break;
         }
 
-        // Outer ZIP archive holding one or more `.docx` files.
+        // Outer ZIP archive holding one or more supported documents (.docx, .doc, .odt, .rtf).
         if (sniff.kind == docx::DocxSniffKind::outer_zip_with_docx) {
             archive::Listing listing;
             try {
@@ -510,33 +576,33 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
                 throw refused("archiveDamaged", json{{"path", path_str}, {"detail", e.what()}});
             }
 
-            std::vector<std::string> docx_entries;
+            std::vector<std::string> doc_entries;
             std::vector<std::string> fbd_entries;
             for (const archive::Entry& rec : listing.entries) {
                 if (rec.directory || !docx::valid_docx_entry_name(rec.name)) {
                     continue;
                 }
-                if (docx::is_docx_extension(rec.name)) {
-                    docx_entries.push_back(rec.name);
+                if (docx::is_document_extension(rec.name)) {
+                    doc_entries.push_back(rec.name);
                 } else if (ends_with_ci(rec.name, ".fbd")) {
                     fbd_entries.push_back(rec.name);
                 }
             }
-            if (docx_entries.empty()) {
+            if (doc_entries.empty()) {
                 throw refused("noDocxInArchive", json{{"path", path_str}});
             }
             if (!requested_entry.has_value() || requested_entry->empty()) {
-                if (docx_entries.size() > 1) {
+                if (doc_entries.size() > 1) {
                     return json{
                         {"archive", true},
-                        {"entries", docx_entries},
+                        {"entries", doc_entries},
                         {"fbdEntries", fbd_entries},
                     };
                 }
             }
 
             const std::string chosen =
-                (requested_entry && !requested_entry->empty()) ? *requested_entry : docx_entries[0];
+                (requested_entry && !requested_entry->empty()) ? *requested_entry : doc_entries[0];
             std::string extracted_bytes;
             try {
                 extracted_bytes = archive::read_entry(source_path, chosen);
@@ -554,36 +620,62 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
             const fs::path folder = services.dirs.state / "docx-import" / token;
             std::error_code ec;
             fs::create_directories(folder, ec);
-            const fs::path temp_docx = folder / "book.docx";
-            atomic_file::write_atomic(temp_docx, extracted_bytes);
+            const std::string ext = [&]() -> std::string {
+                if (auto f = docx::document_format_from_extension(chosen)) {
+                    return std::string(".") + docx::document_input_format_name(*f);
+                }
+                return ".docx";
+            }();
+            const fs::path temp_doc = folder / ("book" + ext);
+            atomic_file::write_atomic(temp_doc, extracted_bytes);
 
-            docx::DocxOpenedArchive opened;
+            const docx::DocxSniffResult inner_sniff = docx::sniff_docx_file(temp_doc);
+            auto session = std::make_shared<Services::DocxImportSession>();
+            session->source_path = source_path;
+            session->archive_path = source_path;
+            session->archive_entry = chosen;
+            session->folder = folder;
+            session->fbd_entries = fbd_entries;
+
+            json entry_names = json::array();
+            std::vector<std::string> stray_macros;
+            std::vector<std::string> outside;
             try {
-                opened = docx::open_docx_archive(temp_docx);
+                switch (inner_sniff.kind) {
+                    case docx::DocxSniffKind::docx:
+                    case docx::DocxSniffKind::odt:
+                    case docx::DocxSniffKind::legacy_doc:
+                    case docx::DocxSniffKind::legacy_doc_95:
+                    case docx::DocxSniffKind::rtf:
+                        load_single_document(temp_doc, inner_sniff, session, entry_names,
+                                             stray_macros, outside);
+                        break;
+                    case docx::DocxSniffKind::encrypted_office:
+                        throw docx::DocxRefused(docx::DocxRefusal::encrypted, inner_sniff.detail);
+                    case docx::DocxSniffKind::unsupported_old_doc:
+                        throw docx::DocxRefused(docx::DocxRefusal::unsupported_old_doc,
+                                                inner_sniff.detail);
+                    case docx::DocxSniffKind::unsupported_odf:
+                        throw docx::DocxRefused(docx::DocxRefusal::unsupported_odf,
+                                                inner_sniff.detail);
+                    case docx::DocxSniffKind::macro_enabled_docm:
+                        throw docx::DocxRefused(docx::DocxRefusal::macro_enabled,
+                                                inner_sniff.detail);
+                    default:
+                        throw docx::DocxRefused(docx::DocxRefusal::not_docx, inner_sniff.detail);
+                }
             } catch (const docx::DocxRefused& e) {
                 fs::remove_all(folder, ec);
                 throw refused(docx::docx_refusal_name(e.reason),
                               json{{"path", path_str}, {"detail", e.what()}});
             }
 
-            auto session = std::make_shared<Services::DocxImportSession>();
-            session->source_path = source_path;
-            session->archive_path = source_path;
-            session->archive_entry = chosen;
-            session->folder = folder;
-            session->opened = std::move(opened);
-            session->fbd_entries = fbd_entries;
-
-            json entry_names = json::array();
-            for (const auto& info : session->opened->entries) {
-                entry_names.push_back(info.name);
-            }
             json result = {
                 {"token", token},
                 {"format", docx::document_input_format_name(session->input_format)},
                 {"entries", std::move(entry_names)},
-                {"strayMacros", session->opened->stray_macro_entries},
-                {"outside", session->opened->outside_entries},
+                {"strayMacros", std::move(stray_macros)},
+                {"outside", std::move(outside)},
                 {"fromArchive", true},
                 {"archiveEntry", chosen},
                 {"fbdEntries", fbd_entries},
@@ -594,18 +686,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
             return result;
         }
 
-        // Bare `.docx` or `.odt` ZIP document container.
-        const docx::DocumentInputFormat bare_fmt =
-            sniff.kind == docx::DocxSniffKind::odt ? docx::DocumentInputFormat::odt
-                                                   : docx::DocumentInputFormat::docx;
-        docx::DocxOpenedArchive opened;
-        try {
-            opened = docx::open_docx_archive(source_path, {}, bare_fmt);
-        } catch (const docx::DocxRefused& e) {
-            throw refused(docx::docx_refusal_name(e.reason),
-                          json{{"path", path_str}, {"detail", e.what()}});
-        }
-
+        // Bare `.docx`, `.odt`, `.doc`, or `.rtf` document file.
         const std::string token = new_token();
         const fs::path folder = services.dirs.state / "docx-import" / token;
         const auto sibling = docx::find_sibling_fbd(source_path);
@@ -613,19 +694,23 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         auto session = std::make_shared<Services::DocxImportSession>();
         session->source_path = source_path;
         session->folder = folder;
-        session->input_format = bare_fmt;
-        session->opened = std::move(opened);
 
         json entry_names = json::array();
-        for (const auto& info : session->opened->entries) {
-            entry_names.push_back(info.name);
+        std::vector<std::string> stray_macros;
+        std::vector<std::string> outside;
+        try {
+            load_single_document(source_path, sniff, session, entry_names, stray_macros, outside);
+        } catch (const docx::DocxRefused& e) {
+            throw refused(docx::docx_refusal_name(e.reason),
+                          json{{"path", path_str}, {"detail", e.what()}});
         }
+
         json result = {
             {"token", token},
-            {"format", docx::document_input_format_name(bare_fmt)},
+            {"format", docx::document_input_format_name(session->input_format)},
             {"entries", std::move(entry_names)},
-            {"strayMacros", session->opened->stray_macro_entries},
-            {"outside", session->opened->outside_entries},
+            {"strayMacros", std::move(stray_macros)},
+            {"outside", std::move(outside)},
             {"fromArchive", false},
             {"fbdEntries", json::array()},
         };
@@ -650,15 +735,35 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         std::string raw_bytes;
         {
             std::lock_guard slock(session->mutex);
-            if (!session->opened.has_value()) {
-                throw refused("damaged", json{{"detail", "DOCX session has no opened archive"}});
+            bool found_virtual = false;
+            if (!session->virtual_parts.empty()) {
+                auto vit = session->virtual_parts.find(entry);
+                if (vit == session->virtual_parts.end()) {
+                    const std::string folded = docx::fold_docx_entry_name(entry);
+                    for (auto it = session->virtual_parts.begin();
+                         it != session->virtual_parts.end(); ++it) {
+                        if (docx::fold_docx_entry_name(it->first) == folded) {
+                            vit = it;
+                            break;
+                        }
+                    }
+                }
+                if (vit != session->virtual_parts.end()) {
+                    raw_bytes = vit->second;
+                    found_virtual = true;
+                }
             }
-            try {
-                raw_bytes = docx::read_docx_entry(*session->opened, entry);
-            } catch (const std::out_of_range&) {
-                return json{{"ok", false}, {"reason", "unreadable"}};
-            } catch (const docx::DocxRefused&) {
-                return json{{"ok", false}, {"reason", "tooLarge"}};
+            if (!found_virtual) {
+                if (!session->opened.has_value()) {
+                    return json{{"ok", false}, {"reason", "unreadable"}};
+                }
+                try {
+                    raw_bytes = docx::read_docx_entry(*session->opened, entry);
+                } catch (const std::out_of_range&) {
+                    return json{{"ok", false}, {"reason", "unreadable"}};
+                } catch (const docx::DocxRefused&) {
+                    return json{{"ok", false}, {"reason", "tooLarge"}};
+                }
             }
         }
 
@@ -740,6 +845,7 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
         if (session) {
             std::lock_guard slock(session->mutex);
             session->opened.reset();
+            session->virtual_parts.clear();
             std::error_code ec;
             fs::remove_all(session->folder, ec);
         }

@@ -605,3 +605,109 @@ TEST_CASE("DocxPackageWriter ODT mode writes uncompressed mimetype first, self-c
     const std::string tok = ok_odt["result"]["token"];
     CHECK(f.ws.call("docx.write.abort", {{"token", tok}}).contains("result"));
 }
+
+TEST_CASE("ODT sniffing, macro stripping, and doc.open refusals vs FBD ZIP Package mode for "
+          "ODT/DOC/RTF",
+          "[docx][odt][sniff][open][rpc]") {
+    test::TempDir tmp{"mfbe-odt-sniff-open"};
+
+    const std::string odt_mime = "application/vnd.oasis.opendocument.text";
+    const std::string odt_content =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-content "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">"
+        "<office:body><office:text><text:p>ODT body</text:p></office:text></office:body>"
+        "</office:document-content>";
+    const std::string odt_manifest =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+        "<manifest:file-entry manifest:full-path=\"/\" "
+        "manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>"
+        "</manifest:manifest>";
+    const std::string odt_enc_manifest =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\">"
+        "<manifest:encryption-data/></manifest:file-entry></manifest:manifest>";
+
+    const std::string odt_bytes = archive::zip_entries({
+        {"mimetype", odt_mime, true, true},
+        {"META-INF/manifest.xml", odt_manifest, false, false},
+        {"content.xml", odt_content, false, false},
+        {"Basic/Standard/Module1.xml", "<script/>", false, false},
+        {"Scripts/python/evil.py", "print('nope')", false, false},
+    });
+    const fs::path odt_file = tmp.path() / "book.odt";
+    atomic_file::write_atomic(odt_file, odt_bytes);
+    CHECK(docx::sniff_docx_file(odt_file).kind == docx::DocxSniffKind::odt);
+
+    // ODT archive reader strips Basic/ and Scripts/ macro entries without exposing them.
+    const auto opened_odt = docx::open_docx_archive(odt_file, {}, docx::DocumentInputFormat::odt);
+    CHECK(opened_odt.stray_macro_entries.size() == 2);
+    CHECK_THROWS_AS(docx::read_docx_entry(opened_odt, "Basic/Standard/Module1.xml"),
+                    std::out_of_range);
+
+    // Encrypted ODT (`<manifest:encryption-data>`) -> encrypted_office.
+    const fs::path enc_odt = tmp.path() / "secret.odt";
+    atomic_file::write_atomic(
+        enc_odt, archive::zip_entries({{"mimetype", odt_mime, true, true},
+                                       {"META-INF/manifest.xml", odt_enc_manifest, false, false},
+                                       {"content.xml", "ENCRYPTED", false, false}}));
+    CHECK(docx::sniff_docx_file(enc_odt).kind == docx::DocxSniffKind::encrypted_office);
+
+    // Non-text ODF (.ods spreadsheet & flat .fodt) -> unsupported_odf.
+    const fs::path ods = tmp.path() / "sheet.ods";
+    atomic_file::write_atomic(
+        ods, archive::zip_entries(
+                 {{"mimetype", "application/vnd.oasis.opendocument.spreadsheet", true, true},
+                  {"content.xml", "<office:document-content/>", false, false}}));
+    CHECK(docx::sniff_docx_file(ods).kind == docx::DocxSniffKind::unsupported_odf);
+
+    const fs::path fodt = tmp.path() / "flat.fodt";
+    atomic_file::write_atomic(
+        fodt,
+        "<?xml version=\"1.0\"?><office:document "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>");
+    CHECK(docx::sniff_docx_file(fodt).kind == docx::DocxSniffKind::unsupported_odf);
+
+    // `doc.open` refuses bare `.odt` and `.rtf` and ODT-only `.zip`, while `.zip` with ODT + FBD
+    // still opens as an FBD ZIP Package.
+    const fs::path rtf_file = tmp.path() / "note.rtf";
+    atomic_file::write_atomic(rtf_file, "{\\rtf1\\ansi Hello RTF\\par}");
+
+    const fs::path odt_only_zip = tmp.path() / "only-odt.zip";
+    atomic_file::write_atomic(odt_only_zip,
+                              archive::zip_entries({{"book.odt", odt_bytes, true, false}}));
+    const fs::path odt_pkg_zip = tmp.path() / "pkg-odt.zip";
+    atomic_file::write_atomic(
+        odt_pkg_zip, archive::zip_entries({{"book.odt", odt_bytes, true, false},
+                                           {"book.fbd", minimal_fbd_bytes(), false, false}}));
+
+    ServerFixture f;
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_file)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kDocNotFictionBook);
+        CHECK(r["error"]["data"]["reason"] == "odt");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(rtf_file)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kDocNotFictionBook);
+        CHECK(r["error"]["data"]["reason"] == "rtf");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_only_zip)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kArchiveNoBook);
+        CHECK(r["error"]["data"]["reason"] == "docxInArchive");
+        CHECK(r["error"]["data"]["format"] == "odt");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_pkg_zip)}});
+        REQUIRE(r.contains("result"));
+        CHECK(r["result"].value("packageDetected", false) == true);
+    }
+}

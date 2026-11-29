@@ -16,8 +16,10 @@ import { normaliseGenres } from '@/views/description/resources';
 import type { DocxImportRun } from '../importCommand';
 import type { DocxSummaryItem } from '../shared/docxRoundtripTypes';
 import { assembleDocxToFb2Xml, transferDocxPictures } from './docxFb2Assembler';
-import { DocxEmptyError, parseDocxOoxml } from './docxOoxmlParser';
+import { DocxEmptyError, parseDocxOoxml, type ParsedDocxDocument } from './docxOoxmlParser';
 import { descriptionsCanonicallyEqual, resolveDocxRoundtrip } from './docxRoundtripRestorer';
+import { mapDocumentIrJson } from './documentIrMapper';
+import { parseOdtDocument, resolveOdtRoundtrip } from './odtDocumentParser';
 
 class Cancelled extends Error {}
 
@@ -143,85 +145,118 @@ export async function importDocx(
     const SCALE = 10_000;
     const entrySet = new Set(run.entries);
 
-    // 1. Fetch required & optional OOXML parts over authenticated loopback HTTP.
+    // 1. Fetch format-specific document parts + FB2 template & genres over loopback HTTP.
     modal.progress(500, SCALE);
-    const [
-      documentXml,
-      documentRelsXml,
-      stylesXml,
-      numberingXml,
-      footnotesXml,
-      footnotesRelsXml,
-      endnotesXml,
-      endnotesRelsXml,
-      coreXml,
-      templateRes,
-      genresRes,
-    ] = await Promise.all([
-      fetchPartTextIfPresent(run.token, entrySet, 'word/document.xml'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/document.xml.rels'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/styles.xml'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/numbering.xml'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/footnotes.xml'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/footnotes.xml.rels'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/endnotes.xml'),
-      fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/endnotes.xml.rels'),
-      fetchPartTextIfPresent(run.token, entrySet, 'docProps/core.xml'),
+    const [templateRes, genresRes] = await Promise.all([
       rpc.call('template.xml'),
       rpc.call('resources.genres').catch(() => null),
     ]);
     check();
-    if (!documentXml) {
-      throw new Error(ctx.t('docx.refused.damaged'));
-    }
 
-    // Fetch candidate Custom XML parts (`customXml/item*.xml`, excluding itemProps*).
-    const customXmlEntries = run.entries.filter(
-      (e) => /^customxml\/item\d+\.xml$/i.test(e) && !/itemprops/i.test(e),
-    );
-    const customXmlParts: string[] = [];
-    for (const cx of customXmlEntries) {
+    let parsed: ParsedDocxDocument;
+    if (run.format === 'odt') {
+      const [contentXml, stylesXml, metaXml] = await Promise.all([
+        fetchPartTextIfPresent(run.token, entrySet, 'content.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'styles.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'meta.xml'),
+      ]);
       check();
-      const xml = await fetchPartTextIfPresent(run.token, entrySet, cx);
-      if (xml) customXmlParts.push(xml);
+      if (!contentXml) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+      modal.progress(2_000, SCALE);
+      await nextTask();
+      check();
+
+      const roundtrip = await resolveOdtRoundtrip({ contentXml, metaXml });
+      modal.progress(3_000, SCALE);
+      await nextTask();
+      check();
+
+      parsed = parseOdtDocument({ contentXml, stylesXml, metaXml, roundtrip });
+    } else if (run.format === 'doc' || run.format === 'rtf') {
+      const irJson = await fetchPartTextIfPresent(run.token, entrySet, '__mfbe_ir.json');
+      check();
+      if (!irJson) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+      modal.progress(3_000, SCALE);
+      await nextTask();
+      check();
+
+      parsed = mapDocumentIrJson(irJson);
+    } else {
+      const [
+        documentXml,
+        documentRelsXml,
+        stylesXml,
+        numberingXml,
+        footnotesXml,
+        footnotesRelsXml,
+        endnotesXml,
+        endnotesRelsXml,
+        coreXml,
+      ] = await Promise.all([
+        fetchPartTextIfPresent(run.token, entrySet, 'word/document.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/document.xml.rels'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/styles.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/numbering.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/footnotes.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/footnotes.xml.rels'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/endnotes.xml'),
+        fetchPartTextIfPresent(run.token, entrySet, 'word/_rels/endnotes.xml.rels'),
+        fetchPartTextIfPresent(run.token, entrySet, 'docProps/core.xml'),
+      ]);
+      check();
+      if (!documentXml) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+
+      const customXmlEntries = run.entries.filter(
+        (e) => /^customxml\/item\d+\.xml$/i.test(e) && !/itemprops/i.test(e),
+      );
+      const customXmlParts: string[] = [];
+      for (const cx of customXmlEntries) {
+        check();
+        const xml = await fetchPartTextIfPresent(run.token, entrySet, cx);
+        if (xml) customXmlParts.push(xml);
+      }
+      modal.progress(2_000, SCALE);
+      await nextTask();
+      check();
+
+      const notesXmlForDigest = footnotesXml ?? endnotesXml ?? '';
+      const notesRelsForDigest = footnotesXml ? footnotesRelsXml : endnotesRelsXml;
+      const roundtrip = await resolveDocxRoundtrip({
+        customXmlParts,
+        documentXml,
+        documentRelsXml,
+        notesXml: notesXmlForDigest,
+        notesRelsXml: notesRelsForDigest,
+        coreXml,
+      });
+      modal.progress(3_000, SCALE);
+      await nextTask();
+      check();
+
+      const headerFooterCount = run.entries.filter((e) =>
+        /^word\/(?:header|footer)\d*\.xml$/i.test(e),
+      ).length;
+
+      parsed = parseDocxOoxml({
+        documentXml,
+        documentRelsXml,
+        stylesXml,
+        numberingXml,
+        footnotesXml,
+        footnotesRelsXml,
+        endnotesXml,
+        endnotesRelsXml,
+        coreXml,
+        headerFooterCount,
+        roundtrip,
+      });
     }
-    modal.progress(2_000, SCALE);
-    await nextTask();
-    check();
-
-    // 2. Resolve reversible round-trip vs externally modified vs foreign mode.
-    const notesXmlForDigest = footnotesXml ?? endnotesXml ?? '';
-    const notesRelsForDigest = footnotesXml ? footnotesRelsXml : endnotesRelsXml;
-    const roundtrip = await resolveDocxRoundtrip({
-      customXmlParts,
-      documentXml,
-      documentRelsXml,
-      notesXml: notesXmlForDigest,
-      notesRelsXml: notesRelsForDigest,
-      coreXml,
-    });
-    modal.progress(3_000, SCALE);
-    await nextTask();
-    check();
-
-    const headerFooterCount = run.entries.filter((e) =>
-      /^word\/(?:header|footer)\d*\.xml$/i.test(e),
-    ).length;
-
-    // 3. Parse OOXML into structured blocks, notes, and image requirements.
-    const parsed = parseDocxOoxml({
-      documentXml,
-      documentRelsXml,
-      stylesXml,
-      numberingXml,
-      footnotesXml,
-      footnotesRelsXml,
-      endnotesXml,
-      endnotesRelsXml,
-      coreXml,
-      headerFooterCount,
-      roundtrip,
-    });
 
     // Include core container security findings (stray macros, outside entries).
     const summary: DocxSummaryItem[] = [...parsed.summary];

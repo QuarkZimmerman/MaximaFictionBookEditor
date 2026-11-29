@@ -405,9 +405,11 @@ ArchiveChoice choose_entry(const std::string& path, const std::optional<std::str
                 if (mobi::is_mobi_extension(name) && !data.contains("reason")) {
                     data["reason"] = "mobiInArchive";
                 }
-                // Feature 023 (FR-017): a DOCX and no FB2/FBD points to the DOCX import.
-                if (docx::is_docx_extension(name) && !data.contains("reason")) {
+                // Features 023 & 024: a DOCX/ODT/DOC/RTF without FB2/FBD points to Document import.
+                if (const auto fmt = docx::document_format_from_extension(name);
+                    fmt && !data.contains("reason")) {
                     data["reason"] = "docxInArchive";
+                    data["format"] = docx::document_input_format_name(*fmt);
                 }
             }
         }
@@ -446,10 +448,12 @@ void refuse_other_archives(const fs::path& file) {
     if (kind == archive::Kind::zip && epub::is_epub(file)) {
         throw not_fictionbook(platform::utf8_from_path(file), "epub");
     }
-    // Feature 023 (FR-017): bare DOCX files are refused before ZIP-of-books handling and come in
-    // through File > Import > DOCX File (ZIP archives pairing DOCX + FBD stay FBD ZIP Packages).
-    if (kind == archive::Kind::zip && docx::is_bare_docx_file(file)) {
-        throw not_fictionbook(platform::utf8_from_path(file), "docx");
+    // Features 023 & 024: bare DOCX, ODT, DOC, and RTF files are refused before ZIP-of-books
+    // handling and come in through File > Import > Document File (ZIP archives pairing any of them
+    // with an FBD continue opening as FBD ZIP Packages).
+    if (const auto doc_fmt = docx::detect_bare_document_file(file)) {
+        throw not_fictionbook(platform::utf8_from_path(file),
+                              docx::document_input_format_name(*doc_fmt));
     }
     // Feature 016 (D4): a PDF is not opened either; it comes in through File > Import > PDF File.
     // Its header may follow some bytes of something else (PDF 32000-1 7.5.2): the first kilobyte is
@@ -469,8 +473,9 @@ void refuse_other_archives(const fs::path& file) {
     if (extension == ".txt") {
         throw not_fictionbook(platform::utf8_from_path(file), "txt");
     }
-    if (extension == ".docx") {
-        throw not_fictionbook(platform::utf8_from_path(file), "docx");
+    if (const auto ext_fmt = docx::document_format_from_extension(extension)) {
+        throw not_fictionbook(platform::utf8_from_path(file),
+                              docx::document_input_format_name(*ext_fmt));
     }
     // Feature 018 (FR-020): MOBI / KF8 / PalmDOC files are refused by extension or PalmDB magic
     // and come in through File > Import > MOBI File.
