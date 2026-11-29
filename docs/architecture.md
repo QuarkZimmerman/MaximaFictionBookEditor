@@ -367,6 +367,26 @@ the PDF, and the interface makes the book.
   `pdf-import` chunk (the rule in `ui/vite.config.ts`). `ui/tests/e2e/us8-pdf-import-lazy.spec.ts` checks
   that nothing of it loads before the first import.
 
+**Unified Document export and import (features 023 & 024).** Offline DOCX and ODT export alongside
+DOCX, legacy DOC, ODT, and RTF import with zero external dependencies and zero macro execution.
+
+* *Core (`core/src/docx/`, `core/src/server/handlers/docx_handlers.cpp`).* `docx_sniff.cpp` classifies
+  OOXML `.docx`, ODF `.odt` (refusing encrypted `<manifest:encryption-data>` and non-text ODF), OLE2
+  Word 97–2003 / Word 6.0–95 `.doc`, RTF 1.x / RTF-in-`.doc`, and outer `.zip` wrappers.
+  `docx_writer.cpp` writes atomic `.docx` / `.odt` (with uncompressed untimed `mimetype` entry 0)
+  or `<stem>.zip` (stored document + deflated `.fbd`) after a hardened `libxml2` XML/relationship/
+  media self-check. Clean-room `ole2_reader.cpp`, `doc_reader.cpp`, and `rtf_reader.cpp` parse binary
+  MS-DOC and RTF 1.x into a compact JSON intermediate representation (`__mfbe_ir.json`) plus virtual
+  media entries served through `GET /docx-import/{token}/part` and `docxImport.picture` straight into
+  `BinaryStore`, ignoring macro storages (`Macros`, `VBA`, `vbaProject.bin`, ODT `Basic/`/`Scripts/`).
+* *Interface (`ui/src/features/docx/`).* Static command shells (`exportCommand.ts`, `importCommand.ts`,
+  `DocxExportOptions.tsx`) keep the main bundle lean and dynamically load `docx-export`
+  (`docxDocumentBuilder.ts`, `odtDocumentBuilder.ts`), `docx-import` (`docxOoxmlParser.ts`,
+  `odtDocumentParser.ts`, `documentIrMapper.ts`, `docxFb2Assembler.ts`), and `docx-shared` (round-trip
+  SHA-256 digests and settings helpers). Reversible round-trip metadata lives in an OOXML Custom XML
+  Part for `.docx` and in `<meta:user-defined>` properties (32 KB chunked when large) inside `meta.xml`
+  for `.odt`. `ui/tests/unit/docx/chunk.test.ts` enforces strict lazy-chunk isolation.
+
 **Validate.** `doc.validate` accepts either the model or Source text; the report lists
 severity, line, column, element path and message per issue. The Validation panel jumps to
 issues; `edit.gotoWrongTag` uses the same locations in the Source view.

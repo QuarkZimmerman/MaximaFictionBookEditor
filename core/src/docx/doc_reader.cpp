@@ -282,7 +282,8 @@ void parse_summary_information(const std::string& bytes, OleCoreProps& out) {
             }
             return trim_ws(decode_legacy_bytes(sv, codepage));
         }
-        if (vt == 31u && len > 0 && len <= 32768u && off + 8 + static_cast<std::uint64_t>(len) * 2 <= bytes.size()) {
+        if (vt == 31u && len > 0 && len <= 32768u &&
+            off + 8 + static_cast<std::uint64_t>(len) * 2 <= bytes.size()) {
             return trim_ws(decode_utf16le_str(p + off + 8, len));
         }
         return {};
@@ -631,7 +632,8 @@ std::vector<FcRangePapx> parse_papx_fkps(const std::string& word_doc,
         }
         const auto* page = reinterpret_cast<const std::uint8_t*>(word_doc.data() + page_off);
         const std::uint8_t crun = page[511];
-        if (crun == 0 || static_cast<std::size_t>(crun + 1) * 4 + static_cast<std::size_t>(crun) * 13 > 511) {
+        if (crun == 0 ||
+            static_cast<std::size_t>(crun + 1) * 4 + static_cast<std::size_t>(crun) * 13 > 511) {
             continue;
         }
         const std::size_t bx_off = static_cast<std::size_t>(crun + 1) * 4;
@@ -669,9 +671,9 @@ std::vector<FcRangePapx> parse_papx_fkps(const std::string& word_doc,
 }
 
 const CharProps* find_chpx(const std::vector<FcRangeChpx>& list, std::uint32_t fc) {
-    auto it = std::upper_bound(
-        list.begin(), list.end(), fc,
-        [](std::uint32_t val, const FcRangeChpx& r) { return val < r.fc_start; });
+    auto it =
+        std::upper_bound(list.begin(), list.end(), fc,
+                         [](std::uint32_t val, const FcRangeChpx& r) { return val < r.fc_start; });
     if (it != list.begin()) {
         --it;
         if (fc >= it->fc_start && fc < it->fc_end) {
@@ -682,9 +684,9 @@ const CharProps* find_chpx(const std::vector<FcRangeChpx>& list, std::uint32_t f
 }
 
 const ParaProps* find_papx(const std::vector<FcRangePapx>& list, std::uint32_t fc) {
-    auto it = std::upper_bound(
-        list.begin(), list.end(), fc,
-        [](std::uint32_t val, const FcRangePapx& r) { return val < r.fc_start; });
+    auto it =
+        std::upper_bound(list.begin(), list.end(), fc,
+                         [](std::uint32_t val, const FcRangePapx& r) { return val < r.fc_start; });
     if (it != list.begin()) {
         --it;
         if (fc >= it->fc_start && fc < it->fc_end) {
@@ -747,7 +749,8 @@ std::optional<ExtractedPicture> extract_picf_picture(const std::string& data_str
     const auto* base = reinterpret_cast<const std::uint8_t*>(data_stream.data());
     const std::uint32_t lcb = read_u32_le(base + pic_offset);
     const std::uint16_t cb_header = read_u16_le(base + pic_offset + 4);
-    if (lcb < cb_header || cb_header < 6 || static_cast<std::uint64_t>(pic_offset) + lcb > data_stream.size()) {
+    if (lcb < cb_header || cb_header < 6 ||
+        static_cast<std::uint64_t>(pic_offset) + lcb > data_stream.size()) {
         return std::nullopt;
     }
     const std::size_t scan_start = pic_offset + cb_header;
@@ -1134,12 +1137,18 @@ struct IrBuilder {
                     {"kind", "text"},
                     {"text", cur_text},
                 };
-                if (cur_style.bold) seg["bold"] = true;
-                if (cur_style.italic) seg["italic"] = true;
-                if (cur_style.strike) seg["strike"] = true;
-                if (cur_style.sub) seg["sub"] = true;
-                if (cur_style.sup) seg["sup"] = true;
-                if (st && st->is_code) seg["code"] = true;
+                if (cur_style.bold)
+                    seg["bold"] = true;
+                if (cur_style.italic)
+                    seg["italic"] = true;
+                if (cur_style.strike)
+                    seg["strike"] = true;
+                if (cur_style.sub)
+                    seg["sub"] = true;
+                if (cur_style.sup)
+                    seg["sup"] = true;
+                if (st && st->is_code)
+                    seg["code"] = true;
                 if (cur_link) {
                     seg["linkHref"] = cur_link->href;
                     seg["linkExternal"] = cur_link->external;
@@ -1207,7 +1216,8 @@ struct IrBuilder {
                 // Inline footnote/endnote reference (`0x02`).
                 if (ch == 0x02u) {
                     if (!in_note) {
-                        if (auto nit = note_key_by_ref_cp.find(k); nit != note_key_by_ref_cp.end()) {
+                        if (auto nit = note_key_by_ref_cp.find(k);
+                            nit != note_key_by_ref_cp.end()) {
                             flush_text_run();
                             inlines.push_back(json{{"kind", "noteRef"}, {"noteKey", nit->second}});
                         }
@@ -1244,8 +1254,7 @@ struct IrBuilder {
                 const bool same_style =
                     has_run && cur_style.bold == rp.bold && cur_style.italic == rp.italic &&
                     cur_style.strike == rp.strike && cur_style.sub == rp.sub &&
-                    cur_style.sup == rp.sup &&
-                    (cur_link.has_value() == link_now.has_value()) &&
+                    cur_style.sup == rp.sup && (cur_link.has_value() == link_now.has_value()) &&
                     (!cur_link || (cur_link->href == link_now->href &&
                                    cur_link->external == link_now->external));
                 if (!same_style) {
@@ -1264,8 +1273,8 @@ struct IrBuilder {
 
             // List item prefix if paragraph carries a Word list level.
             if (pprops.list_level >= 0 && !inlines.empty()) {
-                const std::string prefix(static_cast<std::size_t>(std::min(pprops.list_level, 4)) * 2,
-                                         ' ');
+                const std::string prefix(
+                    static_cast<std::size_t>(std::min(pprops.list_level, 4)) * 2, ' ');
                 inlines.insert(inlines.begin(), json{{"kind", "text"}, {"text", prefix + "• "}});
             }
 
@@ -1351,7 +1360,8 @@ struct IrBuilder {
             }
 
             // Single standalone image paragraph -> block `image`.
-            if (inlines.size() == 1 && inlines[0].value("kind", "") == "image" && heading_level == 0) {
+            if (inlines.size() == 1 && inlines[0].value("kind", "") == "image" &&
+                heading_level == 0) {
                 blocks.push_back(json{
                     {"type", "image"},
                     {"mediaEntry", inlines[0]["mediaEntry"]},
@@ -1408,7 +1418,8 @@ ParsedDocumentIrResult parse_doc_ole2(const Ole2Reader& ole) {
     const std::uint16_t lid = read_u16_le(wdp + 6);
     const std::uint16_t flags = read_u16_le(wdp + 10);
 
-    if (w_ident == 0xA59Bu || w_ident == 0xA5DBu || (w_ident != 0 && n_fib > 0 && n_fib < 0x0065u)) {
+    if (w_ident == 0xA59Bu || w_ident == 0xA5DBu ||
+        (w_ident != 0 && n_fib > 0 && n_fib < 0x0065u)) {
         throw DocxRefused(DocxRefusal::unsupported_old_doc, "pre-Word-6 binary .doc");
     }
     if ((w_ident == 0xA5ECu || w_ident == 0xA5DCu) && (flags & 0x0100u) != 0) {
@@ -1500,8 +1511,10 @@ ParsedDocumentIrResult parse_doc_ole2(const Ole2Reader& ole) {
             chpxs = parse_chpx_fkps(wd, table_stream, fc_chpx, lcb_chpx);
             papxs = parse_papx_fkps(wd, table_stream, fc_papx, lcb_papx);
             bookmarks = parse_bookmarks(table_stream, fc_bkmk, lcb_bkmk, fc_bkf, lcb_bkf);
-            fn_spans = parse_note_plcs(table_stream, fc_fnd_ref, lcb_fnd_ref, 2, fc_fnd_txt, lcb_fnd_txt);
-            en_spans = parse_note_plcs(table_stream, fc_end_ref, lcb_end_ref, 2, fc_end_txt, lcb_end_txt);
+            fn_spans =
+                parse_note_plcs(table_stream, fc_fnd_ref, lcb_fnd_ref, 2, fc_fnd_txt, lcb_fnd_txt);
+            en_spans =
+                parse_note_plcs(table_stream, fc_end_ref, lcb_end_ref, 2, fc_end_txt, lcb_end_txt);
         }
     } else {
         // Best-effort Word 6.0 / Word 95 (`0xA5DC` or `101 <= nFib < 192`).
@@ -1520,7 +1533,8 @@ ParsedDocumentIrResult parse_doc_ole2(const Ole2Reader& ole) {
         }
         if (chars.empty() && fc_min < wd.size()) {
             const std::uint32_t len =
-                ccp_text > 0 ? std::min<std::uint32_t>(ccp_text, static_cast<std::uint32_t>(wd.size() - fc_min))
+                ccp_text > 0 ? std::min<std::uint32_t>(
+                                   ccp_text, static_cast<std::uint32_t>(wd.size() - fc_min))
                              : (fc_mac > fc_min && fc_mac <= wd.size() ? fc_mac - fc_min : 0u);
             const std::uint16_t* high_tbl = text::single_byte_high(enc);
             chars.reserve(len);
@@ -1553,8 +1567,20 @@ ParsedDocumentIrResult parse_doc_ole2(const Ole2Reader& ole) {
         note_key_by_cp[en_spans[i].ref_cp] = "en_" + std::to_string(i + 1);
     }
 
-    IrBuilder builder{chars, chpxs, papxs, styles, bookmarks, note_key_by_cp, data_stream,
-                      result.virtual_media, json::array(), 0, 0, 0, 0, {}};
+    IrBuilder builder{chars,
+                      chpxs,
+                      papxs,
+                      styles,
+                      bookmarks,
+                      note_key_by_cp,
+                      data_stream,
+                      result.virtual_media,
+                      json::array(),
+                      0,
+                      0,
+                      0,
+                      0,
+                      {}};
 
     json main_blocks = builder.parse_range(0, main_end, /*in_note=*/false);
 

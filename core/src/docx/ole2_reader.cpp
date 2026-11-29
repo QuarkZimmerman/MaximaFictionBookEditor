@@ -85,9 +85,8 @@ std::string decode_utf16le_name(const std::uint8_t* p, std::uint16_t byte_len) {
 
 bool is_macro_storage_name(std::string_view name) {
     const std::string low = lower_ascii(name);
-    return low == "macros" || low == "vba" || low == "_vba_project_cur" ||
-           low == "_vba_project" || low == "vbaproject.bin" || low == "project" ||
-           low == "projectwm";
+    return low == "macros" || low == "vba" || low == "_vba_project_cur" || low == "_vba_project" ||
+           low == "vbaproject.bin" || low == "project" || low == "projectwm";
 }
 
 }  // namespace
@@ -166,7 +165,8 @@ void Ole2Reader::parse(const Ole2Limits& limits) {
         return raw + off;
     };
 
-    // 1. Collect FAT sector indices from header DIFAT (109 entries) + optional chained DIFAT sectors.
+    // 1. Collect FAT sector indices from header DIFAT (109 entries) + optional chained DIFAT
+    // sectors.
     std::vector<std::uint32_t> fat_sector_ids;
     fat_sector_ids.reserve(std::min<std::size_t>(num_fat_sectors, 1024));
     for (std::size_t i = 0; i < 109 && fat_sector_ids.size() < num_fat_sectors; ++i) {
@@ -193,8 +193,8 @@ void Ole2Reader::parse(const Ole2Limits& limits) {
             if (!sp) {
                 break;
             }
-            for (std::size_t i = 0; i < entries_per_difat && fat_sector_ids.size() < num_fat_sectors;
-                 ++i) {
+            for (std::size_t i = 0;
+                 i < entries_per_difat && fat_sector_ids.size() < num_fat_sectors; ++i) {
                 const std::uint32_t s = read_u32_le(sp + i * 4);
                 if (s == kFreeSect || s == kEndOfChain) {
                     continue;
@@ -221,7 +221,8 @@ void Ole2Reader::parse(const Ole2Limits& limits) {
     }
 
     // 3. Read directory stream (capped to limits.max_dir_entries * 128 bytes).
-    const std::string dir_bytes = read_fat_chain(first_dir_sector, 0, limits.max_dir_entries * 128ull);
+    const std::string dir_bytes =
+        read_fat_chain(first_dir_sector, 0, limits.max_dir_entries * 128ull);
     const std::size_t dir_count = std::min(dir_bytes.size() / 128, limits.max_dir_entries);
     entries_.reserve(dir_count);
     const auto* dp = reinterpret_cast<const std::uint8_t*>(dir_bytes.data());
@@ -230,18 +231,18 @@ void Ole2Reader::parse(const Ole2Limits& limits) {
         Ole2DirectoryEntry entry;
         entry.object_type = e[66];
         const std::uint16_t name_bytes = read_u16_le(e + 64);
-        if (entry.object_type != 0 && name_bytes >= 2 && name_bytes <= 64 && (name_bytes % 2) == 0) {
+        if (entry.object_type != 0 && name_bytes >= 2 && name_bytes <= 64 &&
+            (name_bytes % 2) == 0) {
             entry.name = decode_utf16le_name(e, name_bytes);
         }
         entry.left_sibling = read_u32_le(e + 68);
         entry.right_sibling = read_u32_le(e + 72);
         entry.child = read_u32_le(e + 76);
         entry.start_sector = read_u32_le(e + 116);
-        entry.stream_size =
-            major_version_ >= 4
-                ? (static_cast<std::uint64_t>(read_u32_le(e + 120)) |
-                   (static_cast<std::uint64_t>(read_u32_le(e + 124)) << 32))
-                : static_cast<std::uint64_t>(read_u32_le(e + 120));
+        entry.stream_size = major_version_ >= 4
+                                ? (static_cast<std::uint64_t>(read_u32_le(e + 120)) |
+                                   (static_cast<std::uint64_t>(read_u32_le(e + 124)) << 32))
+                                : static_cast<std::uint64_t>(read_u32_le(e + 120));
         if (entry.object_type != 0 && is_macro_storage_name(entry.name)) {
             macro_entries_.push_back(entry.name);
         }

@@ -60,13 +60,28 @@ describe('documentIrMapper', () => {
             {
               cells: [
                 { header: true, colspan: 1, rowspan: 1, inlines: [{ kind: 'text', text: 'Key' }] },
-                { header: true, colspan: 1, rowspan: 1, inlines: [{ kind: 'text', text: 'Value' }] },
+                {
+                  header: true,
+                  colspan: 1,
+                  rowspan: 1,
+                  inlines: [{ kind: 'text', text: 'Value' }],
+                },
               ],
             },
             {
               cells: [
-                { header: false, colspan: 1, rowspan: 1, inlines: [{ kind: 'text', text: 'Year' }] },
-                { header: false, colspan: 1, rowspan: 1, inlines: [{ kind: 'text', text: '1840' }] },
+                {
+                  header: false,
+                  colspan: 1,
+                  rowspan: 1,
+                  inlines: [{ kind: 'text', text: 'Year' }],
+                },
+                {
+                  header: false,
+                  colspan: 1,
+                  rowspan: 1,
+                  inlines: [{ kind: 'text', text: '1840' }],
+                },
               ],
             },
           ],

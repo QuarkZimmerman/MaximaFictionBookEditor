@@ -390,4 +390,35 @@ describe('odtDocumentBuilder', () => {
       expect(content, ps.id).not.toContain('<text:table-of-content');
     }
   });
+
+  it('deduplicates XML attributes when FB2 CSS overrides built-in paragraph or text properties', async () => {
+    const res = await buildOdtPackage({
+      document: makeRichBook({
+        stylesheets: [
+          {
+            type: 'text/css',
+            content: 'p { text-indent: 1.5em; text-align: left; } cite { font-style: normal; }',
+          },
+        ],
+      }),
+      pictures: makePictures(),
+      settings: { defaultFormat: 'odt' },
+      fallbackTitle: 'Fallback',
+      appVersion: '0.0.16',
+    });
+    const styles = res.parts.find((p) => p.name === 'styles.xml')?.content ?? '';
+    const standardStyle = /<style:style style:name="Standard"[\s\S]*?<\/style:style>/.exec(
+      styles,
+    )?.[0];
+    expect(standardStyle).toBeTruthy();
+    expect(standardStyle!.match(/fo:text-indent=/g)).toHaveLength(1);
+    expect(standardStyle!.match(/fo:text-align=/g)).toHaveLength(1);
+    expect(standardStyle).toContain('fo:text-align="left"');
+    const citeStyle = /<style:style style:name="Quotations"[\s\S]*?<\/style:style>/.exec(
+      styles,
+    )?.[0];
+    expect(citeStyle).toBeTruthy();
+    expect(citeStyle!.match(/fo:font-style=/g)).toHaveLength(1);
+    expect(citeStyle).toContain('fo:font-style="normal"');
+  });
 });

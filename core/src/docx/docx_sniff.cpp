@@ -136,7 +136,8 @@ DocxSniffResult sniff_ole2_compound(std::ifstream& in, std::uint64_t file_size) 
     }
     const std::uint64_t sector_size = 1ull << sector_shift;
     const std::uint16_t mini_shift = read_u16_le(hdr.data() + 32);
-    const std::uint64_t mini_sector_size = (mini_shift >= 4 && mini_shift <= 9) ? (1ull << mini_shift) : 64ull;
+    const std::uint64_t mini_sector_size =
+        (mini_shift >= 4 && mini_shift <= 9) ? (1ull << mini_shift) : 64ull;
     const std::uint32_t first_dir_sector = read_u32_le(hdr.data() + 48);
     const std::uint32_t mini_cutoff = read_u32_le(hdr.data() + 56);
 
@@ -222,10 +223,9 @@ DocxSniffResult sniff_ole2_compound(std::ifstream& in, std::uint64_t file_size) 
             }
             const std::uint32_t start_sec = read_u32_le(entry + 116);
             const std::uint64_t size_val =
-                sector_shift == 12
-                    ? (static_cast<std::uint64_t>(read_u32_le(entry + 120)) |
-                       (static_cast<std::uint64_t>(read_u32_le(entry + 124)) << 32))
-                    : static_cast<std::uint64_t>(read_u32_le(entry + 120));
+                sector_shift == 12 ? (static_cast<std::uint64_t>(read_u32_le(entry + 120)) |
+                                      (static_cast<std::uint64_t>(read_u32_le(entry + 124)) << 32))
+                                   : static_cast<std::uint64_t>(read_u32_le(entry + 120));
             if (obj_type == 5 && root_start_sector == kEndOfChain) {
                 root_start_sector = start_sec;
                 root_stream_size = size_val;
@@ -264,22 +264,26 @@ DocxSniffResult sniff_ole2_compound(std::ifstream& in, std::uint64_t file_size) 
         bool have_fib = false;
         const bool in_mini =
             mini_cutoff > 0 && word_stream_size < mini_cutoff && root_start_sector < 0xFFFFFFFAu &&
-            root_stream_size >= (static_cast<std::uint64_t>(word_start_sector) + 1ull) * mini_sector_size;
+            root_stream_size >=
+                (static_cast<std::uint64_t>(word_start_sector) + 1ull) * mini_sector_size;
         if (!in_mini) {
             if (const auto off = sector_offset(word_start_sector)) {
                 in.clear();
                 in.seekg(static_cast<std::streamoff>(*off));
-                in.read(reinterpret_cast<char*>(fib.data()), static_cast<std::streamsize>(fib.size()));
+                in.read(reinterpret_cast<char*>(fib.data()),
+                        static_cast<std::streamsize>(fib.size()));
                 have_fib = (in.gcount() == static_cast<std::streamsize>(fib.size()));
             }
         } else {
             // Walk root mini-stream container sectors to find the mini-sector holding byte 0 of
             // `WordDocument`.
-            const std::uint64_t byte_off = static_cast<std::uint64_t>(word_start_sector) * mini_sector_size;
+            const std::uint64_t byte_off =
+                static_cast<std::uint64_t>(word_start_sector) * mini_sector_size;
             const std::uint64_t sec_steps = byte_off / sector_size;
             const std::uint64_t in_sec = byte_off % sector_size;
             std::uint32_t cur = root_start_sector;
-            for (std::uint64_t step = 0; step < sec_steps && cur < 0xFFFFFFFAu && step < 1024; ++step) {
+            for (std::uint64_t step = 0; step < sec_steps && cur < 0xFFFFFFFAu && step < 1024;
+                 ++step) {
                 const std::uint32_t nxt = next_fat_sector(cur);
                 if (nxt == cur) {
                     cur = kEndOfChain;
@@ -548,7 +552,8 @@ DocxSniffResult sniff_docx_file(const fs::path& path, const DocxArchiveLimits& l
             }
         }
     }
-    if (odf_manifest != nullptr && (has_odf_content || is_unsupported_odf_extension(ext) || ext == ".odt")) {
+    if (odf_manifest != nullptr &&
+        (has_odf_content || is_unsupported_odf_extension(ext) || ext == ".odt")) {
         if ((odf_manifest->flags & 1u) != 0) {
             return {DocxSniffKind::encrypted_office, "encrypted ODT manifest"};
         }

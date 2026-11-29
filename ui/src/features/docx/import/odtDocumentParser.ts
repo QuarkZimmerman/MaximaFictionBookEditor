@@ -18,10 +18,7 @@ import {
   type DocxRoundtripPayload,
   type DocxSummaryItem,
 } from '../shared/docxRoundtripTypes';
-import {
-  computeOdtContentDigests,
-  extractOdtRoundtripMeta,
-} from '../shared/odtRoundtripDigest';
+import { computeOdtContentDigests, extractOdtRoundtripMeta } from '../shared/odtRoundtripDigest';
 import {
   DocxEmptyError,
   type ParsedBlock,
@@ -199,10 +196,9 @@ function isMonospaceFont(fontName: string | null | undefined): boolean {
 
 function parseStyleElements(root: Element | null, styles: Map<string, OdtStyleDef>): void {
   if (!root) return;
-  const containers = [
-    firstChild(root, 'styles'),
-    firstChild(root, 'automatic-styles'),
-  ].filter((c): c is Element => c !== null);
+  const containers = [firstChild(root, 'styles'), firstChild(root, 'automatic-styles')].filter(
+    (c): c is Element => c !== null,
+  );
 
   for (const container of containers) {
     for (const el of childElements(container, 'style')) {
@@ -213,7 +209,9 @@ function parseStyleElements(root: Element | null, styles: Map<string, OdtStyleDe
       const parent = attrVal(el, 'parent-style-name') ?? undefined;
       const outLvlStr = attrVal(el, 'default-outline-level');
       const outlineLevel =
-        outLvlStr && /^\d+$/.test(outLvlStr) ? Math.max(1, Math.min(6, parseInt(outLvlStr, 10))) : undefined;
+        outLvlStr && /^\d+$/.test(outLvlStr)
+          ? Math.max(1, Math.min(6, parseInt(outLvlStr, 10)))
+          : undefined;
 
       const def: OdtStyleDef = {
         name,
@@ -355,9 +353,7 @@ function normalizeOdtMediaPath(rawHref: string): string {
 }
 
 function plainTextOfInlines(inlines: readonly ParsedInlineSegment[]): string {
-  return inlines
-    .map((s) => (s.kind === 'text' ? (s.text ?? '') : ''))
-    .join('');
+  return inlines.map((s) => (s.kind === 'text' ? (s.text ?? '') : '')).join('');
 }
 
 function extractMathText(el: Element): string {
@@ -712,7 +708,12 @@ export function parseOdtDocument(input: ParseOdtInput): ParsedDocxDocument {
         if (name) bookmarks.push(name);
         continue;
       }
-      if (ln === 'bookmark-end' || ln === 'change' || ln === 'change-start' || ln === 'change-end') {
+      if (
+        ln === 'bookmark-end' ||
+        ln === 'change' ||
+        ln === 'change-start' ||
+        ln === 'change-end'
+      ) {
         continue;
       }
       if (ln === 'annotation') {
@@ -824,7 +825,9 @@ export function parseOdtDocument(input: ParseOdtInput): ParsedDocxDocument {
     const inlineSpans =
       blockHint && !inNote ? lookup?.findInlineSpans(blockHint.bookmark, plain) : undefined;
     const unrefNoteHint =
-      !inNote && inUnreferencedNotesSection ? lookup?.findUnreferencedNoteHint(bookmarks) : undefined;
+      !inNote && inUnreferencedNotesSection
+        ? lookup?.findUnreferencedNoteHint(bookmarks)
+        : undefined;
 
     if (!lookup) {
       for (const st of chain) {
@@ -1112,9 +1115,7 @@ export function parseOdtDocument(input: ParseOdtInput): ParsedDocxDocument {
   }
 
   const hasContent =
-    mainBlocks.some((b) => b.type !== 'empty-line') ||
-    notes.length > 0 ||
-    neededImages.size > 0;
+    mainBlocks.some((b) => b.type !== 'empty-line') || notes.length > 0 || neededImages.size > 0;
   if (!hasContent) {
     throw new DocxEmptyError();
   }

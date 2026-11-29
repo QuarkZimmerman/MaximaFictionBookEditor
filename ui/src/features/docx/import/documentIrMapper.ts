@@ -120,7 +120,9 @@ function mapInlines(
         ...(seg.sub ? { sub: true } : {}),
         ...(seg.sup ? { sup: true } : {}),
         ...(seg.code ? { code: true } : {}),
-        ...(seg.linkHref ? { linkHref: seg.linkHref, linkExternal: Boolean(seg.linkExternal) } : {}),
+        ...(seg.linkHref
+          ? { linkHref: seg.linkHref, linkExternal: Boolean(seg.linkExternal) }
+          : {}),
       });
     }
   }
@@ -170,15 +172,13 @@ function mapBlocks(
       const rows: ParsedTableRow[] = b.rows
         .map((r): ParsedTableRow => ({
           ...(r.align ? { align: r.align } : {}),
-          cells: (r.cells ?? []).map(
-            (c): ParsedTableCell => ({
-              header: Boolean(c.header),
-              colspan: Math.max(1, c.colspan ?? 1),
-              rowspan: Math.max(1, c.rowspan ?? 1),
-              ...(c.align ? { align: c.align } : {}),
-              inlines: mapInlines(c.inlines, neededImages),
-            }),
-          ),
+          cells: (r.cells ?? []).map((c): ParsedTableCell => ({
+            header: Boolean(c.header),
+            colspan: Math.max(1, c.colspan ?? 1),
+            rowspan: Math.max(1, c.rowspan ?? 1),
+            ...(c.align ? { align: c.align } : {}),
+            inlines: mapInlines(c.inlines, neededImages),
+          })),
         }))
         .filter((r) => r.cells.length > 0);
       if (rows.length > 0) {

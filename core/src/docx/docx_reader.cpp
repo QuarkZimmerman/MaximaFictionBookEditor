@@ -154,7 +154,8 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
         }
         if (rec.size > limits.ratio_floor_bytes && rec.compressed > 0 &&
             (rec.size / rec.compressed) > limits.max_ratio) {
-            throw DocxRefused(DocxRefusal::zip_bomb, "document entry exceeds compression ratio cap");
+            throw DocxRefused(DocxRefusal::zip_bomb,
+                              "document entry exceeds compression ratio cap");
         }
         total_unpacked += rec.size;
 

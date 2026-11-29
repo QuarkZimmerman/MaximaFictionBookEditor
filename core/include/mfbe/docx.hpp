@@ -139,9 +139,9 @@ std::string fold_docx_entry_name(std::string_view name);
 // Opens a bare `.docx` or `.odt` ZIP container for hostile-safe reading; strips stray macro
 // entries (`vbaProject.bin`, `Basic/`, `Scripts/`) and records traversal entries without exposing
 // them. Throws DocxRefused.
-DocxOpenedArchive open_docx_archive(const std::filesystem::path& path,
-                                    const DocxArchiveLimits& limits = {},
-                                    DocumentInputFormat expected_format = DocumentInputFormat::docx);
+DocxOpenedArchive open_docx_archive(
+    const std::filesystem::path& path, const DocxArchiveLimits& limits = {},
+    DocumentInputFormat expected_format = DocumentInputFormat::docx);
 
 // Reads one safe entry listed in `opened.entries`, enforcing size and compression-ratio limits.
 std::string read_docx_entry(const DocxOpenedArchive& opened, const std::string& entry,

@@ -157,9 +157,12 @@ std::string decode_cp_bytes(std::string_view raw, std::uint32_t cp) {
 }
 
 int hex_nibble(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F')
+        return 10 + (c - 'A');
     return -1;
 }
 
@@ -520,7 +523,8 @@ public:
                             continue;
                         }
                         if (hi >= 0 && lo >= 0 && st.dest != Dest::skip &&
-                            st.dest != Dest::annotation && st.dest != Dest::deleted && !st.deleted) {
+                            st.dest != Dest::annotation && st.dest != Dest::deleted &&
+                            !st.deleted) {
                             flush_surrogate();
                             pending_hex_bytes.push_back(static_cast<char>((hi << 4) | lo));
                         }
@@ -568,7 +572,8 @@ public:
 
                 bool has_param = false;
                 long param = 0;
-                if (pos < n && (src_[pos] == '-' || std::isdigit(static_cast<unsigned char>(src_[pos])) != 0)) {
+                if (pos < n && (src_[pos] == '-' ||
+                                std::isdigit(static_cast<unsigned char>(src_[pos])) != 0)) {
                     has_param = true;
                     const bool neg = (src_[pos] == '-');
                     if (neg) {
@@ -589,13 +594,12 @@ public:
 
                 // Binary run `\binN`.
                 if (word == "bin" && has_param && param > 0) {
-                    const std::size_t count = std::min<std::size_t>(
-                        static_cast<std::size_t>(param), n - pos);
+                    const std::size_t count =
+                        std::min<std::size_t>(static_cast<std::size_t>(param), n - pos);
                     if (st.dest == Dest::pict && !st.in_nonshppict && st.pict_kind != "vec") {
-                        const std::size_t room =
-                            st.pict_bytes.size() < kMaxPictureBytes
-                                ? kMaxPictureBytes - st.pict_bytes.size()
-                                : 0;
+                        const std::size_t room = st.pict_bytes.size() < kMaxPictureBytes
+                                                     ? kMaxPictureBytes - st.pict_bytes.size()
+                                                     : 0;
                         st.pict_bytes.append(src_.data() + pos, std::min(count, room));
                     }
                     pos += count;
@@ -611,7 +615,8 @@ public:
                         st.dest != Dest::deleted && !st.deleted) {
                         if (u16 >= 0xD800u && u16 <= 0xDBFFu) {
                             pending_high_surrogate = u16;
-                        } else if (u16 >= 0xDC00u && u16 <= 0xDFFFu && pending_high_surrogate != 0) {
+                        } else if (u16 >= 0xDC00u && u16 <= 0xDFFFu &&
+                                   pending_high_surrogate != 0) {
                             const char32_t cp =
                                 0x10000u +
                                 ((static_cast<char32_t>(pending_high_surrogate - 0xD800u) << 10) |
@@ -673,7 +678,8 @@ public:
             }
         }
         if (!has_content) {
-            throw DocxRefused(DocxRefusal::empty, "RTF contains no importable text, tables, or images");
+            throw DocxRefused(DocxRefusal::empty,
+                              "RTF contains no importable text, tables, or images");
         }
 
         json summary = json::array();
@@ -847,11 +853,26 @@ private:
 
         // Info sub-destinations.
         if (st.dest == Dest::info) {
-            if (word == "title") { st.dest = Dest::info_title; return; }
-            if (word == "author") { st.dest = Dest::info_author; return; }
-            if (word == "subject") { st.dest = Dest::info_subject; return; }
-            if (word == "keywords") { st.dest = Dest::info_keywords; return; }
-            if (word == "doccomm") { st.dest = Dest::info_doccomm; return; }
+            if (word == "title") {
+                st.dest = Dest::info_title;
+                return;
+            }
+            if (word == "author") {
+                st.dest = Dest::info_author;
+                return;
+            }
+            if (word == "subject") {
+                st.dest = Dest::info_subject;
+                return;
+            }
+            if (word == "keywords") {
+                st.dest = Dest::info_keywords;
+                return;
+            }
+            if (word == "doccomm") {
+                st.dest = Dest::info_doccomm;
+                return;
+            }
             return;
         }
 
@@ -860,7 +881,8 @@ private:
             if (word == "f" && has_param) {
                 st.font_def.id = static_cast<int>(param);
             } else if (word == "fcharset" && has_param) {
-                st.font_def.codepage = codepage_from_charset(static_cast<int>(param), doc_codepage_);
+                st.font_def.codepage =
+                    codepage_from_charset(static_cast<int>(param), doc_codepage_);
             } else if (word == "cpg" && has_param) {
                 st.font_def.codepage = static_cast<std::uint32_t>(param);
             } else if (word == "fmodern") {
@@ -881,9 +903,12 @@ private:
 
         // Picture header controls.
         if (st.dest == Dest::pict) {
-            if (word == "jpegblip") st.pict_kind = "jpg";
-            else if (word == "pngblip") st.pict_kind = "png";
-            else if (word == "dibitmap" || word == "wbitmap") st.pict_kind = "dib";
+            if (word == "jpegblip")
+                st.pict_kind = "jpg";
+            else if (word == "pngblip")
+                st.pict_kind = "png";
+            else if (word == "dibitmap" || word == "wbitmap")
+                st.pict_kind = "dib";
             else if (word == "wmetafile" || word == "emfblip" || word == "macpict") {
                 st.pict_kind = "vec";
             }
@@ -933,25 +958,78 @@ private:
             st.font_id = def_font_;
             return;
         }
-        if (word == "b") { st.bold = (!has_param || param != 0); return; }
-        if (word == "i") { st.italic = (!has_param || param != 0); return; }
-        if (word == "strike" || word == "striked") { st.strike = (!has_param || param != 0); return; }
-        if (word == "super") { st.sup = true; st.sub = false; return; }
-        if (word == "sub") { st.sub = true; st.sup = false; return; }
-        if (word == "nosupersub") { st.sub = false; st.sup = false; return; }
-        if (word == "f" && has_param) { st.font_id = static_cast<int>(param); return; }
+        if (word == "b") {
+            st.bold = (!has_param || param != 0);
+            return;
+        }
+        if (word == "i") {
+            st.italic = (!has_param || param != 0);
+            return;
+        }
+        if (word == "strike" || word == "striked") {
+            st.strike = (!has_param || param != 0);
+            return;
+        }
+        if (word == "super") {
+            st.sup = true;
+            st.sub = false;
+            return;
+        }
+        if (word == "sub") {
+            st.sub = true;
+            st.sup = false;
+            return;
+        }
+        if (word == "nosupersub") {
+            st.sub = false;
+            st.sup = false;
+            return;
+        }
+        if (word == "f" && has_param) {
+            st.font_id = static_cast<int>(param);
+            return;
+        }
 
         // Special character symbols.
-        if (word == "tab") { emit_text(" "); return; }
-        if (word == "line") { emit_text("\n"); return; }
-        if (word == "emdash") { emit_text("\xE2\x80\x94"); return; }
-        if (word == "endash") { emit_text("\xE2\x80\x93"); return; }
-        if (word == "lquote") { emit_text("\xE2\x80\x98"); return; }
-        if (word == "rquote") { emit_text("\xE2\x80\x99"); return; }
-        if (word == "ldblquote") { emit_text("\xE2\x80\x9C"); return; }
-        if (word == "rdblquote") { emit_text("\xE2\x80\x9D"); return; }
-        if (word == "bullet") { emit_text("\xE2\x80\xA2"); return; }
-        if (word == "chftn") { return; }  // footnote auto-number marker (handled by noteRef)
+        if (word == "tab") {
+            emit_text(" ");
+            return;
+        }
+        if (word == "line") {
+            emit_text("\n");
+            return;
+        }
+        if (word == "emdash") {
+            emit_text("\xE2\x80\x94");
+            return;
+        }
+        if (word == "endash") {
+            emit_text("\xE2\x80\x93");
+            return;
+        }
+        if (word == "lquote") {
+            emit_text("\xE2\x80\x98");
+            return;
+        }
+        if (word == "rquote") {
+            emit_text("\xE2\x80\x99");
+            return;
+        }
+        if (word == "ldblquote") {
+            emit_text("\xE2\x80\x9C");
+            return;
+        }
+        if (word == "rdblquote") {
+            emit_text("\xE2\x80\x9D");
+            return;
+        }
+        if (word == "bullet") {
+            emit_text("\xE2\x80\xA2");
+            return;
+        }
+        if (word == "chftn") {
+            return;
+        }  // footnote auto-number marker (handled by noteRef)
 
         // Paragraph & table controls.
         BlockTarget& tgt = targets_.back();
@@ -971,17 +1049,28 @@ private:
             tgt.para.outline_level = static_cast<int>(param);
             return;
         }
-        if (word == "ql") { tgt.para.align = "left"; return; }
-        if (word == "qc") { tgt.para.align = "center"; return; }
-        if (word == "qr") { tgt.para.align = "right"; return; }
+        if (word == "ql") {
+            tgt.para.align = "left";
+            return;
+        }
+        if (word == "qc") {
+            tgt.para.align = "center";
+            return;
+        }
+        if (word == "qr") {
+            tgt.para.align = "right";
+            return;
+        }
         if (word == "intbl") {
             tgt.para.in_table = true;
-            if (tgt.para.itap == 0) tgt.para.itap = 1;
+            if (tgt.para.itap == 0)
+                tgt.para.itap = 1;
             return;
         }
         if (word == "itap" && has_param) {
             tgt.para.itap = static_cast<int>(param);
-            if (param > 0) tgt.para.in_table = true;
+            if (param > 0)
+                tgt.para.in_table = true;
             return;
         }
         if (word == "trowd") {
@@ -990,11 +1079,26 @@ private:
             tgt.row_is_header = false;
             return;
         }
-        if (word == "trhdr") { tgt.row_is_header = true; return; }
-        if (word == "clmgf") { tgt.next_cell_def.merge_first = true; return; }
-        if (word == "clmrg") { tgt.next_cell_def.merge_cont = true; return; }
-        if (word == "clvmgf") { tgt.next_cell_def.vmerge_first = true; return; }
-        if (word == "clvmrg") { tgt.next_cell_def.vmerge_cont = true; return; }
+        if (word == "trhdr") {
+            tgt.row_is_header = true;
+            return;
+        }
+        if (word == "clmgf") {
+            tgt.next_cell_def.merge_first = true;
+            return;
+        }
+        if (word == "clmrg") {
+            tgt.next_cell_def.merge_cont = true;
+            return;
+        }
+        if (word == "clvmgf") {
+            tgt.next_cell_def.vmerge_first = true;
+            return;
+        }
+        if (word == "clvmrg") {
+            tgt.next_cell_def.vmerge_cont = true;
+            return;
+        }
         if (word == "cellx") {
             tgt.row_cell_defs.push_back(tgt.next_cell_def);
             tgt.next_cell_def = CellDef{};
@@ -1049,20 +1153,18 @@ private:
             is_code = it->second.monospace;
         }
         BlockTarget& tgt = targets_.back();
-        if (auto sit = styles_.find(tgt.para.style_id); sit != styles_.end() && sit->second.is_code) {
+        if (auto sit = styles_.find(tgt.para.style_id);
+            sit != styles_.end() && sit->second.is_code) {
             is_code = true;
         }
 
         // Coalesce adjacent text runs with identical marks & link.
         if (!tgt.para.inlines.empty()) {
             json& last = tgt.para.inlines.back();
-            if (last.value("kind", "") == "text" &&
-                last.value("bold", false) == st.bold &&
+            if (last.value("kind", "") == "text" && last.value("bold", false) == st.bold &&
                 last.value("italic", false) == st.italic &&
-                last.value("strike", false) == st.strike &&
-                last.value("sub", false) == st.sub &&
-                last.value("sup", false) == st.sup &&
-                last.value("code", false) == is_code &&
+                last.value("strike", false) == st.strike && last.value("sub", false) == st.sub &&
+                last.value("sup", false) == st.sup && last.value("code", false) == is_code &&
                 last.value("linkHref", std::string{}) ==
                     (st.active_link ? st.active_link->href : std::string{}) &&
                 last.value("linkExternal", false) ==
@@ -1073,12 +1175,18 @@ private:
         }
 
         json seg = {{"kind", "text"}, {"text", utf8}};
-        if (st.bold) seg["bold"] = true;
-        if (st.italic) seg["italic"] = true;
-        if (st.strike) seg["strike"] = true;
-        if (st.sub) seg["sub"] = true;
-        if (st.sup) seg["sup"] = true;
-        if (is_code) seg["code"] = true;
+        if (st.bold)
+            seg["bold"] = true;
+        if (st.italic)
+            seg["italic"] = true;
+        if (st.strike)
+            seg["strike"] = true;
+        if (st.sub)
+            seg["sub"] = true;
+        if (st.sup)
+            seg["sup"] = true;
+        if (is_code)
+            seg["code"] = true;
         if (st.active_link) {
             seg["linkHref"] = st.active_link->href;
             seg["linkExternal"] = st.active_link->external;
@@ -1196,7 +1304,8 @@ private:
             sdef = &it->second;
         }
 
-        // Explicit heading level ONLY from `\outlinelevelN` or `\stylesheet` Heading 1..9 (Clarify Q3).
+        // Explicit heading level ONLY from `\outlinelevelN` or `\stylesheet` Heading 1..9 (Clarify
+        // Q3).
         int heading_level = 0;
         if (p.outline_level >= 0 && p.outline_level < 9) {
             heading_level = std::min(6, p.outline_level + 1);
@@ -1227,7 +1336,8 @@ private:
         }
         p.bookmarks.clear();
 
-        if (p.inlines.size() == 1 && p.inlines[0].value("kind", "") == "image" && heading_level == 0) {
+        if (p.inlines.size() == 1 && p.inlines[0].value("kind", "") == "image" &&
+            heading_level == 0) {
             tgt.blocks.push_back(json{
                 {"type", "image"},
                 {"mediaEntry", p.inlines[0]["mediaEntry"]},
@@ -1282,8 +1392,10 @@ private:
                 st.style_def.name = sname;
                 st.style_def.heading_level = heading_level_from_name(sname);
                 const std::string low = lower_ascii(sname);
-                if (low == "title") st.style_def.is_title = true;
-                else if (low == "subtitle") st.style_def.is_subtitle = true;
+                if (low == "title")
+                    st.style_def.is_title = true;
+                else if (low == "subtitle")
+                    st.style_def.is_subtitle = true;
                 else if (low == "quote" || low == "intense quote" || low == "block text") {
                     st.style_def.is_quote = true;
                 } else if (low == "code" || low == "html preformatted") {
@@ -1380,8 +1492,7 @@ private:
                     flush_table(note_tgt);
                     const bool is_end = st.footnote_is_endnote;
                     const int num = is_end ? ++en_seq_ : ++fn_seq_;
-                    const std::string key =
-                        (is_end ? "en_" : "fn_") + std::to_string(num);
+                    const std::string key = (is_end ? "en_" : "fn_") + std::to_string(num);
                     notes_.push_back(json{
                         {"key", key},
                         {"source", is_end ? "endnote" : "footnote"},

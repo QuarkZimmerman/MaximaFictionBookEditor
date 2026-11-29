@@ -59,14 +59,8 @@ import {
 } from '../shared/docxRoundtripTypes';
 import { MM_PER_INCH } from '../shared/docxUnits';
 import { docxAddedWords } from '../shared/docxWords';
-import {
-  buildOdtRoundtripMetaXml,
-  computeOdtContentDigests,
-} from '../shared/odtRoundtripDigest';
-import {
-  mapFb2CssToWordStyles,
-  type DocxStyleProperties,
-} from './docxCssMapper';
+import { buildOdtRoundtripMetaXml, computeOdtContentDigests } from '../shared/odtRoundtripDigest';
+import { mapFb2CssToWordStyles, type DocxStyleProperties } from './docxCssMapper';
 import type {
   DocxBuildOptions,
   DocxBuildResult,
@@ -561,10 +555,7 @@ export async function buildOdtPackage(options: DocxBuildOptions): Promise<DocxBu
     const cached = cellAutoStyleCache.get(key);
     if (cached) return cached;
     const name = `Cell${cellAutoStyleCache.size + 1}`;
-    const props: string[] = [
-      'fo:padding="1.5mm"',
-      'fo:border="0.5pt solid #bfbfbf"',
-    ];
+    const props: string[] = ['fo:padding="1.5mm"', 'fo:border="0.5pt solid #bfbfbf"'];
     if (isHeader) props.push('fo:background-color="#f2f2f2"');
     if (valign === 'middle' || valign === 'top' || valign === 'bottom') {
       props.push(`style:vertical-align="${valign}"`);
@@ -1229,9 +1220,7 @@ export async function buildOdtPackage(options: DocxBuildOptions): Promise<DocxBu
     let pending = [...pendingBookmarks];
     for (const child of annot.content) {
       if (child.type === 'p') {
-        out.push(
-          renderParagraphBlock(child, kind, defaultStyle, inNote, gid, pending, recordHint),
-        );
+        out.push(renderParagraphBlock(child, kind, defaultStyle, inNote, gid, pending, recordHint));
         pending = [];
       } else if (child.type === 'subtitle') {
         out.push(
@@ -1670,7 +1659,11 @@ export async function buildOdtPackage(options: DocxBuildOptions): Promise<DocxBu
       let pending: string[] = [noteBm];
       if (entry.label) {
         unrefNotesXml.push(
-          wrapPara('MfbeSubtitle', encodeOdtText(sanitizeText(entry.label, controlCounter)), pending),
+          wrapPara(
+            'MfbeSubtitle',
+            encodeOdtText(sanitizeText(entry.label, controlCounter)),
+            pending,
+          ),
         );
         pending = [];
       }
@@ -1813,7 +1806,12 @@ export async function buildOdtPackage(options: DocxBuildOptions): Promise<DocxBu
 
   // Transition cleanly from `FrontMatter` (unnumbered) to `Standard` (centered footer page 1).
   if (frontMatterXml.length > 0 && postFrontBlocks.length > 0) {
-    const switched = applyMasterPageToFirstBlock(postFrontBlocks[0]!, 'Standard', 1, ensureParaVariant);
+    const switched = applyMasterPageToFirstBlock(
+      postFrontBlocks[0]!,
+      'Standard',
+      1,
+      ensureParaVariant,
+    );
     if (switched !== null) {
       postFrontBlocks[0] = switched;
     } else {
@@ -2044,14 +2042,25 @@ function buildOdtStylesXml(opts: {
   const titlePt = +(basePt * 2.0).toFixed(1);
   const subtitlePt = +(basePt * 1.2).toFixed(1);
 
-  const mergeP = (base: string, key: string): string => {
-    const ov = odfParagraphPropsAttrs(opts.typeOverrides.get(key));
-    return ov ? `${base} ${ov}`.trim() : base;
+  const mergeXmlAttrs = (base: string, override: string): string => {
+    const map = new Map<string, string>();
+    const rx = /([A-Za-z0-9_:-]+)="([^"]*)"/g;
+    for (const src of [base, override]) {
+      if (!src) continue;
+      rx.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(src)) !== null) {
+        map.set(m[1]!, m[2]!);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([k, v]) => `${k}="${v}"`)
+      .join(' ');
   };
-  const mergeT = (base: string, key: string): string => {
-    const ov = odfTextPropsAttrs(opts.typeOverrides.get(key), false);
-    return ov ? `${base} ${ov}`.trim() : base;
-  };
+  const mergeP = (base: string, key: string): string =>
+    mergeXmlAttrs(base, odfParagraphPropsAttrs(opts.typeOverrides.get(key)));
+  const mergeT = (base: string, key: string): string =>
+    mergeXmlAttrs(base, odfTextPropsAttrs(opts.typeOverrides.get(key), false));
 
   const headings = hSizes
     .map((sz, i) => {

@@ -519,9 +519,9 @@ void register_docx_handlers(rpc::RpcRouter& router, Services& services) {
                     stray_macros = std::move(ir.stray_macros);
                     return;
                 }
-                const docx::DocumentInputFormat pkg_fmt =
-                    doc_sniff.kind == docx::DocxSniffKind::odt ? docx::DocumentInputFormat::odt
-                                                               : docx::DocumentInputFormat::docx;
+                const docx::DocumentInputFormat pkg_fmt = doc_sniff.kind == docx::DocxSniffKind::odt
+                                                              ? docx::DocumentInputFormat::odt
+                                                              : docx::DocumentInputFormat::docx;
                 docx::DocxOpenedArchive opened = docx::open_docx_archive(doc_path, {}, pkg_fmt);
                 session->input_format = pkg_fmt;
                 for (const auto& info : opened.entries) {

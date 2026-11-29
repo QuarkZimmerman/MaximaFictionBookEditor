@@ -52,10 +52,16 @@ async function openFb2(core: CoreHandle, page: Page, file: string): Promise<void
   await waitForBook(page, file, 120_000);
 }
 
-async function exportDocx(core: CoreHandle, page: Page, target: string): Promise<number> {
+async function exportDocx(
+  core: CoreHandle,
+  page: Page,
+  target: string,
+  format: 'docx' | 'odt' = 'docx',
+): Promise<number> {
   const started = Date.now();
   await core.enqueueDialog('dialog.saveFile', {
     path: target,
+    selectedFilter: format === 'odt' ? 1 : 0,
     zip: false,
     selects: { pageSize: 'a4' },
   });
@@ -67,7 +73,7 @@ async function exportDocx(core: CoreHandle, page: Page, target: string): Promise
     .poll(
       async () => {
         if (await failed.isVisible()) {
-          throw new Error(`DOCX export failed: ${await failed.textContent()}`);
+          throw new Error(`Document export failed: ${await failed.textContent()}`);
         }
         if (await summary.isVisible()) {
           await summary.getByRole('button').first().click();
@@ -214,7 +220,7 @@ test.describe('corpus gate - DOCX (feature 023)', () => {
       };
 
       try {
-        if (MODE === 'import') {
+        if (MODE === 'import' || MODE === 'rtf-import') {
           const imp = await importDocx(core, page, file);
           if (!imp.ok) {
             push(false, imp.error ?? 'refused');
@@ -225,15 +231,16 @@ test.describe('corpus gate - DOCX (feature 023)', () => {
           continue;
         }
 
+        const format: 'docx' | 'odt' = MODE === 'odt-round-trip' ? 'odt' : 'docx';
         await openFb2(core, page, file);
         const origVal = await validateCurrentBook(core, page);
 
-        const outDocx = path.join(OUT!, `${index}.docx`);
-        const exportMs = await exportDocx(core, page, outDocx);
+        const outDoc = path.join(OUT!, `${index}.${format}`);
+        const exportMs = await exportDocx(core, page, outDoc, format);
 
-        const calErr = calibreDocxCheck(outDocx, path.join(OUT!, `${index}.txt`));
+        const calErr = calibreDocxCheck(outDoc, path.join(OUT!, `${index}.txt`));
 
-        const imp = await importDocx(core, page, outDocx);
+        const imp = await importDocx(core, page, outDoc);
         if (!imp.ok) {
           push(false, `re-import failed: ${imp.error ?? '?'}`, {
             exportMs,

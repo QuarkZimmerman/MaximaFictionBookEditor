@@ -431,11 +431,10 @@ bool showDialog(HWND owner, const FileDialogRequest& request, FileDialogResult& 
         dialog->SetFileTypes(static_cast<UINT>(types.size()), types.data());
         dialog->SetFileTypeIndex(windowsFileTypeIndex(request));
     }
-    const std::string extension =
-        (save && request.zip_checked && request.zip_filter < 0 &&
-         request.zip_rename != FileDialogRequest::ZipRename::kNone)
-            ? std::string("zip")
-            : defaultExtension(request);
+    const std::string extension = (save && request.zip_checked && request.zip_filter < 0 &&
+                                   request.zip_rename != FileDialogRequest::ZipRename::kNone)
+                                      ? std::string("zip")
+                                      : defaultExtension(request);
     if (!extension.empty()) {
         dialog->SetDefaultExtension(wideText(extension).c_str());
     }

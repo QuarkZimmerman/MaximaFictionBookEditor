@@ -43,14 +43,24 @@ function makeRoundtripBook(): Document {
       titleInfo: {
         genres: [{ code: 'sf_history' }],
         authors: [
-          { firstName: 'Jules', middleName: 'Gabriel', lastName: 'Verne', homePages: [], emails: [] },
+          {
+            firstName: 'Jules',
+            middleName: 'Gabriel',
+            lastName: 'Verne',
+            homePages: [],
+            emails: [],
+          },
         ],
         bookTitle: 'Around the ODT in 80 Days',
         annotation: {
           type: 'annotation',
           attrs: { nodeId: 'a1' },
           content: [
-            { type: 'p', attrs: { nodeId: 'ap1' }, content: [{ type: 'text', text: 'A grand journey.' }] },
+            {
+              type: 'p',
+              attrs: { nodeId: 'ap1' },
+              content: [{ type: 'text', text: 'A grand journey.' }],
+            },
           ],
         },
         keywords: 'travel, balloon',
@@ -82,14 +92,28 @@ function makeRoundtripBook(): Document {
               {
                 type: 'title',
                 attrs: { nodeId: 't1' },
-                content: [{ type: 'p', attrs: { nodeId: 'tp1' }, content: [{ type: 'text', text: 'London' }] }],
+                content: [
+                  {
+                    type: 'p',
+                    attrs: { nodeId: 'tp1' },
+                    content: [{ type: 'text', text: 'London' }],
+                  },
+                ],
               },
               {
                 type: 'epigraph',
                 attrs: { nodeId: 'ep1' },
                 content: [
-                  { type: 'p', attrs: { nodeId: 'epp1' }, content: [{ type: 'text', text: 'Time is money.' }] },
-                  { type: 'text-author', attrs: { nodeId: 'epa1' }, content: [{ type: 'text', text: 'Phileas Fogg' }] },
+                  {
+                    type: 'p',
+                    attrs: { nodeId: 'epp1' },
+                    content: [{ type: 'text', text: 'Time is money.' }],
+                  },
+                  {
+                    type: 'text-author',
+                    attrs: { nodeId: 'epa1' },
+                    content: [{ type: 'text', text: 'Phileas Fogg' }],
+                  },
                 ],
               },
               {
@@ -114,8 +138,16 @@ function makeRoundtripBook(): Document {
                     type: 'stanza',
                     attrs: { nodeId: 'st1' },
                     content: [
-                      { type: 'v', attrs: { nodeId: 'v1' }, content: [{ type: 'text', text: 'Across the sea' }] },
-                      { type: 'v', attrs: { nodeId: 'v2' }, content: [{ type: 'text', text: 'By steam and sail' }] },
+                      {
+                        type: 'v',
+                        attrs: { nodeId: 'v1' },
+                        content: [{ type: 'text', text: 'Across the sea' }],
+                      },
+                      {
+                        type: 'v',
+                        attrs: { nodeId: 'v2' },
+                        content: [{ type: 'text', text: 'By steam and sail' }],
+                      },
                     ],
                   },
                 ],
@@ -135,7 +167,9 @@ function makeRoundtripBook(): Document {
               {
                 type: 'title',
                 attrs: { nodeId: 'nt1' },
-                content: [{ type: 'p', attrs: { nodeId: 'ntp1' }, content: [{ type: 'text', text: '1' }] }],
+                content: [
+                  { type: 'p', attrs: { nodeId: 'ntp1' }, content: [{ type: 'text', text: '1' }] },
+                ],
               },
               {
                 type: 'p',
@@ -276,7 +310,10 @@ describe('ODT reversible round-trip', () => {
     const stylesXml = built.parts.find((p) => p.name === 'styles.xml')!.content;
     const damagedMeta = built.parts
       .find((p) => p.name === 'meta.xml')!
-      .content.replace(/<meta:user-defined meta:name="mfbe:roundtrip"[^>]*>[^<]*<\/meta:user-defined>/, '<meta:user-defined meta:name="mfbe:roundtrip" meta:value-type="string">!!!CORRUPT!!!</meta:user-defined>');
+      .content.replace(
+        /<meta:user-defined meta:name="mfbe:roundtrip"[^>]*>[^<]*<\/meta:user-defined>/,
+        '<meta:user-defined meta:name="mfbe:roundtrip" meta:value-type="string">!!!CORRUPT!!!</meta:user-defined>',
+      );
 
     const roundtrip = await resolveOdtRoundtrip({ contentXml, metaXml: damagedMeta });
     expect(roundtrip.mode).toBe('foreignFallback');

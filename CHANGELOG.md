@@ -7,50 +7,66 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### In short
 
-- Standalone offline DOCX export and import without requiring Microsoft Word
-- Reversible DOCX round-trip restores full FB2 metadata and preserves external Word edits
-- Settings > Exports > DOCX configures page size, margins, fonts, TOC, footnotes, and ZIP+FBD
-- Batch Converter adds DOCX support in both From FB2 and To FB2 directions
+- Unified offline Document export to DOCX and ODT without Microsoft Word or LibreOffice
+- Unified offline Document import for DOCX, legacy DOC, ODT, and RTF (bare or inside ZIP archives)
+- Reversible DOCX and ODT round-trip restoring full FB2 metadata while preserving external edits
+- Settings > Exports > Document and unified Batch Converter support across all four document formats
+- Configurable TXT export Image placeholders option (None, caption text only, or [Image] placeholder)
 
 ### Added
 
-- Standalone offline DOCX export (*File -> Export -> Export as DOCX...*, feature 023) writes valid,
-  unencrypted Microsoft Word (`.docx`) documents or `<name>.zip` archives holding uncompressed
-  `<name>.docx` plus compressed `<name>.fbd` without requiring Microsoft Word, LibreOffice, or any
-  third-party runtime.
-- Exported DOCX documents include centered cover pages (suppressing exact-match duplicate leading
-  main-body covers by ID or SHA-256 while preserving distinct frontispieces), title page,
-  annotation, pre-populated clickable native Word Table of Contents (*After title page*, *At the
-  end*, or *None*, with zero startup update-fields prompt), centered footer page numbers suppressed
-  on front matter, translated FB2 CSS rules with unsupported-rule summary reporting, native Word
-  footnotes or endnotes plus a closing *Notes* section for unreferenced notes, revision history
-  colophon, and standard Dublin Core document properties.
-- Standalone offline DOCX import (*File -> Import -> DOCX File...*) converts bare `.docx` files and
-  `.zip` archives holding `.docx` documents into clean, schema-valid UTF-8 FB2 2.1 books opening
-  directly in Body view, accepting tracked insertions (`w:ins`), omitting and counting tracked
-  deletions (`w:del`) and Word comments, converting OMML equations to readable plain text,
-  preferring paired PNG fallbacks for SVGs (with offline Chromium rasterization for standalone SVGs),
-  flattening nested tables, applying companion `.fbd` metadata (auto-applying sibling `.fbd` on bare
-  foreign `.docx` and archive `.fbd` with conflict prompting when differing from an editor `.docx`),
-  stripping stray macros inside `.docx`, and clearly refusing legacy `.doc`, encrypted `.docx`,
-  macro-enabled `.docm`, and content-empty files.
-- Reversible DOCX round-trip embeds a versioned standard OOXML Custom XML Part with SHA-256 content
-  digests (`bodyDigest`, `notesDigest`, `propsDigest`) so re-importing untouched editor-exported
-  DOCX files restores complete FB2 `<description>`, `<stylesheet>`, FBD Maker roles, Maxima Library
+- Unified offline Document export (*File -> Export -> Export as Document...*, features 023 & 024)
+  writes valid, unencrypted Microsoft Word (`.docx`) or OpenDocument Text (`.odt`, ODF 1.2)
+  documents — or `<name>.zip` archives holding uncompressed `<name>.docx` / `<name>.odt` plus
+  compressed `<name>.fbd` — without requiring Microsoft Word, LibreOffice, or any external runtime.
+  The Save dialog offers two format filters (`*.docx`, `*.odt`), *Page size*, and an independent
+  *Save in ZIP archive* checkbox (with an options fallback window when the native dialog omits them,
+  plus explicit `.docx`/`.odt` extension override).
+- Exported DOCX and ODT documents include centered cover pages (suppressing exact-match duplicate
+  leading main-body covers by ID or SHA-256 while preserving distinct frontispieces), title page,
+  annotation, pre-populated clickable native Table of Contents (*After title page*, *At the end*, or
+  *None*, with zero startup update-fields prompt), centered footer page numbers suppressed on front
+  matter, translated FB2 CSS rules with unsupported-rule summary reporting, native footnotes or
+  endnotes plus a closing *Notes* section for unreferenced notes, revision history colophon, and
+  standard Dublin Core document properties, verified by a hardened pre-write XML/media self-check.
+- Unified offline Document import (*File -> Import -> Document File...*) converts bare and
+  `.zip`-archived `.docx`, legacy `.doc` (clean-room Word 97–2003, best-effort Word 6.0/95, and
+  RTF-disguised `.doc`), `.odt`, and `.rtf` files into clean, schema-valid UTF-8 FB2 2.1 books
+  opening directly in Body view, building nested sections strictly from explicit headings and
+  outline levels, accepting tracked insertions while omitting and counting tracked deletions and
+  comments, converting OMML/MathML equations to readable plain text, preferring paired raster
+  fallbacks for SVGs (with offline Chromium rasterization for standalone SVGs), flattening nested
+  tables, applying companion `.fbd` metadata (auto-applying sibling `.fbd` on bare foreign documents
+  and archive `.fbd` with conflict prompting when differing from an editor-exported DOCX/ODT),
+  safely ignoring embedded macros (`vbaProject.bin`, ODT `Basic/`/`Scripts/`, OLE2 `Macros`/`VBA`)
+  without execution, and clearly refusing encrypted documents, macro-enabled `.docm`, non-text ODF
+  (`.ods`/`.odp`/`.ott`/`.fodt`), pre-Word-6 `.doc`, and content-empty files.
+- Reversible DOCX and ODT round-trip embeds versioned SHA-256 content digests and FB2 restoration
+  metadata (in a standard OOXML Custom XML Part for `.docx` and `<meta:user-defined>` properties in
+  `meta.xml` for `.odt`, chunked at 32 KB when large) so re-importing untouched editor-exported
+  files restores complete FB2 `<description>`, `<stylesheet>`, FBD Maker roles, Maxima Library
   identities, skipped covers, notes grouping, and structural hints, while externally edited Word or
-  LibreOffice DOCX files preserve all user text and image edits alongside saved FB2 metadata.
-- *Tools -> Settings -> Exports -> DOCX* configures default page size (all 9 portrait sizes shared
-  with PDF), proportional or custom margins, curated or custom named font family (default Georgia,
-  without font embedding), text size (10–14 pt), Table of Contents placement, footnotes vs endnotes,
-  and *Save in ZIP archive* with built-in defaults, per-field *Reset*, *Reset all*, full *Apply*
-  dirty tracking, and per-book sticky Save dialog options.
-- *Tools -> Batch Converter...* adds full unattended DOCX support in both directions (*From FB2 ->
-  DOCX* bare or ZIP+FBD with batch-only *Export settings...* and parallel Web Worker execution, and
-  *To FB2 <- DOCX* discovering bare and zipped `.docx` files with automatic FBD pairing and warning
-  reporting).
-- *File -> Open* now clearly refuses bare `.docx` files and `.docx`-only `.zip` archives pointing
-  to *File -> Import -> DOCX File...*, while continuing to open `.zip` archives pairing `.docx` +
-  `.fbd` seamlessly in FBD ZIP Package mode.
+  LibreOffice files preserve all user text and image edits alongside saved FB2 metadata.
+- *Tools -> Settings -> Exports -> Document* configures *Default format* (`DOCX (.docx)` or
+  `ODT (.odt)`), default page size (all 9 portrait sizes shared with PDF), proportional or custom
+  margins, curated or custom named font family (default Georgia, without font embedding), text size
+  (10–14 pt), Table of Contents placement, footnotes vs endnotes, and *Save in ZIP archive* with
+  built-in defaults, per-field *Reset*, *Reset all*, full *Apply* dirty tracking, and per-book
+  sticky Save dialog options.
+- *Tools -> Batch Converter...* adds unified unattended Document support in both directions (*From
+  FB2 -> Document* bare or ZIP+FBD with batch-only *Export settings...* switching DOCX/ODT and
+  parallel Web Worker execution, and *To FB2 <- Document* discovering bare and zipped `.docx`,
+  `.doc`, `.odt`, and `.rtf` under one unified *Document* checkbox with automatic FBD pairing and
+  warning reporting).
+- *Tools -> Settings -> Exports -> TXT* (and Batch Converter's TXT *Export settings...*) adds an
+  **Image placeholders** dropdown controlling how illustrations appear in exported plain text:
+  *Always (with [Image] placeholder)* (default), *Only with title or alternative text* (emitting
+  plain caption text without brackets or label and omitting untitled images), or *None* (omitting
+  regular illustrations cleanly with tidy spacing and skipping image-only paragraphs), while always
+  preserving `#ch-...` special character Unicode glyphs and TXT header/notes round-trip.
+- *File -> Open* now clearly refuses bare `.docx`/`.doc`/`.odt`/`.rtf` files and document-only
+  `.zip` archives pointing to *File -> Import -> Document File...*, while continuing to open `.zip`
+  archives pairing any document + `.fbd` seamlessly in FBD ZIP Package mode.
 - Validation panel error rows now have a right-click *Copy error* context menu (and `Ctrl+C` /
   `Cmd+C` shortcut) that copies the full issue as a single plain-text line (severity, line, column,
   and message).
