@@ -822,9 +822,12 @@ export function BatchConverterDialog({
                   </label>
                   <div className="mfbe-batch-formats-grid">
                     {BATCH_BOOK_FORMATS.map((fmt) => {
-                      const fmtTip = t('batch.tips.importFormat', {
-                        format: t(`exports.settings.formats.${fmt}`),
-                      });
+                      const fmtTip =
+                        fmt === 'docx'
+                          ? t('batch.tips.importFormatDocx')
+                          : t('batch.tips.importFormat', {
+                              format: t(`exports.settings.formats.${fmt}`),
+                            });
                       return (
                         <label key={fmt} className="mfbe-batch-check" {...tip(fmtTip)}>
                           <input

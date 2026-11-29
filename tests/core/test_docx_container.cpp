@@ -1,6 +1,7 @@
 // Feature 023 (T015, T022, T033, T037; SC-004): core DOCX container sniffing, macro stripping,
 // writer pre-write XML self-check, atomic .docx & ZIP(store+deflate) output, doc.open refusals vs
 // FBD ZIP Package mode, docx.* settings validation, and batch.scan/settings integration.
+#include "batch/extractor.hpp"
 #include "batch/scanner.hpp"
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
@@ -709,5 +710,120 @@ TEST_CASE("ODT sniffing, macro stripping, and doc.open refusals vs FBD ZIP Packa
         const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_pkg_zip)}});
         REQUIRE(r.contains("result"));
         CHECK(r["result"].value("packageDetected", false) == true);
+    }
+}
+
+TEST_CASE("Batch scan, archive extract, and settings persistence cover DOCX/DOC/ODT/RTF and TXT "
+          "imagePlaceholders",
+          "[docx][batch][settings][rpc]") {
+    test::TempDir tmp{"mfbe-doc-batch-scan"};
+
+    const fs::path src = tmp.path() / "src";
+    fs::create_directories(src);
+    const std::string docx_bytes = minimal_docx_bytes();
+    const std::string odt_bytes = archive::zip_entries({
+        {"mimetype", "application/vnd.oasis.opendocument.text", true, true},
+        {"content.xml", "<office:document-content/>", false, false},
+    });
+    const std::string doc_bytes = build_synthetic_ole2({"WordDocument"});
+    const std::string rtf_bytes = "{\\rtf1\\ansi Hello batch RTF\\par}";
+
+    atomic_file::write_atomic(src / "a.docx", docx_bytes);
+    atomic_file::write_atomic(src / "b.doc", doc_bytes);
+    atomic_file::write_atomic(src / "c.odt", odt_bytes);
+    atomic_file::write_atomic(src / "d.rtf", rtf_bytes);
+    atomic_file::write_atomic(
+        src / "packed.zip",
+        archive::zip_entries({{"e.odt", odt_bytes, true, false},
+                              {"e.fbd", minimal_fbd_bytes(), false, false},
+                              {"f.rtf", rtf_bytes, false, false},
+                              {"g.doc", doc_bytes, false, false}}));
+
+    batch::ScanRequest req;
+    req.direction = batch::Direction::import_to_fb2;
+    req.source_dir = src;
+    req.include_subfolders = true;
+    req.formats = {"docx"};
+
+    const batch::ScanResult scanned = batch::scan_directory(req);
+    REQUIRE(scanned.scan_errors.empty());
+    REQUIRE(scanned.items.size() == 7);
+
+    std::size_t bare_count = 0;
+    std::size_t archived_count = 0;
+    std::optional<batch::DiscoveredItem> archived_odt;
+    for (const auto& item : scanned.items) {
+        CHECK(item.format == "docx");
+        if (item.archive_entry) {
+            ++archived_count;
+            if (*item.archive_entry == "e.odt") {
+                archived_odt = item;
+            }
+        } else {
+            ++bare_count;
+        }
+    }
+    CHECK(bare_count == 4);
+    CHECK(archived_count == 3);
+    REQUIRE(archived_odt.has_value());
+    CHECK(archived_odt->archive_fbd_entry == std::optional<std::string>("e.fbd"));
+
+    // Archive extraction preserves `.odt` extension and extracts paired `.fbd`.
+    const fs::path extract_dir = tmp.path() / "extracted";
+    const batch::ExtractedEntry extracted = batch::extract_archive_entry(
+        src / "packed.zip", "e.odt", "docx", archived_odt->archive_fbd_entry, extract_dir,
+        []() { return false; });
+    CHECK(extracted.extracted_path.extension() == ".odt");
+    CHECK(fs::exists(extracted.extracted_path));
+    REQUIRE(extracted.fbd_path.has_value());
+    CHECK(fs::exists(*extracted.fbd_path));
+
+    // Global Settings and Batch Settings validate and persist `docx.defaultFormat` and
+    // `txt.imagePlaceholders`.
+    ServerFixture f;
+    {
+        const json get0 = f.ws.call("settings.get", json::object());
+        REQUIRE(get0.contains("result"));
+        CHECK(get0["result"]["docx"]["defaultFormat"] == "docx");
+        CHECK(get0["result"]["txt"]["imagePlaceholders"] == "all");
+    }
+    {
+        const json bad =
+            f.ws.call("settings.set", {{"patch", {{"docx", {{"defaultFormat", "rtf"}}}}}});
+        CHECK(bad.contains("error"));
+    }
+    {
+        const json bad_txt =
+            f.ws.call("settings.set", {{"patch", {{"txt", {{"imagePlaceholders", "bogus"}}}}}});
+        CHECK(bad_txt.contains("error"));
+    }
+    {
+        const json ok =
+            f.ws.call("settings.set", {{"patch",
+                                        {{"docx", {{"defaultFormat", "odt"}}},
+                                         {"txt", {{"imagePlaceholders", "titledOnly"}}}}}});
+        REQUIRE(ok.contains("result"));
+        CHECK(ok["result"]["settings"]["docx"]["defaultFormat"] == "odt");
+        CHECK(ok["result"]["settings"]["txt"]["imagePlaceholders"] == "titledOnly");
+    }
+    {
+        const json batch0 = f.ws.call("batch.settings.get", json::object());
+        REQUIRE(batch0.contains("result"));
+        CHECK(batch0["result"]["settings"]["exportSettings"]["docx"]["defaultFormat"] == "odt");
+        CHECK(batch0["result"]["settings"]["exportSettings"]["txt"]["imagePlaceholders"] ==
+              "titledOnly");
+
+        json to_save = batch0["result"]["settings"];
+        to_save["exportSettings"]["docx"]["defaultFormat"] = "docx";
+        to_save["exportSettings"]["txt"]["imagePlaceholders"] = "none";
+        const json saved = f.ws.call("batch.settings.save", {{"settings", to_save}});
+        REQUIRE(saved.contains("result"));
+        CHECK(saved["result"]["settings"]["exportSettings"]["docx"]["defaultFormat"] == "docx");
+        CHECK(saved["result"]["settings"]["exportSettings"]["txt"]["imagePlaceholders"] == "none");
+
+        // Global Settings must remain untouched after batch.settings.save.
+        const json still_global = f.ws.call("settings.get", json::object());
+        CHECK(still_global["result"]["docx"]["defaultFormat"] == "odt");
+        CHECK(still_global["result"]["txt"]["imagePlaceholders"] == "titledOnly");
     }
 }

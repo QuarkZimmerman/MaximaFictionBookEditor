@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { layoutTxt } from '@/features/txt/export/layout';
 import type { RecordLists } from '@/features/txt/export/record';
+import { ownBodies, ownDescription, parseOwnTxt } from '@/features/txt/import/ours';
 import type { Document } from '@/model/document';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
@@ -108,5 +109,96 @@ describe('the TXT layout', () => {
       'add dx,bp',
     ]);
     expect(lines[at + 6]).toBe('After it.');
+  });
+
+  it('honors all three imagePlaceholders modes across block, inline, image-only paragraphs, #ch-... glyphs, and TXT round-trip', () => {
+    const book = model('reference-all-elements');
+    const section = book.bodies[0]!.content.find((node) => node.type === 'section') as unknown as {
+      content: unknown[];
+    };
+    section.content.unshift(
+      { type: 'image', attrs: { href: '#pic1.jpg', alt: 'Alt Block', title: 'Title Block' } },
+      { type: 'image', attrs: { href: '#pic2.jpg', title: 'Title Only Block' } },
+      { type: 'image', attrs: { href: '#pic3.jpg' } },
+      {
+        type: 'p',
+        content: [
+          { type: 'text', text: 'Hello ' },
+          { type: 'inline-image', attrs: { href: '#inline1.png', alt: 'Inline Caption' } },
+          { type: 'text', text: ' world' },
+        ],
+      },
+      {
+        type: 'p',
+        content: [
+          { type: 'text', text: 'Before ' },
+          { type: 'inline-image', attrs: { href: '#inline2.png' } },
+          { type: 'text', text: ' after' },
+        ],
+      },
+      {
+        type: 'p',
+        content: [
+          { type: 'inline-image', attrs: { href: '#edge1.png' } },
+          { type: 'text', text: ' Edge text ' },
+          { type: 'inline-image', attrs: { href: '#edge2.png' } },
+        ],
+      },
+      {
+        type: 'p',
+        content: [{ type: 'inline-image', attrs: { href: '#solo.png' } }],
+      },
+      {
+        type: 'p',
+        content: [
+          { type: 'text', text: 'Star: ' },
+          { type: 'inline-image', attrs: { href: '#ch-2605' } },
+        ],
+      },
+    );
+
+    const allOut = layoutTxt(book, LISTS, 'ref', '0.0.16', { imagePlaceholders: 'all' }).text;
+    expect(allOut).toContain('[Image: Alt Block]');
+    expect(allOut).toContain('[Image: Title Only Block]');
+    expect(allOut).toContain('[Image]');
+    expect(allOut).toContain('Hello [Image: Inline Caption] world');
+    expect(allOut).toContain('Before [Image] after');
+    expect(allOut).toContain('Star: ★');
+
+    const titledOut = layoutTxt(book, LISTS, 'ref', '0.0.16', {
+      imagePlaceholders: 'titledOnly',
+    }).text;
+    expect(titledOut).toContain('\nAlt Block\n');
+    expect(titledOut).toContain('\nTitle Only Block\n');
+    expect(titledOut).toContain('\nHello Inline Caption world\n');
+    expect(titledOut).toContain('\nBefore after\n');
+    expect(titledOut).toContain('\nEdge text\n');
+    expect(titledOut).toContain('\nStar: ★\n');
+    expect(titledOut).not.toContain('[Image');
+
+    const noneOut = layoutTxt(book, LISTS, 'ref', '0.0.16', { imagePlaceholders: 'none' }).text;
+    expect(noneOut).not.toContain('[Image');
+    expect(noneOut).not.toContain('Alt Block');
+    expect(noneOut).not.toContain('Title Only Block');
+    expect(noneOut).not.toContain('Inline Caption');
+    expect(noneOut).toContain('\nHello world\n');
+    expect(noneOut).toContain('\nBefore after\n');
+    expect(noneOut).toContain('\nEdge text\n');
+    expect(noneOut).toContain('\nStar: ★\n');
+    // Image-only paragraph must not leave an empty line between Edge text and Star: ★.
+    expect(noneOut).toContain('Edge text\nStar: ★');
+
+    // TXT round-trip header metadata and inline notes stay intact across 'none' and 'titledOnly'.
+    const tpl =
+      '<FictionBook><description><title-info><genre>prose</genre><author><last-name/></author>' +
+      '<book-title/><lang>en</lang></title-info><document-info><id>x</id></document-info></description></FictionBook>';
+    for (const out of [titledOut, noneOut]) {
+      const parsed = parseOwnTxt(out);
+      expect(parsed).not.toBeNull();
+      const desc = ownDescription(parsed!, tpl, LISTS);
+      expect(desc.xml).toContain('<book-title>The Reference Book</book-title>');
+      const bodies = ownBodies(parsed!);
+      expect(bodies.notes).toBeGreaterThan(0);
+    }
   });
 });

@@ -71,6 +71,7 @@ export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAda
         lists: { genres: genreList, languages: languageList },
         fileStem: outputStem,
         version,
+        imagePlaceholders: settings?.txt?.imagePlaceholders ?? 'all',
       },
       { signal, pool: { pool: cache.workerPool, key: 'txtExport' } },
     );

@@ -19,8 +19,14 @@ import type {
   TitleNode,
 } from '@/model/document';
 
+import type { TxtImagePlaceholdersMode } from '@/rpc/types';
+
 import { txtWords, type TxtWords } from '../shared/words';
 import { LINE_WIDTH, recordLines, type RecordLists, titlePageHead } from './record';
+
+export interface TxtLayoutOptions {
+  imagePlaceholders?: TxtImagePlaceholdersMode;
+}
 
 export interface TxtLayout {
   text: string;
@@ -30,6 +36,95 @@ export interface TxtLayout {
 
 type Out = string | { blank: number };
 type AnyNode = { type: string; content?: unknown; attrs?: Record<string, unknown> };
+type InlinePart = { kind: 'text'; value: string } | { kind: 'omitted' };
+
+interface FormattedInline {
+  text: string;
+  omittedOnly: boolean;
+}
+
+function finalizeInlineParts(parts: readonly InlinePart[]): FormattedInline {
+  if (!parts.some((p) => p.kind === 'omitted')) {
+    return {
+      text: parts.map((p) => (p.kind === 'text' ? p.value : '')).join(''),
+      omittedOnly: false,
+    };
+  }
+
+  const merged: InlinePart[] = [];
+  for (const part of parts) {
+    if (part.kind === 'text') {
+      if (part.value === '') continue;
+      const last = merged[merged.length - 1];
+      if (last?.kind === 'text') last.value += part.value;
+      else merged.push({ kind: 'text', value: part.value });
+    } else if (merged[merged.length - 1]?.kind !== 'omitted') {
+      merged.push({ kind: 'omitted' });
+    }
+  }
+
+  const compact: InlinePart[] = [];
+  for (let i = 0; i < merged.length; i++) {
+    const cur = merged[i]!;
+    if (
+      cur.kind === 'text' &&
+      /^[ \t]+$/.test(cur.value) &&
+      compact[compact.length - 1]?.kind === 'omitted' &&
+      merged[i + 1]?.kind === 'omitted'
+    ) {
+      continue;
+    }
+    if (cur.kind === 'omitted' && compact[compact.length - 1]?.kind === 'omitted') {
+      continue;
+    }
+    compact.push(cur);
+  }
+
+  if (!compact.some((p) => p.kind === 'text' && p.value.trim().length > 0)) {
+    return { text: '', omittedOnly: true };
+  }
+
+  if (
+    compact[0]?.kind === 'text' &&
+    /^[ \t]+$/.test(compact[0].value) &&
+    compact[1]?.kind === 'omitted'
+  ) {
+    compact.shift();
+  }
+  const tail = compact[compact.length - 1];
+  if (
+    compact.length >= 2 &&
+    tail?.kind === 'text' &&
+    /^[ \t]+$/.test(tail.value) &&
+    compact[compact.length - 2]?.kind === 'omitted'
+  ) {
+    compact.pop();
+  }
+
+  let out = '';
+  for (let i = 0; i < compact.length; i++) {
+    const cur = compact[i]!;
+    if (cur.kind === 'text') {
+      out += cur.value;
+      continue;
+    }
+    if (i === 0) {
+      const next = compact[i + 1];
+      if (next?.kind === 'text') {
+        next.value = next.value.replace(/^[ \t]+/, '');
+      }
+    } else if (i === compact.length - 1) {
+      out = out.replace(/[ \t]+$/, '');
+    } else {
+      const next = compact[i + 1];
+      if (next?.kind === 'text' && /[ \t]$/.test(out) && /^[ \t]/.test(next.value)) {
+        out = `${out.replace(/[ \t]+$/, '')} `;
+        next.value = next.value.replace(/^[ \t]+/, '');
+      }
+    }
+  }
+  return { text: out, omittedOnly: false };
+}
 
 const NOTES_BODY = /^(notes|comments)$/i;
 
@@ -81,6 +176,7 @@ class Writer {
   constructor(
     readonly notes: ReadonlyMap<string, SectionNode>,
     readonly words: TxtWords,
+    readonly imagePlaceholders: TxtImagePlaceholdersMode = 'all',
   ) {}
 
   line(text: string): void {
@@ -99,37 +195,67 @@ class Writer {
     this.out.push({ blank: n });
   }
 
+  private inlineImagePart(href: string, alt?: string): InlinePart {
+    // Special character pictures (`#ch-...`) always emit their Unicode character(s) regardless of mode.
+    const chars = characterPicture(href);
+    if (chars !== null) return { kind: 'text', value: chars };
+    if (this.imagePlaceholders === 'none') {
+      return { kind: 'omitted' };
+    }
+    const trimmedAlt = alt?.trim() ?? '';
+    if (this.imagePlaceholders === 'titledOnly') {
+      return trimmedAlt ? { kind: 'text', value: trimmedAlt } : { kind: 'omitted' };
+    }
+    return {
+      kind: 'text',
+      value: alt ? `[${this.words.image}: ${alt}]` : `[${this.words.image}]`,
+    };
+  }
+
   /** The text of inline content: styles dropped, links and note references as D7 and D8 say. */
-  inline(content: readonly InlineNode[]): string {
-    let text = '';
+  inlineFormatted(content: readonly InlineNode[]): FormattedInline {
+    const parts: InlinePart[] = [];
     for (let i = 0; i < content.length;) {
       const node = content[i]!;
       const link = 'marks' in node ? linkOf(node.marks) : undefined;
       if (link) {
         // The run of nodes under one link.
         let j = i;
-        let linked = '';
+        const linkParts: InlinePart[] = [];
         while (j < content.length) {
           const other = content[j]!;
           const otherLink = 'marks' in other ? linkOf(other.marks) : undefined;
           if (!otherLink || otherLink.attrs.href !== link.attrs.href) break;
-          linked += this.inline([{ ...other, marks: undefined } as InlineNode]);
+          if (other.type === 'text') linkParts.push({ kind: 'text', value: other.text });
+          else if (other.type === 'inline-image') {
+            linkParts.push(this.inlineImagePart(other.attrs.href, other.attrs.alt));
+          } else if (other.type === 'raw-xml') {
+            linkParts.push({ kind: 'text', value: rawText(other.attrs.xml) });
+          }
           j++;
         }
-        text += this.linkText(link, linked);
+        const linked = finalizeInlineParts(linkParts);
+        if (linked.omittedOnly) {
+          parts.push({ kind: 'omitted' });
+        } else {
+          parts.push({ kind: 'text', value: this.linkText(link, linked.text) });
+        }
         i = j;
         continue;
       }
-      if (node.type === 'text') text += node.text;
+      if (node.type === 'text') parts.push({ kind: 'text', value: node.text });
       else if (node.type === 'inline-image') {
-        const chars = characterPicture(node.attrs.href);
-        text +=
-          chars ??
-          (node.attrs.alt ? `[${this.words.image}: ${node.attrs.alt}]` : `[${this.words.image}]`);
-      } else if (node.type === 'raw-xml') text += rawText(node.attrs.xml);
+        parts.push(this.inlineImagePart(node.attrs.href, node.attrs.alt));
+      } else if (node.type === 'raw-xml') {
+        parts.push({ kind: 'text', value: rawText(node.attrs.xml) });
+      }
       i++;
     }
-    return text;
+    return finalizeInlineParts(parts);
+  }
+
+  inline(content: readonly InlineNode[]): string {
+    return this.inlineFormatted(content).text;
   }
 
   linkText(link: Extract<Mark, { type: 'link' }>, text: string): string {
@@ -177,8 +303,15 @@ class Writer {
   }
 
   title(node: TitleNode, before = 1): void {
+    const lines: string[] = [];
+    for (const p of node.content) {
+      if (p.type !== 'p') continue;
+      const formatted = this.inlineFormatted(p.content);
+      if (!formatted.omittedOnly) lines.push(formatted.text);
+    }
+    if (lines.length === 0) return;
     this.blank(before);
-    for (const p of node.content) if (p.type === 'p') this.line(this.inline(p.content));
+    for (const line of lines) this.line(line);
     this.blank();
   }
 
@@ -203,8 +336,10 @@ class Writer {
     this.blank();
     for (const child of node.content) {
       if (child.type === 'title') this.title(child);
-      else if (child.type === 'subtitle') this.line(this.inline(child.content));
-      else this.line(this.inline(child.content));
+      else {
+        const formatted = this.inlineFormatted(child.content);
+        if (!formatted.omittedOnly) this.line(formatted.text);
+      }
     }
     this.blank();
   }
@@ -222,16 +357,20 @@ class Writer {
       case 'p':
       case 'text-author':
       case 'v':
-        this.line(this.inline((node.content as InlineNode[]) ?? []));
+      case 'date': {
+        const formatted = this.inlineFormatted((node.content as InlineNode[]) ?? []);
+        if (!formatted.omittedOnly) this.line(formatted.text);
         break;
-      case 'date':
-        this.line(this.inline((node.content as InlineNode[]) ?? []));
+      }
+      case 'subtitle': {
+        const formatted = this.inlineFormatted((node.content as InlineNode[]) ?? []);
+        if (!formatted.omittedOnly) {
+          this.blank();
+          this.line(formatted.text);
+          this.blank();
+        }
         break;
-      case 'subtitle':
-        this.blank();
-        this.line(this.inline((node.content as InlineNode[]) ?? []));
-        this.blank();
-        break;
+      }
       case 'empty-line':
         this.blank();
         break;
@@ -251,8 +390,20 @@ class Writer {
         this.table(node as unknown as TableNode);
         break;
       case 'image': {
-        const attrs = (node.attrs ?? {}) as { alt?: string; title?: string };
-        const caption = attrs.alt?.trim() || attrs.title?.trim();
+        const attrs = (node.attrs ?? {}) as { href?: string; alt?: string; title?: string };
+        const chars = attrs.href ? characterPicture(attrs.href) : null;
+        if (chars !== null) {
+          this.line(chars);
+          break;
+        }
+        if (this.imagePlaceholders === 'none') {
+          break;
+        }
+        const caption = attrs.alt?.trim() || attrs.title?.trim() || '';
+        if (this.imagePlaceholders === 'titledOnly') {
+          if (caption) this.line(caption);
+          break;
+        }
         this.line(caption ? `[${this.words.image}: ${caption}]` : `[${this.words.image}]`);
         break;
       }
@@ -335,7 +486,9 @@ export function layoutTxt(
   lists: RecordLists,
   fileStem: string,
   version: string,
+  options?: TxtLayoutOptions,
 ): TxtLayout {
+  const imagePlaceholders: TxtImagePlaceholdersMode = options?.imagePlaceholders ?? 'all';
   const description = document.description;
   const words = txtWords(description.titleInfo.lang);
   const bookTitle = description.titleInfo.bookTitle.trim();
@@ -354,7 +507,7 @@ export function layoutTxt(
     walk(body.content as AnyNode[]);
   }
   // The title page (D4).
-  const page = new Writer(notes, words);
+  const page = new Writer(notes, words, imagePlaceholders);
   for (const line of titlePageHead(description, title)) page.line(line);
   if (description.titleInfo.annotation) {
     page.blank();
@@ -363,7 +516,7 @@ export function layoutTxt(
   }
   page.pending = [];
   // The text (D6 to D9), then the notes nothing referred to (D8).
-  const text = new Writer(notes, words);
+  const text = new Writer(notes, words, imagePlaceholders);
   for (const body of document.bodies) if (!NOTES_BODY.test(body.attrs.name ?? '')) text.body(body);
   text.flushNotes();
   for (const [id, note] of notes) {

@@ -87,13 +87,13 @@ describe('Settings > Exports (feature 017)', () => {
       'Markdown',
       'TXT',
       'MOBI',
-      'DOCX',
+      'Document',
     ]);
     expect(format).toHaveValue('pdf');
     expect(screen.getByTestId('settings-pdf-zip')).not.toBeChecked();
   });
 
-  it('the TXT page: the mode, the lists of each language, the boxes, Reset all', async () => {
+  it('the TXT page: the mode, the lists of each language, image placeholders, the boxes, Reset all', async () => {
     const { changes, user } = await setup();
     await user.selectOptions(screen.getByTestId('settings-exports-format'), 'txt');
     await waitFor(() =>
@@ -103,9 +103,15 @@ describe('Settings > Exports (feature 017)', () => {
     );
     expect(screen.getByTestId('settings-txt-mode-utf-8')).toBeChecked();
     expect(screen.getByTestId('settings-txt-encoding-ru')).toBeDisabled();
+    expect(screen.getByTestId('settings-txt-image-placeholders')).toHaveValue('all');
     expect(
       screen.getByTestId('settings-txt-encoding-other').querySelectorAll('option'),
     ).toHaveLength(29);
+    await user.selectOptions(screen.getByTestId('settings-txt-image-placeholders'), 'titledOnly');
+    expect(changes.at(-1)).toEqual({ section: 'txt', patch: { imagePlaceholders: 'titledOnly' } });
+    await user.click(screen.getByTestId('settings-txt-reset-image-placeholders'));
+    expect(changes.at(-1)).toEqual({ section: 'txt', patch: { imagePlaceholders: 'all' } });
+    await user.selectOptions(screen.getByTestId('settings-txt-image-placeholders'), 'none');
     await user.click(screen.getByTestId('settings-txt-mode-language'));
     expect(changes.at(-1)).toEqual({ section: 'txt', patch: { encodingMode: 'language' } });
     await user.selectOptions(screen.getByTestId('settings-txt-encoding-ru'), 'koi8-r');
@@ -120,6 +126,7 @@ describe('Settings > Exports (feature 017)', () => {
       encodings: { en: 'windows-1252', ru: 'windows-1251', uk: 'windows-1251', other: 'utf-8' },
       bom: false,
       zip: false,
+      imagePlaceholders: 'all',
     });
     expect(screen.getByTestId('settings-txt-reset-all')).toBeDisabled();
   });

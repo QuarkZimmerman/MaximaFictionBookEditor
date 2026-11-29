@@ -17,6 +17,7 @@ import {
 } from '@/features/docx/docxSettingsSchema';
 import { PDF_PAGE_SIZE_GROUPS } from '@/features/pdf/pageSizes';
 import type {
+  DocumentExportFormat,
   DocxFontFamilyPreset,
   DocxNotesPlacement,
   DocxTocPlacement,
@@ -27,6 +28,7 @@ import type {
 import { FieldRow, GroupBox } from './controls';
 
 type DocxMarginPreset = DocxSettings['margins'];
+const FORMAT_OPTIONS: readonly DocumentExportFormat[] = ['docx', 'odt'];
 const MARGIN_PRESETS: readonly DocxMarginPreset[] = ['narrow', 'standard', 'wide', 'custom'];
 const TOC_OPTIONS: readonly DocxTocPlacement[] = ['afterTitle', 'end', 'none'];
 const NOTES_OPTIONS: readonly DocxNotesPlacement[] = ['footnotes', 'endnotes'];
@@ -63,6 +65,7 @@ export function DocxPage({ draft, onChange, hideZip = false }: DocxPageProps) {
   const boolLabel = (v: boolean) => t(v ? 'mobi.settings.on' : 'mobi.settings.off');
 
   const sameAsDefaults =
+    values.defaultFormat === DOCX_DEFAULTS.defaultFormat &&
     values.defaultPageSize === DOCX_DEFAULTS.defaultPageSize &&
     values.margins === DOCX_DEFAULTS.margins &&
     values.customMargin === DOCX_DEFAULTS.customMargin &&
@@ -76,6 +79,34 @@ export function DocxPage({ draft, onChange, hideZip = false }: DocxPageProps) {
   return (
     <div className="mfbe-settings-page" data-testid="settings-page-docx">
       <GroupBox title={t('exports.settings.formats.docx')}>
+        <FieldRow
+          label={t('docx.settings.defaultFormat')}
+          htmlFor="settings-docx-format"
+          tooltip={t('tip.settings.docx.defaultFormat')}
+        >
+          <select
+            id="settings-docx-format"
+            data-testid="settings-docx-format"
+            value={values.defaultFormat}
+            onChange={(event) =>
+              onChange({ defaultFormat: event.target.value as DocumentExportFormat })
+            }
+            {...tip(t('tip.settings.docx.defaultFormat'))}
+          >
+            {FORMAT_OPTIONS.map((fmt) => (
+              <option key={fmt} value={fmt}>
+                {t(`docx.formats.${fmt}`)}
+              </option>
+            ))}
+          </select>
+          {defaultNote(t(`docx.formats.${DOCX_DEFAULTS.defaultFormat}`))}
+          {resetButton(
+            values.defaultFormat === DOCX_DEFAULTS.defaultFormat,
+            () => onChange({ defaultFormat: DOCX_DEFAULTS.defaultFormat }),
+            'format',
+          )}
+        </FieldRow>
+
         <FieldRow
           label={t('docx.settings.pageSize')}
           htmlFor="settings-docx-page-size"
@@ -323,6 +354,7 @@ export function DocxPage({ draft, onChange, hideZip = false }: DocxPageProps) {
               onChange(
                 hideZip
                   ? {
+                      defaultFormat: DOCX_DEFAULTS.defaultFormat,
                       defaultPageSize: DOCX_DEFAULTS.defaultPageSize,
                       margins: DOCX_DEFAULTS.margins,
                       customMargin: DOCX_DEFAULTS.customMargin,

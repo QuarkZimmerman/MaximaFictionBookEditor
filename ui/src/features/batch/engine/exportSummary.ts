@@ -57,10 +57,17 @@ export function formatActiveExportSummary(
       const txt = settings?.txt;
       const mode = txt?.encodingMode ?? 'utf-8';
       const base = mode === 'language' ? t('batch.export.txtByLang') : t('batch.export.txtUtf8');
+      const parts = [base];
       if (mode === 'utf-8' && txt?.bom) {
-        return `${base}, ${t('batch.export.txtBom')}`;
+        parts.push(t('batch.export.txtBom'));
       }
-      return base;
+      const imagePlaceholders = txt?.imagePlaceholders ?? 'all';
+      parts.push(
+        t('batch.export.txtImages', {
+          mode: t(`txt.settings.imagePlaceholderModes.${imagePlaceholders}`),
+        }),
+      );
+      return parts.join(', ');
     }
 
     case 'mobi': {
@@ -87,6 +94,7 @@ export function formatActiveExportSummary(
 
     case 'docx': {
       const docx = resolveDocxSettings(settings?.docx);
+      const formatLabel = t(`docx.formats.${docx.defaultFormat}`);
       const page = t(`pdf.sizes.${docx.defaultPageSize}`);
       const font = resolveDocxFontFamily(docx);
       const size = t('docx.settings.textSizeValue', { pt: docx.textSizePt });
@@ -95,7 +103,14 @@ export function formatActiveExportSummary(
           ? `${docx.customMargin} mm`
           : t(`docx.settings.marginPresets.${docx.margins}`);
       const notes = t(`docx.settings.notesPlacements.${docx.notesPlacement}`);
-      return t('batch.export.docxSummary', { page, font, size, margins, notes });
+      return t('batch.export.docxSummary', {
+        format: formatLabel,
+        page,
+        font,
+        size,
+        margins,
+        notes,
+      });
     }
   }
 }

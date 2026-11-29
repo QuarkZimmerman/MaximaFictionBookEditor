@@ -70,6 +70,7 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
     const onChange = vi.fn();
     const { rerender } = render(<DocxPage draft={makeSettings()} onChange={onChange} />);
 
+    expect((screen.getByTestId('settings-docx-format') as HTMLSelectElement).value).toBe('docx');
     expect((screen.getByTestId('settings-docx-page-size') as HTMLSelectElement).value).toBe('a4');
     expect((screen.getByTestId('settings-docx-margins') as HTMLSelectElement).value).toBe(
       'standard',
@@ -89,6 +90,9 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
       true,
     );
 
+    fireEvent.change(screen.getByTestId('settings-docx-format'), { target: { value: 'odt' } });
+    expect(onChange).toHaveBeenCalledWith({ defaultFormat: 'odt' });
+
     fireEvent.change(screen.getByTestId('settings-docx-margins'), { target: { value: 'custom' } });
     expect(onChange).toHaveBeenCalledWith({ margins: 'custom' });
 
@@ -101,6 +105,7 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
     rerender(
       <DocxPage
         draft={makeSettings({
+          defaultFormat: 'odt',
           defaultPageSize: 'letter',
           margins: 'custom',
           customMargin: 30,
@@ -115,6 +120,7 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
       />,
     );
 
+    expect((screen.getByTestId('settings-docx-format') as HTMLSelectElement).value).toBe('odt');
     expect((screen.getByTestId('settings-docx-custom-margin') as HTMLInputElement).value).toBe(
       '30',
     );
@@ -124,6 +130,9 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
     expect((screen.getByTestId('settings-docx-reset-all') as HTMLButtonElement).disabled).toBe(
       false,
     );
+
+    fireEvent.click(screen.getByTestId('settings-docx-reset-format'));
+    expect(onChange).toHaveBeenCalledWith({ defaultFormat: 'docx' });
 
     fireEvent.click(screen.getByTestId('settings-docx-reset-notes'));
     expect(onChange).toHaveBeenCalledWith({ notesPlacement: 'footnotes' });
@@ -136,7 +145,7 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
     const onChange = vi.fn();
     render(
       <DocxPage
-        draft={makeSettings({ defaultPageSize: 'a5', zip: true })}
+        draft={makeSettings({ defaultFormat: 'odt', defaultPageSize: 'a5', zip: true })}
         onChange={onChange}
         hideZip
       />,
@@ -145,17 +154,30 @@ describe('Settings > Exports > DOCX (DocxPage)', () => {
     fireEvent.click(screen.getByTestId('settings-docx-reset-all'));
     const lastPatch = onChange.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(lastPatch).not.toHaveProperty('zip');
+    expect(lastPatch.defaultFormat).toBe('docx');
     expect(lastPatch.defaultPageSize).toBe('a4');
   });
 
   it('tracks dirty changes accurately in settingsPatch and validates customMargin range', () => {
     const base = makeSettings();
-    const modified = makeSettings({ fontFamily: 'custom', customFontFamily: 'Bookerly' });
+    const modified = makeSettings({
+      defaultFormat: 'odt',
+      fontFamily: 'custom',
+      customFontFamily: 'Bookerly',
+    });
     const patch = settingsPatch(base, modified);
     expect(isEmptyPatch(patch)).toBe(false);
-    expect(patch.docx).toEqual({ fontFamily: 'custom', customFontFamily: 'Bookerly' });
+    expect(patch.docx).toEqual({
+      defaultFormat: 'odt',
+      fontFamily: 'custom',
+      customFontFamily: 'Bookerly',
+    });
 
-    const reverted = makeSettings({ fontFamily: 'Georgia', customFontFamily: '' });
+    const reverted = makeSettings({
+      defaultFormat: 'docx',
+      fontFamily: 'Georgia',
+      customFontFamily: '',
+    });
     expect(isEmptyPatch(settingsPatch(base, reverted))).toBe(true);
 
     const invalid = makeSettings({ margins: 'custom', customMargin: 99 });

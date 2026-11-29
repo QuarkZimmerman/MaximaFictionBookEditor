@@ -111,9 +111,9 @@
       "description": "Quit the application; prompts to save documents"
     },
     "file.exportDocx": {
-      "label": "Export as &DOCX...",
-      "tooltip": "Export as DOCX",
-      "description": "Write the book as a standalone Microsoft Word (.docx) document with page layout, table of contents, footnotes or endnotes, and optional ZIP + FBD archive"
+      "label": "Export as &Document...",
+      "tooltip": "Export as Document",
+      "description": "Write the book as a standalone Word (.docx) or OpenDocument Text (.odt) document with page layout, table of contents, footnotes or endnotes, and optional ZIP + FBD archive"
     },
     "file.exportEpub": {
       "label": "Export as EP&UB...",
@@ -156,9 +156,9 @@
       "description": "Import the description of another FictionBook file into this document"
     },
     "file.importDocx": {
-      "label": "D&OCX File...",
-      "tooltip": "Import DOCX",
-      "description": "Make a new book from a standalone Microsoft Word (.docx) document or a ZIP archive holding one; the editor's own exports round-trip cleanly"
+      "label": "D&ocument File...",
+      "tooltip": "Import Document",
+      "description": "Make a new book from a DOCX, legacy DOC, ODT, or RTF document or a ZIP archive holding one; the editor's own DOCX and ODT exports round-trip cleanly"
     },
     "file.importEpub": {
       "label": "E&PUB File...",
@@ -883,9 +883,9 @@
       "description": "Закрыть программу; будет предложено сохранить документ перед закрытием"
     },
     "file.exportDocx": {
-      "label": "Экспорт в &DOCX...",
-      "tooltip": "Экспорт в DOCX",
-      "description": "Сохранить книгу в автономный документ Microsoft Word (.docx) с размером страницы, оглавлением, сносками и опциональным архивом ZIP + FBD"
+      "label": "Экспорт в &документ...",
+      "tooltip": "Экспорт в документ",
+      "description": "Сохранить книгу в автономный документ Word (.docx) или OpenDocument Text (.odt) с размером страницы, оглавлением, сносками и опциональным архивом ZIP + FBD"
     },
     "file.exportEpub": {
       "label": "Экспорт в EP&UB...",
@@ -928,9 +928,9 @@
       "description": "Импортировать описание из другого файла FictionBook в этот документ"
     },
     "file.importDocx": {
-      "label": "Файл &DOCX...",
-      "tooltip": "Импорт DOCX",
-      "description": "Создать новую книгу из документа Microsoft Word (.docx) или ZIP-архива с ним; экспорты самого редактора восстанавливаются полностью"
+      "label": "Файл &документа...",
+      "tooltip": "Импорт документа",
+      "description": "Создать новую книгу из документа DOCX, старого DOC, ODT или RTF либо ZIP-архива с ним; экспорты DOCX и ODT самого редактора восстанавливаются полностью"
     },
     "file.importEpub": {
       "label": "Файл E&PUB...",
@@ -1655,9 +1655,9 @@
       "description": "Закрити програму; перед закриттям буде запропоновано зберегти документ"
     },
     "file.exportDocx": {
-      "label": "Експорт у &DOCX...",
-      "tooltip": "Експорт у DOCX",
-      "description": "Зберегти книгу як автономний документ Microsoft Word (.docx) із розміром сторінки, змістом, виносками та опціональним архівом ZIP + FBD"
+      "label": "Експорт у &документ...",
+      "tooltip": "Експорт у документ",
+      "description": "Зберегти книгу як автономний документ Word (.docx) або OpenDocument Text (.odt) із розміром сторінки, змістом, виносками та опціональним архівом ZIP + FBD"
     },
     "file.exportEpub": {
       "label": "Експорт у EP&UB...",
@@ -1700,9 +1700,9 @@
       "description": "Імпортувати опис з іншого файлу FictionBook у цей документ"
     },
     "file.importDocx": {
-      "label": "Файл &DOCX...",
-      "tooltip": "Імпорт DOCX",
-      "description": "Створити нову книгу з документа Microsoft Word (.docx) або ZIP-архіву з ним; експорти самого редактора відновлюються повністю"
+      "label": "Файл &документа...",
+      "tooltip": "Імпорт документа",
+      "description": "Створити нову книгу з документа DOCX, старого DOC, ODT або RTF чи ZIP-архіву з ним; експорти DOCX і ODT самого редактора відновлюються повністю"
     },
     "file.importEpub": {
       "label": "Файл E&PUB...",

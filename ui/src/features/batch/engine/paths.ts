@@ -3,7 +3,7 @@
  * implementing the normative Output Path Resolution Table across POSIX and Windows paths.
  */
 
-import type { MobiFormat, Settings } from '@/rpc/types';
+import type { DocumentExportFormat, MobiFormat, Settings } from '@/rpc/types';
 
 import type { BatchDiscoveredItem, BatchJobConfig } from './types';
 
@@ -78,6 +78,7 @@ export function stripBookStem(filename: string): string {
 export function resolveTargetExtension(
   config: Pick<BatchJobConfig, 'direction' | 'exportFormat' | 'zipOutput'>,
   mobiFormat: MobiFormat = 'joint',
+  docxFormat: DocumentExportFormat = 'docx',
 ): string {
   if (config.direction === 'importToFb2') {
     return config.zipOutput ? '.fb2.zip' : '.fb2';
@@ -95,7 +96,7 @@ export function resolveTargetExtension(
     case 'markdown':
       return config.zipOutput ? '.md.zip' : '.md';
     case 'docx':
-      return config.zipOutput ? '.zip' : '.docx';
+      return config.zipOutput ? '.zip' : docxFormat === 'odt' ? '.odt' : '.docx';
   }
 }
 
@@ -115,7 +116,8 @@ export function resolveBatchTargetPath(
   settings: Settings | null,
 ): ResolvedBatchTarget {
   const mobiFormat: MobiFormat = settings?.mobi?.format ?? 'joint';
-  const extension = resolveTargetExtension(config, mobiFormat);
+  const docxFormat: DocumentExportFormat = settings?.docx?.defaultFormat ?? 'docx';
+  const extension = resolveTargetExtension(config, mobiFormat, docxFormat);
 
   let baseFolder: string;
   if (config.inPlace) {

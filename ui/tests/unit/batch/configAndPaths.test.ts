@@ -302,6 +302,25 @@ describe('batch output path resolution (data-model.md §4)', () => {
       resolveBatchTargetPath(item, { ...base, exportFormat: 'markdown', zipOutput: true }, settings)
         .targetPath,
     ).toBe('/dst/a/b/novel.md.zip');
+    // Document (.docx vs .odt vs .zip)
+    expect(
+      resolveBatchTargetPath(item, { ...base, exportFormat: 'docx', zipOutput: false }, settings)
+        .targetPath,
+    ).toBe('/dst/a/b/novel.docx');
+    expect(
+      resolveBatchTargetPath(
+        item,
+        { ...base, exportFormat: 'docx', zipOutput: false },
+        makeSettings({ docx: { defaultFormat: 'odt' } as Settings['docx'] }),
+      ).targetPath,
+    ).toBe('/dst/a/b/novel.odt');
+    expect(
+      resolveBatchTargetPath(
+        item,
+        { ...base, exportFormat: 'docx', zipOutput: true },
+        makeSettings({ docx: { defaultFormat: 'odt' } as Settings['docx'] }),
+      ).targetPath,
+    ).toBe('/dst/a/b/novel.zip');
   });
 
   it('resolves single-book and multi-book ZIP archives according to archiveStem & keepTree rules', () => {
@@ -365,8 +384,26 @@ describe('formatActiveExportSummary', () => {
     expect(formatActiveExportSummary('pdf', settings, false, t)).toContain('A5');
     expect(formatActiveExportSummary('txt', settings, false, t)).toContain('UTF-8');
     expect(formatActiveExportSummary('txt', settings, false, t)).toContain('BOM');
+    expect(formatActiveExportSummary('txt', settings, false, t)).toContain('Always');
+    expect(
+      formatActiveExportSummary(
+        'txt',
+        makeSettings({ txt: { ...settings.txt!, imagePlaceholders: 'none' } }),
+        false,
+        t,
+      ),
+    ).toContain('None');
     expect(formatActiveExportSummary('mobi', settings, false, t)).toContain('KF8');
     expect(formatActiveExportSummary('markdown', settings, false, t)).toContain('Yes');
     expect(formatActiveExportSummary('markdown', settings, true, t)).toContain('ZIP');
+    expect(formatActiveExportSummary('docx', settings, false, t)).toContain('DOCX (.docx)');
+    expect(
+      formatActiveExportSummary(
+        'docx',
+        makeSettings({ docx: { defaultFormat: 'odt' } as Settings['docx'] }),
+        false,
+        t,
+      ),
+    ).toContain('ODT (.odt)');
   });
 });

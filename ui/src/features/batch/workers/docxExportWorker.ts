@@ -8,15 +8,18 @@ import {
   type DocxExportCounts,
   type StagedDocxPicture,
 } from '@/features/docx/export/docxDocumentBuilder';
+import { buildOdtPackage } from '@/features/docx/export/odtDocumentBuilder';
 import type { DocxSettings } from '@/features/docx/docxSettingsSchema';
 import type { DocxSummaryItem } from '@/features/docx/shared/docxRoundtripTypes';
 import type { Document } from '@/model/document';
+import type { DocumentExportFormat } from '@/rpc/types';
 
 export interface DocxExportWorkerRequest {
   document?: Document;
   documentUrl?: string;
   needsPicturePlacement?: boolean;
   pictures?: [string, StagedDocxPicture][];
+  format?: DocumentExportFormat;
   settings: DocxSettings;
   fallbackTitle: string;
   appVersion: string;
@@ -80,14 +83,25 @@ async function handleJob(req: DocxExportWorkerRequest): Promise<void> {
   const pictures = new Map<string, StagedDocxPicture>(placedEntries);
   const genreNames = req.genreNames ? new Map<string, string>(req.genreNames) : undefined;
 
-  const built = await buildDocxPackage({
-    document,
-    pictures,
-    settings: req.settings,
-    fallbackTitle: req.fallbackTitle,
-    appVersion: req.appVersion,
-    genreNames,
-  });
+  const format: DocumentExportFormat = req.format ?? req.settings.defaultFormat ?? 'docx';
+  const built =
+    format === 'odt'
+      ? await buildOdtPackage({
+          document,
+          pictures,
+          settings: req.settings,
+          fallbackTitle: req.fallbackTitle,
+          appVersion: req.appVersion,
+          genreNames,
+        })
+      : await buildDocxPackage({
+          document,
+          pictures,
+          settings: req.settings,
+          fallbackTitle: req.fallbackTitle,
+          appVersion: req.appVersion,
+          genreNames,
+        });
   self.postMessage({ type: 'progress', done: 3, total: 4 });
 
   const uploadResp = await fetch(req.uploadPartsUrl, {

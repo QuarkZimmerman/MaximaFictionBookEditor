@@ -30,6 +30,7 @@ const DEFAULT_TXT_SETTINGS: NonNullable<Settings['txt']> = {
   encodings: { en: 'windows-1252', ru: 'windows-1251', uk: 'windows-1251', other: 'utf-8' },
   bom: false,
   zip: false,
+  imagePlaceholders: 'all',
 };
 
 const DEFAULT_MOBI_SETTINGS: NonNullable<Settings['mobi']> = {

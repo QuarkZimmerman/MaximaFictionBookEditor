@@ -30,6 +30,7 @@ export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAd
   const { docxWordsLanguage } = await import('@/features/docx/shared/docxWords');
 
   const resolvedSettings = resolveDocxSettings(settings?.docx);
+  const format = resolvedSettings.defaultFormat;
   const zip = config.zipOutput;
 
   let docId: string | null = null;
@@ -52,6 +53,7 @@ export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAd
         docId,
         path: targetPath,
         zip,
+        format,
       }),
       cache.getGenres(),
     ]);
@@ -71,6 +73,7 @@ export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAd
     const workerReq: DocxExportWorkerRequest = {
       documentUrl: toAbsoluteUrl(batchDocUrl(activeDocId)),
       needsPicturePlacement: opened.binaryCount > 0,
+      format,
       settings: { ...resolvedSettings, zip },
       fallbackTitle: proposedStem(opened.description, ctx.t('app.untitled')),
       appVersion: ctx.version || '0.0.16',
@@ -95,7 +98,8 @@ export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAd
             const res = await rpc.call('docx.write.picture', {
               token: activeToken,
               binaryId: pic.id,
-              mediaName: `word/media/image${i + 1}.jpg`,
+              mediaName:
+                format === 'odt' ? `Pictures/image${i + 1}.jpg` : `word/media/image${i + 1}.jpg`,
             });
             if ('missing' in res || 'unreadable' in res) {
               picSummary.push({ kind: 'missingPicture', detail: `#${pic.id}` });
