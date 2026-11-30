@@ -7,11 +7,18 @@ import { DOCX_DEFAULTS } from '@/features/docx/docxSettingsSchema';
 import type { BatchPersistedExportSettings, Settings } from '@/rpc/types';
 
 import {
+  DEFAULT_BATCH_NAMING_PATTERN,
+  hasForbiddenPatternChars,
+  stripForbiddenPatternChars,
+} from './batchFilenameTemplate';
+import {
   BATCH_BOOK_FORMATS,
   type BatchBookFormat,
   type BatchDirection,
   type BatchExportSettingsOverrides,
+  type BatchFilenameTransliteration,
   type BatchJobConfig,
+  type BatchNamingMode,
   type BatchSessionMemory,
 } from './types';
 
@@ -271,6 +278,19 @@ export function normalizeBatchConfig(raw: BatchJobConfig, cpuCores: number): Bat
     : maxWorkers;
   const workerCount = parallelCapable ? Math.min(maxWorkers, Math.max(2, requestedWorkers)) : 1;
 
+  const namingMode: BatchNamingMode = raw.namingMode === 'custom' ? 'custom' : 'source';
+  const namingPattern =
+    typeof raw.namingPattern === 'string'
+      ? stripForbiddenPatternChars(raw.namingPattern)
+      : DEFAULT_BATCH_NAMING_PATTERN;
+  // Auto is locked when using the source filename; custom patterns use No transliteration or Transliterate.
+  const namingTransliteration: BatchFilenameTransliteration =
+    namingMode === 'source'
+      ? 'auto'
+      : raw.namingTransliteration === 'transliterate'
+        ? 'transliterate'
+        : 'none';
+
   return {
     direction: raw.direction,
     exportFormat: raw.exportFormat,
@@ -289,6 +309,9 @@ export function normalizeBatchConfig(raw: BatchJobConfig, cpuCores: number): Bat
     pdfUseOcr: raw.pdfUseOcr !== false,
     ocrAutoDetect: raw.ocrAutoDetect !== false,
     ocrLanguages: normalizeOcrLanguages(raw.ocrLanguages),
+    namingMode,
+    namingPattern,
+    namingTransliteration,
   };
 }
 
@@ -340,6 +363,9 @@ export function createInitialBatchConfig(
         memory?.ocrLanguages !== undefined
           ? [...memory.ocrLanguages]
           : [...(settings?.ocr?.enabledLanguages ?? DEFAULT_OCR_LANGUAGES)],
+      namingMode: memory?.namingMode ?? 'source',
+      namingPattern: memory?.namingPattern ?? DEFAULT_BATCH_NAMING_PATTERN,
+      namingTransliteration: memory?.namingTransliteration ?? 'auto',
     },
     cpuCores,
   );
@@ -363,6 +389,13 @@ export type BatchConfigAction =
   | { type: 'setPdfUseOcr'; checked: boolean }
   | { type: 'setOcrAutoDetect'; checked: boolean }
   | { type: 'setOcrLanguages'; languages: string[] }
+  | {
+      type: 'setNamingMode';
+      mode: BatchNamingMode;
+      preferredCustomTransliteration?: Exclude<BatchFilenameTransliteration, 'auto'>;
+    }
+  | { type: 'setNamingPattern'; pattern: string }
+  | { type: 'setNamingTransliteration'; mode: BatchFilenameTransliteration }
   | { type: 'syncExportSettings' };
 
 export function reduceBatchConfig(
@@ -459,6 +492,26 @@ export function reduceBatchConfig(
     case 'setOcrLanguages':
       next = { ...state, ocrLanguages: action.languages };
       break;
+    case 'setNamingMode':
+      next = {
+        ...state,
+        namingMode: action.mode,
+        namingTransliteration:
+          action.mode === 'custom'
+            ? (action.preferredCustomTransliteration ??
+              (state.namingTransliteration === 'transliterate' ? 'transliterate' : 'none'))
+            : 'auto',
+      };
+      break;
+    case 'setNamingPattern':
+      next = { ...state, namingPattern: stripForbiddenPatternChars(action.pattern) };
+      break;
+    case 'setNamingTransliteration':
+      next = {
+        ...state,
+        namingTransliteration: state.namingMode === 'custom' ? action.mode : 'auto',
+      };
+      break;
     case 'syncExportSettings':
       next = {
         ...state,
@@ -494,6 +547,15 @@ export function validateBatchConfig(
       : config.ocrLanguages;
     if (activeCodes.length === 0) {
       return 'batch.validation.noOcrLanguage';
+    }
+  }
+  if (config.namingMode === 'custom') {
+    if (hasForbiddenPatternChars(config.namingPattern)) {
+      return 'batch.validation.invalidNamingPattern';
+    }
+    const trimmed = config.namingPattern.trim();
+    if (!trimmed || trimmed === '.' || trimmed === '..' || /^[ .]+$/.test(trimmed)) {
+      return 'batch.validation.missingNamingPattern';
     }
   }
   return null;

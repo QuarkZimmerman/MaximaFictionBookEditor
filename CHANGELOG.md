@@ -10,8 +10,9 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Unified offline Document export to DOCX and ODT without Microsoft Word or LibreOffice
 - Unified offline Document import for DOCX, legacy DOC, ODT, and RTF (bare or inside ZIP archives)
 - Reversible DOCX and ODT round-trip restoring full FB2 metadata while preserving external edits
-- Settings > Exports > Document and unified Batch Converter support across all four document formats
+- Settings > Exports and Imports > Document, plus unified Batch Converter Document support
 - Configurable TXT export Image placeholders option (None, caption text only, or [Image] placeholder)
+- Batch Converter custom output filename patterns with metadata placeholders and transliteration
 
 ### Added
 
@@ -53,11 +54,21 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   (10–14 pt), Table of Contents placement, footnotes vs endnotes, and *Save in ZIP archive* with
   built-in defaults, per-field *Reset*, *Reset all*, full *Apply* dirty tracking, and per-book
   sticky Save dialog options.
+- *Tools -> Settings -> Imports* now lists **Document** alongside PDF, EPUB, Markdown, TXT, and
+  MOBI so the import format list matches *Settings -> Exports*.
 - *Tools -> Batch Converter...* adds unified unattended Document support in both directions (*From
   FB2 -> Document* bare or ZIP+FBD with batch-only *Export settings...* switching DOCX/ODT and
   parallel Web Worker execution, and *To FB2 <- Document* discovering bare and zipped `.docx`,
   `.doc`, `.odt`, and `.rtf` under one unified *Document* checkbox with automatic FBD pairing and
   warning reporting).
+- *Tools -> Batch Converter...* adds **Output file naming** and **Transliteration** controls across
+  both *From FB2* and *To FB2* tabs (persisted in `batch-converter.json`): *Keep source file name*
+  (default, preserving current behavior with *Transliteration* locked to *Auto*) or *Custom pattern*
+  supporting metadata placeholders `%t%` (title), `%a%` (authors), `%s%` (series), `%sn%` (series
+  number), `%l%` (language), and `%st%` (subtitle) with *No transliteration* (Unicode) or
+  *Transliterate* (Cyrillic/Greek/diacritics to ASCII Latin), automatic cleanup of missing fields
+  and empty brackets, live blocking of OS-disallowed characters in the pattern box, and full
+  cross-platform filename sanitization.
 - *Tools -> Settings -> Exports -> TXT* (and Batch Converter's TXT *Export settings...*) adds an
   **Image placeholders** dropdown controlling how illustrations appear in exported plain text:
   *Always (with [Image] placeholder)* (default), *Only with title or alternative text* (emitting

@@ -6,6 +6,10 @@ import type { BatchPersistedExportSettings, Settings } from '@/rpc/types';
 
 export type BatchDirection = 'fb2ToExport' | 'importToFb2';
 
+export type BatchNamingMode = 'source' | 'custom';
+
+export type BatchFilenameTransliteration = 'auto' | 'none' | 'transliterate';
+
 /** The six full-book formats supported in both directions (Q2: FBD excluded). */
 export type BatchBookFormat = 'epub' | 'mobi' | 'pdf' | 'txt' | 'markdown' | 'docx';
 
@@ -59,6 +63,9 @@ export interface BatchJobConfig {
   pdfUseOcr: boolean;
   ocrAutoDetect: boolean;
   ocrLanguages: string[];
+  namingMode: BatchNamingMode;
+  namingPattern: string;
+  namingTransliteration: BatchFilenameTransliteration;
 }
 
 /**
@@ -82,6 +89,9 @@ export interface BatchSessionMemory {
   pdfUseOcr?: boolean;
   ocrAutoDetect?: boolean;
   ocrLanguages?: string[];
+  namingMode?: BatchNamingMode;
+  namingPattern?: string;
+  namingTransliteration?: BatchFilenameTransliteration;
   zipOverrides: Partial<Record<string, boolean>>;
   exportSettingsOverrides?: BatchExportSettingsOverrides;
   exportSettings?: BatchPersistedExportSettings;

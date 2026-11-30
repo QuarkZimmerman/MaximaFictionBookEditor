@@ -26,7 +26,7 @@ const createDocxExportWorker = () =>
   new Worker(new URL('../workers/docxExportWorker.ts', import.meta.url), { type: 'module' });
 
 export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, signal, onStage, cache } = params;
+  const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
   const { docxWordsLanguage } = await import('@/features/docx/shared/docxWords');
 
   const resolvedSettings = resolveDocxSettings(settings?.docx);
@@ -48,10 +48,12 @@ export async function runFb2ToDocx(params: BatchAdapterContext): Promise<BatchAd
     docId = opened.docId;
     throwIfAborted(signal);
 
+    const target = await claimTarget(opened.description, opened.subtitle);
+
     const [begun, genresList] = await Promise.all([
       rpc.call('docx.write.begin', {
         docId,
-        path: targetPath,
+        path: target.targetPath,
         zip,
         format,
       }),

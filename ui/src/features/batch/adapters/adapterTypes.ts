@@ -4,6 +4,7 @@
  */
 
 import type { CommandContext } from '@/app/commands';
+import type { Description } from '@/model/document';
 import type { RpcClient } from '@/rpc/client';
 import type { GenreEntry, LanguageEntry, PdfAddedFont, Settings, TxtEncodings } from '@/rpc/types';
 
@@ -115,6 +116,11 @@ export class BatchSharedCache {
   }
 }
 
+export interface BatchClaimedTarget {
+  targetPath: string;
+  outputStem: string;
+}
+
 export interface BatchAdapterContext {
   ctx: CommandContext;
   rpc: RpcClient;
@@ -124,6 +130,13 @@ export interface BatchAdapterContext {
   item: BatchDiscoveredItem;
   targetPath: string;
   outputStem: string;
+  /**
+   * Resolves and atomically claims the output target path once book metadata is known.
+   * In `source` naming mode, the target is already claimed upfront and this returns immediately;
+   * in `custom` naming mode, this formats the custom stem, claims the path via `batch.claimTarget`,
+   * and returns the final `{ targetPath, outputStem }` to write.
+   */
+  claimTarget: (description: Description, subtitle?: string) => Promise<BatchClaimedTarget>;
   signal: AbortSignal;
   onStage: (stageKey: string, done: number, total: number) => void;
   cache: BatchSharedCache;

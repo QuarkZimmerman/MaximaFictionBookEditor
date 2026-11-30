@@ -2463,6 +2463,8 @@ export interface RpcMethods {
     result: MaybeJob<{
       docId: string;
       description: Description;
+      /** Leading `<subtitle>` from the main body's opening section, when present. */
+      subtitle?: string;
       binaryCount: number;
       warnings: ValidationIssue[];
     }>;
@@ -2852,6 +2854,10 @@ export interface BatchPersistedSettings {
   pdfUseOcr?: boolean;
   ocrAutoDetect?: boolean;
   ocrLanguages?: string[];
+  /** Custom output filename pattern & transliteration settings (shared by both tabs). */
+  namingMode?: 'source' | 'custom';
+  namingPattern?: string;
+  namingTransliteration?: 'auto' | 'none' | 'transliterate';
   zipOverrides: Record<string, boolean>;
   exportSettings: BatchPersistedExportSettings;
   [extra: string]: unknown;

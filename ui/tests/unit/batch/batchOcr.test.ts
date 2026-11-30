@@ -192,6 +192,9 @@ describe('batch scheduler OCR report aggregation & saved report formatting', () 
       pdfUseOcr: true,
       ocrAutoDetect: true,
       ocrLanguages: ['eng', 'rus'],
+      namingMode: 'source',
+      namingPattern: '%a% - %t%',
+      namingTransliteration: 'auto',
     };
 
     const mockAdapter: BatchAdapterFn = async ({ item }) => {

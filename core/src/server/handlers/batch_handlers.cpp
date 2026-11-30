@@ -118,6 +118,27 @@ std::string read_utf8_string_or(const json& obj, const char* key, const std::str
     return fallback;
 }
 
+std::string sanitize_naming_pattern(const std::string& raw) {
+    bool ok = true;
+    const auto cps = unicode::decode_utf8(raw, &ok);
+    if (!ok) {
+        return "%a% - %t%";
+    }
+    std::string cleaned;
+    cleaned.reserve(raw.size());
+    for (char32_t cp : cps) {
+        if (cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F) || cp == 0x2028 || cp == 0x2029) {
+            continue;
+        }
+        if (cp == U'\\' || cp == U'/' || cp == U':' || cp == U'*' || cp == U'?' || cp == U'"' ||
+            cp == U'<' || cp == U'>' || cp == U'|') {
+            continue;
+        }
+        unicode::append_utf8(cleaned, cp);
+    }
+    return cleaned;
+}
+
 json sanitize_ocr_languages(const json& arr) {
     json out = json::array();
     std::set<std::string> seen;
@@ -235,6 +256,22 @@ json sanitize_batch_settings(const json& raw, const json& global_settings, bool 
         out["ocrLanguages"] = sanitize_ocr_languages(*it);
     } else {
         out["ocrLanguages"] = std::move(global_ocr_languages);
+    }
+
+    const std::string naming_mode = read_utf8_string_or(out, "namingMode", "source");
+    const bool is_custom_naming = (naming_mode == "custom");
+    out["namingMode"] = is_custom_naming ? "custom" : "source";
+
+    const std::string raw_pattern = read_utf8_string_or(out, "namingPattern", "%a% - %t%");
+    out["namingPattern"] = sanitize_naming_pattern(raw_pattern);
+
+    const std::string raw_translit = read_utf8_string_or(out, "namingTransliteration", "auto");
+    if (!is_custom_naming) {
+        out["namingTransliteration"] = "auto";
+    } else if (raw_translit == "transliterate") {
+        out["namingTransliteration"] = "transliterate";
+    } else {
+        out["namingTransliteration"] = "none";
     }
     return out;
 }

@@ -31,6 +31,7 @@ import type {
 } from '@/rpc/types';
 
 import { BatchExportSettingsDialog } from './BatchExportSettingsDialog';
+import { hasForbiddenPatternChars } from './engine/batchFilenameTemplate';
 import {
   applyBatchExportSettingsPatch,
   canRunParallel,
@@ -57,7 +58,9 @@ import {
   type BatchBookFormat,
   type BatchDirection,
   type BatchExportSettingsOverrides,
+  type BatchFilenameTransliteration,
   type BatchJobConfig,
+  type BatchNamingMode,
   type BatchProgressSnapshot,
   type BatchReport,
   type BatchSessionMemory,
@@ -86,6 +89,9 @@ const KNOWN_PERSISTED_KEYS = new Set([
   'pdfUseOcr',
   'ocrAutoDetect',
   'ocrLanguages',
+  'namingMode',
+  'namingPattern',
+  'namingTransliteration',
   'zipOverrides',
   'exportSettings',
 ]);
@@ -133,6 +139,11 @@ function memoryFromPersisted(persisted: BatchPersistedSettings): BatchSessionMem
     ...(persisted.pdfUseOcr !== undefined ? { pdfUseOcr: persisted.pdfUseOcr } : {}),
     ...(persisted.ocrAutoDetect !== undefined ? { ocrAutoDetect: persisted.ocrAutoDetect } : {}),
     ...(persisted.ocrLanguages !== undefined ? { ocrLanguages: [...persisted.ocrLanguages] } : {}),
+    ...(persisted.namingMode !== undefined ? { namingMode: persisted.namingMode } : {}),
+    ...(persisted.namingPattern !== undefined ? { namingPattern: persisted.namingPattern } : {}),
+    ...(persisted.namingTransliteration !== undefined
+      ? { namingTransliteration: persisted.namingTransliteration }
+      : {}),
     zipOverrides: { ...persisted.zipOverrides },
   };
 }
@@ -214,6 +225,10 @@ export function BatchConverterDialog({
   const [config, setConfig] = useState<BatchJobConfig>(() =>
     createInitialBatchConfig(cpuCores, effectiveSettings, initialMemory),
   );
+  const lastCustomTransliterationRef = useRef<Exclude<BatchFilenameTransliteration, 'auto'>>(
+    initialMemory?.namingTransliteration === 'transliterate' ? 'transliterate' : 'none',
+  );
+  const [patternCharRejected, setPatternCharRejected] = useState(false);
   const [progress, setProgress] = useState<BatchProgressSnapshot>(INITIAL_PROGRESS);
   const [report, setReport] = useState<BatchReport | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -275,6 +290,9 @@ export function BatchConverterDialog({
         pdfUseOcr: nextConfig.pdfUseOcr,
         ocrAutoDetect: nextConfig.ocrAutoDetect,
         ocrLanguages: [...nextConfig.ocrLanguages],
+        namingMode: nextConfig.namingMode,
+        namingPattern: nextConfig.namingPattern,
+        namingTransliteration: nextConfig.namingTransliteration,
         zipOverrides,
         exportSettings: cloneExportSettingsOverrides(
           nextExportSettings,
@@ -351,6 +369,11 @@ export function BatchConverterDialog({
     (action: BatchConfigAction, overrideSettings?: Settings | null) => {
       const targetSettings = overrideSettings !== undefined ? overrideSettings : effectiveSettings;
       setValidationError(null);
+      if (action.type === 'setNamingMode') {
+        setPatternCharRejected(false);
+      } else if (action.type === 'setNamingTransliteration' && action.mode !== 'auto') {
+        lastCustomTransliterationRef.current = action.mode;
+      }
       if (action.type === 'setZipOutput') {
         const key = zipOverrideKey(config.direction, config.exportFormat);
         zipOverridesRef.current = { ...zipOverridesRef.current, [key]: action.checked };
@@ -1065,6 +1088,113 @@ export function BatchConverterDialog({
               />
               <span>{t('batch.paths.keepTree')}</span>
             </label>
+          </fieldset>
+
+          <fieldset className="mfbe-batch-fieldset" data-testid="batch-naming-fieldset">
+            <legend>{t('batch.naming.group')}</legend>
+            <div className="mfbe-batch-naming-row">
+              <label className="mfbe-batch-label" htmlFor="batch-naming-mode">
+                {t('batch.naming.modeLabel')}
+              </label>
+              <select
+                id="batch-naming-mode"
+                className="mfbe-batch-select"
+                data-testid="batch-naming-mode"
+                value={config.namingMode}
+                disabled={running}
+                onChange={(event) => {
+                  const mode = event.target.value as BatchNamingMode;
+                  dispatch({
+                    type: 'setNamingMode',
+                    mode,
+                    ...(mode === 'custom'
+                      ? { preferredCustomTransliteration: lastCustomTransliterationRef.current }
+                      : {}),
+                  });
+                }}
+                {...tip(
+                  t(
+                    config.namingMode === 'custom'
+                      ? 'batch.tips.namingModeCustom'
+                      : 'batch.tips.namingModeSource',
+                  ),
+                )}
+              >
+                <option value="source">{t('batch.naming.modeSource')}</option>
+                <option value="custom">{t('batch.naming.modeCustom')}</option>
+              </select>
+
+              <label
+                className={`mfbe-batch-naming-translit-label${config.namingMode !== 'custom' ? ' disabled' : ''}`}
+                htmlFor="batch-naming-transliteration"
+              >
+                {t('batch.naming.transliterationLabel')}
+              </label>
+              <select
+                id="batch-naming-transliteration"
+                className="mfbe-batch-select"
+                data-testid="batch-naming-transliteration"
+                value={config.namingMode === 'custom' ? config.namingTransliteration : 'auto'}
+                disabled={running || config.namingMode !== 'custom'}
+                onChange={(event) =>
+                  dispatch({
+                    type: 'setNamingTransliteration',
+                    mode: event.target.value as BatchFilenameTransliteration,
+                  })
+                }
+                {...tip(t('batch.tips.namingTransliteration'))}
+              >
+                <option value="auto" disabled={config.namingMode === 'custom'}>
+                  {t('batch.naming.transliteration.auto')}
+                </option>
+                <option value="none">{t('batch.naming.transliteration.none')}</option>
+                <option value="transliterate">
+                  {t('batch.naming.transliteration.transliterate')}
+                </option>
+              </select>
+            </div>
+
+            <div className="mfbe-batch-row">
+              <label
+                className={`mfbe-batch-label${config.namingMode !== 'custom' ? ' disabled' : ''}`}
+                htmlFor="batch-naming-pattern"
+              >
+                {t('batch.naming.patternLabel')}
+              </label>
+              <input
+                id="batch-naming-pattern"
+                type="text"
+                className="mfbe-batch-path-input"
+                data-testid="batch-naming-pattern"
+                value={config.namingPattern}
+                placeholder={t('batch.naming.patternPlaceholder')}
+                disabled={running || config.namingMode !== 'custom'}
+                onKeyDown={(event) => {
+                  if (
+                    !event.ctrlKey &&
+                    !event.metaKey &&
+                    !event.altKey &&
+                    event.key.length === 1 &&
+                    hasForbiddenPatternChars(event.key)
+                  ) {
+                    event.preventDefault();
+                    setPatternCharRejected(true);
+                  }
+                }}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  setPatternCharRejected(hasForbiddenPatternChars(raw));
+                  dispatch({ type: 'setNamingPattern', pattern: raw });
+                }}
+                {...tip(t('batch.tips.namingPattern'))}
+              />
+            </div>
+
+            {patternCharRejected && config.namingMode === 'custom' ? (
+              <span className="mfbe-batch-note" data-testid="batch-naming-invalid-char-notice">
+                {t('batch.naming.invalidCharsNote')}
+              </span>
+            ) : null}
           </fieldset>
 
           <fieldset className="mfbe-batch-fieldset">

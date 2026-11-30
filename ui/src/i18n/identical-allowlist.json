@@ -50,6 +50,7 @@
     "batch.report.badgeOcr",
     "batch.reportFile.ocr",
     "batch.reportFile.ocrHeading",
-    "batch.reportFile.ocrDetailPrefix"
+    "batch.reportFile.ocrDetailPrefix",
+    "batch.naming.patternPlaceholder"
   ]
 }

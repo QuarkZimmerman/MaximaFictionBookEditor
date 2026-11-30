@@ -187,6 +187,28 @@
   flex-shrink: 0;
 }
 
+.mfbe-batch-label.disabled,
+.mfbe-batch-naming-translit-label.disabled {
+  opacity: 0.6;
+}
+
+.mfbe-batch-naming-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.mfbe-batch-naming-row label.mfbe-batch-label {
+  min-width: 120px;
+  flex-shrink: 0;
+}
+
+.mfbe-batch-naming-translit-label {
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
 .mfbe-batch-path-input {
   flex: 1;
   min-width: 0;

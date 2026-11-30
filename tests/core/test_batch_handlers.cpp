@@ -733,3 +733,94 @@ TEST_CASE("batch.settings.get and batch.settings.save persist copy of global exp
     CHECK(winner["parallel"] == true);
     CHECK(winner["workerCount"] == 6);
 }
+
+TEST_CASE(
+    "batch.settings sanitizes namingMode, namingPattern, namingTransliteration and batch.openDoc "
+    "extracts leading subtitle",
+    "[batch][rpc]") {
+    BatchFixture f;
+
+    // Default naming fields on fresh config.
+    const json fresh = f.ws.call("batch.settings.get", json::object());
+    REQUIRE(fresh.contains("result"));
+    const json& s0 = fresh["result"]["settings"];
+    CHECK(s0["namingMode"] == "source");
+    CHECK(s0["namingPattern"] == "%a% - %t%");
+    CHECK(s0["namingTransliteration"] == "auto");
+
+    // Saving custom mode strips forbidden OS/control characters and keeps transliterate.
+    json custom = s0;
+    custom["namingMode"] = "custom";
+    custom["namingPattern"] = "%t%\\/:*?\"<>|\r\n by %a% - %s% (%sn%)";
+    custom["namingTransliteration"] = "transliterate";
+    const json saved_custom = f.ws.call("batch.settings.save", json{{"settings", custom}});
+    REQUIRE(saved_custom.contains("result"));
+    CHECK(saved_custom["result"]["settings"]["namingMode"] == "custom");
+    CHECK(saved_custom["result"]["settings"]["namingPattern"] == "%t% by %a% - %s% (%sn%)");
+    CHECK(saved_custom["result"]["settings"]["namingTransliteration"] == "transliterate");
+
+    // Re-reading from disk preserves sanitized pattern & transliteration.
+    const json reloaded = f.ws.call("batch.settings.get", json::object());
+    CHECK(reloaded["result"]["settings"]["namingMode"] == "custom");
+    CHECK(reloaded["result"]["settings"]["namingPattern"] == "%t% by %a% - %s% (%sn%)");
+    CHECK(reloaded["result"]["settings"]["namingTransliteration"] == "transliterate");
+
+    // Switching back to source mode locks namingTransliteration to "auto".
+    json source_again = reloaded["result"]["settings"];
+    source_again["namingMode"] = "source";
+    source_again["namingTransliteration"] = "transliterate";
+    const json saved_source = f.ws.call("batch.settings.save", json{{"settings", source_again}});
+    REQUIRE(saved_source.contains("result"));
+    CHECK(saved_source["result"]["settings"]["namingMode"] == "source");
+    CHECK(saved_source["result"]["settings"]["namingTransliteration"] == "auto");
+
+    // batch.openDoc extracts a leading <subtitle> from the main body's opening section while
+    // ignoring ornament dividers like "* * *" and post-prose subtitles.
+    const fs::path book_with_sub = f.data.path() / "with-subtitle.fb2";
+    atomic_file::write_atomic(
+        book_with_sub,
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\">\n"
+        "  <description><title-info>"
+        "    <genre>adv_history</genre>"
+        "    <author><first-name>Александр</first-name><last-name>Дюма</last-name></author>"
+        "    <book-title>Три мушкетера</book-title>"
+        "    <lang>ru</lang>"
+        "  </title-info></description>\n"
+        "  <body><section>"
+        "    <title><p>Три мушкетера</p></title>"
+        "    <subtitle>* * *</subtitle>"
+        "    <subtitle>Исторический   роман</subtitle>"
+        "    <p>Первая глава.</p>"
+        "  </section></body>\n"
+        "</FictionBook>\n");
+
+    const json opened_sub =
+        f.call_maybe_job("batch.openDoc", json{{"path", platform::utf8_from_path(book_with_sub)}});
+    REQUIRE(opened_sub.contains("docId"));
+    CHECK(opened_sub["subtitle"] == "Исторический роман");
+    f.ws.call("doc.close", json{{"docId", opened_sub["docId"]}});
+
+    const fs::path book_post_prose_sub = f.data.path() / "post-prose-subtitle.fb2";
+    atomic_file::write_atomic(
+        book_post_prose_sub,
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\">\n"
+        "  <description><title-info>"
+        "    <genre>adv_history</genre>"
+        "    <author><first-name>A</first-name><last-name>B</last-name></author>"
+        "    <book-title>No Book Subtitle</book-title>"
+        "    <lang>en</lang>"
+        "  </title-info></description>\n"
+        "  <body><section>"
+        "    <p>Opening paragraph.</p>"
+        "    <subtitle>In-chapter subheading</subtitle>"
+        "  </section></body>\n"
+        "</FictionBook>\n");
+
+    const json opened_no_sub = f.call_maybe_job(
+        "batch.openDoc", json{{"path", platform::utf8_from_path(book_post_prose_sub)}});
+    REQUIRE(opened_no_sub.contains("docId"));
+    CHECK_FALSE(opened_no_sub.contains("subtitle"));
+    f.ws.call("doc.close", json{{"docId", opened_no_sub["docId"]}});
+}

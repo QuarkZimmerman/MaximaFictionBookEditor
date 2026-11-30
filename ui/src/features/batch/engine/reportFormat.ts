@@ -80,6 +80,16 @@ export function formatBatchReportText(
       : t('batch.reportFile.parallelNo');
   lines.push(`${padLabel(t('batch.reportFile.parallel'))}${parallelText}`);
 
+  if (report.config.namingMode === 'custom') {
+    const translitLabel = t(`batch.naming.transliteration.${report.config.namingTransliteration}`);
+    lines.push(
+      `${padLabel(t('batch.reportFile.naming'))}${t('batch.reportFile.namingCustom', {
+        pattern: report.config.namingPattern,
+        transliteration: translitLabel,
+      })}`,
+    );
+  }
+
   if (report.config.direction === 'fb2ToExport') {
     lines.push(`${padLabel(t('batch.reportFile.fixBroken'))}${yesNo(report.config.fixBroken)}`);
     if (report.exportDefaultsSummary) {

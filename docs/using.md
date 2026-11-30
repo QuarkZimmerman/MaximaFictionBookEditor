@@ -724,13 +724,27 @@ each format converter load on demand only when used.
     Destination and defaults *Keep folder tree structure* to checked while *Include subfolders* is checked
     (mirroring the source tree in the destination folder).
   - *Overwrite existing files* starts unchecked on first open. All Batch Converter settings — paths,
-    direction, formats, *In-place*, *Fix broken*, *Overwrite*, ZIP choices, parallel thread count,
-    and per-format export settings — are persisted in `batch-converter.json` across restarts (when
-    multiple converter dialogs are open, the last dialog closed wins), while global `settings.json`
-    is never modified. When *Overwrite existing files* is unchecked, existing outputs are preserved
-    and recorded as Skipped; when checked, existing outputs are replaced atomically once conversion
-    succeeds, while overwriting an input file with itself or overwriting the currently open editor
-    book is always refused and reported as Failed.
+    direction, formats, *In-place*, *Fix broken*, *Overwrite*, ZIP choices, output file naming
+    pattern and transliteration, parallel thread count, and per-format export settings — are
+    persisted in `batch-converter.json` across restarts (when multiple converter dialogs are open,
+    the last dialog closed wins), while global `settings.json` is never modified. When *Overwrite
+    existing files* is unchecked, existing outputs are preserved and recorded as Skipped; when
+    checked, existing outputs are replaced atomically once conversion succeeds, while overwriting
+    an input file with itself or overwriting the currently open editor book is always refused and
+    reported as Failed.
+- **Output file naming and transliteration** (shared by both *From FB2* and *To FB2* tabs):
+  - **Keep source file name** (default): keeps the source file's base name (archive name for
+    single-book ZIPs, `<archive>/<entry>` for multi-book ZIPs). The pattern input is disabled and
+    *Transliteration* is locked to *Auto* (unchanged default behavior).
+  - **Custom pattern**: enables the pattern box and *Transliteration* (*No transliteration* to keep
+    original Unicode characters, or *Transliterate* to convert non-Latin letters to ASCII Latin
+    while leaving already-Latin text untouched). Supported metadata placeholders are `%t%` (title),
+    `%a%` (authors), `%s%` (series), `%sn%` (series number), `%l%` (language), and `%st%`
+    (subtitle, read from `<custom-info info-type="subtitle">` or a leading `<subtitle>` in the main
+    body) — for example `%t% by %a% - %s% (%sn%)`. Empty fields and empty brackets are cleaned up
+    automatically, OS-disallowed characters (`\ / : * ? " < > |` and line breaks) are blocked in
+    the template box and sanitized in metadata values, Windows reserved device names are guarded,
+    and stems fall back to the source file name when all placeholders are empty.
 - **Parallel conversion, modal lock, and *Cancel***:
   - *Parallel conversion* runs multiple conversions concurrently with a worker-count selector defaulting to
     `logical CPU cores - 1` (adjustable from `2` up to `cores - 1`; disabled on 1–2 core systems). When

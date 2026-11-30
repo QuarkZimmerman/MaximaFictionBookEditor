@@ -33,7 +33,7 @@ const createMobiExportWorker = () =>
   new Worker(new URL('../workers/mobiExportWorker.ts', import.meta.url), { type: 'module' });
 
 export async function runFb2ToMobi(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, signal, onStage, cache } = params;
+  const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
   const { mobiWordsLanguage } = await import('@/features/mobi/shared/words');
 
   const mobiSettings = settings?.mobi;
@@ -59,10 +59,12 @@ export async function runFb2ToMobi(params: BatchAdapterContext): Promise<BatchAd
     docId = opened.docId;
     throwIfAborted(signal);
 
+    const target = await claimTarget(opened.description, opened.subtitle);
+
     const [begun, genresList] = await Promise.all([
       rpc.call('mobi.write.begin', {
         docId,
-        path: targetPath,
+        path: target.targetPath,
         format,
         zip,
       }),

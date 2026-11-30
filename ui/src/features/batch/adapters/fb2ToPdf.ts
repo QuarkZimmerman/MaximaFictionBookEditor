@@ -9,6 +9,7 @@ import { pdfPageSize } from '@/features/pdf/pageSizes';
 import { pdfPartUrl } from '@/model/binaryUrls';
 import type { PdfPageSizeId } from '@/rpc/types';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
 import {
   closeEphemeralDoc,
@@ -35,8 +36,7 @@ async function uploadPdfPart(
 }
 
 export async function runFb2ToPdf(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, outputStem, signal, onStage, cache } =
-    params;
+  const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
   const [{ paginate }, { wordsLanguage }] = await Promise.all([
     import('@/features/pdf/export/paginator'),
     import('@/features/pdf/export/words'),
@@ -63,8 +63,13 @@ export async function runFb2ToPdf(params: BatchAdapterContext): Promise<BatchAda
     const { document } = opened;
     throwIfAborted(signal);
 
+    const target = await claimTarget(
+      document.description,
+      extractLeadingBookSubtitle(document.bodies),
+    );
+
     const begun = await rpc.call('pdf.export.begin', {
-      path: targetPath,
+      path: target.targetPath,
       pageSize: pageSizeId,
       docId,
       zip,
@@ -131,7 +136,7 @@ export async function runFb2ToPdf(params: BatchAdapterContext): Promise<BatchAda
     }
 
     const titleInfo = document.description.titleInfo;
-    const fileTitle = outputStem;
+    const fileTitle = target.outputStem;
     const genresList = await cache.getGenres();
     const language = wordsLanguage(titleInfo.lang);
     const genreMap = new Map(

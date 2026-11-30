@@ -46,7 +46,7 @@ test.describe('US3 (feature 020) - Settings Imports and OCR tabs @platform', () 
     test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
   });
 
-  test('Imports tab shows all 5 formats with PDF Use OCR default true and persists changes', async ({
+  test('Imports tab shows all 6 formats including Document with PDF Use OCR default true and persists changes', async ({
     core,
     page,
   }) => {
@@ -57,9 +57,19 @@ test.describe('US3 (feature 020) - Settings Imports and OCR tabs @platform', () 
 
     const format = page.getByTestId('settings-imports-format');
     await expect(format).toHaveValue('pdf');
+    await expect(format.locator('option')).toHaveText([
+      'PDF',
+      'EPUB',
+      'Markdown',
+      'TXT',
+      'MOBI',
+      'Document',
+    ]);
     await expect(page.getByTestId('settings-imports-pdf-use-ocr')).toBeChecked();
 
     await format.selectOption('epub');
+    await expect(page.getByTestId('settings-imports-none')).toBeVisible();
+    await format.selectOption('docx');
     await expect(page.getByTestId('settings-imports-none')).toBeVisible();
     await format.selectOption('pdf');
 

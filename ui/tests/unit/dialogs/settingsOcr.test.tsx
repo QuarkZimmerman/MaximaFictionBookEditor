@@ -43,7 +43,7 @@ function makeReport(overrides: Partial<OcrCatalogReport> = {}): OcrCatalogReport
 }
 
 describe('Settings -> Imports page (T040)', () => {
-  it('lists all 5 top-level formats, defaults PDF Use OCR to true, and shows note on other 4', async () => {
+  it('lists all 6 top-level formats including Document, defaults PDF Use OCR to true, and shows note on other 5', async () => {
     await initI18n({ language: 'en' });
     await changeLanguage('en');
     const changes: unknown[] = [];
@@ -74,6 +74,7 @@ describe('Settings -> Imports page (T040)', () => {
       'Markdown',
       'TXT',
       'MOBI',
+      'Document',
     ]);
     expect(select).toHaveValue('pdf');
 
@@ -83,7 +84,7 @@ describe('Settings -> Imports page (T040)', () => {
     expect(useOcr).not.toBeChecked();
     expect(changes.at(-1)).toEqual({ pdf: { useOcr: false } });
 
-    for (const fmt of ['epub', 'markdown', 'txt', 'mobi']) {
+    for (const fmt of ['epub', 'markdown', 'txt', 'mobi', 'docx']) {
       await user.selectOptions(select, fmt);
       expect(screen.getByTestId('settings-imports-none')).toHaveTextContent(
         'no import settings yet',

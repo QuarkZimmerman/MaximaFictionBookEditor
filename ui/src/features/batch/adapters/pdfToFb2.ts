@@ -10,6 +10,7 @@ import type { BinaryMeta } from '@/model/document';
 import { isRpcError } from '@/rpc/client';
 import { RpcErrorCode, type PdfImportOcrSummary } from '@/rpc/types';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import { pathBasename } from '../engine/paths';
 import type { BatchOcrReportEntry } from '../engine/types';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
@@ -90,7 +91,7 @@ function formatBatchOcrReason(
 }
 
 export async function runPdfToFb2(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, config, item, targetPath, outputStem, signal, onStage, cache, settings } =
+  const { ctx, rpc, config, item, outputStem, claimTarget, signal, onStage, cache, settings } =
     params;
 
   const [
@@ -513,10 +514,11 @@ export async function runPdfToFb2(params: BatchAdapterContext): Promise<BatchAda
     }
 
     throwIfAborted(signal);
+    const target = await claimTarget(book.description, extractLeadingBookSubtitle(book.bodies));
     onStage('batch.progress.stageWriting', 0, 1);
-    await saveEphemeralFb2(rpc, docId, book, targetPath, {
+    await saveEphemeralFb2(rpc, docId, book, target.targetPath, {
       zipOutput: config.zipOutput,
-      outputStem,
+      outputStem: target.outputStem,
       signal,
       onProgress: (d, tot) => onStage('batch.progress.stageWriting', d, Math.max(tot, 1)),
     });

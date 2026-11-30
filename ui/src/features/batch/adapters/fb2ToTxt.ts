@@ -7,6 +7,7 @@
 import { defaultEncoding } from '@/features/txt/encodings';
 import { normaliseGenres, normaliseLanguages } from '@/views/description/resources';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import type { TxtExportWorkerRequest } from '../workers/txtExportWorker';
 import { runWorkerTask } from '../workers/workerCall';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
@@ -24,8 +25,7 @@ function characterName(char: string): string {
 }
 
 export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, outputStem, signal, onStage, cache } =
-    params;
+  const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
 
   let docId: string | null = null;
   try {
@@ -40,6 +40,11 @@ export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAda
     docId = opened.docId;
     const { document } = opened;
     throwIfAborted(signal);
+
+    const target = await claimTarget(
+      document.description,
+      extractLeadingBookSubtitle(document.bodies),
+    );
 
     const [txtEncodings, genresRaw, languagesRaw, version] = await Promise.all([
       cache.getTxtEncodings(),
@@ -69,7 +74,7 @@ export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAda
       {
         document,
         lists: { genres: genreList, languages: languageList },
-        fileStem: outputStem,
+        fileStem: target.outputStem,
         version,
         imagePlaceholders: settings?.txt?.imagePlaceholders ?? 'all',
       },
@@ -83,7 +88,7 @@ export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAda
       () =>
         rpc.call('txt.export', {
           docId: docId!,
-          path: targetPath,
+          path: target.targetPath,
           text: layout.text,
           encoding,
           bom,
@@ -105,7 +110,7 @@ export async function runFb2ToTxt(params: BatchAdapterContext): Promise<BatchAda
           count: r.count,
         }),
       ),
-      ...(layout.missingTitle ? [ctx.t('txt.summary.noTitle', { detail: outputStem })] : []),
+      ...(layout.missingTitle ? [ctx.t('txt.summary.noTitle', { detail: target.outputStem })] : []),
     ];
     return { warnings, ...(opened.repairedReason ? { fixedReason: opened.repairedReason } : {}) };
   } finally {

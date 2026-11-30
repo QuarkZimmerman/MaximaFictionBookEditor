@@ -77,6 +77,7 @@
 #include <mfbe/platform.hpp>
 #include <mfbe/templates.hpp>
 #include <mfbe/text_encoding.hpp>
+#include <mfbe/unicode.hpp>
 #include <mfbe/validator.hpp>
 
 #include <algorithm>
@@ -1507,6 +1508,77 @@ void register_doc_handlers(rpc::RpcRouter& router, Services& services) {
                 add_source(full_doc, *opened);
                 std::string wire = full_doc.dump();
                 json description = model::to_json(opened->read.document.description);
+                // Extract book-level leading <subtitle> from the main body's opening section so
+                // headless batch export workers can format custom %st% filenames without parsing
+                // the body AST on the UI thread.
+                std::string leading_subtitle;
+                if (!opened->read.document.bodies.empty()) {
+                    const model::Node* main_body = &opened->read.document.bodies.front();
+                    for (const model::Node& body : opened->read.document.bodies) {
+                        const auto name = body.attr_string("name");
+                        if (!name || name->empty()) {
+                            main_body = &body;
+                            break;
+                        }
+                    }
+                    const model::Node* first_section = nullptr;
+                    for (const model::Node& child : main_body->content) {
+                        if (child.type == "section") {
+                            first_section = &child;
+                            break;
+                        }
+                    }
+                    if (first_section != nullptr) {
+                        auto collect_text = [](const auto& self, const model::Node& node,
+                                               std::string& out) -> void {
+                            if (node.is_text()) {
+                                out.append(node.text);
+                                return;
+                            }
+                            for (const model::Node& child : node.content) {
+                                self(self, child, out);
+                            }
+                        };
+                        for (const model::Node& child : first_section->content) {
+                            if (child.type == "title" || child.type == "epigraph" ||
+                                child.type == "image" || child.type == "empty-line" ||
+                                child.type == "annotation") {
+                                continue;
+                            }
+                            if (child.type == "subtitle") {
+                                std::string raw;
+                                collect_text(collect_text, child, raw);
+                                std::string collapsed;
+                                bool has_alnum = false;
+                                bool pending_space = false;
+                                for (char32_t cp : unicode::decode_utf8(raw)) {
+                                    const bool is_ws = (cp == U' ' || cp == U'\t' || cp == U'\r' ||
+                                                        cp == U'\n' || cp == 0x00A0);
+                                    if (is_ws) {
+                                        if (!collapsed.empty()) {
+                                            pending_space = true;
+                                        }
+                                        continue;
+                                    }
+                                    if (pending_space) {
+                                        collapsed.push_back(' ');
+                                        pending_space = false;
+                                    }
+                                    if (unicode::is_letter(cp) || (cp >= U'0' && cp <= U'9')) {
+                                        has_alnum = true;
+                                    }
+                                    unicode::append_utf8(collapsed, cp);
+                                }
+                                if (has_alnum) {
+                                    leading_subtitle = std::move(collapsed);
+                                    break;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                }
                 const std::size_t binary_count = opened->read.document.binaries.size();
                 json warnings = issues_json(opened->read.warnings);
                 // Store before registering so the HTTP route is ready immediately upon job.done.
@@ -1528,10 +1600,14 @@ void register_doc_handlers(rpc::RpcRouter& router, Services& services) {
                                         json{{"docId", doc_id}});
                 }
                 control.progress("done", 100, 100);
-                return json{{"docId", doc_id},
+                json result{{"docId", doc_id},
                             {"description", std::move(description)},
                             {"binaryCount", binary_count},
                             {"warnings", std::move(warnings)}};
+                if (!leading_subtitle.empty()) {
+                    result["subtitle"] = std::move(leading_subtitle);
+                }
+                return result;
             });
         return json{{"jobId", job_id}};
     });

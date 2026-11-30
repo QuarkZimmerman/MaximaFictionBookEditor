@@ -1,7 +1,8 @@
 /**
  * Feature 020 (T042, US3): Settings -> Imports page, mirroring ExportsPage.tsx with a top-level
- * format selector (PDF, EPUB, Markdown, TXT, MOBI), PDF Use OCR default (`Settings.imports.pdf.useOcr`),
- * and a clear informational note for formats without import settings yet.
+ * format selector (PDF, EPUB, Markdown, TXT, MOBI, Document), PDF Use OCR default
+ * (`Settings.imports.pdf.useOcr`), and a clear informational note for formats without import
+ * settings yet.
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +12,7 @@ import type { Settings } from '@/rpc/types';
 
 import { CheckField, GroupBox } from './controls';
 
-const IMPORT_FORMATS = ['pdf', 'epub', 'markdown', 'txt', 'mobi'] as const;
+const IMPORT_FORMATS = ['pdf', 'epub', 'markdown', 'txt', 'mobi', 'docx'] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 
 export interface ImportsPageProps {

@@ -109,11 +109,14 @@ export interface ResolvedBatchTarget {
 
 /**
  * Computes the deterministic target file path for `item` under `config` and `settings`.
+ * When `stemOverride` is provided (custom filename pattern), the resolved output directory and
+ * extension stay identical while the base filename stem is replaced with `stemOverride`.
  */
 export function resolveBatchTargetPath(
   item: BatchDiscoveredItem,
   config: BatchJobConfig,
   settings: Settings | null,
+  stemOverride?: string,
 ): ResolvedBatchTarget {
   const mobiFormat: MobiFormat = settings?.mobi?.format ?? 'joint';
   const docxFormat: DocumentExportFormat = settings?.docx?.defaultFormat ?? 'docx';
@@ -150,9 +153,11 @@ export function resolveBatchTargetPath(
     outputStem = stripBookStem(pathBasename(item.sourcePath));
   }
 
+  const finalStem = stemOverride && stemOverride.length > 0 ? stemOverride : outputStem;
+
   return {
-    targetPath: joinPath(outputDir, outputStem + extension),
-    outputStem,
+    targetPath: joinPath(outputDir, finalStem + extension),
+    outputStem: finalStem,
     extension,
   };
 }
