@@ -144,6 +144,7 @@ const std::vector<Field>& schema() {
         enumeration("txt.encodings.other", txt_encodings()),
         field("txt.bom", Kind::boolean),
         field("txt.zip", Kind::boolean),
+        enumeration("txt.imagePlaceholders", {"none", "titledOnly", "all"}),
         // Feature 018 (contracts/settings.md): MOBI export defaults.
         enumeration("mobi.format", {"mobi7", "joint", "kf8"}),
         enumeration("mobi.tocPlacement", {"afterTitle", "end", "none"}),
@@ -151,7 +152,8 @@ const std::vector<Field>& schema() {
         enumeration("mobi.openAt", {"titlePage", "mainText"}),
         field("mobi.kf8PopupFootnotes", Kind::boolean),
         field("mobi.zip", Kind::boolean),
-        // Feature 023 (contracts/settings.md): DOCX export defaults.
+        // Feature 023/024 (contracts/settings.md): Document (DOCX / ODT) export defaults.
+        enumeration("docx.defaultFormat", {"docx", "odt"}),
         enumeration("docx.defaultPageSize",
                     {"a4", "b5", "a5", "b6", "a6", "legal", "letter", "executive", "statement"}),
         enumeration("docx.margins", {"narrow", "standard", "wide", "custom"}),
@@ -765,7 +767,8 @@ json defaults() {
             {"uk", "windows-1251"},
             {"other", "utf-8"}}},
           {"bom", false},
-          {"zip", false}}},
+          {"zip", false},
+          {"imagePlaceholders", "all"}}},
         {"mobi",
          {{"format", "joint"},
           {"tocPlacement", "afterTitle"},
@@ -774,7 +777,8 @@ json defaults() {
           {"kf8PopupFootnotes", true},
           {"zip", false}}},
         {"docx",
-         {{"defaultPageSize", "a4"},
+         {{"defaultFormat", "docx"},
+          {"defaultPageSize", "a4"},
           {"margins", "standard"},
           {"customMargin", 22},
           {"fontFamily", "Georgia"},

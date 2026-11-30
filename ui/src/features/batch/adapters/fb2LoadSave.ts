@@ -125,6 +125,7 @@ export interface EphemeralOpenedBook {
 export interface EphemeralHeadlessBook {
   docId: string;
   description: Description;
+  subtitle?: string;
   binaryCount: number;
   warnings: ValidationIssue[];
   repairedReason?: string;

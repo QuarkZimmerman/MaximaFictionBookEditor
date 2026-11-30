@@ -77,6 +77,7 @@
 #include <mfbe/platform.hpp>
 #include <mfbe/templates.hpp>
 #include <mfbe/text_encoding.hpp>
+#include <mfbe/unicode.hpp>
 #include <mfbe/validator.hpp>
 
 #include <algorithm>
@@ -405,9 +406,11 @@ ArchiveChoice choose_entry(const std::string& path, const std::optional<std::str
                 if (mobi::is_mobi_extension(name) && !data.contains("reason")) {
                     data["reason"] = "mobiInArchive";
                 }
-                // Feature 023 (FR-017): a DOCX and no FB2/FBD points to the DOCX import.
-                if (docx::is_docx_extension(name) && !data.contains("reason")) {
+                // Features 023 & 024: a DOCX/ODT/DOC/RTF without FB2/FBD points to Document import.
+                if (const auto fmt = docx::document_format_from_extension(name);
+                    fmt && !data.contains("reason")) {
                     data["reason"] = "docxInArchive";
+                    data["format"] = docx::document_input_format_name(*fmt);
                 }
             }
         }
@@ -446,10 +449,12 @@ void refuse_other_archives(const fs::path& file) {
     if (kind == archive::Kind::zip && epub::is_epub(file)) {
         throw not_fictionbook(platform::utf8_from_path(file), "epub");
     }
-    // Feature 023 (FR-017): bare DOCX files are refused before ZIP-of-books handling and come in
-    // through File > Import > DOCX File (ZIP archives pairing DOCX + FBD stay FBD ZIP Packages).
-    if (kind == archive::Kind::zip && docx::is_bare_docx_file(file)) {
-        throw not_fictionbook(platform::utf8_from_path(file), "docx");
+    // Features 023 & 024: bare DOCX, ODT, DOC, and RTF files are refused before ZIP-of-books
+    // handling and come in through File > Import > Document File (ZIP archives pairing any of them
+    // with an FBD continue opening as FBD ZIP Packages).
+    if (const auto doc_fmt = docx::detect_bare_document_file(file)) {
+        throw not_fictionbook(platform::utf8_from_path(file),
+                              docx::document_input_format_name(*doc_fmt));
     }
     // Feature 016 (D4): a PDF is not opened either; it comes in through File > Import > PDF File.
     // Its header may follow some bytes of something else (PDF 32000-1 7.5.2): the first kilobyte is
@@ -469,8 +474,9 @@ void refuse_other_archives(const fs::path& file) {
     if (extension == ".txt") {
         throw not_fictionbook(platform::utf8_from_path(file), "txt");
     }
-    if (extension == ".docx") {
-        throw not_fictionbook(platform::utf8_from_path(file), "docx");
+    if (const auto ext_fmt = docx::document_format_from_extension(extension)) {
+        throw not_fictionbook(platform::utf8_from_path(file),
+                              docx::document_input_format_name(*ext_fmt));
     }
     // Feature 018 (FR-020): MOBI / KF8 / PalmDOC files are refused by extension or PalmDB magic
     // and come in through File > Import > MOBI File.
@@ -1502,6 +1508,77 @@ void register_doc_handlers(rpc::RpcRouter& router, Services& services) {
                 add_source(full_doc, *opened);
                 std::string wire = full_doc.dump();
                 json description = model::to_json(opened->read.document.description);
+                // Extract book-level leading <subtitle> from the main body's opening section so
+                // headless batch export workers can format custom %st% filenames without parsing
+                // the body AST on the UI thread.
+                std::string leading_subtitle;
+                if (!opened->read.document.bodies.empty()) {
+                    const model::Node* main_body = &opened->read.document.bodies.front();
+                    for (const model::Node& body : opened->read.document.bodies) {
+                        const auto name = body.attr_string("name");
+                        if (!name || name->empty()) {
+                            main_body = &body;
+                            break;
+                        }
+                    }
+                    const model::Node* first_section = nullptr;
+                    for (const model::Node& child : main_body->content) {
+                        if (child.type == "section") {
+                            first_section = &child;
+                            break;
+                        }
+                    }
+                    if (first_section != nullptr) {
+                        auto collect_text = [](const auto& self, const model::Node& node,
+                                               std::string& out) -> void {
+                            if (node.is_text()) {
+                                out.append(node.text);
+                                return;
+                            }
+                            for (const model::Node& child : node.content) {
+                                self(self, child, out);
+                            }
+                        };
+                        for (const model::Node& child : first_section->content) {
+                            if (child.type == "title" || child.type == "epigraph" ||
+                                child.type == "image" || child.type == "empty-line" ||
+                                child.type == "annotation") {
+                                continue;
+                            }
+                            if (child.type == "subtitle") {
+                                std::string raw;
+                                collect_text(collect_text, child, raw);
+                                std::string collapsed;
+                                bool has_alnum = false;
+                                bool pending_space = false;
+                                for (char32_t cp : unicode::decode_utf8(raw)) {
+                                    const bool is_ws = (cp == U' ' || cp == U'\t' || cp == U'\r' ||
+                                                        cp == U'\n' || cp == 0x00A0);
+                                    if (is_ws) {
+                                        if (!collapsed.empty()) {
+                                            pending_space = true;
+                                        }
+                                        continue;
+                                    }
+                                    if (pending_space) {
+                                        collapsed.push_back(' ');
+                                        pending_space = false;
+                                    }
+                                    if (unicode::is_letter(cp) || (cp >= U'0' && cp <= U'9')) {
+                                        has_alnum = true;
+                                    }
+                                    unicode::append_utf8(collapsed, cp);
+                                }
+                                if (has_alnum) {
+                                    leading_subtitle = std::move(collapsed);
+                                    break;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                }
                 const std::size_t binary_count = opened->read.document.binaries.size();
                 json warnings = issues_json(opened->read.warnings);
                 // Store before registering so the HTTP route is ready immediately upon job.done.
@@ -1523,10 +1600,14 @@ void register_doc_handlers(rpc::RpcRouter& router, Services& services) {
                                         json{{"docId", doc_id}});
                 }
                 control.progress("done", 100, 100);
-                return json{{"docId", doc_id},
+                json result{{"docId", doc_id},
                             {"description", std::move(description)},
                             {"binaryCount", binary_count},
                             {"warnings", std::move(warnings)}};
+                if (!leading_subtitle.empty()) {
+                    result["subtitle"] = std::move(leading_subtitle);
+                }
+                return result;
             });
         return json{{"jobId", job_id}};
     });

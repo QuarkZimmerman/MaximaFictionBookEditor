@@ -1,6 +1,7 @@
 // Feature 023 (T015, T022, T033, T037; SC-004): core DOCX container sniffing, macro stripping,
 // writer pre-write XML self-check, atomic .docx & ZIP(store+deflate) output, doc.open refusals vs
 // FBD ZIP Package mode, docx.* settings validation, and batch.scan/settings integration.
+#include "batch/extractor.hpp"
 #include "batch/scanner.hpp"
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
@@ -466,4 +467,363 @@ TEST_CASE("docx.* settings validation, defaults, and Batch Converter DOCX scan/s
     const json& bset = bs["result"].contains("settings") ? bs["result"]["settings"] : bs["result"];
     CHECK(bset["importFormats"]["docx"] == true);
     CHECK(bset["exportSettings"]["docx"]["defaultPageSize"] == "a5");
+}
+
+TEST_CASE("DocxPackageWriter ODT mode writes uncompressed mimetype first, self-checks XML & media, "
+          "and validates docx.write.begin format",
+          "[docx][odt][writer][rpc]") {
+    test::TempDir tmp{"mfbe-odt-writer"};
+    const std::string png = tiny_png_bytes();
+
+    const std::string manifest_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" "
+        "manifest:version=\"1.2\">"
+        "<manifest:file-entry manifest:full-path=\"/\" "
+        "manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"meta.xml\" manifest:media-type=\"text/xml\"/>"
+        "<manifest:file-entry manifest:full-path=\"Pictures/image1.png\" "
+        "manifest:media-type=\"image/png\"/>"
+        "</manifest:manifest>";
+    const std::string meta_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><office:meta><dc:title>ODT "
+        "Book</dc:title></office:meta></office:document-meta>";
+    const std::string styles_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-styles "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>";
+    const std::string content_ok =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-content "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" "
+        "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" "
+        "xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+        "<office:body><office:text><text:p>Hello ODT</text:p>"
+        "<text:p><draw:frame><draw:image xlink:href=\"Pictures/image1.png\"/></draw:frame></text:p>"
+        "</office:text></office:body></office:document-content>";
+
+    // Missing referenced media fails pre-write self-check and never touches disk.
+    {
+        const fs::path bad_target = tmp.path() / "missing-pic.odt";
+        docx::DocxPackageWriter writer(bad_target, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        CHECK_THROWS(writer.commit());
+        CHECK_FALSE(fs::exists(bad_target));
+    }
+
+    // Malformed XML fails pre-write self-check and never touches disk.
+    {
+        const fs::path bad_xml = tmp.path() / "malformed.odt";
+        docx::DocxPackageWriter writer(bad_xml, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", "<office:document-content><unclosed>");
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK_THROWS(writer.commit());
+        CHECK_FALSE(fs::exists(bad_xml));
+    }
+
+    // Valid bare `.odt`: entry 0 is uncompressed `mimetype`, media stored, XML deflated.
+    const fs::path bare_odt = tmp.path() / "out.odt";
+    {
+        docx::DocxPackageWriter writer(bare_odt, false, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK(writer.commit() > 0);
+    }
+    const auto odt_listing = archive::list(bare_odt);
+    REQUIRE(odt_listing.entries.size() >= 6);
+    CHECK(odt_listing.entries[0].name == "mimetype");
+    CHECK(odt_listing.entries[0].method == 0);
+    CHECK(archive::read_entry_at(bare_odt, odt_listing.entries[0]) ==
+          "application/vnd.oasis.opendocument.text");
+    bool saw_pic_stored = false;
+    bool saw_content_deflated = false;
+    for (const auto& e : odt_listing.entries) {
+        if (e.name == "Pictures/image1.png") {
+            CHECK(e.method == 0);
+            saw_pic_stored = true;
+        }
+        if (e.name == "content.xml") {
+            CHECK(e.method == 8);
+            saw_content_deflated = true;
+        }
+    }
+    CHECK(saw_pic_stored);
+    CHECK(saw_content_deflated);
+
+    // Valid `.zip` containing `<stem>.odt` stored + `<stem>.fbd` deflated.
+    const fs::path zip_odt = tmp.path() / "chronicle.zip";
+    {
+        docx::DocxPackageWriter writer(zip_odt, true, docx::DocumentPackageFormat::odt);
+        writer.add_xml_part("META-INF/manifest.xml", manifest_ok);
+        writer.add_xml_part("meta.xml", meta_ok);
+        writer.add_xml_part("styles.xml", styles_ok);
+        writer.add_xml_part("content.xml", content_ok);
+        writer.add_media_part("Pictures/image1.png", png);
+        CHECK(writer.commit(minimal_fbd_bytes()) > 0);
+    }
+    const auto zip_listing = archive::list(zip_odt);
+    REQUIRE(zip_listing.entries.size() == 2);
+    CHECK(zip_listing.entries[0].name == "chronicle.odt");
+    CHECK(zip_listing.entries[0].method == 0);
+    CHECK(zip_listing.entries[1].name == "chronicle.fbd");
+    CHECK(zip_listing.entries[1].method == 8);
+
+    // RPC `docx.write.begin` accepts `"odt"` and rejects unknown format with `badFormat`.
+    ServerFixture f;
+    const json created = f.ws.call("doc.new", json::object());
+    REQUIRE(created.contains("result"));
+    const std::string doc_id = created["result"]["docId"];
+
+    const json bad_fmt = f.ws.call("docx.write.begin",
+                                   {{"docId", doc_id},
+                                    {"path", platform::utf8_from_path(tmp.path() / "x.rtf")},
+                                    {"zip", false},
+                                    {"format", "rtf"}});
+    REQUIRE(bad_fmt.contains("error"));
+    CHECK(bad_fmt["error"]["code"] == rpc::codes::kDocxWriteFailed);
+    CHECK(bad_fmt["error"]["data"]["reason"] == "badFormat");
+
+    const json ok_odt = f.ws.call("docx.write.begin",
+                                  {{"docId", doc_id},
+                                   {"path", platform::utf8_from_path(tmp.path() / "ok.odt")},
+                                   {"zip", false},
+                                   {"format", "odt"}});
+    REQUIRE(ok_odt.contains("result"));
+    const std::string tok = ok_odt["result"]["token"];
+    CHECK(f.ws.call("docx.write.abort", {{"token", tok}}).contains("result"));
+}
+
+TEST_CASE("ODT sniffing, macro stripping, and doc.open refusals vs FBD ZIP Package mode for "
+          "ODT/DOC/RTF",
+          "[docx][odt][sniff][open][rpc]") {
+    test::TempDir tmp{"mfbe-odt-sniff-open"};
+
+    const std::string odt_mime = "application/vnd.oasis.opendocument.text";
+    const std::string odt_content =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<office:document-content "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">"
+        "<office:body><office:text><text:p>ODT body</text:p></office:text></office:body>"
+        "</office:document-content>";
+    const std::string odt_manifest =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+        "<manifest:file-entry manifest:full-path=\"/\" "
+        "manifest:media-type=\"application/vnd.oasis.opendocument.text\"/>"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>"
+        "</manifest:manifest>";
+    const std::string odt_enc_manifest =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+        "<manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\">"
+        "<manifest:encryption-data/></manifest:file-entry></manifest:manifest>";
+
+    const std::string odt_bytes = archive::zip_entries({
+        {"mimetype", odt_mime, true, true},
+        {"META-INF/manifest.xml", odt_manifest, false, false},
+        {"content.xml", odt_content, false, false},
+        {"Basic/Standard/Module1.xml", "<script/>", false, false},
+        {"Scripts/python/evil.py", "print('nope')", false, false},
+    });
+    const fs::path odt_file = tmp.path() / "book.odt";
+    atomic_file::write_atomic(odt_file, odt_bytes);
+    CHECK(docx::sniff_docx_file(odt_file).kind == docx::DocxSniffKind::odt);
+
+    // ODT archive reader strips Basic/ and Scripts/ macro entries without exposing them.
+    const auto opened_odt = docx::open_docx_archive(odt_file, {}, docx::DocumentInputFormat::odt);
+    CHECK(opened_odt.stray_macro_entries.size() == 2);
+    CHECK_THROWS_AS(docx::read_docx_entry(opened_odt, "Basic/Standard/Module1.xml"),
+                    std::out_of_range);
+
+    // Encrypted ODT (`<manifest:encryption-data>`) -> encrypted_office.
+    const fs::path enc_odt = tmp.path() / "secret.odt";
+    atomic_file::write_atomic(
+        enc_odt, archive::zip_entries({{"mimetype", odt_mime, true, true},
+                                       {"META-INF/manifest.xml", odt_enc_manifest, false, false},
+                                       {"content.xml", "ENCRYPTED", false, false}}));
+    CHECK(docx::sniff_docx_file(enc_odt).kind == docx::DocxSniffKind::encrypted_office);
+
+    // Non-text ODF (.ods spreadsheet & flat .fodt) -> unsupported_odf.
+    const fs::path ods = tmp.path() / "sheet.ods";
+    atomic_file::write_atomic(
+        ods, archive::zip_entries(
+                 {{"mimetype", "application/vnd.oasis.opendocument.spreadsheet", true, true},
+                  {"content.xml", "<office:document-content/>", false, false}}));
+    CHECK(docx::sniff_docx_file(ods).kind == docx::DocxSniffKind::unsupported_odf);
+
+    const fs::path fodt = tmp.path() / "flat.fodt";
+    atomic_file::write_atomic(
+        fodt,
+        "<?xml version=\"1.0\"?><office:document "
+        "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>");
+    CHECK(docx::sniff_docx_file(fodt).kind == docx::DocxSniffKind::unsupported_odf);
+
+    // `doc.open` refuses bare `.odt` and `.rtf` and ODT-only `.zip`, while `.zip` with ODT + FBD
+    // still opens as an FBD ZIP Package.
+    const fs::path rtf_file = tmp.path() / "note.rtf";
+    atomic_file::write_atomic(rtf_file, "{\\rtf1\\ansi Hello RTF\\par}");
+
+    const fs::path odt_only_zip = tmp.path() / "only-odt.zip";
+    atomic_file::write_atomic(odt_only_zip,
+                              archive::zip_entries({{"book.odt", odt_bytes, true, false}}));
+    const fs::path odt_pkg_zip = tmp.path() / "pkg-odt.zip";
+    atomic_file::write_atomic(
+        odt_pkg_zip, archive::zip_entries({{"book.odt", odt_bytes, true, false},
+                                           {"book.fbd", minimal_fbd_bytes(), false, false}}));
+
+    ServerFixture f;
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_file)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kDocNotFictionBook);
+        CHECK(r["error"]["data"]["reason"] == "odt");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(rtf_file)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kDocNotFictionBook);
+        CHECK(r["error"]["data"]["reason"] == "rtf");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_only_zip)}});
+        REQUIRE(r.contains("error"));
+        CHECK(r["error"]["code"] == rpc::codes::kArchiveNoBook);
+        CHECK(r["error"]["data"]["reason"] == "docxInArchive");
+        CHECK(r["error"]["data"]["format"] == "odt");
+    }
+    {
+        const json r = f.ws.call("doc.open", {{"path", platform::utf8_from_path(odt_pkg_zip)}});
+        REQUIRE(r.contains("result"));
+        CHECK(r["result"].value("packageDetected", false) == true);
+    }
+}
+
+TEST_CASE("Batch scan, archive extract, and settings persistence cover DOCX/DOC/ODT/RTF and TXT "
+          "imagePlaceholders",
+          "[docx][batch][settings][rpc]") {
+    test::TempDir tmp{"mfbe-doc-batch-scan"};
+
+    const fs::path src = tmp.path() / "src";
+    fs::create_directories(src);
+    const std::string docx_bytes = minimal_docx_bytes();
+    const std::string odt_bytes = archive::zip_entries({
+        {"mimetype", "application/vnd.oasis.opendocument.text", true, true},
+        {"content.xml", "<office:document-content/>", false, false},
+    });
+    const std::string doc_bytes = build_synthetic_ole2({"WordDocument"});
+    const std::string rtf_bytes = "{\\rtf1\\ansi Hello batch RTF\\par}";
+
+    atomic_file::write_atomic(src / "a.docx", docx_bytes);
+    atomic_file::write_atomic(src / "b.doc", doc_bytes);
+    atomic_file::write_atomic(src / "c.odt", odt_bytes);
+    atomic_file::write_atomic(src / "d.rtf", rtf_bytes);
+    atomic_file::write_atomic(
+        src / "packed.zip",
+        archive::zip_entries({{"e.odt", odt_bytes, true, false},
+                              {"e.fbd", minimal_fbd_bytes(), false, false},
+                              {"f.rtf", rtf_bytes, false, false},
+                              {"g.doc", doc_bytes, false, false}}));
+
+    batch::ScanRequest req;
+    req.direction = batch::Direction::import_to_fb2;
+    req.source_dir = src;
+    req.include_subfolders = true;
+    req.formats = {"docx"};
+
+    const batch::ScanResult scanned = batch::scan_directory(req);
+    REQUIRE(scanned.scan_errors.empty());
+    REQUIRE(scanned.items.size() == 7);
+
+    std::size_t bare_count = 0;
+    std::size_t archived_count = 0;
+    std::optional<batch::DiscoveredItem> archived_odt;
+    for (const auto& item : scanned.items) {
+        CHECK(item.format == "docx");
+        if (item.archive_entry) {
+            ++archived_count;
+            if (*item.archive_entry == "e.odt") {
+                archived_odt = item;
+            }
+        } else {
+            ++bare_count;
+        }
+    }
+    CHECK(bare_count == 4);
+    CHECK(archived_count == 3);
+    REQUIRE(archived_odt.has_value());
+    CHECK(archived_odt->archive_fbd_entry == std::optional<std::string>("e.fbd"));
+
+    // Archive extraction preserves `.odt` extension and extracts paired `.fbd`.
+    const fs::path extract_dir = tmp.path() / "extracted";
+    const batch::ExtractedEntry extracted = batch::extract_archive_entry(
+        src / "packed.zip", "e.odt", "docx", archived_odt->archive_fbd_entry, extract_dir,
+        []() { return false; });
+    CHECK(extracted.extracted_path.extension() == ".odt");
+    CHECK(fs::exists(extracted.extracted_path));
+    REQUIRE(extracted.fbd_path.has_value());
+    CHECK(fs::exists(*extracted.fbd_path));
+
+    // Global Settings and Batch Settings validate and persist `docx.defaultFormat` and
+    // `txt.imagePlaceholders`.
+    ServerFixture f;
+    {
+        const json get0 = f.ws.call("settings.get", json::object());
+        REQUIRE(get0.contains("result"));
+        CHECK(get0["result"]["docx"]["defaultFormat"] == "docx");
+        CHECK(get0["result"]["txt"]["imagePlaceholders"] == "all");
+    }
+    {
+        const json bad =
+            f.ws.call("settings.set", {{"patch", {{"docx", {{"defaultFormat", "rtf"}}}}}});
+        CHECK(bad.contains("error"));
+    }
+    {
+        const json bad_txt =
+            f.ws.call("settings.set", {{"patch", {{"txt", {{"imagePlaceholders", "bogus"}}}}}});
+        CHECK(bad_txt.contains("error"));
+    }
+    {
+        const json ok =
+            f.ws.call("settings.set", {{"patch",
+                                        {{"docx", {{"defaultFormat", "odt"}}},
+                                         {"txt", {{"imagePlaceholders", "titledOnly"}}}}}});
+        REQUIRE(ok.contains("result"));
+        CHECK(ok["result"]["settings"]["docx"]["defaultFormat"] == "odt");
+        CHECK(ok["result"]["settings"]["txt"]["imagePlaceholders"] == "titledOnly");
+    }
+    {
+        const json batch0 = f.ws.call("batch.settings.get", json::object());
+        REQUIRE(batch0.contains("result"));
+        CHECK(batch0["result"]["settings"]["exportSettings"]["docx"]["defaultFormat"] == "odt");
+        CHECK(batch0["result"]["settings"]["exportSettings"]["txt"]["imagePlaceholders"] ==
+              "titledOnly");
+
+        json to_save = batch0["result"]["settings"];
+        to_save["exportSettings"]["docx"]["defaultFormat"] = "docx";
+        to_save["exportSettings"]["txt"]["imagePlaceholders"] = "none";
+        const json saved = f.ws.call("batch.settings.save", {{"settings", to_save}});
+        REQUIRE(saved.contains("result"));
+        CHECK(saved["result"]["settings"]["exportSettings"]["docx"]["defaultFormat"] == "docx");
+        CHECK(saved["result"]["settings"]["exportSettings"]["txt"]["imagePlaceholders"] == "none");
+
+        // Global Settings must remain untouched after batch.settings.save.
+        const json still_global = f.ws.call("settings.get", json::object());
+        CHECK(still_global["result"]["docx"]["defaultFormat"] == "odt");
+        CHECK(still_global["result"]["txt"]["imagePlaceholders"] == "titledOnly");
+    }
 }

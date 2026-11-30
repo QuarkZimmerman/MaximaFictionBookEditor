@@ -18,6 +18,9 @@ inline constexpr int kApiVersion = 1;
 // feature 019 = 17 (Batch Converter utility: specs/019-batch-converter/contracts/rpc-api.md),
 // feature 020 = 18 (PDF import OCR with language detection: specs/020-pdf-import-ocr/contracts/rpc-api.md),
 // feature 021 = 19 (Maxima Library Lookup Service v2 integration: specs/021-maxima-library-lookup/contracts/rpc-api.md),
-// feature 022 = 20 (FBD ZIP package mode: specs/022-fbd-package-mode/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 21;
+// feature 022 = 20 (FBD ZIP package mode: specs/022-fbd-package-mode/contracts/rpc-api.md),
+// feature 023 = 21 (DOCX export/import: specs/023-docx-export-import/contracts/rpc-api.md),
+// feature 024 = 22 (Unified Document DOCX/ODT/DOC/RTF + TXT image placeholders:
+// specs/024-doc-odt-and-txt-images/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 22;
 }  // namespace mfbe::version

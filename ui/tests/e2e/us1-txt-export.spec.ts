@@ -171,3 +171,72 @@ test('a Save dialog closed without a file writes nothing (D3)', async ({ core, p
   await expect(page.getByTestId('dialog-txt-export-options')).toBeHidden();
   expect(existsSync(path.join(dir, 'modern.txt'))).toBe(false);
 });
+
+test('Feature 024 US5: Settings > Exports > TXT Image placeholders controls interactive export (Save dialog unchanged) and keeps TXT round-trip intact', async ({
+  core,
+  page,
+}) => {
+  await core.openApp(page);
+  await openFixtureBook(core, page, 'reference-all-elements.fb2');
+  const dir = scratchDir('txt-img-modes-');
+
+  const setTxtMode = async (mode: 'none' | 'titledOnly' | 'all') => {
+    await page.getByTestId('menu-tools').click();
+    await page.getByTestId('menu-tools-settings').click();
+    await expect(page.getByTestId('dialog-settings')).toBeVisible();
+    await page.getByTestId('settings-tab-exports').click();
+    await page.getByTestId('settings-exports-format').selectOption('txt');
+    await page.getByTestId('settings-txt-image-placeholders').selectOption(mode);
+    await page.getByTestId('dialog-settings-button-ok').click();
+    await expect(page.getByTestId('dialog-settings')).toBeHidden();
+  };
+
+  try {
+    // 1. titledOnly: plain caption text only (no [Image: ...] brackets/label), Save dialog unchanged
+    await setTxtMode('titledOnly');
+    const titledPath = path.join(dir, 'titled.txt');
+    await core.enqueueDialog('dialog.saveFile', {
+      path: titledPath,
+      encoding: 'UTF-8 (Unicode)',
+      zip: false,
+      checks: { bom: false },
+    });
+    await clickExport(core, page, 'exportTxt');
+    await exportEnds(page, titledPath);
+    const req = await lastSaveRequest(core);
+    expect(req.checks).toEqual([{ id: 'bom', label: 'Byte-order mark', checked: false }]);
+    const titledText = readFileSync(titledPath, 'utf8');
+    expect(titledText).not.toContain('[Image');
+    expect(titledText).toContain('The Reference Book');
+    expect(titledText).toContain('---------------- Note 1 ----------------');
+
+    // 2. none: no image placeholders or captions, TXT round-trip header/notes intact
+    await setTxtMode('none');
+    const nonePath = path.join(dir, 'none.txt');
+    await core.enqueueDialog('dialog.saveFile', {
+      path: nonePath,
+      encoding: 'UTF-8 (Unicode)',
+      zip: false,
+      checks: { bom: false },
+    });
+    await clickExport(core, page, 'exportTxt');
+    await exportEnds(page, nonePath);
+    const noneText = readFileSync(nonePath, 'utf8');
+    expect(noneText).not.toContain('[Image');
+    expect(noneText).toContain('========================================');
+    expect(noneText).toContain('---------------- Note 1 ----------------');
+
+    // Re-import the 'none' TXT file to confirm TXT round-trip restores title & notes
+    await core.enqueueDialog('dialog.openFile', { paths: [nonePath] });
+    await page.getByTestId('menu-file').click();
+    await page.getByTestId('menu-file-import').hover();
+    await page.getByTestId('menu-file-import-importTxt').click();
+    await expect(page.getByTestId('body-view')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('view-description').click();
+    await expect(page.getByTestId('description-book-title')).toHaveValue('The Reference Book');
+  } finally {
+    await core
+      .rpc('settings.set', { patch: { txt: { imagePlaceholders: 'all' } } })
+      .catch(() => {});
+  }
+});

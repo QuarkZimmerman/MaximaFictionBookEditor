@@ -1,5 +1,6 @@
-// Feature 023 (T008; data-model.md §2): hostile-safe OOXML DOCX archive reader, macro part
-// stripping, traversal exclusion, and sibling FBD lookup.
+// Features 023 & 024 (T008 / T009): hostile-safe OOXML DOCX and ODF ODT archive reader,
+// macro part stripping (`vbaProject.bin`, `Basic/`, `Scripts/`), traversal exclusion, and sibling
+// FBD lookup.
 #include <mfbe/archive.hpp>
 #include <mfbe/docx.hpp>
 #include <mfbe/utf8_paths.hpp>
@@ -25,10 +26,19 @@ std::string lower_ascii(std::string_view s) {
     return out;
 }
 
-bool is_macro_entry(std::string_view folded) {
-    return folded == "word/vbaproject.bin" || folded == "word/vbadata.xml" ||
-           folded == "word/_rels/vbaproject.bin.rels" ||
-           folded.find("vbaproject") != std::string_view::npos;
+bool is_macro_entry(std::string_view folded, DocumentInputFormat fmt) {
+    if (folded == "word/vbaproject.bin" || folded == "word/vbadata.xml" ||
+        folded == "word/_rels/vbaproject.bin.rels" ||
+        folded.find("vbaproject") != std::string_view::npos) {
+        return true;
+    }
+    if (fmt == DocumentInputFormat::odt) {
+        if (folded.rfind("basic/", 0) == 0 || folded.rfind("scripts/", 0) == 0 ||
+            folded.rfind("dialogs/", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -60,7 +70,8 @@ std::string fold_docx_entry_name(std::string_view name) {
     return lower_ascii(name);
 }
 
-DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimits& limits) {
+DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimits& limits,
+                                    DocumentInputFormat expected_format) {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) {
         throw DocxRefused(DocxRefusal::not_docx, "file does not exist");
@@ -70,26 +81,33 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
         throw DocxRefused(DocxRefusal::damaged, "file is empty or unreadable");
     }
     if (file_size > limits.max_file_bytes) {
-        throw DocxRefused(DocxRefusal::too_large, "DOCX exceeds maximum allowed file size");
+        throw DocxRefused(DocxRefusal::too_large, "document exceeds maximum allowed file size");
     }
 
     const DocxSniffResult sniff = sniff_docx_file(path, limits);
-    switch (sniff.kind) {
-        case DocxSniffKind::docx:
-            break;
-        case DocxSniffKind::encrypted_office:
-            throw DocxRefused(DocxRefusal::encrypted, sniff.detail);
-        case DocxSniffKind::legacy_doc:
-            throw DocxRefused(DocxRefusal::legacy_doc, sniff.detail);
-        case DocxSniffKind::macro_enabled_docm:
-            throw DocxRefused(DocxRefusal::macro_enabled, sniff.detail);
-        case DocxSniffKind::fiction_book:
-            throw DocxRefused(DocxRefusal::fiction_book, sniff.detail);
-        case DocxSniffKind::other_archive:
-            throw DocxRefused(DocxRefusal::other_archive, sniff.detail);
-        case DocxSniffKind::outer_zip_with_docx:
-        case DocxSniffKind::not_docx:
-            throw DocxRefused(DocxRefusal::not_docx, sniff.detail);
+    const bool matches_expected =
+        (expected_format == DocumentInputFormat::docx && sniff.kind == DocxSniffKind::docx) ||
+        (expected_format == DocumentInputFormat::odt && sniff.kind == DocxSniffKind::odt);
+    if (!matches_expected) {
+        switch (sniff.kind) {
+            case DocxSniffKind::encrypted_office:
+                throw DocxRefused(DocxRefusal::encrypted, sniff.detail);
+            case DocxSniffKind::legacy_doc:
+            case DocxSniffKind::legacy_doc_95:
+                throw DocxRefused(DocxRefusal::legacy_doc, sniff.detail);
+            case DocxSniffKind::unsupported_old_doc:
+                throw DocxRefused(DocxRefusal::unsupported_old_doc, sniff.detail);
+            case DocxSniffKind::unsupported_odf:
+                throw DocxRefused(DocxRefusal::unsupported_odf, sniff.detail);
+            case DocxSniffKind::macro_enabled_docm:
+                throw DocxRefused(DocxRefusal::macro_enabled, sniff.detail);
+            case DocxSniffKind::fiction_book:
+                throw DocxRefused(DocxRefusal::fiction_book, sniff.detail);
+            case DocxSniffKind::other_archive:
+                throw DocxRefused(DocxRefusal::other_archive, sniff.detail);
+            default:
+                throw DocxRefused(DocxRefusal::not_docx, sniff.detail);
+        }
     }
 
     archive::Listing listing;
@@ -106,7 +124,7 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
     }
 
     if (listing.entries.size() > limits.max_entries) {
-        throw DocxRefused(DocxRefusal::too_many_entries, "DOCX has too many ZIP entries");
+        throw DocxRefused(DocxRefusal::too_many_entries, "document has too many ZIP entries");
     }
 
     DocxOpenedArchive opened;
@@ -114,13 +132,15 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
 
     std::uint64_t total_unpacked = 0;
     bool has_main_document = false;
+    const std::string_view required_main =
+        expected_format == DocumentInputFormat::odt ? "content.xml" : "word/document.xml";
 
     for (const archive::Entry& rec : listing.entries) {
         if (rec.directory) {
             continue;
         }
         if ((rec.flags & 1u) != 0) {
-            throw DocxRefused(DocxRefusal::encrypted, "DOCX contains an encrypted ZIP entry");
+            throw DocxRefused(DocxRefusal::encrypted, "document contains an encrypted ZIP entry");
         }
         if (!valid_docx_entry_name(rec.name)) {
             opened.outside_entries.push_back(rec.name);
@@ -130,20 +150,21 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
         // Check cumulative unpacked cap and compression ratio before exposing any entry.
         if (rec.size > limits.max_unpacked_bytes ||
             total_unpacked > limits.max_unpacked_bytes - rec.size) {
-            throw DocxRefused(DocxRefusal::zip_bomb, "DOCX unpacked size exceeds safety limit");
+            throw DocxRefused(DocxRefusal::zip_bomb, "document unpacked size exceeds safety limit");
         }
         if (rec.size > limits.ratio_floor_bytes && rec.compressed > 0 &&
             (rec.size / rec.compressed) > limits.max_ratio) {
-            throw DocxRefused(DocxRefusal::zip_bomb, "DOCX entry exceeds compression ratio cap");
+            throw DocxRefused(DocxRefusal::zip_bomb,
+                              "document entry exceeds compression ratio cap");
         }
         total_unpacked += rec.size;
 
         const std::string folded = fold_docx_entry_name(rec.name);
-        if (is_macro_entry(folded)) {
+        if (is_macro_entry(folded, expected_format)) {
             opened.stray_macro_entries.push_back(rec.name);
             continue;
         }
-        if (folded == "word/document.xml") {
+        if (folded == required_main) {
             has_main_document = true;
         }
 
@@ -158,7 +179,8 @@ DocxOpenedArchive open_docx_archive(const fs::path& path, const DocxArchiveLimit
     }
 
     if (!has_main_document) {
-        throw DocxRefused(DocxRefusal::not_docx, "DOCX is missing word/document.xml");
+        throw DocxRefused(DocxRefusal::not_docx,
+                          std::string("document is missing ") + std::string(required_main));
     }
 
     return opened;
@@ -169,15 +191,15 @@ std::string read_docx_entry(const DocxOpenedArchive& opened, const std::string& 
     const std::string folded = fold_docx_entry_name(entry);
     const auto it = opened.index.find(folded);
     if (it == opened.index.end()) {
-        throw std::out_of_range("DOCX entry not offered: " + entry);
+        throw std::out_of_range("document entry not offered: " + entry);
     }
     const archive::Entry& rec = opened.records[it->second];
     if (rec.size > limits.max_unpacked_bytes) {
-        throw DocxRefused(DocxRefusal::zip_bomb, "DOCX entry exceeds unpacked limit");
+        throw DocxRefused(DocxRefusal::zip_bomb, "document entry exceeds unpacked limit");
     }
     if (rec.size > limits.ratio_floor_bytes && rec.compressed > 0 &&
         (rec.size / rec.compressed) > limits.max_ratio) {
-        throw DocxRefused(DocxRefusal::zip_bomb, "DOCX entry exceeds compression ratio cap");
+        throw DocxRefused(DocxRefusal::zip_bomb, "document entry exceeds compression ratio cap");
     }
     try {
         return archive::read_entry_at(opened.path, rec);

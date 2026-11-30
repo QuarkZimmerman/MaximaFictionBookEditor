@@ -16,13 +16,20 @@ import {
   BatchSharedCache,
   type BatchAdapterContext,
   type BatchAdapterFn,
+  type BatchClaimedTarget,
 } from '../adapters/adapterTypes';
-import { BatchAbortError, BatchSkippedError, runCancellableRpcJob } from '../adapters/fb2LoadSave';
+import {
+  BatchAbortError,
+  BatchSkippedError,
+  runCancellableRpcJob,
+  throwIfAborted,
+} from '../adapters/fb2LoadSave';
 import { loadBatchAdapter } from '../adapters/registry';
 import { WorkerCancelledError } from '../workers/workerCall';
+import { extractBatchFilenameMetadata, formatBatchFilenameStem } from './batchFilenameTemplate';
 import { effectiveWorkerCount, selectedImportFormats } from './configState';
 import { formatActiveExportSummary } from './exportSummary';
-import { resolveBatchTargetPath } from './paths';
+import { resolveBatchTargetPath, type ResolvedBatchTarget } from './paths';
 import type {
   BatchActiveWorker,
   BatchBookFormat,
@@ -354,12 +361,17 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
 
           let claimId: string | null = null;
           let claimSucceeded = false;
+          let currentTargetPath = resolved.targetPath;
 
-          try {
+          const claimResolvedTarget = async (
+            candidate: ResolvedBatchTarget,
+          ): Promise<BatchClaimedTarget> => {
+            throwIfAborted(signal);
+            currentTargetPath = candidate.targetPath;
             const claim = await rpc.call('batch.claimTarget', {
               runId: runId!,
               sourcePath: item.sourcePath,
-              targetPath: resolved.targetPath,
+              targetPath: candidate.targetPath,
               openDocId,
               overwrite: config.overwrite,
             });
@@ -368,32 +380,49 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               if (claim.status === 'claimed') {
                 claimId = claim.claimId;
               }
-              cancelledCount++;
-              continue;
+              throw new BatchAbortError();
             }
 
             if (claim.status === 'skipped') {
-              skippedCount++;
-              skipped.push({
-                displayPath: item.displayPath,
-                sourcePath: item.sourcePath,
-                targetPath: resolved.targetPath,
-                reason: mapClaimReason(claim.reason, undefined, t),
-              });
-              continue;
+              throw new BatchSkippedError(mapClaimReason(claim.reason, undefined, t));
             }
             if (claim.status === 'failed') {
-              failedCount++;
-              failed.push({
-                displayPath: item.displayPath,
-                sourcePath: item.sourcePath,
-                targetPath: resolved.targetPath,
-                reason: mapClaimReason(claim.reason, claim.detail, t),
-              });
-              continue;
+              throw new Error(mapClaimReason(claim.reason, claim.detail, t));
             }
 
             claimId = claim.claimId;
+            currentTargetPath = claim.targetPath;
+            return {
+              targetPath: claim.targetPath,
+              outputStem: candidate.outputStem,
+            };
+          };
+
+          try {
+            let claimedTarget: BatchClaimedTarget | null = null;
+            if (config.namingMode !== 'custom') {
+              claimedTarget = await claimResolvedTarget(resolved);
+            }
+
+            const claimTarget: BatchAdapterContext['claimTarget'] = async (
+              description,
+              subtitle,
+            ) => {
+              if (claimedTarget !== null) {
+                return claimedTarget;
+              }
+              const metadata = extractBatchFilenameMetadata(description, subtitle);
+              const customStem = formatBatchFilenameStem(
+                config.namingPattern,
+                metadata,
+                resolved.outputStem,
+                config.namingTransliteration,
+              );
+              const customResolved = resolveBatchTargetPath(item, config, settings, customStem);
+              claimedTarget = await claimResolvedTarget(customResolved);
+              return claimedTarget;
+            };
+
             const targetFormat: BatchBookFormat =
               config.direction === 'fb2ToExport'
                 ? config.exportFormat
@@ -407,8 +436,9 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               config,
               runId: runId!,
               item,
-              targetPath: claim.targetPath,
-              outputStem: resolved.outputStem,
+              targetPath: claimedTarget ? claimedTarget.targetPath : '',
+              outputStem: claimedTarget ? claimedTarget.outputStem : resolved.outputStem,
+              claimTarget,
               signal,
               cache: activeCache,
               onStage: (stageKey, done, total) => {
@@ -429,7 +459,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               fixed.push({
                 displayPath: item.displayPath,
                 sourcePath: item.sourcePath,
-                targetPath: claim.targetPath,
+                targetPath: currentTargetPath,
                 reason: outcome.fixedReason,
               });
             }
@@ -438,7 +468,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               ocrEntries.push({
                 displayPath: item.displayPath,
                 sourcePath: item.sourcePath,
-                targetPath: claim.targetPath,
+                targetPath: currentTargetPath,
                 ...outcome.ocr,
               });
             }
@@ -446,7 +476,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               warnings.push({
                 displayPath: item.displayPath,
                 sourcePath: item.sourcePath,
-                targetPath: claim.targetPath,
+                targetPath: currentTargetPath,
                 messages: outcome.warnings,
               });
             }
@@ -458,7 +488,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               skipped.push({
                 displayPath: item.displayPath,
                 sourcePath: item.sourcePath,
-                targetPath: resolved.targetPath,
+                targetPath: currentTargetPath,
                 reason: error.message,
               });
             } else {
@@ -466,7 +496,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
               failed.push({
                 displayPath: item.displayPath,
                 sourcePath: item.sourcePath,
-                targetPath: resolved.targetPath,
+                targetPath: currentTargetPath,
                 reason: mapBatchError(error, t),
               });
             }

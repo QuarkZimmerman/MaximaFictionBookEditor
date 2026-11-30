@@ -30,6 +30,9 @@ function baseConfig(overrides: Partial<BatchJobConfig> = {}): BatchJobConfig {
     pdfUseOcr: true,
     ocrAutoDetect: true,
     ocrLanguages: ['eng', 'rus'],
+    namingMode: 'source',
+    namingPattern: '%a% - %t%',
+    namingTransliteration: 'auto',
     ...overrides,
   };
 }

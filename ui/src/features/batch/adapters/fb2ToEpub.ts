@@ -27,11 +27,12 @@ const createEpubExportWorker = () =>
   new Worker(new URL('../workers/epubExportWorker.ts', import.meta.url), { type: 'module' });
 
 export async function runFb2ToEpub(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, config, item, targetPath, signal, onStage, cache } = params;
+  const { ctx, rpc, config, item, claimTarget, signal, onStage, cache } = params;
   const { wordsLanguage } = await import('@/features/epub/shared/words');
 
   let docId: string | null = null;
   let token: string | null = null;
+  let resolvedTargetPath = params.targetPath;
 
   try {
     onStage('batch.progress.stageReading', 0, 100);
@@ -45,8 +46,11 @@ export async function runFb2ToEpub(params: BatchAdapterContext): Promise<BatchAd
     docId = opened.docId;
     throwIfAborted(signal);
 
+    const target = await claimTarget(opened.description, opened.subtitle);
+    resolvedTargetPath = target.targetPath;
+
     const [begun, genresList] = await Promise.all([
-      rpc.call('epub.write.begin', { path: targetPath, docId }),
+      rpc.call('epub.write.begin', { path: resolvedTargetPath, docId }),
       cache.getGenres(),
     ]);
     token = begun.token;
@@ -144,7 +148,7 @@ export async function runFb2ToEpub(params: BatchAdapterContext): Promise<BatchAd
     if (isRpcError(error) && error.code === RpcErrorCode.epubWriteFailed) {
       const reason = (error.data as { reason?: string } | undefined)?.reason ?? 'epub.ioError';
       throw new Error(
-        ctx.t(`epub.writeFailed.${reason.replace(/^epub\./, '')}`, { path: targetPath }),
+        ctx.t(`epub.writeFailed.${reason.replace(/^epub\./, '')}`, { path: resolvedTargetPath }),
         { cause: error },
       );
     }

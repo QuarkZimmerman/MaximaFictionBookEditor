@@ -8,6 +8,7 @@
 import { binaryOriginalUrl } from '@/model/binaryUrls';
 import type { Document } from '@/model/document';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import type { MarkdownExportWorkerRequest } from '../workers/markdownExportWorker';
 import { runWorkerTask } from '../workers/workerCall';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
@@ -48,7 +49,7 @@ async function extractDiagramSources(
 }
 
 export async function runFb2ToMarkdown(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, signal, onStage, cache } = params;
+  const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
 
   let docId: string | null = null;
   try {
@@ -63,6 +64,11 @@ export async function runFb2ToMarkdown(params: BatchAdapterContext): Promise<Bat
     docId = opened.docId;
     const { document } = opened;
     throwIfAborted(signal);
+
+    const target = await claimTarget(
+      document.description,
+      extractLeadingBookSubtitle(document.bodies),
+    );
 
     const form: 'md' | 'zip' = config.zipOutput ? 'zip' : 'md';
     const includePictures = form === 'zip' ? true : (settings?.markdown?.includePictures ?? true);
@@ -99,7 +105,7 @@ export async function runFb2ToMarkdown(params: BatchAdapterContext): Promise<Bat
       () =>
         rpc.call('export.markdown', {
           docId: docId!,
-          path: targetPath,
+          path: target.targetPath,
           form,
           text: serialized.text,
           pictures: serialized.pictures,

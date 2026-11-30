@@ -111,19 +111,23 @@ export function mobiImportFileTypes(t: TFunction): FileFilter[] {
   ];
 }
 
-/** Feature 023: File > Export > Export as DOCX... Save dialog filters (DOCX, ZIP). */
+/** Feature 024: File > Export > Export as Document... Save dialog filters (DOCX, ODT). */
 export function docxExportFileTypes(t: TFunction): FileFilter[] {
   return [
     { name: t('docx.filterDocx'), extensions: ['docx'] },
-    { name: t('docx.filterZip'), extensions: ['zip'] },
+    { name: t('docx.filterOdt'), extensions: ['odt'] },
   ];
 }
 
-/** Feature 023: File > Import > DOCX File... Open dialog filters. */
+/** Feature 024: File > Import > Document File... Open dialog filters (DOCX, DOC, ODT, RTF, ZIP). */
 export function docxImportFileTypes(t: TFunction): FileFilter[] {
   return [
-    { name: t('docx.filterImportAll'), extensions: ['docx', 'zip'] },
+    { name: t('docx.filterImportAll'), extensions: ['docx', 'doc', 'odt', 'rtf', 'zip'] },
+    { name: t('docx.filterSupportedDocuments'), extensions: ['docx', 'doc', 'odt', 'rtf'] },
     { name: t('docx.filterDocx'), extensions: ['docx'] },
+    { name: t('docx.filterDoc'), extensions: ['doc'] },
+    { name: t('docx.filterOdt'), extensions: ['odt'] },
+    { name: t('docx.filterRtf'), extensions: ['rtf'] },
     { name: t('docx.filterZip'), extensions: ['zip'] },
     fileType(t('docx.filterAnyFile'), ['*']),
   ];

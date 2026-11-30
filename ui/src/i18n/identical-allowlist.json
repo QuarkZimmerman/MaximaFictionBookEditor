@@ -34,7 +34,8 @@
     "exports.settings.formats.markdown",
     "exports.settings.formats.txt",
     "exports.settings.formats.mobi",
-    "exports.settings.formats.docx",
+    "docx.formats.docx",
+    "docx.formats.odt",
     "mobi.formats.mobi7",
     "mobi.formats.kf8",
     "mobi.saveFormats.joint",
@@ -49,6 +50,7 @@
     "batch.report.badgeOcr",
     "batch.reportFile.ocr",
     "batch.reportFile.ocrHeading",
-    "batch.reportFile.ocrDetailPrefix"
+    "batch.reportFile.ocrDetailPrefix",
+    "batch.naming.patternPlaceholder"
   ]
 }

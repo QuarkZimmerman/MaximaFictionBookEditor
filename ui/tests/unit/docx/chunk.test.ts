@@ -20,11 +20,14 @@ const DOCX = path.join(UI_ROOT, 'src', 'features', 'docx');
 describe('DOCX lazy chunk rules', () => {
   it('capture export, import, and shared folders without leaking static entries or Settings page', () => {
     expect(isDocxExportModule(path.join(DOCX, 'export', 'docxExportJob.ts'))).toBe(true);
+    expect(isDocxExportModule(path.join(DOCX, 'export', 'odtDocumentBuilder.ts'))).toBe(true);
     expect(isDocxImportModule(path.join(DOCX, 'export', 'docxExportJob.ts'))).toBe(false);
+    expect(isDocxImportModule(path.join(DOCX, 'export', 'odtDocumentBuilder.ts'))).toBe(false);
     expect(isDocxImportModule(path.join(DOCX, 'import', 'docxImportJob.ts'))).toBe(true);
     expect(isDocxExportModule(path.join(DOCX, 'import', 'docxImportJob.ts'))).toBe(false);
     expect(isDocxSharedModule(path.join(DOCX, 'shared', 'docxWords.ts'))).toBe(true);
     expect(isDocxSharedModule(path.join(DOCX, 'shared', 'docxRoundtripTypes.ts'))).toBe(true);
+    expect(isDocxSharedModule(path.join(DOCX, 'shared', 'odtRoundtripDigest.ts'))).toBe(true);
 
     for (const staticFile of [
       'exportCommand.ts',

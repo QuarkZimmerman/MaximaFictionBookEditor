@@ -23,7 +23,7 @@ A book with validation errors is saved only after a question; when saving opens 
 question comes first, so *No* ends the save without choosing a file. The exports ask the same
 question before their save dialog - *File > Export > Export as Markdown…*, *Export as Markdown
 ZIP…*, *Export as EPUB…*, *Export as PDF…*, *Export as TXT…*, *Export as MOBI…* and *Export as
-DOCX…* -, and *No* ends the export without choosing a file; *Export as FBD…* asks it about the
+Document…* -, and *No* ends the export without choosing a file; *Export as FBD…* asks it about the
 description it writes.
 
 ## Books in ZIP archives
@@ -517,13 +517,18 @@ system's dialog cannot show them, the editor's own window asks right after it.
 
 - The file opens with a title page: the title, each series in brackets, the authors, then the annotation.
 - The text follows, one paragraph per line; titles, subtitles, verses and table rows on lines of their own,
-  table cells separated by tabs. Pictures are marked *[Image: …]* with their alternative text, links inside
-  the book give their text, links outside it their address.
+  table cells separated by tabs. How illustrations appear is controlled by *Settings > Exports > TXT > Image
+  placeholders*: *Always (with [Image] placeholder)* (default, emitting *[Image: …]* or *[Image]*), *Only with
+  title or alternative text* (emitting plain caption text without brackets or label, omitting untitled images),
+  or *None* (omitting regular illustrations cleanly with tidy spacing and skipping image-only paragraphs).
+  Special character pictures (`#ch-...`) always emit their Unicode characters, and links inside the book give
+  their text while links outside it give their address.
 - Each note follows the paragraph that first refers to it, between *--- Note 1 ---* and a line of dashes; the
   reference reads *[1]*.
 - A record of the description closes the file - title, series, people, genres, languages, the publication -
   and a line naming the editor and its version. Its labels are always English; the words inside the text
-  (*Note*, *Image*) are in the book's language.
+  (*Note*, *Image*) are in the book's language. Header metadata and inline notes stay intact so TXT round-trip
+  continues working under all three image placeholder settings.
 - Characters an encoding cannot write take a plain form (quotes, dashes, the ellipsis, No.) or a question
   mark; a summary names them. Lines end with CR LF.
 - *Save in ZIP archive* writes the TXT and an FBD with the book's description and cover in one archive.
@@ -548,7 +553,7 @@ several asks which).
 ### After an import
 
 An import keeps nothing of the file it read: the book is a new one, as *File > New* makes it, and its first
-*Save As* proposes the name made from its description, as for any new book. The Markdown, EPUB, PDF, TXT, MOBI and DOCX imports also take an FBD lying beside a file the editor
+*Save As* proposes the name made from its description, as for any new book. The Markdown, EPUB, PDF, TXT, MOBI and Document imports also take an FBD lying beside a file the editor
 did not make (the PDF import asks first); the editor's own files keep the description they carry.
 
 ## MOBI and KF8 files
@@ -613,55 +618,66 @@ book at*, *Pop-up footnotes (KF8)*, and *Save in ZIP archive*, each showing its 
 the open book for subsequent exports until another book takes the window or the editor restarts. The MOBI
 export and import modules load on demand only when used.
 
-## DOCX files
+## Document files (DOCX, ODT, DOC, RTF)
 
-### Exporting as DOCX
+### Exporting as Document (DOCX and ODT)
 
-*File > Export > Export as DOCX…* writes the book as a standalone, unencrypted Microsoft Word
-(`.docx`) document offline without requiring Microsoft Word or LibreOffice. The Save dialog offers
-*Page size* (the same nine portrait page sizes as PDF export) and *Save in ZIP archive* (where the
-system dialog cannot show them, a compact options window asks right after).
+*File > Export > Export as Document…* writes the book as a standalone, unencrypted Microsoft Word
+(`.docx`) or OpenDocument Text (`.odt`) document offline without requiring Microsoft Word or
+LibreOffice. The Save dialog offers two file-type filters (*Word documents (\*.docx)* and
+*OpenDocument Text (\*.odt)*), *Page size* (the same nine portrait page sizes as PDF export), and
+an independent *Save in ZIP archive* checkbox (where the system dialog cannot show them, a compact
+options window offers *Format*, *Page size*, and *Save in ZIP archive* right after). Typing an
+explicit `.docx` or `.odt` extension when not saving as ZIP overrides the filter automatically.
 
 - **Layout and navigation**: cover page centered within page margins (suppressing an exact-match
   duplicate leading body cover automatically while preserving a distinct frontispiece), title page,
-  annotation, pre-populated clickable native Word Table of Contents (*After title page*, *At the
-  end*, or *None*, with zero startup "Update fields?" popup), centered footer page numbers suppressed
-  on the cover and title pages, translated FB2 CSS rules, and a revision history colophon.
-- **Notes**: referenced FB2 notes become native Word *Footnotes* (bottom of page) or *Endnotes*
-  (end of document); any unreferenced notes are printed cleanly in a closing *Notes* section.
+  annotation, pre-populated clickable native Table of Contents (*After title page*, *At the end*,
+  or *None*, with zero startup "Update fields?" popup), centered footer page numbers suppressed on
+  the cover and title pages, translated FB2 CSS rules, and a revision history colophon.
+- **Notes**: referenced FB2 notes become native *Footnotes* (bottom of page) or *Endnotes* (end of
+  document); any unreferenced notes are printed cleanly in a closing *Notes* section.
 - **ZIP archive option**: ticking *Save in ZIP archive* writes `<name>.zip` holding uncompressed
-  `<name>.docx` and compressed `<name>.fbd` side by side.
+  `<name>.docx` (or `<name>.odt`, matching the active format filter) and compressed `<name>.fbd`
+  side by side.
 - **Reversible round-trip**: editor-exported `.docx` files embed a standard OOXML Custom XML Part
-  with SHA-256 content digests so re-importing an untouched `.docx` restores the full FB2
+  and editor-exported `.odt` files embed `<meta:user-defined>` properties in `meta.xml` with
+  SHA-256 content digests so re-importing an untouched `.docx` or `.odt` restores the full FB2
   description, stylesheets, FBD Maker roles, Maxima identities, and structure, while editing the
-  `.docx` externally in Word or LibreOffice preserves all text and picture edits alongside the saved
+  file externally in Word or LibreOffice preserves all text and picture edits alongside the saved
   FB2 metadata.
 
-### Importing DOCX
+### Importing Documents (DOCX, DOC, ODT, RTF)
 
-*File > Import > DOCX File…* creates a new unsaved FictionBook 2.1 document from a standalone
-`.docx` file or a `.zip` archive holding one (or more, via the archive chooser) and opens directly
-in Body view.
+*File > Import > Document File…* creates a new unsaved FictionBook 2.1 document from a standalone
+`.docx`, legacy `.doc` (Word 97–2003, best-effort Word 6.0/95, and RTF-in-`.doc`), `.odt`, or
+`.rtf` file — or a `.zip` archive holding one (or more, via the archive chooser) — and opens
+directly in Body view.
 
-- **Clean semantic FB2 output**: headings 1–6 become nested sections, Word inline emphasis/bold/
-  strikethrough/sub/sup/code and footnotes/endnotes map to clean semantic FB2, tracked insertions are
-  accepted while deletions and comments are omitted and counted, OMML equations become readable plain
-  text, SVG pictures prefer their paired PNG fallback (rasterizing standalone SVGs offline), and
-  arbitrary Word visual formatting is dropped and summarized.
-- **Companion FBD & safety**: legacy `.doc`, encrypted `.docx`, and macro-enabled `.docm` files are
-  refused with clear messages; stray macros inside a `.docx` are stripped and reported. Bare foreign
-  `.docx` files auto-apply a sibling `.fbd`, while `.zip` archives pair `.fbd` files matching the
-  PDF/TXT/MOBI rules (prompting only when an archive `.fbd` differs from an editor-exported `.docx`).
-  *File > Open* refuses bare or unpaired `.docx` files and points to *File > Import > DOCX File…*,
-  while `.zip` archives pairing `.docx` + `.fbd` continue opening in FBD ZIP Package mode.
+- **Clean semantic FB2 output**: explicit headings 1–6 (and outline levels) become nested sections
+  without heuristic guessing by font size or centering; inline emphasis/bold/strikethrough/sub/sup/
+  code and footnotes/endnotes map to clean semantic FB2; tracked insertions are accepted while
+  deletions and comments are omitted and counted; OMML/MathML equations become readable plain text;
+  SVG pictures prefer paired raster fallbacks (rasterizing standalone SVGs offline); nested tables
+  are flattened safely; and arbitrary visual formatting is dropped and summarized.
+- **Companion FBD & safety**: encrypted `.docx`/`.doc`/`.odt`, macro-enabled `.docm`, non-text ODF
+  (`.ods`/`.odp`/`.ott`/`.fodt`), pre-Word-6 `.doc`, and empty files are refused with clear
+  messages; embedded macros (`vbaProject.bin`, ODT `Basic/`/`Scripts/`, legacy OLE2 `Macros`/`VBA`)
+  are never executed and are ignored and reported. Bare foreign documents auto-apply a sibling
+  `.fbd`, while `.zip` archives pair `.fbd` files matching the PDF/TXT/MOBI rules (prompting only
+  when an archive `.fbd` differs from an editor-exported `.docx` or `.odt`). *File > Open* refuses
+  bare or unpaired `.docx`/`.doc`/`.odt`/`.rtf` files and points to *File > Import > Document
+  File…*, while `.zip` archives pairing any document with `.fbd` continue opening in FBD ZIP
+  Package mode.
 
-### DOCX export settings
+### Document export settings
 
-*Settings > Exports > DOCX* sets the default *Page size*, *Margins* (Narrow / Standard / Wide /
-Custom mm reusing PDF proportions), *Font family* (9 curated cross-platform fonts or *Custom…*,
-written by name without font embedding), *Text size* (10–14 pt), *Table of contents*, *Notes
-placement*, and *Save in ZIP archive*, each with its built-in default, *Reset*, and *Reset all*.
-The DOCX export and import modules load lazily on demand only when used.
+*Settings > Exports > Document* sets the *Default format* (`DOCX (.docx)` or `ODT (.odt)`), *Default
+page size*, *Margins* (Narrow / Standard / Wide / Custom mm reusing PDF proportions), *Font family*
+(9 curated cross-platform fonts or *Custom…*, written by name without font embedding), *Text size*
+(10–14 pt), *Table of contents*, *Notes placement*, and *Save in ZIP archive*, each with its
+built-in default, *Reset*, and *Reset all*. The Document export and import modules load lazily on
+demand only when used.
 
 ## Batch Converter
 
@@ -670,13 +686,15 @@ the book currently open in the editor, Recent files, or remembered Open/Save As 
 each format converter load on demand only when used.
 
 - **Two direction tabs across six full-book formats** (**EPUB**, **MOBI / KF8**, **PDF**, **TXT**,
-  **Markdown**, and **DOCX**; standalone FBD is excluded):
+  **Markdown**, and **Document**; standalone FBD is excluded):
   - **From FB2**: converts bare `.fb2` files and `.fb2.zip`/`.zip` archives holding FB2 books
     into one chosen target format, using Batch Converter's own persistent copy of export format
     settings (initialized on first open from *Settings > Exports*, shown as a compact summary with
     an *Export settings…* button supporting *OK*, *Apply*, and *Cancel* without modifying global
     *Settings > Exports*; disabled for EPUB, which has no format-specific options) and applying the
-    same safe export-time repairs as single-file export.
+    same safe export-time repairs as single-file export. For **Document**, *Export settings…* chooses
+    between `DOCX (.docx)` and `ODT (.odt)` (shown in the summary bar); for **TXT**, *Export
+    settings…* also sets *Image placeholders*.
   - **Fix broken XML in memory** (checked by default on *From FB2*): when checked, malformed FB2
     XML files (such as mismatched or unclosed tags) are repaired in memory before conversion without
     ever altering the source files on disk, and logged under **Fixed** in the report summary and
@@ -684,9 +702,10 @@ each format converter load on demand only when used.
     no interactive prompts). Unrecoverable non-FB2, 0-byte, or binary files are still reported as
     *Failed*.
   - **To FB2**: converts either *All supported formats* (checked by default) or any chosen
-    subset of individual formats (such as MOBI and PDF) into valid UTF-8 FB2 2.1 books with JPEG/PNG-only
-    pictures, preserving reversible round-trip fidelity for editor-made files and applying companion `.fbd`
-    files automatically without prompting.
+    subset of individual formats (with the single **Document** checkbox covering `.docx`, `.doc`,
+    `.odt`, and `.rtf`) into valid UTF-8 FB2 2.1 books with JPEG/PNG-only pictures, preserving
+    reversible round-trip fidelity for editor-made files and applying companion `.fbd` files
+    automatically without prompting.
 - **ZIP archive inputs and *Save output in ZIP archive***:
   - Both directions discover bare files and `.zip` archives (including `.md.zip` bundles with local images
     and stylesheets and `.epub` inside `.zip`; nested archives, non-book files, and bookless `.zip`
@@ -695,7 +714,7 @@ each format converter load on demand only when used.
     `.fb2.zip` and `.md.zip`); a multi-book `.zip` places its outputs in a subfolder named after the
     archive (mirroring internal subfolders when *Keep folder tree structure* is checked).
   - *Save output in ZIP archive* sits right inside the format area on both tabs: it writes `<name>.fb2.zip`
-    on *To FB2* (off by default), `<name>.zip` with companion `.fbd` for PDF, TXT, MOBI/KF8, and DOCX
+    on *To FB2* (off by default), `<name>.zip` with companion `.fbd` for PDF, TXT, MOBI/KF8, and Document
     (initialized from *Settings > Exports*), `<name>.md.zip` for Markdown (off by default), and is
     disabled and unchecked for EPUB.
 - **Folders, tree layout, in-place, and overwrite**:
@@ -705,13 +724,27 @@ each format converter load on demand only when used.
     Destination and defaults *Keep folder tree structure* to checked while *Include subfolders* is checked
     (mirroring the source tree in the destination folder).
   - *Overwrite existing files* starts unchecked on first open. All Batch Converter settings — paths,
-    direction, formats, *In-place*, *Fix broken*, *Overwrite*, ZIP choices, parallel thread count,
-    and per-format export settings — are persisted in `batch-converter.json` across restarts (when
-    multiple converter dialogs are open, the last dialog closed wins), while global `settings.json`
-    is never modified. When *Overwrite existing files* is unchecked, existing outputs are preserved
-    and recorded as Skipped; when checked, existing outputs are replaced atomically once conversion
-    succeeds, while overwriting an input file with itself or overwriting the currently open editor
-    book is always refused and reported as Failed.
+    direction, formats, *In-place*, *Fix broken*, *Overwrite*, ZIP choices, output file naming
+    pattern and transliteration, parallel thread count, and per-format export settings — are
+    persisted in `batch-converter.json` across restarts (when multiple converter dialogs are open,
+    the last dialog closed wins), while global `settings.json` is never modified. When *Overwrite
+    existing files* is unchecked, existing outputs are preserved and recorded as Skipped; when
+    checked, existing outputs are replaced atomically once conversion succeeds, while overwriting
+    an input file with itself or overwriting the currently open editor book is always refused and
+    reported as Failed.
+- **Output file naming and transliteration** (shared by both *From FB2* and *To FB2* tabs):
+  - **Keep source file name** (default): keeps the source file's base name (archive name for
+    single-book ZIPs, `<archive>/<entry>` for multi-book ZIPs). The pattern input is disabled and
+    *Transliteration* is locked to *Auto* (unchanged default behavior).
+  - **Custom pattern**: enables the pattern box and *Transliteration* (*No transliteration* to keep
+    original Unicode characters, or *Transliterate* to convert non-Latin letters to ASCII Latin
+    while leaving already-Latin text untouched). Supported metadata placeholders are `%t%` (title),
+    `%a%` (authors), `%s%` (series), `%sn%` (series number), `%l%` (language), and `%st%`
+    (subtitle, read from `<custom-info info-type="subtitle">` or a leading `<subtitle>` in the main
+    body) — for example `%t% by %a% - %s% (%sn%)`. Empty fields and empty brackets are cleaned up
+    automatically, OS-disallowed characters (`\ / : * ? " < > |` and line breaks) are blocked in
+    the template box and sanitized in metadata values, Windows reserved device names are guarded,
+    and stems fall back to the source file name when all placeholders are empty.
 - **Parallel conversion, modal lock, and *Cancel***:
   - *Parallel conversion* runs multiple conversions concurrently with a worker-count selector defaulting to
     `logical CPU cores - 1` (adjustable from `2` up to `cores - 1`; disabled on 1–2 core systems). When

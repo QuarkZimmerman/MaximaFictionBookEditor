@@ -1102,4 +1102,47 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
       rmSync(workDir, { recursive: true, force: true });
     }
   });
+
+  test('ODT/RTF ZIP with .fbd opens in Package mode while ODT-only ZIP refuses pointing to Document File', async ({
+    core,
+    page,
+  }) => {
+    test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
+    const workDir = mkdtempSync(path.join(tmpdir(), 'mfbe-pkg-odt-'));
+    try {
+      await core.openApp(page);
+      const odtBuf = Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>',
+        'utf8',
+      );
+      const fbdXml =
+        `<?xml version="1.0" encoding="utf-8"?>` +
+        `<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info>` +
+        `<genre>sf</genre><author><first-name>A</first-name><last-name>B</last-name></author>` +
+        `<book-title>ODT Package</book-title><lang>en</lang></title-info></description></FictionBook>`;
+
+      const odtOnlyZip = path.join(workDir, 'odt-only.zip');
+      writeTestZip(odtOnlyZip, [['book.odt', odtBuf]]);
+      await core.enqueueDialog('dialog.openFile', { paths: [odtOnlyZip] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+      const errDlg = page.getByTestId('dialog-archive-error');
+      await expect(errDlg).toBeVisible({ timeout: 5_000 });
+      await expect(errDlg).toContainText('Document File');
+      await errDlg.getByRole('button').first().click();
+
+      const odtPkgZip = path.join(workDir, 'odt-pkg.zip');
+      writeTestZip(odtPkgZip, [
+        ['book.odt', odtBuf],
+        ['book.fbd', fbdXml],
+      ]);
+      await core.enqueueDialog('dialog.openFile', { paths: [odtPkgZip] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+      await expect(page.getByTestId('package-files-sidebar')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('description-book-title')).toHaveValue('ODT Package');
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

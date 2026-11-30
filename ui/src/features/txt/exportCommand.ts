@@ -16,6 +16,7 @@ import {
   keptTxtEncoding,
 } from '@/features/file/keptExportOptions';
 import { proposedStem } from '@/features/file/proposedName';
+import type { TxtImagePlaceholdersMode } from '@/rpc/types';
 import { commitPendingSource } from '@/views/source/sourceSession';
 
 import { defaultEncoding, encodingLabelKey, loadTxtEncodings, offeredEncodings } from './encodings';
@@ -29,6 +30,7 @@ export interface TxtRun {
   encoding: string;
   bom: boolean;
   zip: boolean;
+  imagePlaceholders: TxtImagePlaceholdersMode;
   /** The file's name without its extension: the title of a book without one (D16). */
   stem: string;
   modal: ModalJobHandle;
@@ -129,6 +131,7 @@ export function registerTxtExportFeature(commands: CommandRegistry): void {
         encoding,
         bom: encoding === 'utf-8' && !!bom,
         zip: !!zip,
+        imagePlaceholders: store.getState().settings?.txt?.imagePlaceholders ?? 'all',
         stem: stemOf(path),
         modal,
         cancelled: () => cancelled,

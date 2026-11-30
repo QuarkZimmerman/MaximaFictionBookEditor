@@ -261,6 +261,19 @@ std::string selectValueOfItem(const FileDialogRequest::Select& select, std::size
     return select.choices[item_id - base].value;
 }
 
+std::string filterExtension(const FileDialogRequest& request, std::size_t filter_index) {
+    if (filter_index >= request.filters.size()) {
+        return {};
+    }
+    for (const auto& raw_ext : request.filters[filter_index].extensions) {
+        const std::string ext = bareExtension(raw_ext);
+        if (!ext.empty() && ext != "*") {
+            return ext;
+        }
+    }
+    return {};
+}
+
 std::string activeSelectExtension(
     const FileDialogRequest& request,
     const std::vector<std::pair<std::string, std::string>>& current_values) {

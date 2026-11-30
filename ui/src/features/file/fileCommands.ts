@@ -947,8 +947,12 @@ export class FileFeature {
         const txt = reason === 'txt';
         // Feature 018 (FR-020): and a MOBI / KF8 / PalmDOC, through File > Import > MOBI File.
         const mobi = reason === 'mobi';
-        // Feature 023 (FR-031): and a DOCX, through File > Import > DOCX File.
+        // Features 023 & 024: bare DOCX, ODT, DOC, and RTF come in via File > Import > Document File.
         const docx = reason === 'docx';
+        const odt = reason === 'odt';
+        const doc = reason === 'doc';
+        const rtf = reason === 'rtf';
+        const isDocumentRefusal = docx || odt || doc || rtf;
         await ctx.dialogs.showMessage({
           text: epub
             ? ctx.t('epub.openRefused', { path })
@@ -960,7 +964,13 @@ export class FileFeature {
                   ? ctx.t('mobi.openRefused', { path })
                   : docx
                     ? ctx.t('docx.openRefused', { path })
-                    : ctx.t('msg.notFictionBook', { path }),
+                    : odt
+                      ? ctx.t('docx.openRefusedOdt', { path })
+                      : doc
+                        ? ctx.t('docx.openRefusedDoc', { path })
+                        : rtf
+                          ? ctx.t('docx.openRefusedRtf', { path })
+                          : ctx.t('msg.notFictionBook', { path }),
           caption: ctx.t('dialog.error.caption'),
           icon: 'error',
           testId: epub
@@ -971,7 +981,7 @@ export class FileFeature {
                 ? 'dialog-txt-refused'
                 : mobi
                   ? 'dialog-mobi-refused'
-                  : docx
+                  : isDocumentRefusal
                     ? 'dialog-docx-refused'
                     : 'dialog-not-fictionbook',
         });

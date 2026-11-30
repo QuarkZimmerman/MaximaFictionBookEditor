@@ -11,12 +11,14 @@ import { useTranslation } from 'react-i18next';
 import type { CommandContext } from '@/app/commands';
 import { tip } from '@/app/tooltips';
 import { encodingLabelKey, loadTxtEncodings } from '@/features/txt/encodings';
-import type { Settings, TxtEncodings } from '@/rpc/types';
+import type { Settings, TxtEncodings, TxtImagePlaceholdersMode } from '@/rpc/types';
 
 import { FieldRow, GroupBox } from './controls';
 
 type TxtSettings = NonNullable<Settings['txt']>;
 type ListKey = keyof TxtSettings['encodings'];
+
+const IMAGE_PLACEHOLDER_MODES: readonly TxtImagePlaceholdersMode[] = ['none', 'titledOnly', 'all'];
 
 /** The defaults of contracts/settings.md (core settings.cpp), shown beside each value. */
 const TXT_DEFAULTS: TxtSettings = {
@@ -24,6 +26,7 @@ const TXT_DEFAULTS: TxtSettings = {
   encodings: { en: 'windows-1252', ru: 'windows-1251', uk: 'windows-1251', other: 'utf-8' },
   bom: false,
   zip: false,
+  imagePlaceholders: 'all',
 };
 
 const LISTS: ListKey[] = ['en', 'ru', 'uk', 'other'];
@@ -66,9 +69,12 @@ export function TxtPage({ draft, onChange, ctx, hideZip = false }: TxtPageProps)
   );
   const setList = (key: ListKey, name: string) =>
     onChange({ encodings: { ...values.encodings, [key]: name } });
+  const imagePlaceholders: TxtImagePlaceholdersMode =
+    values.imagePlaceholders ?? TXT_DEFAULTS.imagePlaceholders!;
   const same =
     values.encodingMode === TXT_DEFAULTS.encodingMode &&
     values.bom === TXT_DEFAULTS.bom &&
+    imagePlaceholders === TXT_DEFAULTS.imagePlaceholders &&
     (hideZip || values.zip === TXT_DEFAULTS.zip) &&
     LISTS.every((k) => values.encodings[k] === TXT_DEFAULTS.encodings[k]);
   return (
@@ -135,6 +141,34 @@ export function TxtPage({ draft, onChange, ctx, hideZip = false }: TxtPageProps)
             )}
           </FieldRow>
         ))}
+        <FieldRow
+          label={t('txt.settings.imagePlaceholders')}
+          htmlFor="settings-txt-image-placeholders"
+          tooltip={t('tip.settings.txt.imagePlaceholders')}
+        >
+          <select
+            id="settings-txt-image-placeholders"
+            data-testid="settings-txt-image-placeholders"
+            {...tip(t('tip.settings.txt.imagePlaceholders'))}
+            value={imagePlaceholders}
+            onChange={(event) =>
+              onChange({ imagePlaceholders: event.target.value as TxtImagePlaceholdersMode })
+            }
+          >
+            {IMAGE_PLACEHOLDER_MODES.map((mode) => (
+              <option key={mode} value={mode}>
+                {t(`txt.settings.imagePlaceholderModes.${mode}`)}
+              </option>
+            ))}
+          </select>
+          {note(t(`txt.settings.imagePlaceholderModes.${TXT_DEFAULTS.imagePlaceholders!}`))}
+          {reset(
+            imagePlaceholders === TXT_DEFAULTS.imagePlaceholders,
+            () => onChange({ imagePlaceholders: TXT_DEFAULTS.imagePlaceholders }),
+            t(`txt.settings.imagePlaceholderModes.${TXT_DEFAULTS.imagePlaceholders!}`),
+            'image-placeholders',
+          )}
+        </FieldRow>
         {(hideZip ? (['bom'] as const) : (['bom', 'zip'] as const)).map((key) => (
           <FieldRow
             key={key}
@@ -170,6 +204,7 @@ export function TxtPage({ draft, onChange, ctx, hideZip = false }: TxtPageProps)
                       encodingMode: TXT_DEFAULTS.encodingMode,
                       encodings: { ...TXT_DEFAULTS.encodings },
                       bom: TXT_DEFAULTS.bom,
+                      imagePlaceholders: TXT_DEFAULTS.imagePlaceholders,
                     }
                   : { ...TXT_DEFAULTS, encodings: { ...TXT_DEFAULTS.encodings } },
               )

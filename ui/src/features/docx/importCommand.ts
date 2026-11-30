@@ -11,7 +11,7 @@ import { showArchiveBookChooser } from '@/dialogs/show';
 import { cmdKeys } from '@/features/editing/common';
 import type { FileFeature } from '@/features/file/fileCommands';
 import { isRpcError } from '@/rpc/client';
-import { RpcErrorCode, type ArchiveChoice } from '@/rpc/types';
+import { RpcErrorCode, type ArchiveChoice, type DocumentInputFormat } from '@/rpc/types';
 import { commitPendingSource } from '@/views/source/sourceSession';
 
 export const IMPORT_DOCX_COMMAND = 'file.importDocx';
@@ -19,6 +19,7 @@ export const IMPORT_DOCX_COMMAND = 'file.importDocx';
 export interface DocxImportRun {
   path: string;
   token: string;
+  format: DocumentInputFormat;
   entries: string[];
   strayMacros: string[];
   outside: string[];
@@ -113,6 +114,7 @@ export function registerDocxImportFeature(commands: CommandRegistry, files: File
         const run: DocxImportRun = {
           path,
           token,
+          format: begun.format ?? 'docx',
           entries: begun.entries,
           strayMacros: begun.strayMacros,
           outside: begun.outside,

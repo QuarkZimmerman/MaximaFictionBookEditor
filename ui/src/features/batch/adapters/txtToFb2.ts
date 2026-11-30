@@ -9,6 +9,7 @@ import { isRpcError } from '@/rpc/client';
 import { RpcErrorCode } from '@/rpc/types';
 import { normaliseGenres, normaliseLanguages } from '@/views/description/resources';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import { pathBasename } from '../engine/paths';
 import type { TxtImportWorkerRequest, TxtImportWorkerResult } from '../workers/txtImportWorker';
 import { runWorkerTask } from '../workers/workerCall';
@@ -21,7 +22,7 @@ import {
 } from './fb2LoadSave';
 
 export async function runTxtToFb2(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, config, item, targetPath, outputStem, signal, onStage, cache } = params;
+  const { ctx, rpc, config, item, outputStem, claimTarget, signal, onStage, cache } = params;
 
   const [{ withFbd }, { dictionaryAsker, knownWords }] = await Promise.all([
     import('@/features/importShared/fbdApply'),
@@ -164,10 +165,11 @@ export async function runTxtToFb2(params: BatchAdapterContext): Promise<BatchAda
     }
 
     throwIfAborted(signal);
+    const target = await claimTarget(book.description, extractLeadingBookSubtitle(book.bodies));
     onStage('batch.progress.stageWriting', 0, 1);
-    await saveEphemeralFb2(rpc, docId, book, targetPath, {
+    await saveEphemeralFb2(rpc, docId, book, target.targetPath, {
       zipOutput: config.zipOutput,
-      outputStem,
+      outputStem: target.outputStem,
       signal,
       onProgress: (d, tot) => onStage('batch.progress.stageWriting', d, Math.max(tot, 1)),
     });

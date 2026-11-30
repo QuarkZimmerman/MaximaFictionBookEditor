@@ -390,4 +390,50 @@ test.describe('US1: Batch export FB2 to export formats @platform', () => {
       rmSync(work, { recursive: true, force: true });
     }
   });
+
+  test('Feature 024 US5: Batch TXT Export settings honors imagePlaceholders without mutating global Settings', async ({
+    core,
+    page,
+  }) => {
+    test.skip(!core.hasCore, 'needs mfbe-core');
+    resetBatchSettings(core.dataDir);
+    await core.rpc('settings.set', { patch: { txt: { imagePlaceholders: 'all' } } });
+    await core.openApp(page);
+
+    const work = makeTempDir('mfbe-batch-txt-img');
+    try {
+      const srcDir = path.join(work, 'src');
+      const dstDir = path.join(work, 'dst');
+      mkdirSync(srcDir, { recursive: true });
+      copyFileSync(fixtureBook('reference-all-elements.fb2'), path.join(srcDir, 'ref.fb2'));
+
+      await openBatchDialog(page);
+      await page.getByTestId('batch-export-format').selectOption('txt');
+      await page.getByTestId('batch-export-settings-btn').click();
+      await expect(page.getByTestId('dialog-batch-export-settings')).toBeVisible();
+      await expect(page.getByTestId('settings-txt-zip')).toHaveCount(0);
+      await page.getByTestId('settings-txt-image-placeholders').selectOption('none');
+      await page.getByTestId('dialog-batch-export-settings-button-ok').click();
+      await expect(page.getByTestId('batch-export-defaults')).toContainText(/None/i);
+
+      await page.getByTestId('batch-in-place').uncheck();
+      await page.getByTestId('batch-source-input').fill(srcDir);
+      await page.getByTestId('batch-destination-input').fill(dstDir);
+      await page.getByTestId('batch-zip-output').uncheck();
+      await page.getByTestId('dialog-batch-converter-button-start').click();
+      await expect(page.getByTestId('batch-report-view')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('batch-count-converted')).toContainText('1');
+
+      const outTxt = readFileSync(path.join(dstDir, 'ref.txt'), 'utf8');
+      expect(outTxt).not.toContain('[Image');
+
+      // Global Settings must still be 'all'!
+      const globalSettings = await core.rpc<{ txt?: { imagePlaceholders?: string } }>(
+        'settings.get',
+      );
+      expect(globalSettings.txt?.imagePlaceholders).toBe('all');
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
 });

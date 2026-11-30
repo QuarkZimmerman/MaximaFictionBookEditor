@@ -9,6 +9,7 @@ import { isRpcError } from '@/rpc/client';
 import { RpcErrorCode } from '@/rpc/types';
 import { normaliseGenres } from '@/views/description/resources';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import { pathBasename } from '../engine/paths';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
 import {
@@ -33,7 +34,7 @@ async function fetchPartTextIfPresent(
 }
 
 export async function runDocxToFb2(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
-  const { ctx, rpc, settings, config, item, targetPath, outputStem, signal, onStage, cache } =
+  const { ctx, rpc, settings, config, item, outputStem, claimTarget, signal, onStage, cache } =
     params;
 
   const [
@@ -41,11 +42,15 @@ export async function runDocxToFb2(params: BatchAdapterContext): Promise<BatchAd
     { assembleDocxToFb2Xml, transferDocxPictures },
     { DocxEmptyError, parseDocxOoxml },
     { resolveDocxRoundtrip },
+    { mapDocumentIrJson },
+    { parseOdtDocument, resolveOdtRoundtrip },
   ] = await Promise.all([
     import('@/features/importShared/fbdApply'),
     import('@/features/docx/import/docxFb2Assembler'),
     import('@/features/docx/import/docxOoxmlParser'),
     import('@/features/docx/import/docxRoundtripRestorer'),
+    import('@/features/docx/import/documentIrMapper'),
+    import('@/features/docx/import/odtDocumentParser'),
   ]);
 
   let token: string | null = null;
@@ -58,81 +63,109 @@ export async function runDocxToFb2(params: BatchAdapterContext): Promise<BatchAd
       entry: item.archiveEntry,
     });
     if ('archive' in begun) {
-      throw new Error('Archive requires an explicit DOCX entry');
+      throw new Error('Archive requires an explicit document entry');
     }
     token = begun.token;
     throwIfAborted(signal);
 
     const entrySet = new Set(begun.entries);
-    const [
-      documentXml,
-      documentRelsXml,
-      stylesXml,
-      numberingXml,
-      footnotesXml,
-      footnotesRelsXml,
-      endnotesXml,
-      endnotesRelsXml,
-      coreXml,
-      templateRes,
-      genresEntries,
-    ] = await Promise.all([
-      fetchPartTextIfPresent(token, entrySet, 'word/document.xml'),
-      fetchPartTextIfPresent(token, entrySet, 'word/_rels/document.xml.rels'),
-      fetchPartTextIfPresent(token, entrySet, 'word/styles.xml'),
-      fetchPartTextIfPresent(token, entrySet, 'word/numbering.xml'),
-      fetchPartTextIfPresent(token, entrySet, 'word/footnotes.xml'),
-      fetchPartTextIfPresent(token, entrySet, 'word/_rels/footnotes.xml.rels'),
-      fetchPartTextIfPresent(token, entrySet, 'word/endnotes.xml'),
-      fetchPartTextIfPresent(token, entrySet, 'word/_rels/endnotes.xml.rels'),
-      fetchPartTextIfPresent(token, entrySet, 'docProps/core.xml'),
+    const inputFormat = begun.format ?? 'docx';
+    const [templateRes, genresEntries] = await Promise.all([
       rpc.call('template.xml'),
       cache.getGenres(),
     ]);
     throwIfAborted(signal);
 
-    if (!documentXml) {
-      throw new Error(ctx.t('docx.refused.damaged'));
-    }
-
-    const customXmlEntries = begun.entries.filter(
-      (e) => /^customxml\/item\d+\.xml$/i.test(e) && !/itemprops/i.test(e),
-    );
-    const customXmlParts: string[] = [];
-    for (const cx of customXmlEntries) {
+    let parsed;
+    if (inputFormat === 'odt') {
+      const [contentXml, stylesXml, metaXml] = await Promise.all([
+        fetchPartTextIfPresent(token, entrySet, 'content.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'styles.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'meta.xml'),
+      ]);
       throwIfAborted(signal);
-      const xml = await fetchPartTextIfPresent(token, entrySet, cx);
-      if (xml) customXmlParts.push(xml);
+      if (!contentXml) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+      onStage('batch.progress.stageConverting', 20, 100);
+      const roundtrip = await resolveOdtRoundtrip({ contentXml, metaXml });
+      throwIfAborted(signal);
+      parsed = parseOdtDocument({ contentXml, stylesXml, metaXml, roundtrip });
+    } else if (inputFormat === 'doc' || inputFormat === 'rtf') {
+      const irJson = await fetchPartTextIfPresent(token, entrySet, '__mfbe_ir.json');
+      throwIfAborted(signal);
+      if (!irJson) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+      onStage('batch.progress.stageConverting', 20, 100);
+      parsed = mapDocumentIrJson(irJson);
+    } else {
+      const [
+        documentXml,
+        documentRelsXml,
+        stylesXml,
+        numberingXml,
+        footnotesXml,
+        footnotesRelsXml,
+        endnotesXml,
+        endnotesRelsXml,
+        coreXml,
+      ] = await Promise.all([
+        fetchPartTextIfPresent(token, entrySet, 'word/document.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'word/_rels/document.xml.rels'),
+        fetchPartTextIfPresent(token, entrySet, 'word/styles.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'word/numbering.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'word/footnotes.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'word/_rels/footnotes.xml.rels'),
+        fetchPartTextIfPresent(token, entrySet, 'word/endnotes.xml'),
+        fetchPartTextIfPresent(token, entrySet, 'word/_rels/endnotes.xml.rels'),
+        fetchPartTextIfPresent(token, entrySet, 'docProps/core.xml'),
+      ]);
+      throwIfAborted(signal);
+
+      if (!documentXml) {
+        throw new Error(ctx.t('docx.refused.damaged'));
+      }
+
+      const customXmlEntries = begun.entries.filter(
+        (e) => /^customxml\/item\d+\.xml$/i.test(e) && !/itemprops/i.test(e),
+      );
+      const customXmlParts: string[] = [];
+      for (const cx of customXmlEntries) {
+        throwIfAborted(signal);
+        const xml = await fetchPartTextIfPresent(token, entrySet, cx);
+        if (xml) customXmlParts.push(xml);
+      }
+
+      onStage('batch.progress.stageConverting', 20, 100);
+      const roundtrip = await resolveDocxRoundtrip({
+        customXmlParts,
+        documentXml,
+        documentRelsXml,
+        notesXml: footnotesXml ?? endnotesXml ?? '',
+        notesRelsXml: footnotesXml ? footnotesRelsXml : endnotesRelsXml,
+        coreXml,
+      });
+      throwIfAborted(signal);
+
+      const headerFooterCount = begun.entries.filter((e) =>
+        /^word\/(?:header|footer)\d*\.xml$/i.test(e),
+      ).length;
+
+      parsed = parseDocxOoxml({
+        documentXml,
+        documentRelsXml,
+        stylesXml,
+        numberingXml,
+        footnotesXml,
+        footnotesRelsXml,
+        endnotesXml,
+        endnotesRelsXml,
+        coreXml,
+        headerFooterCount,
+        roundtrip,
+      });
     }
-
-    onStage('batch.progress.stageConverting', 20, 100);
-    const roundtrip = await resolveDocxRoundtrip({
-      customXmlParts,
-      documentXml,
-      documentRelsXml,
-      notesXml: footnotesXml ?? endnotesXml ?? '',
-      notesRelsXml: footnotesXml ? footnotesRelsXml : endnotesRelsXml,
-      coreXml,
-    });
-    throwIfAborted(signal);
-
-    const headerFooterCount = begun.entries.filter((e) =>
-      /^word\/(?:header|footer)\d*\.xml$/i.test(e),
-    ).length;
-
-    const parsed = parseDocxOoxml({
-      documentXml,
-      documentRelsXml,
-      stylesXml,
-      numberingXml,
-      footnotesXml,
-      footnotesRelsXml,
-      endnotesXml,
-      endnotesRelsXml,
-      coreXml,
-      headerFooterCount,
-      roundtrip,
-    });
 
     const summary = [...parsed.summary];
     for (const m of begun.strayMacros) {
@@ -223,10 +256,11 @@ export async function runDocxToFb2(params: BatchAdapterContext): Promise<BatchAd
     }
 
     throwIfAborted(signal);
+    const target = await claimTarget(book.description, extractLeadingBookSubtitle(book.bodies));
     onStage('batch.progress.stageWriting', 0, 1);
-    await saveEphemeralFb2(rpc, docId, book, targetPath, {
+    await saveEphemeralFb2(rpc, docId, book, target.targetPath, {
       zipOutput: config.zipOutput,
-      outputStem,
+      outputStem: target.outputStem,
       signal,
       onProgress: (d, tot) => onStage('batch.progress.stageWriting', d, Math.max(tot, 1)),
     });

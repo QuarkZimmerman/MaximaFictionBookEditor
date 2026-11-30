@@ -47,6 +47,7 @@ export async function exportTxt(ctx: CommandContext, docId: string, run: TxtRun)
       { genres: normaliseGenres(genres).entries, languages: languageList },
       run.stem,
       info.version,
+      { imagePlaceholders: run.imagePlaceholders },
     );
     if (run.cancelled()) throw new Error('cancelled');
     const result = await rpc.runJob(

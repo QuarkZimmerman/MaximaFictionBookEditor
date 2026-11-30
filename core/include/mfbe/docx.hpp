@@ -26,12 +26,31 @@ struct DocxArchiveLimits {
     std::uint64_t max_roundtrip_unpacked_bytes = 4ull << 20;
 };
 
+enum class DocumentPackageFormat {
+    docx,
+    odt,
+};
+
+enum class DocumentInputFormat {
+    docx,
+    odt,
+    doc,
+    rtf,
+};
+
+const char* document_input_format_name(DocumentInputFormat fmt);
+
 enum class DocxSniffKind {
     docx,
+    odt,
+    legacy_doc,
+    legacy_doc_95,
+    rtf,
     outer_zip_with_docx,
     encrypted_office,
-    legacy_doc,
     macro_enabled_docm,
+    unsupported_odf,
+    unsupported_old_doc,
     fiction_book,
     other_archive,
     not_docx,
@@ -47,6 +66,8 @@ enum class DocxRefusal {
     encrypted,
     legacy_doc,
     macro_enabled,
+    unsupported_odf,
+    unsupported_old_doc,
     too_large,
     too_many_entries,
     zip_bomb,
@@ -93,22 +114,34 @@ DocxSniffResult sniff_docx_file(const std::filesystem::path& path,
 // Returns false for outer `.zip` archives (even those containing `.docx`) and non-DOCX files.
 bool is_bare_docx_file(const std::filesystem::path& path);
 
+// Returns `"docx"`, `"odt"`, `"doc"`, or `"rtf"` when `path` is a bare document file that
+// `doc.open` must refuse in favour of *File -> Import -> Document File...*; nullopt otherwise.
+std::optional<DocumentInputFormat> detect_bare_document_file(const std::filesystem::path& path);
+
 // True if filename has a `.docx` extension (case-insensitive).
 bool is_docx_extension(std::string_view name);
 
 // True if filename has a `.docm` extension (case-insensitive).
 bool is_docm_extension(std::string_view name);
 
-// Validates one internal OOXML ZIP path (no traversal, leading slash, backslash, or NUL).
+// True if filename has `.docx`, `.odt`, `.doc`, or `.rtf` extension (case-insensitive).
+bool is_document_extension(std::string_view name);
+
+// Returns the document format implied by a filename extension (`.docx`, `.odt`, `.doc`, `.rtf`).
+std::optional<DocumentInputFormat> document_format_from_extension(std::string_view name);
+
+// Validates one internal OOXML/ODF ZIP path (no traversal, leading slash, backslash, or NUL).
 bool valid_docx_entry_name(std::string_view name);
 
-// Case-folds an OOXML entry name for duplicate detection.
+// Case-folds an OOXML/ODF entry name for duplicate detection.
 std::string fold_docx_entry_name(std::string_view name);
 
-// Opens a bare `.docx` file for hostile-safe reading; strips stray macro entries and records
-// traversal entries without exposing them. Throws DocxRefused.
-DocxOpenedArchive open_docx_archive(const std::filesystem::path& path,
-                                    const DocxArchiveLimits& limits = {});
+// Opens a bare `.docx` or `.odt` ZIP container for hostile-safe reading; strips stray macro
+// entries (`vbaProject.bin`, `Basic/`, `Scripts/`) and records traversal entries without exposing
+// them. Throws DocxRefused.
+DocxOpenedArchive open_docx_archive(
+    const std::filesystem::path& path, const DocxArchiveLimits& limits = {},
+    DocumentInputFormat expected_format = DocumentInputFormat::docx);
 
 // Reads one safe entry listed in `opened.entries`, enforcing size and compression-ratio limits.
 std::string read_docx_entry(const DocxOpenedArchive& opened, const std::string& entry,
@@ -118,26 +151,30 @@ std::string read_docx_entry(const DocxOpenedArchive& opened, const std::string& 
 // case-insensitive match in the same directory).
 std::optional<std::filesystem::path> find_sibling_fbd(const std::filesystem::path& docx_path);
 
-// Staged OOXML `.docx` (and optional `<stem>.zip` with `.docx` stored + `.fbd` deflated) writer.
-// Nothing touches the target path on disk until `commit()` passes the XML/relationship self-check.
+// Staged OOXML `.docx` / ODF `.odt` (and optional `<stem>.zip` with document stored + `.fbd`
+// deflated) writer. Nothing touches the target path on disk until `commit()` passes the
+// XML/relationship self-check.
 class DocxPackageWriter {
 public:
-    DocxPackageWriter(std::filesystem::path target, bool zip_with_fbd);
+    DocxPackageWriter(std::filesystem::path target, bool zip_with_fbd,
+                      DocumentPackageFormat format = DocumentPackageFormat::docx);
 
     void add_xml_part(const std::string& name, std::string bytes);
     void add_media_part(const std::string& name, std::string bytes);
 
-    // Validates every staged `.xml`/`.rels` part with hardened libxml2, verifies required OOXML
-    // parts and media relationships, and writes the target atomically. When `zip_with_fbd` is
+    // Validates every staged `.xml`/`.rels` part with hardened libxml2, verifies required
+    // package parts and media references, and writes the target atomically. When `zip_with_fbd` is
     // true, `fbd_bytes` must contain the companion UTF-8 `.fbd` document bytes.
     std::uint64_t commit(std::string_view fbd_bytes = {});
 
     const std::filesystem::path& target() const { return target_; }
     bool zip_with_fbd() const { return zip_with_fbd_; }
+    DocumentPackageFormat format() const { return format_; }
 
 private:
     std::filesystem::path target_;
     bool zip_with_fbd_ = false;
+    DocumentPackageFormat format_ = DocumentPackageFormat::docx;
     std::vector<std::pair<std::string, std::string>> xml_parts_;
     std::vector<std::pair<std::string, std::string>> media_parts_;
     std::unordered_map<std::string, bool> seen_folded_;

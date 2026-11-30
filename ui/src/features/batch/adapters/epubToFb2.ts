@@ -12,6 +12,7 @@ import type { BinaryMeta, Description, Stylesheet } from '@/model/document';
 import { isRpcError } from '@/rpc/client';
 import { RpcErrorCode, type EpubSource, type GenreEntry } from '@/rpc/types';
 
+import { extractLeadingBookSubtitle } from '../engine/batchFilenameTemplate';
 import { pathBasename, stripBookStem } from '../engine/paths';
 import type { BatchAdapterContext, BatchAdapterOutcome } from './adapterTypes';
 import {
@@ -40,8 +41,8 @@ export async function runEpubToFb2(params: BatchAdapterContext): Promise<BatchAd
     config,
     runId,
     item,
-    targetPath,
     outputStem,
+    claimTarget,
     signal,
     onStage,
     cache,
@@ -421,10 +422,14 @@ export async function runEpubToFb2(params: BatchAdapterContext): Promise<BatchAd
     source = null;
 
     throwIfAborted(signal);
+    const target = await claimTarget(
+      document.description,
+      extractLeadingBookSubtitle(document.bodies),
+    );
     onStage('batch.progress.stageWriting', 0, 1);
-    await saveEphemeralFb2(rpc, docId, document, targetPath, {
+    await saveEphemeralFb2(rpc, docId, document, target.targetPath, {
       zipOutput: config.zipOutput,
-      outputStem,
+      outputStem: target.outputStem,
       signal,
       onProgress: (d, tot) => onStage('batch.progress.stageWriting', d, Math.max(tot, 1)),
     });

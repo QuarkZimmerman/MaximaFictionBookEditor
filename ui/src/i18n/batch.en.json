@@ -33,8 +33,9 @@
       "txtUtf8": "Encoding: UTF-8",
       "txtByLang": "Encoding: by book language",
       "txtBom": "with BOM",
+      "txtImages": "images: {{mode}}",
       "mobiSummary": "Format: {{format}}, TOC: {{toc}}, open at: {{openAt}}",
-      "docxSummary": "Page: {{page}}, font: {{font}} ({{size}}), margins: {{margins}}, notes: {{notes}}"
+      "docxSummary": "Format: {{format}}, Page: {{page}}, font: {{font}} ({{size}}), margins: {{margins}}, notes: {{notes}}"
     },
     "import": {
       "formatsLabel": "Formats to convert:",
@@ -66,6 +67,21 @@
       "browseDestinationTitle": "Select destination folder",
       "keepTree": "Keep folder tree structure"
     },
+    "naming": {
+      "group": "Output file naming",
+      "modeLabel": "File name:",
+      "modeSource": "Keep source file name",
+      "modeCustom": "Custom pattern",
+      "patternLabel": "Pattern:",
+      "patternPlaceholder": "%t% by %a% - %s% (%sn%)",
+      "transliterationLabel": "Transliteration:",
+      "transliteration": {
+        "auto": "Auto",
+        "none": "No transliteration",
+        "transliterate": "Transliterate"
+      },
+      "invalidCharsNote": "Characters \\ / : * ? \" < > | and line breaks cannot be used in file names."
+    },
     "options": {
       "group": "Options",
       "zipOutput": "Save output in ZIP archive",
@@ -81,7 +97,9 @@
       "missingSource": "Choose a source folder first.",
       "missingDestination": "Choose a destination folder or enable in-place conversion.",
       "noImportFormat": "Select at least one import format.",
-      "noOcrLanguage": "Select at least one installed OCR language or uncheck Use OCR."
+      "noOcrLanguage": "Select at least one installed OCR language or uncheck Use OCR.",
+      "missingNamingPattern": "Enter a custom file name pattern or switch back to Keep source file name.",
+      "invalidNamingPattern": "The file name pattern contains disallowed characters (\\ / : * ? \" < > | or control characters)."
     },
     "actions": {
       "start": "Start",
@@ -153,6 +171,8 @@
       "parallel": "Parallel:",
       "parallelYes": "Yes ({{count}} workers)",
       "parallelNo": "No (1 worker)",
+      "naming": "File naming:",
+      "namingCustom": "Custom pattern \"{{pattern}}\" ({{transliteration}})",
       "fixBroken": "Fix broken:",
       "exportOpts": "Export opts:",
       "yes": "Yes",
@@ -212,6 +232,7 @@
       "fixBroken": "Repair broken FB2 XML in memory before conversion and log it as Fixed without modifying source files; when unchecked, broken XML files are skipped",
       "importAll": "Convert every supported import format found in the source folder",
       "importFormat": "Include {{format}} files when importing to FB2",
+      "importFormatDocx": "Include Word (.docx, .doc), OpenDocument Text (.odt), and RTF (.rtf) documents when importing to FB2",
       "sourceDir": "Folder containing the source books to convert",
       "browseSource": "Browse for the source folder",
       "includeSubfolders": "Scan nested subfolders inside the source folder",
@@ -219,6 +240,10 @@
       "destinationDir": "Folder where converted files will be written",
       "browseDestination": "Browse for the destination folder",
       "keepTree": "Recreate the source subfolder hierarchy inside the destination folder",
+      "namingModeSource": "Keep source file name (current default): uses the source file base name (the archive name for single-book ZIPs, or <archive>/<entry> for multi-book ZIPs) unchanged. Switch to Custom pattern to build names from book metadata.",
+      "namingModeCustom": "Custom pattern: generates each output file name from the book's metadata using the pattern below (falls back to the source file name if all tokens are empty).",
+      "namingPattern": "Metadata placeholders: %t% (title), %a% (authors), %s% (series), %sn% (series number), %l% (language), %st% (subtitle). Example: \"%t% by %a% - %s% (%sn%)\" -> \"tri mushketera by Alexsandr Duma - Tri mushketera (1)\". Missing fields and empty brackets are cleaned up automatically; OS-disallowed characters (\\ / : * ? \" < > | and line breaks) are blocked and sanitized.",
+      "namingTransliteration": "Transliteration of output file name elements: Auto (locked when keeping the source file name — preserves current behavior); with a custom pattern choose No transliteration (keep original Unicode letters) or Transliterate (convert non-Latin letters to Latin, leaving already-Latin text unchanged).",
       "zipOutput": "Package each converted output inside a ZIP archive",
       "overwrite": "Replace existing output files instead of skipping them",
       "parallel": "Convert multiple books at once using background threads (up to cores minus 1)",

@@ -111,7 +111,8 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
                              {"uk", "windows-1251"},
                              {"other", "utf-8"}}},
                            {"bom", false},
-                           {"zip", false}});
+                           {"zip", false},
+                           {"imagePlaceholders", "all"}});
     // Feature 018 (contracts/settings.md): the MOBI export's page.
     CHECK(d["mobi"] == json{{"format", "joint"},
                             {"tocPlacement", "afterTitle"},
@@ -131,8 +132,9 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
     // Feature 022: Package mode automatic cover import defaults.
     CHECK(d["package"] ==
           json{{"autoCoverPdf", true}, {"autoCoverEpub", true}, {"autoCoverMobi", true}});
-    // Feature 023 (contracts/settings.md): DOCX export settings defaults.
-    CHECK(d["docx"] == json{{"defaultPageSize", "a4"},
+    // Features 023 & 024 (contracts/settings.md): Document export settings defaults.
+    CHECK(d["docx"] == json{{"defaultFormat", "docx"},
+                            {"defaultPageSize", "a4"},
                             {"margins", "standard"},
                             {"customMargin", 22},
                             {"fontFamily", "Georgia"},

@@ -45,6 +45,9 @@ export function saveBatchSessionMemory(
     pdfUseOcr: config.pdfUseOcr,
     ocrAutoDetect: config.ocrAutoDetect,
     ocrLanguages: [...config.ocrLanguages],
+    namingMode: config.namingMode,
+    namingPattern: config.namingPattern,
+    namingTransliteration: config.namingTransliteration,
     zipOverrides: { ...zipOverrides },
     exportSettingsOverrides: cloneExportSettingsOverrides(exportSettingsOverrides),
   };

@@ -253,6 +253,7 @@ struct OpenDialog {
     // The ZIP archive type (FileDialogRequest::zip_filter): GTK reports its boxes only when the
     // dialog closes, so a name cannot follow the box; that type chosen counts as the box ticked.
     void* zip_type = nullptr;
+    std::vector<void*> filter_types;
     // Feature 017 (DP-5): the further boxes, by their ids (choices "check-<id>").
     bool offers_checks = false;
     std::vector<std::string> check_ids;
@@ -290,6 +291,15 @@ void onResponse(void* chooser, int response, void* data) {
         }
         if (names != nullptr) {
             api.g_slist_free(names);
+        }
+        if (!dialog->filter_types.empty()) {
+            void* active = api.gtk_file_chooser_get_filter(chooser);
+            for (std::size_t i = 0; i < dialog->filter_types.size(); ++i) {
+                if (dialog->filter_types[i] == active) {
+                    result.selected_filter = static_cast<int>(i);
+                    break;
+                }
+            }
         }
         if (dialog->offers_encodings) {
             if (const char* encoding = api.gtk_file_chooser_get_choice(chooser, kEncodingChoice)) {
@@ -492,6 +502,7 @@ bool runPlatformFileDialog(std::uintptr_t owner, const FileDialogRequest& reques
     dialog->offers_encodings = addEncodings(*api, chooser, request);
     dialog->offers_selects = addSelects(*api, chooser, request, &dialog->select_ids);
     dialog->offers_zip = addZipChoice(*api, chooser, request);
+    dialog->filter_types = types;
     if (dialog->offers_zip && request.zip_filter >= 0 &&
         static_cast<std::size_t>(request.zip_filter) < types.size()) {
         dialog->zip_type = types[static_cast<std::size_t>(request.zip_filter)];
