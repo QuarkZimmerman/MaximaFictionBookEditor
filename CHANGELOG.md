@@ -3,6 +3,17 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.17 - unreleased
+
+### In short
+
+- Interactive Manual OCR Editor mode for scanned and mixed PDF books
+- Self-contained .fb2ocr projects, reusable templates, scan cleanup, and FB2 generation
+
+### Added
+
+- Interactive Manual OCR Editor mode (feature 025) for scanned and mixed PDFs.
+
 ## 0.0.16 - 2026-11-30
 
 ### In short

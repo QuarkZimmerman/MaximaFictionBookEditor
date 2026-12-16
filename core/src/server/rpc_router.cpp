@@ -102,6 +102,20 @@ const char* error_name(int code) {
             return "docx.writeFailed";
         case codes::kDocxUnknownToken:
             return "docx.unknownToken";
+        case codes::kOcrProjectInvalid:
+            return "ocrProjectInvalid";
+        case codes::kOcrProjectUnsupportedVersion:
+            return "ocrProjectUnsupportedVersion";
+        case codes::kOcrProjectUnknownSession:
+            return "ocrProjectUnknownSession";
+        case codes::kOcrProjectPasswordRequired:
+            return "ocrProjectPasswordRequired";
+        case codes::kOcrProjectWorkerFailed:
+            return "ocrProjectWorkerFailed";
+        case codes::kOcrProjectSaveFailed:
+            return "ocrProjectSaveFailed";
+        case codes::kOcrTemplateError:
+            return "ocrTemplateError";
         default:
             return "";
     }

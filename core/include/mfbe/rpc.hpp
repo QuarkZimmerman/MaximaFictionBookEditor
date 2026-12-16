@@ -121,6 +121,14 @@ inline constexpr int kPackageSaveFailed = 1124;
 inline constexpr int kDocxRefused = 1125;
 inline constexpr int kDocxWriteFailed = 1126;
 inline constexpr int kDocxUnknownToken = 1127;
+// Feature 025 (ocrProject.*, ocrTemplates.*, contracts/rpc-api.md): Manual OCR project errors.
+inline constexpr int kOcrProjectInvalid = 1128;
+inline constexpr int kOcrProjectUnsupportedVersion = 1129;
+inline constexpr int kOcrProjectUnknownSession = 1130;
+inline constexpr int kOcrProjectPasswordRequired = 1131;
+inline constexpr int kOcrProjectWorkerFailed = 1132;
+inline constexpr int kOcrProjectSaveFailed = 1133;
+inline constexpr int kOcrTemplateError = 1134;
 // Feature 005 (ai.*): the target cannot be resolved to a service the call may contact -
 // {reason: disabled | unknownService | emptyAddress | noModel | noAgreement, id?, service?}.
 inline constexpr int kAiNoService = 1200;

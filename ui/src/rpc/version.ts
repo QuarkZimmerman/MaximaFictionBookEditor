@@ -7,7 +7,10 @@
 export const RPC_API_VERSION = 1;
 /**
  * Additive contract revision within RPC_API_VERSION (`app.info().apiMinor`; absent = 0). The
- * revision this UI was written for (22 since feature 024: `dialog.saveFile` `selectedFilter`,
+ * revision this UI was written for (23 since feature 025: `ocrProject.*`, `ocrTemplates.*`,
+ * `pdfImport.read` `stopBeforeOcr`, `pdfImport.decideOcr`, `doc.open` `ocrProjectDetected`,
+ * `/ocr-project/:sessionId/render`, `ocrEditor.*` settings, and errors `1128`–`1134`;
+ * 22 since feature 024: `dialog.saveFile` `selectedFilter`,
  * `docx.write.begin` `format`, `docxImport.begin` `format` for DOCX/ODT/DOC/RTF + virtual IR/media,
  * `doc.open` `odt`/`doc`/`rtf` refusals, `docx.defaultFormat`, `txt.imagePlaceholders`, and unified
  * Batch `"docx"` discovery for `.docx`/`.doc`/`.odt`/`.rtf`; 21 since feature 023: `docx.write.*`, `docxImport.*`, routes
@@ -48,4 +51,4 @@ export const RPC_API_VERSION = 1;
  * and requires >= 5 since feature 006 (`AI_REQUIRED_API_MINOR` in `ui/src/ai/index.ts`; 4
  * before).
  */
-export const RPC_API_MINOR = 22;
+export const RPC_API_MINOR = 23;

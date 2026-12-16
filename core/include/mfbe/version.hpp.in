@@ -21,6 +21,8 @@ inline constexpr int kApiVersion = 1;
 // feature 022 = 20 (FBD ZIP package mode: specs/022-fbd-package-mode/contracts/rpc-api.md),
 // feature 023 = 21 (DOCX export/import: specs/023-docx-export-import/contracts/rpc-api.md),
 // feature 024 = 22 (Unified Document DOCX/ODT/DOC/RTF + TXT image placeholders:
-// specs/024-doc-odt-and-txt-images/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 22;
+// specs/024-doc-odt-and-txt-images/contracts/rpc-api.md),
+// feature 025 = 23 (Interactive Manual OCR Editor mode:
+// specs/025-manual-ocr-editor/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 23;
 }  // namespace mfbe::version

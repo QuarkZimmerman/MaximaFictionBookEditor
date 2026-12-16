@@ -270,6 +270,25 @@ export function isDocxSharedModule(id: string): boolean {
   return id.split('?')[0].replace(/\\/g, '/').startsWith(docxSharedFolder);
 }
 
+// Feature 025 (D4): Interactive Manual OCR Editor lives in the lazy chunk `ocr-editor`
+// (`src/features/ocr/workspace/` and `src/views/ocr/`), loaded on demand only when entering Manual
+// OCR mode. Static seams (`src/features/ocr/{index,ocrModePolicy,ocrSessionModel,ocrPreviewUrls}.ts`
+// and `src/views/description/OcrCoverPreview.tsx`) stay in the main bundle; `OcrModeChoiceDialog.tsx`
+// lives inside `pdf-import`. `tests/unit/ocr/chunk.test.ts` pins this boundary.
+const ocrWorkspaceFolder = fileURLToPath(
+  new URL('./src/features/ocr/workspace/', import.meta.url),
+).replace(/\\/g, '/');
+const ocrViewsFolder = fileURLToPath(new URL('./src/views/ocr/', import.meta.url)).replace(
+  /\\/g,
+  '/',
+);
+
+/** True for a module of the `ocr-editor` chunk (exported for the unit test of the rule). */
+export function isOcrEditorModule(id: string): boolean {
+  const path = id.split('?')[0].replace(/\\/g, '/');
+  return path.startsWith(ocrWorkspaceFolder) || path.startsWith(ocrViewsFolder);
+}
+
 // Kept as a plain object (not a callback) so vitest.config.ts can merge it.
 export default defineConfig({
   plugins: [
@@ -422,6 +441,11 @@ export default defineConfig({
               test: isDocxSharedModule,
               includeDependenciesRecursively: false,
             },
+            {
+              name: 'ocr-editor',
+              test: isOcrEditorModule,
+              includeDependenciesRecursively: false,
+            },
           ],
         },
       },
@@ -438,6 +462,7 @@ export default defineConfig({
     proxy: {
       '/rpc': { target: core, ws: true },
       '/binary': { target: core },
+      '/ocr-project': { target: core },
       '/scripts': { target: core },
       '/health': { target: core },
     },

@@ -171,6 +171,9 @@ const std::vector<Field>& schema() {
         field("ocr.folder", Kind::string),
         field("ocr.autoDetect", Kind::boolean),
         field("ocr.enabledLanguages", Kind::ocr_language_list),
+        // Feature 025 (data-model.md §2.2): Manual OCR Generate FB2 cross-page assembly defaults.
+        field("ocrEditor.rejoinHyphens", Kind::boolean),
+        field("ocrEditor.mergeParagraphs", Kind::boolean),
         // Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 integration
         // (non-secret).
         field("maximaLibrary.enabled", Kind::boolean),
@@ -790,6 +793,7 @@ json defaults() {
         {"imports", {{"pdf", {{"useOcr", true}}}}},
         {"ocr",
          {{"folder", ""}, {"autoDetect", true}, {"enabledLanguages", json::array({"eng", "rus"})}}},
+        {"ocrEditor", {{"rejoinHyphens", true}, {"mergeParagraphs", true}}},
         {"maximaLibrary",
          {{"enabled", false},
           {"domain", std::string(lookup::kDefaultMaximaLibraryDomain)},
