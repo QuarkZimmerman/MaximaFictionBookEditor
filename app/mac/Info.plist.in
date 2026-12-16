@@ -47,6 +47,25 @@
 				<string>fbd</string>
 			</array>
 		</dict>
+		<!-- Feature 025 (FR-025a): Manual OCR project archive (.fb2ocr). -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>FictionBook 2 OCR project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>mfbe.icns</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.quarkzimmerman.mfbe.fb2ocr</string>
+			</array>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>fb2ocr</string>
+			</array>
+		</dict>
 		<!-- Feature 009 (D12, DP-19): offered for ZIP archives, never their default program. -->
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -102,6 +121,27 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>application/x-fictionbook+xml</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.quarkzimmerman.mfbe.fb2ocr</string>
+			<key>UTTypeDescription</key>
+			<string>FictionBook 2 OCR project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.pkware.zip-archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>fb2ocr</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-mfbe-ocr-project+zip</string>
 				</array>
 			</dict>
 		</dict>

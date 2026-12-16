@@ -373,7 +373,8 @@ let catalogueMode: 'fb2' | 'package' = 'fb2';
 export function syncCatalogueMode(store: AppStore): void {
   const state = store.getState();
   if (!state.ai.on) return;
-  if (cataloguePromise && catalogueMode === state.editorMode) return;
+  const wantedMode: 'fb2' | 'package' = state.editorMode === 'package' ? 'package' : 'fb2';
+  if (cataloguePromise && catalogueMode === wantedMode) return;
   void openCatalogue(store).catch(() => {});
 }
 
@@ -407,7 +408,8 @@ function unboundDeps(): CatalogueDeps {
  * instance whose turn-on ended while it was being built is closed at once.
  */
 function openCatalogue(store: AppStore): Promise<Catalogue> {
-  const wantedMode = store.getState().editorMode;
+  const wantedMode: 'fb2' | 'package' =
+    store.getState().editorMode === 'package' ? 'package' : 'fb2';
   if (cataloguePromise && catalogueMode === wantedMode) return cataloguePromise;
   if (cataloguePromise && catalogueMode !== wantedMode) {
     closeCatalogue();

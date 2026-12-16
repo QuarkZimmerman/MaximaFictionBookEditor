@@ -53,6 +53,8 @@ export interface PdfImportRun {
   /** The core's import session (contracts/rpc-api.md). */
   token: string;
   pages: number;
+  /** Feature 025: true on interactive PDF import when Use OCR is checked (never in Batch Converter). */
+  stopBeforeOcr?: boolean;
   /** The progress, shown before the part loaded; the part ends it. */
   modal: ModalJobHandle;
   /** The progress again, after a question the part asked with it closed (the questions of D22, D23). */
@@ -168,9 +170,11 @@ export function registerPdfImportFeature(commands: CommandRegistry, files: FileF
         }
         token = begun.token ?? '';
         // D26: a password asked for while the PDF needs one; Cancel ends the import, nothing changed.
+        // Feature 025 (FR-001/FR-002): interactive import with Use OCR pauses before Pass 2 when
+        // full-page OCR is required so the user can pick Automatic or Manual OCR mode.
         let open = await rpc.call(
           'pdfImport.inspect',
-          useOcr ? { token, ocr: { enabled: true } } : { token },
+          useOcr ? { token, ocr: { enabled: true, stopBeforeOcr: true } } : { token },
         );
         const name = baseName(entry ?? path);
         while (!open.opened) {
@@ -205,6 +209,7 @@ export function registerPdfImportFeature(commands: CommandRegistry, files: FileF
           pdfs,
           token,
           pages: open.pages ?? 0,
+          stopBeforeOcr: useOcr,
           modal,
           reopen: begin,
           cancelled: () => cancelled,

@@ -52,6 +52,9 @@ void register_settings_handlers(rpc::RpcRouter& router, Services& services) {
             }
             services.spell->set_custom_path(custom);
         }
+        if (patch.contains("ocr") && patch["ocr"].is_object()) {
+            services.ocr_projects.notify_ocr_settings_changed(build_ocr_reader_options(services));
+        }
         ctx.notifier.notify("settings.changed", json{{"settings", result.settings}});
         return json{{"settings", result.settings}, {"restartRequired", result.restartRequired}};
     });

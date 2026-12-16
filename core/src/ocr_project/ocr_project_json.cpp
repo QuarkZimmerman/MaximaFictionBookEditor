@@ -1,0 +1,435 @@
+// Feature 025: JSON serialization/deserialization and invariant normalization for
+// OcrProjectDocument, OcrLogicalPage, OcrPageArea, and OcrAreaRecognition (data-model.md §1).
+#include <mfbe/ocr_project.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace mfbe::ocr_project {
+namespace {
+
+using nlohmann::json;
+
+double clamp_finite(double v, double lo, double hi, double fallback = 0.0) {
+    if (!std::isfinite(v)) {
+        return fallback;
+    }
+    return std::clamp(v, lo, hi);
+}
+
+int normalize_rotation_cw(int r) {
+    int m = ((r % 360) + 360) % 360;
+    if (m >= 45 && m < 135) {
+        return 90;
+    }
+    if (m >= 135 && m < 225) {
+        return 180;
+    }
+    if (m >= 225 && m < 315) {
+        return 270;
+    }
+    return 0;
+}
+
+NormalizedRect normalize_rect(NormalizedRect r) {
+    r.x = clamp_finite(r.x, 0.0, 0.995, 0.0);
+    r.y = clamp_finite(r.y, 0.0, 0.995, 0.0);
+    r.w = clamp_finite(r.w, 0.005, 1.0 - r.x, 0.005);
+    r.h = clamp_finite(r.h, 0.005, 1.0 - r.y, 0.005);
+    if (r.x + r.w > 1.0) {
+        r.w = std::max(0.005, 1.0 - r.x);
+    }
+    if (r.y + r.h > 1.0) {
+        r.h = std::max(0.005, 1.0 - r.y);
+    }
+    return r;
+}
+
+OcrCropMargins normalize_crop(OcrCropMargins c) {
+    c.left = clamp_finite(c.left, 0.0, 0.8, 0.0);
+    c.right = clamp_finite(c.right, 0.0, 0.8, 0.0);
+    c.top = clamp_finite(c.top, 0.0, 0.8, 0.0);
+    c.bottom = clamp_finite(c.bottom, 0.0, 0.8, 0.0);
+    if (c.left + c.right >= 0.85) {
+        const double scale = 0.84 / (c.left + c.right);
+        c.left *= scale;
+        c.right *= scale;
+    }
+    if (c.top + c.bottom >= 0.85) {
+        const double scale = 0.84 / (c.top + c.bottom);
+        c.top *= scale;
+        c.bottom *= scale;
+    }
+    return c;
+}
+
+bool valid_split_kind(const std::string& k) {
+    return k == "none" || k == "verticalLeft" || k == "verticalRight" || k == "horizontalTop" ||
+           k == "horizontalBottom";
+}
+
+bool valid_area_type(const std::string& t) {
+    return t == "text" || t == "notes" || t == "image" || t == "ignored";
+}
+
+bool valid_rec_source(const std::string& s) {
+    return s == "ocr" || s == "embedded" || s == "manual";
+}
+
+json rect_to_json(const NormalizedRect& r) {
+    return json{{"x", r.x}, {"y", r.y}, {"w", r.w}, {"h", r.h}};
+}
+
+NormalizedRect rect_from_json(const json& j) {
+    NormalizedRect r;
+    if (!j.is_object()) {
+        return r;
+    }
+    r.x = j.value("x", 0.0);
+    r.y = j.value("y", 0.0);
+    r.w = j.value("w", 0.0);
+    r.h = j.value("h", 0.0);
+    return normalize_rect(r);
+}
+
+}  // namespace
+
+json to_json(const OcrAreaRecognition& rec) {
+    json words = json::array();
+    for (const auto& w : rec.uncertain_words) {
+        json item{{"start", w.start}, {"end", w.end}, {"conf", w.conf}};
+        if (w.box.has_value()) {
+            item["box"] = rect_to_json(*w.box);
+        }
+        words.push_back(std::move(item));
+    }
+    return json{{"text", rec.text},
+                {"source", rec.source},
+                {"detectedLang", rec.detected_lang},
+                {"userEdited", rec.user_edited},
+                {"stale", rec.stale},
+                {"uncertainWords", std::move(words)}};
+}
+
+OcrAreaRecognition recognition_from_json(const json& j) {
+    OcrAreaRecognition rec;
+    if (!j.is_object()) {
+        return rec;
+    }
+    rec.text = j.value("text", std::string{});
+    rec.source = j.value("source", std::string("ocr"));
+    if (!valid_rec_source(rec.source)) {
+        rec.source = "ocr";
+    }
+    rec.detected_lang = j.value("detectedLang", std::string{});
+    rec.user_edited = j.value("userEdited", false);
+    rec.stale = j.value("stale", false);
+    if (j.contains("uncertainWords") && j["uncertainWords"].is_array()) {
+        for (const auto& item : j["uncertainWords"]) {
+            if (!item.is_object()) {
+                continue;
+            }
+            OcrUncertainWord w;
+            w.start = std::max(0, item.value("start", 0));
+            w.end = std::max(w.start, item.value("end", w.start));
+            w.conf = std::clamp(item.value("conf", 0), 0, 100);
+            if (item.contains("box") && item["box"].is_object()) {
+                w.box = rect_from_json(item["box"]);
+            }
+            if (w.end > w.start) {
+                rec.uncertain_words.push_back(std::move(w));
+            }
+        }
+    }
+    return rec;
+}
+
+json to_json(const OcrPageArea& area) {
+    json j{{"id", area.id},
+           {"type", area.type},
+           {"rect", rect_to_json(area.rect)},
+           {"order", area.order},
+           {"language", area.language},
+           {"sectionTitle", area.section_title},
+           {"applyPageCleanup", area.apply_page_cleanup},
+           {"recognition", nullptr}};
+    if (area.recognition.has_value()) {
+        j["recognition"] = to_json(*area.recognition);
+    }
+    return j;
+}
+
+OcrPageArea area_from_json(const json& j) {
+    OcrPageArea a;
+    if (!j.is_object()) {
+        return a;
+    }
+    a.id = j.value("id", std::string{});
+    a.type = j.value("type", std::string("text"));
+    if (!valid_area_type(a.type)) {
+        a.type = "text";
+    }
+    if (j.contains("rect")) {
+        a.rect = rect_from_json(j["rect"]);
+    }
+    a.order = std::max(0, j.value("order", 0));
+    a.language = j.value("language", std::string("auto"));
+    if (a.language.empty()) {
+        a.language = "auto";
+    }
+    a.section_title = j.value("sectionTitle", false);
+    a.apply_page_cleanup = j.value("applyPageCleanup", false);
+    if (j.contains("recognition") && j["recognition"].is_object()) {
+        a.recognition = recognition_from_json(j["recognition"]);
+    }
+    return a;
+}
+
+json to_json(const OcrLogicalPage& page) {
+    json areas = json::array();
+    for (const auto& a : page.areas) {
+        areas.push_back(to_json(a));
+    }
+    return json{
+        {"id", page.id},
+        {"sourcePage", page.source_page},
+        {"split", {{"kind", page.split.kind}, {"ratio", page.split.ratio}}},
+        {"transform",
+         {{"rotationCw", page.transform.rotation_cw},
+          {"skewDeg", page.transform.skew_deg},
+          {"crop",
+           {{"left", page.transform.crop.left},
+            {"top", page.transform.crop.top},
+            {"right", page.transform.crop.right},
+            {"bottom", page.transform.crop.bottom}}}}},
+        {"cleanup",
+         {{"backgroundNorm", page.cleanup.background_norm},
+          {"despeckle", page.cleanup.despeckle},
+          {"brightness", page.cleanup.brightness},
+          {"contrast", page.cleanup.contrast},
+          {"invert", page.cleanup.invert}}},
+        {"ignored", page.ignored},
+        {"hasEmbeddedText", page.has_embedded_text},
+        {"areas", std::move(areas)},
+    };
+}
+
+OcrLogicalPage page_from_json(const json& j) {
+    OcrLogicalPage p;
+    if (!j.is_object()) {
+        return p;
+    }
+    p.id = j.value("id", std::string{});
+    p.source_page = std::max(1, j.value("sourcePage", 1));
+    if (j.contains("split") && j["split"].is_object()) {
+        const auto& s = j["split"];
+        p.split.kind = s.value("kind", std::string("none"));
+        p.split.ratio = s.value("ratio", 0.5);
+    }
+    if (j.contains("transform") && j["transform"].is_object()) {
+        const auto& tr = j["transform"];
+        p.transform.rotation_cw = tr.value("rotationCw", 0);
+        p.transform.skew_deg = tr.value("skewDeg", 0.0);
+        if (tr.contains("crop") && tr["crop"].is_object()) {
+            const auto& c = tr["crop"];
+            p.transform.crop.left = c.value("left", 0.0);
+            p.transform.crop.top = c.value("top", 0.0);
+            p.transform.crop.right = c.value("right", 0.0);
+            p.transform.crop.bottom = c.value("bottom", 0.0);
+        }
+    }
+    if (j.contains("cleanup") && j["cleanup"].is_object()) {
+        const auto& cl = j["cleanup"];
+        p.cleanup.background_norm = cl.value("backgroundNorm", false);
+        p.cleanup.despeckle = cl.value("despeckle", false);
+        p.cleanup.brightness = cl.value("brightness", 0);
+        p.cleanup.contrast = cl.value("contrast", 0);
+        p.cleanup.invert = cl.value("invert", false);
+    }
+    p.ignored = j.value("ignored", false);
+    p.has_embedded_text = j.value("hasEmbeddedText", false);
+    if (j.contains("areas") && j["areas"].is_array()) {
+        for (const auto& item : j["areas"]) {
+            if (item.is_object()) {
+                p.areas.push_back(area_from_json(item));
+            }
+        }
+    }
+    return p;
+}
+
+json to_json(const OcrProjectDocument& doc) {
+    json pages = json::array();
+    for (const auto& p : doc.pages) {
+        pages.push_back(to_json(p));
+    }
+    json cover = nullptr;
+    if (doc.cover.has_value()) {
+        cover = json{{"kind", doc.cover->kind},
+                     {"pageId", doc.cover->page_id},
+                     {"areaId", doc.cover->kind == "area" && !doc.cover->area_id.empty()
+                                    ? json(doc.cover->area_id)
+                                    : json(nullptr)},
+                     {"applyPageCleanup", doc.cover->apply_page_cleanup}};
+    }
+    return json{{"schemaVersion", doc.schema_version},
+                {"sourceFileName", doc.source_file_name},
+                {"sourcePageCount", doc.source_page_count},
+                {"pages", std::move(pages)},
+                {"cover", std::move(cover)},
+                {"descriptionXml", doc.description_xml}};
+}
+
+OcrProjectDocument project_from_json(const json& j) {
+    OcrProjectDocument doc;
+    if (!j.is_object()) {
+        return doc;
+    }
+    doc.schema_version = j.value("schemaVersion", kProjectSchemaVersion);
+    doc.source_file_name = j.value("sourceFileName", std::string{});
+    doc.source_page_count = std::max(0, j.value("sourcePageCount", 0));
+    if (j.contains("pages") && j["pages"].is_array()) {
+        for (const auto& item : j["pages"]) {
+            if (item.is_object()) {
+                doc.pages.push_back(page_from_json(item));
+            }
+        }
+    }
+    if (j.contains("cover") && j["cover"].is_object()) {
+        const auto& c = j["cover"];
+        OcrCoverTarget cov;
+        cov.kind = c.value("kind", std::string("page"));
+        cov.page_id = c.value("pageId", std::string{});
+        if (c.contains("areaId") && c["areaId"].is_string()) {
+            cov.area_id = c["areaId"].get<std::string>();
+        }
+        cov.apply_page_cleanup = c.value("applyPageCleanup", false);
+        doc.cover = std::move(cov);
+    }
+    doc.description_xml = j.value("descriptionXml", std::string{});
+    normalize_project(doc);
+    return doc;
+}
+
+void normalize_project(OcrProjectDocument& doc) {
+    if (doc.schema_version <= 0) {
+        doc.schema_version = kProjectSchemaVersion;
+    }
+    if (doc.source_page_count < 0) {
+        doc.source_page_count = 0;
+    }
+
+    std::set<std::string> used_page_ids;
+    int next_page_num = 1;
+    for (auto& page : doc.pages) {
+        if (page.id.empty() || !used_page_ids.insert(page.id).second) {
+            std::string candidate;
+            do {
+                candidate = "lp_" + std::to_string(next_page_num++);
+            } while (!used_page_ids.insert(candidate).second);
+            page.id = std::move(candidate);
+        }
+        if (doc.source_page_count > 0) {
+            page.source_page = std::clamp(page.source_page, 1, doc.source_page_count);
+        } else {
+            page.source_page = std::max(1, page.source_page);
+        }
+        if (!valid_split_kind(page.split.kind)) {
+            page.split.kind = "none";
+        }
+        if (page.split.kind == "none") {
+            page.split.ratio = 0.5;
+        } else {
+            page.split.ratio = clamp_finite(page.split.ratio, 0.15, 0.85, 0.5);
+        }
+        page.transform.rotation_cw = normalize_rotation_cw(page.transform.rotation_cw);
+        page.transform.skew_deg = clamp_finite(page.transform.skew_deg, -15.0, 15.0, 0.0);
+        page.transform.crop = normalize_crop(page.transform.crop);
+        page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
+        page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
+
+        // Enforce area type invariants and contiguous 1..K reading order for non-ignored areas.
+        std::set<std::string> used_area_ids;
+        int next_area_num = 1;
+        for (auto& a : page.areas) {
+            if (a.id.empty() || !used_area_ids.insert(a.id).second) {
+                std::string candidate;
+                do {
+                    candidate = "a_" + std::to_string(next_area_num++);
+                } while (!used_area_ids.insert(candidate).second);
+                a.id = std::move(candidate);
+            }
+            if (!valid_area_type(a.type)) {
+                a.type = "text";
+            }
+            a.rect = normalize_rect(a.rect);
+            if (a.type != "text") {
+                a.section_title = false;
+            }
+            if (a.type != "image") {
+                a.apply_page_cleanup = false;
+            }
+            if (a.type == "image" || a.type == "ignored") {
+                a.language = "auto";
+                a.recognition.reset();
+            } else if (a.language.empty()) {
+                a.language = "auto";
+            }
+            if (a.recognition.has_value()) {
+                if (!valid_rec_source(a.recognition->source)) {
+                    a.recognition->source = "ocr";
+                }
+                std::sort(a.recognition->uncertain_words.begin(),
+                          a.recognition->uncertain_words.end(),
+                          [](const OcrUncertainWord& lhs, const OcrUncertainWord& rhs) {
+                              return lhs.start < rhs.start;
+                          });
+            }
+        }
+        // Re-index non-ignored areas contiguously 1..K preserving relative order.
+        std::vector<std::size_t> content_indices;
+        for (std::size_t i = 0; i < page.areas.size(); ++i) {
+            if (page.areas[i].type == "ignored") {
+                page.areas[i].order = 0;
+            } else {
+                content_indices.push_back(i);
+            }
+        }
+        std::stable_sort(content_indices.begin(), content_indices.end(),
+                         [&](std::size_t i, std::size_t j) {
+                             const int oi = page.areas[i].order > 0 ? page.areas[i].order : 1000000;
+                             const int oj = page.areas[j].order > 0 ? page.areas[j].order : 1000000;
+                             return oi < oj;
+                         });
+        int k = 1;
+        for (std::size_t idx : content_indices) {
+            page.areas[idx].order = k++;
+        }
+    }
+
+    // Enforce Cover target invariants: referenced page/image area must exist.
+    if (doc.cover.has_value()) {
+        const auto pit =
+            std::find_if(doc.pages.begin(), doc.pages.end(),
+                         [&](const OcrLogicalPage& p) { return p.id == doc.cover->page_id; });
+        if (pit == doc.pages.end()) {
+            doc.cover.reset();
+        } else if (doc.cover->kind == "area") {
+            const auto ait =
+                std::find_if(pit->areas.begin(), pit->areas.end(), [&](const OcrPageArea& a) {
+                    return a.id == doc.cover->area_id && a.type == "image";
+                });
+            if (ait == pit->areas.end()) {
+                doc.cover.reset();
+            } else {
+                doc.cover->apply_page_cleanup = ait->apply_page_cleanup;
+            }
+        } else {
+            doc.cover->kind = "page";
+            doc.cover->area_id.clear();
+        }
+    }
+}
+
+}  // namespace mfbe::ocr_project

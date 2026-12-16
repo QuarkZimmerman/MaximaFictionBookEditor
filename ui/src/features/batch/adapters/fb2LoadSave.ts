@@ -216,6 +216,9 @@ export async function openEphemeralFb2(
   if ('packageDetected' in answer) {
     throw new Error('Archive is an FBD package rather than an FB2 document');
   }
+  if ('ocrProjectDetected' in answer) {
+    throw new Error('Archive is an OCR project rather than an FB2 document');
+  }
   const repairedReason = extractXmlRepairedReason(answer.warnings, options.t);
   return {
     docId: answer.document.docId,

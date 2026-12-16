@@ -35,7 +35,8 @@ struct ClipboardImageData {
 //            MUST be called on the main (CEF UI) thread; the bridge marshals the call.
 std::optional<ClipboardImageData> readClipboardImage();
 
-// True for paths the editor opens as documents: .fb2, .fbd, .xml (case-insensitive).
+// True for paths the editor opens as documents/projects: .fb2, .fbd, .fb2ocr, .xml, .zip
+// (case-insensitive); implemented in document_paths.cpp (mfbe_shell_logic).
 bool isDocumentPath(const std::string& path);
 
 // The system sound of a search that continued from the other end of the document (the

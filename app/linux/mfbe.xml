@@ -13,4 +13,12 @@
       <match type="string" offset="0:256" value="&lt;FictionBook"/>
     </magic>
   </mime-type>
+  <mime-type type="application/x-mfbe-ocr-project+zip">
+    <comment>FictionBook 2 OCR project</comment>
+    <comment xml:lang="ru">Проект распознавания FictionBook 2 (OCR)</comment>
+    <comment xml:lang="uk">Проєкт розпізнавання FictionBook 2 (OCR)</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="x-office-document"/>
+    <glob pattern="*.fb2ocr"/>
+  </mime-type>
 </mime-info>

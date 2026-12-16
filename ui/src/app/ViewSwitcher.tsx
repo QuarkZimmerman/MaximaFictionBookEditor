@@ -6,6 +6,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { OCR_MODE_VIEWS } from '@/features/ocr/ocrModePolicy';
 import { PACKAGE_MODE_VIEWS } from '@/features/package/packageModePolicy';
 import { useAppState } from '@/model/store';
 import type { ViewId } from '@/rpc/types';
@@ -21,7 +22,8 @@ export function ViewSwitcher() {
   const services = useAppServices();
   const ctx = useCommandContext();
   const editorMode = useAppState((s) => s.editorMode, services.store);
-  const views = editorMode === 'package' ? PACKAGE_MODE_VIEWS : VIEWS;
+  const views =
+    editorMode === 'ocr' ? OCR_MODE_VIEWS : editorMode === 'package' ? PACKAGE_MODE_VIEWS : VIEWS;
   const viewTip = (view: ViewId) => t(`tip.views.${view}`);
   useAppRevision();
 

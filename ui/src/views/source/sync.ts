@@ -628,6 +628,8 @@ const VIEW_ICONS: Record<ViewId, string> = {
   source: 'id_view_source',
   // Feature 011 (US8): the Styles view.
   styles: 'id_style_normal',
+  // Feature 025: Manual OCR Page view.
+  page: 'id_view_body',
 };
 
 /** Replaces the four `view.*` commands with the parse-before-leaving behaviour. */

@@ -4,6 +4,10 @@
  * command items take their label from the command's `labelKey`.
  */
 
+import { isOcrMenuVisible } from '@/features/ocr/ocrModePolicy';
+
+import type { CommandContext } from './commands';
+
 /**
  * A menu item's icon (feature 007, User Story 8; data-model §6, plan DP-6): a 16 px image left of
  * the item's name, `url` carrying the session token. Shown by `MenuItemSlot` (MenuIcon.tsx) in
@@ -38,6 +42,8 @@ export interface MenuSpec {
   items: MenuItemSpec[];
   /** Items provided at run time (recent files, scripts); replaces `items` when non-empty. */
   dynamic?: string;
+  /** Optional top-level menu visibility predicate (feature 025: OCR menu shown only in OCR mode). */
+  visible?: (ctx: CommandContext) => boolean;
 }
 
 const sep: MenuItemSpec = { kind: 'separator' };
@@ -91,6 +97,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       cmd('file.new'),
       cmd('file.newPackage'),
       cmd('file.open'),
+      cmd('file.openOcrProject'),
       cmd('file.save'),
       cmd('file.saveAs'),
       cmd('file.validate'),
@@ -105,6 +112,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
           cmd('file.importMarkdown'),
           cmd('file.importEpub'),
           cmd('file.importPdf'),
+          cmd('file.importPdfManualOcr'),
           cmd('file.importTxt'),
           cmd('file.importMobi'),
           cmd('file.importDocx'),
@@ -188,6 +196,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       // disabled (`Command.visible`), so this list does not change with the setting.
       cmd('ai.toggle'),
       sep,
+      cmd('view.page'),
       cmd('view.description'),
       cmd('view.body'),
       cmd('view.source'),
@@ -261,6 +270,48 @@ export const MAIN_MENU: readonly MenuSpec[] = [
     labelKey: 'menu.scripts.caption',
     dynamic: 'scripts',
     items: [{ kind: 'placeholder', id: 'none', labelKey: 'menu.scripts.none' }],
+  },
+  {
+    id: 'ocr',
+    labelKey: 'menu.ocr.caption',
+    visible: isOcrMenuVisible,
+    items: [
+      cmd('ocr.toolSelect'),
+      cmd('ocr.toolDrawText'),
+      cmd('ocr.toolDrawNotes'),
+      cmd('ocr.toolDrawImage'),
+      cmd('ocr.toolDrawIgnored'),
+      cmd('ocr.toolCutVertical'),
+      cmd('ocr.toolCutHorizontal'),
+      sep,
+      cmd('ocr.analyzeLayout'),
+      cmd('ocr.recognizeArea'),
+      cmd('ocr.reRecognizeArea'),
+      cmd('ocr.extractEmbeddedText'),
+      cmd('ocr.recognizeScope'),
+      sep,
+      cmd('ocr.saveTemplate'),
+      cmd('ocr.manageTemplates'),
+      cmd('ocr.clearAreas'),
+      sep,
+      cmd('ocr.rotateCw'),
+      cmd('ocr.rotateCcw'),
+      cmd('ocr.rotate180'),
+      cmd('ocr.autoRotate'),
+      cmd('ocr.autoDeskew'),
+      cmd('ocr.splitPage'),
+      cmd('ocr.unsplitPage'),
+      cmd('ocr.scanCleanup'),
+      cmd('ocr.resetPageTransforms'),
+      sep,
+      cmd('ocr.toggleIgnorePage'),
+      cmd('ocr.toggleCover'),
+      sep,
+      cmd('ocr.nextUncertainWord'),
+      cmd('ocr.toggleVerificationPane'),
+      sep,
+      cmd('ocr.generateFb2'),
+    ],
   },
   {
     id: 'help',

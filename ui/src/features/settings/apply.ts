@@ -469,8 +469,8 @@ export class SettingsFeature {
     if (!session.toolbars || !sameToolbars(session.toolbars, state.toolbars)) {
       patch.toolbars = { ...state.toolbars };
     }
-    // In Package mode `treeVisible` controls the Package Files sidebar, not the FB2 Document Tree.
-    if (state.editorMode !== 'package' && session.treeVisible !== state.treeVisible) {
+    // In Package and Manual OCR modes `treeVisible` controls each mode's sidebar, not the FB2 Document Tree.
+    if (state.editorMode === 'fb2' && session.treeVisible !== state.treeVisible) {
       patch.treeVisible = state.treeVisible;
     }
     // Only a core that knows the key (API minor 3) gets the width; an older one would refuse

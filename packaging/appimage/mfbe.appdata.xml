@@ -18,6 +18,7 @@
   <provides>
     <binary>mfbe</binary>
     <mediatype>application/x-fictionbook+xml</mediatype>
+    <mediatype>application/x-mfbe-ocr-project+zip</mediatype>
   </provides>
   <categories>
     <category>Office</category>

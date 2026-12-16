@@ -77,7 +77,7 @@
     "pages": {
       "title": "Сторінки PDF",
       "pageLabel": "Стор. {{num}}",
-      "sourcePageHint": "PDF №{{source}}",
+      "sourcePageHint": "Стор. PDF №{{source}}",
       "ignoredBadge": "Ігнор.",
       "coverBadge": "Обкладинка",
       "splitBadge": "Розділ.",

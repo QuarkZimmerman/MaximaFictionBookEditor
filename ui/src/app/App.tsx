@@ -38,6 +38,9 @@ import { SourceView } from '@/views/source/SourceView';
 
 // Feature 011 (US8, PD2): the Styles view loads css-tree and its CSS editor only when it opens.
 const StylesView = lazy(() => import('@/views/styles/StylesView'));
+// Feature 025 (D4): Manual OCR sidebar and Page view live in the lazy `ocr-editor` chunk.
+const OcrPagesSidebar = lazy(() => import('@/views/ocr/OcrPagesSidebar'));
+const OcrPageView = lazy(() => import('@/views/ocr/OcrPageView'));
 import { DocumentTree } from '@/views/tree/DocumentTree';
 import { PackageFilesSidebar } from '@/views/package/PackageFilesSidebar';
 import { runScheduledCheck } from '@/features/help';
@@ -144,6 +147,7 @@ function Shell({
   const activeView = useAppState((s) => s.activeView, store);
   const editorMode = useAppState((s) => s.editorMode, store);
   const packageState = useAppState((s) => s.packageState, store);
+  const ocrState = useAppState((s) => s.ocrState, store);
   const treeVisible = useAppState((s) => s.treeVisible, store);
   const treeWidth = useAppState((s) => s.treeWidth, store);
   const aiVisible = useAppState((s) => s.ai.visible, store);
@@ -162,7 +166,8 @@ function Shell({
     () => aiFeature?.status ?? 'waiting',
     () => 'waiting',
   );
-  const aiInert = aiVisible && aiStatus === 'disabled';
+  // FR-009a: when AI Assistant is disabled in Settings, it must be completely absent in OCR mode.
+  const aiInert = editorMode !== 'ocr' && aiVisible && aiStatus === 'disabled';
   const aiPane = aiVisible && (aiOn || aiInert);
   const path = useAppState((s) => s.path, store);
   const modified = useAppState((s) => s.modified, store);
@@ -350,6 +355,17 @@ function Shell({
   // Window title: "<file>[*] - Maxima Fiction Book Editor"; a book from a ZIP archive names the
   // book, then its archive: "book.fb2[*] (archive.zip) - ..." (feature 009, D11, DP-5).
   useEffect(() => {
+    if (editorMode === 'ocr') {
+      const ocrName = ocrState?.projectPath
+        ? (documentFileName({ path: ocrState.projectPath }) ?? ocrState.sourceFileName)
+        : ocrState?.sourceFileName || t('app.untitled');
+      const marker = modified ? t('app.modifiedMarker') : '';
+      document.title = t('app.windowTitle', {
+        document: `${ocrName}${marker}`,
+        app: t('app.name'),
+      });
+      return;
+    }
     if (editorMode === 'package') {
       const pkgName = packageState?.zipPath
         ? (documentFileName({ path: packageState.zipPath }) ?? t('package.untitled'))
@@ -369,7 +385,17 @@ function Shell({
     document.title = name
       ? t('app.windowTitle', { document: shown, app: t('app.name') })
       : t('app.name');
-  }, [editorMode, packageState?.zipPath, hasDocument, path, modified, archiveEntry, t]);
+  }, [
+    editorMode,
+    ocrState?.projectPath,
+    ocrState?.sourceFileName,
+    packageState?.zipPath,
+    hasDocument,
+    path,
+    modified,
+    archiveEntry,
+    t,
+  ]);
 
   // <html lang> follows the interface language; once the start-up language is settled the
   // page says so (`data-lang-resolved`): the journeys read texts in the page's language only
@@ -532,7 +558,15 @@ function Shell({
         {treeVisible ? (
           <>
             <aside className="mfbe-tree-panel" data-testid="tree-panel" data-tree-width={treeWidth}>
-              {editorMode === 'package' ? <PackageFilesSidebar /> : <DocumentTree />}
+              {editorMode === 'ocr' ? (
+                <Suspense fallback={<div className="mfbe-view-placeholder" />}>
+                  <OcrPagesSidebar />
+                </Suspense>
+              ) : editorMode === 'package' ? (
+                <PackageFilesSidebar />
+              ) : (
+                <DocumentTree />
+              )}
             </aside>
             <div
               ref={splitterRef}
@@ -551,6 +585,11 @@ function Shell({
             ref={viewContentRef}
             className={`mfbe-view-content${aiBusy ? ' mfbe-ai-busy' : scriptBusy ? ' mfbe-busy' : ''}`}
           >
+            {activeView === 'page' ? (
+              <Suspense fallback={<div className="mfbe-view-placeholder" />}>
+                <OcrPageView />
+              </Suspense>
+            ) : null}
             {activeView === 'description' ? <DescriptionView /> : null}
             {activeView === 'body' ? <BodyView /> : null}
             {activeView === 'source' ? <SourceView /> : null}

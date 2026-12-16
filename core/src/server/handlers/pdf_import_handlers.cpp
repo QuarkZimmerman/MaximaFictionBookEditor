@@ -326,8 +326,11 @@ void register_pdf_import_handlers(rpc::RpcRouter& router, Services& services) {
                 }
             }
         }
+        const bool stop_before_ocr = params.value("stopBeforeOcr", false) ||
+                                     (params.contains("ocr") && params["ocr"].is_object() &&
+                                      params["ocr"].value("stopBeforeOcr", false));
         std::lock_guard lock(session->mutex());
-        return checked(session->inspect(ocr_opts));
+        return checked(session->inspect(ocr_opts, stop_before_ocr));
     });
     router.add_method("pdfImport.password", [&services](const json& params, rpc::RpcContext&) {
         auto session = find(services, params);
@@ -336,49 +339,74 @@ void register_pdf_import_handlers(rpc::RpcRouter& router, Services& services) {
     });
     router.add_method("pdfImport.read", [&services](const json& params, rpc::RpcContext& ctx) {
         auto session = find(services, params);
-        const std::string job_id = ctx.jobs.start([session](rpc::JobControl& control) -> json {
-            std::lock_guard lock(session->mutex());
-            json read;
-            int pages = 0;
-            const std::string reason = session->read(
-                [&control, &pages](const std::string& phase, int done, int total) {
-                    if (phase == "read" && total > 0) {
-                        pages = total;
+        const bool stop_before_ocr = rpc::params::boolean_or(params, "stopBeforeOcr", false);
+        const std::string job_id =
+            ctx.jobs.start([session, &services, stop_before_ocr](rpc::JobControl& control) -> json {
+                std::lock_guard lock(session->mutex());
+                json read;
+                int pages = 0;
+                const std::string reason = session->read(
+                    [&control, &services, &pages](const std::string& phase, int done, int total) {
+                        if (phase == "read" && total > 0) {
+                            pages = total;
+                        }
+                        if (phase == "ocrChoiceNeeded") {
+                            services.notifier.notify("job.progress",
+                                                     json{{"jobId", control.id()},
+                                                          {"phase", "ocrChoiceNeeded"},
+                                                          {"done", done},
+                                                          {"total", total},
+                                                          {"ocrPages", done},
+                                                          {"totalPages", total}});
+                            return !control.cancelled();
+                        }
+                        if (done > 0) {
+                            control.progress(phase, done, total);
+                        }
+                        return !control.cancelled();
+                    },
+                    read, stop_before_ocr);
+                if (reason == "cancelled") {
+                    control.check_cancelled();
+                }
+                if (!reason.empty()) {
+                    // D19 & Feature 020: forward refusal detail fields (pages, script,
+                    // suggestedLanguages).
+                    json data = json::object();
+                    if (read.contains("pages")) {
+                        data["pages"] = read["pages"];
                     }
-                    if (done > 0) {
-                        control.progress(phase, done, total);
+                    if (read.contains("script")) {
+                        data["script"] = read["script"];
                     }
-                    return !control.cancelled();
-                },
-                read);
-            if (reason == "cancelled") {
-                control.check_cancelled();
-            }
-            if (!reason.empty()) {
-                // D19 & Feature 020: forward refusal detail fields (pages, script,
-                // suggestedLanguages).
-                json data = json::object();
-                if (read.contains("pages")) {
-                    data["pages"] = read["pages"];
+                    if (read.contains("suggestedLanguages")) {
+                        data["suggestedLanguages"] = read["suggestedLanguages"];
+                    }
+                    throw failed(reason, std::move(data));
                 }
-                if (read.contains("script")) {
-                    data["script"] = read["script"];
+                if (read.value("handedOffToManualOcr", false)) {
+                    return json{{"handedOffToManualOcr", true}};
                 }
-                if (read.contains("suggestedLanguages")) {
-                    data["suggestedLanguages"] = read["suggestedLanguages"];
+                json out{{"pages", pages},
+                         {"kinds", read["kinds"]},
+                         {"garbledShare", read.value("garbledShare", 1.0)},
+                         {"drawingsLeftOut", read.value("drawingsLeftOut", 0)}};
+                if (read.contains("ocr")) {
+                    out["ocr"] = read["ocr"];
                 }
-                throw failed(reason, std::move(data));
-            }
-            json out{{"pages", pages},
-                     {"kinds", read["kinds"]},
-                     {"garbledShare", read.value("garbledShare", 1.0)},
-                     {"drawingsLeftOut", read.value("drawingsLeftOut", 0)}};
-            if (read.contains("ocr")) {
-                out["ocr"] = read["ocr"];
-            }
-            return out;
-        });
+                return out;
+            });
         return json{{"jobId", job_id}};
+    });
+    router.add_method("pdfImport.decideOcr", [&services](const json& params, rpc::RpcContext&) {
+        auto session = find(services, params);
+        const std::string choice = rpc::params::string(params, "choice");
+        if (choice != "auto" && choice != "manual" && choice != "cancel") {
+            throw rpc::invalid_params("choice must be auto, manual, or cancel",
+                                      json{{"field", "choice"}});
+        }
+        const bool accepted = session->decide_ocr(choice);
+        return json{{"ok", accepted}};
     });
     router.add_method(
         "pdfImport.addPictures", [&services](const json& params, rpc::RpcContext& ctx) {

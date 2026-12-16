@@ -4,6 +4,7 @@
 // follows no action and writes nothing outside the folder it is given.
 #include "mfbe/utf8_paths.hpp"
 #include "mfbe/version.hpp"
+#include "pdf/reader/interactive_mode.hpp"
 #include "pdf/reader/ocr.hpp"
 #include "pdf/reader/ocr_layout.hpp"
 #include "pdf/reader/reader.hpp"
@@ -139,10 +140,20 @@ int main(int argc, char** argv) {
     int render = 0;
     int render_cover = 0;
     int dpi = 0;
+    bool interactive = false;
+    bool stop_before_ocr = false;
     mfbe::pdf_reader::OcrOptions ocr_opts;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--ocr") == 0) {
             ocr_opts.enabled = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--interactive") == 0) {
+            interactive = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--stop-before-ocr") == 0) {
+            stop_before_ocr = true;
             continue;
         }
         if (i + 1 >= argc) {
@@ -324,6 +335,9 @@ int main(int argc, char** argv) {
                                std::to_string(pages) + "}");
         return 1;
     }
+    if (interactive) {
+        return mfbe::pdf_reader::run_interactive_mode(*doc, options, ocr_opts);
+    }
     // D20: the render switch draws one page as a picture, for a later OCR, and ends.
     if (render != 0) {
         int width = 0;
@@ -472,6 +486,24 @@ int main(int argc, char** argv) {
                                 {"primaryLang", ""},
                                 {"languages", nlohmann::json::array()}};
         } else {
+            // Feature 025 (D3): Interactive PDF import pauses before Pass 2 when at least one full
+            // page needs OCR so the user can choose Automatic OCR, Manual OCR, or Cancel without
+            // re-running Pass 1. Clean searchable PDFs (even with embedded raster images) skip
+            // this.
+            if (stop_before_ocr && !full_ocr_pages.empty()) {
+                mfbe::pdf_reader::emit(
+                    mfbe::pdf_reader::dumped({{"event", "ocr-choice-needed"},
+                                              {"ocrPages", static_cast<int>(full_ocr_pages.size())},
+                                              {"totalPages", pages}}));
+                std::string decision_line;
+                if (!std::getline(std::cin, decision_line) || decision_line.empty()) {
+                    return 0;
+                }
+                const auto parsed = nlohmann::json::parse(decision_line, nullptr, false);
+                if (!parsed.is_object() || parsed.value("action", std::string{}) != "auto") {
+                    return 0;
+                }
+            }
             mfbe::pdf_reader::OcrRuntime runtime(ocr_opts, options.out);
             if (!runtime.initialize()) {
                 mfbe::pdf_reader::emit(R"({"event":"failed","reason":"ocrNoLanguages"})");

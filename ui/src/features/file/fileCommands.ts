@@ -63,6 +63,7 @@ import {
   showSaveOptionsDialog,
 } from '@/dialogs/show';
 import { confirmSaveWithErrors } from '@/dialogs/validation';
+import type { OcrFileBridgeApi } from '@/features/ocr';
 import { getScriptsFeature } from '@/features/scripts';
 import { flushSessionSave } from '@/features/settings/apply';
 import type { Document, DocumentSource, ValidationReport } from '@/model/document';
@@ -415,9 +416,14 @@ export class FileFeature {
   }
 
   private packageBridge: PackageFileBridge | null = null;
+  private ocrBridge: OcrFileBridgeApi | null = null;
 
   setPackageBridge(bridge: PackageFileBridge): void {
     this.packageBridge = bridge;
+  }
+
+  setOcrBridge(bridge: OcrFileBridgeApi): void {
+    this.ocrBridge = bridge;
   }
 
   /* ---------------------------------------------------------------- prompts */
@@ -427,6 +433,9 @@ export class FileFeature {
     const state = ctx.store.getState();
     if (state.editorMode === 'package' && this.packageBridge) {
       return this.packageBridge.confirmDiscardPackage(ctx);
+    }
+    if (state.editorMode === 'ocr' && this.ocrBridge) {
+      return this.ocrBridge.confirmDiscard(ctx);
     }
     if (!state.document || (!state.modified && !isSourceTextDirty(ctx.store))) return true;
     const answer = await showSaveChangesPrompt(ctx.dialogs, currentDocumentName(ctx));
@@ -482,6 +491,10 @@ export class FileFeature {
     const state = store.getState();
     if (state.editorMode === 'package' && this.packageBridge) {
       await this.packageBridge.closePackageToFb2(ctx);
+      return;
+    }
+    if (state.editorMode === 'ocr' && this.ocrBridge) {
+      await this.ocrBridge.closeToFb2(ctx);
       return;
     }
     if (state.docId && rpc) {
@@ -644,6 +657,10 @@ export class FileFeature {
       window.focus();
       return true;
     }
+    if (state.editorMode === 'ocr' && state.ocrState?.projectPath === path && !entry) {
+      window.focus();
+      return true;
+    }
     // A book from a ZIP archive is the same book only for the same entry (feature 009, D11).
     if (state.path === path && state.document?.source?.entry === entry) {
       window.focus();
@@ -714,7 +731,7 @@ export class FileFeature {
     if (inspected.onlyBook !== undefined) return inspected.onlyBook;
     if ((inspected.books ?? 0) < 2) return undefined;
     const answer = await rpc.runJob('doc.open', { path });
-    if ('packageDetected' in answer) return undefined;
+    if ('packageDetected' in answer || 'ocrProjectDetected' in answer) return undefined;
     if (!('needsChoice' in answer)) {
       // Opened after all (the archive changed meanwhile): let the normal route reopen it.
       await rpc.call('doc.close', { docId: answer.document.docId }).catch(() => undefined);
@@ -850,6 +867,9 @@ export class FileFeature {
       if ('packageDetected' in result) {
         return this.packageBridge ? this.packageBridge.openPackage(ctx, result.path) : false;
       }
+      if ('ocrProjectDetected' in result) {
+        return this.ocrBridge ? this.ocrBridge.openProject(ctx, result.path) : false;
+      }
       if ('needsChoice' in result) {
         // An archive without the .zip name: asked while the window's book is still open.
         const chosen = await showArchiveBookChooser(
@@ -864,7 +884,13 @@ export class FileFeature {
           { path, entry },
           { onProgress: (progress) => actions.setProgress(store, progress) },
         );
-        if ('needsChoice' in result || 'packageDetected' in result) return false;
+        if (
+          'needsChoice' in result ||
+          'packageDetected' in result ||
+          'ocrProjectDetected' in result
+        ) {
+          return false;
+        }
       }
       let markModified = false;
       const mismatch = result.warnings.find((w) => w.code === 'encoding.mismatch');
@@ -908,7 +934,13 @@ export class FileFeature {
               },
               { onProgress: (progress) => actions.setProgress(store, progress) },
             );
-            if ('needsChoice' in reopened || 'packageDetected' in reopened) return false;
+            if (
+              'needsChoice' in reopened ||
+              'packageDetected' in reopened ||
+              'ocrProjectDetected' in reopened
+            ) {
+              return false;
+            }
             result = reopened;
           }
           markModified = true;
@@ -1077,7 +1109,13 @@ export class FileFeature {
         { path, ...(entry ? { entry } : {}), recover: true },
         { onProgress: (progress) => actions.setProgress(store, progress) },
       );
-      if ('needsChoice' in result || 'packageDetected' in result) return false;
+      if (
+        'needsChoice' in result ||
+        'packageDetected' in result ||
+        'ocrProjectDetected' in result
+      ) {
+        return false;
+      }
       const mismatch = result.warnings.find((w) => w.code === 'encoding.mismatch');
       if (mismatch) {
         const params = mismatch.params as Record<string, unknown>;
@@ -1119,7 +1157,13 @@ export class FileFeature {
             },
             { onProgress: (progress) => actions.setProgress(store, progress) },
           );
-          if ('needsChoice' in reopened || 'packageDetected' in reopened) return false;
+          if (
+            'needsChoice' in reopened ||
+            'packageDetected' in reopened ||
+            'ocrProjectDetected' in reopened
+          ) {
+            return false;
+          }
           result = reopened;
         }
       }
@@ -1253,6 +1297,9 @@ export class FileFeature {
     if (!rpc) return false;
     if (store.getState().editorMode === 'package' && this.packageBridge) {
       return this.packageBridge.savePackage(ctx, Boolean(options.saveAs));
+    }
+    if (store.getState().editorMode === 'ocr' && this.ocrBridge) {
+      return this.ocrBridge.saveProject(ctx, Boolean(options.saveAs));
     }
     // Pending Source text first: malformed XML is never saved.
     const commit = await commitPendingSource(ctx);
@@ -1569,7 +1616,9 @@ export class FileFeature {
     const requests = this.userRequests;
     const wanted = () => {
       const state = ctx.store.getState();
-      return this.userRequests === requests && !state.document && !state.packageState;
+      return (
+        this.userRequests === requests && !state.document && !state.packageState && !state.ocrState
+      );
     };
     if (openPath && (await this.openDocument(ctx, openPath))) {
       this.startupChecked = true;
@@ -1634,7 +1683,9 @@ export class FileFeature {
         icon: 'id_file_save',
         enabled: (ctx) =>
           isConnected(ctx) &&
-          (ctx.store.getState().editorMode === 'package' || Boolean(ctx.store.getState().document)),
+          (ctx.store.getState().editorMode === 'package' ||
+            ctx.store.getState().editorMode === 'ocr' ||
+            Boolean(ctx.store.getState().document)),
         run: async (ctx) => {
           await this.saveDocument(ctx, {});
         },
@@ -1645,7 +1696,9 @@ export class FileFeature {
         ...keys('file.saveAs', 'menu.file.saveAs'),
         enabled: (ctx) =>
           isConnected(ctx) &&
-          (ctx.store.getState().editorMode === 'package' || Boolean(ctx.store.getState().document)),
+          (ctx.store.getState().editorMode === 'package' ||
+            ctx.store.getState().editorMode === 'ocr' ||
+            Boolean(ctx.store.getState().document)),
         run: async (ctx) => {
           await this.saveDocument(ctx, { saveAs: true });
         },

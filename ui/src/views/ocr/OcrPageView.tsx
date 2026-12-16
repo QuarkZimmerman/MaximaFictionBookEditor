@@ -1,0 +1,803 @@
+/**
+ * Interactive **Page** view for Manual OCR Editor mode (feature 025, T028 & T034;
+ * FR-005, FR-010..FR-014).
+ *
+ * Lives exclusively inside the lazy `ocr-editor` chunk (`src/views/ocr/`). Renders the active
+ * transformed page image with zoom (fit-width, fit-page, 100%, Ctrl+wheel) and pan, interactive
+ * rectangular area drawing (`Text`, `Notes`, `Image`, `Ignored`), overlap-cycling selection,
+ * drag-move, 8-handle resize, Delete/Backspace removal, semi-transparent color-coded overlays
+ * with reading-order / language / Section Title / Cover / recognition status badges, and a full
+ * right-click area context menu.
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
+import { useAppServices, useCommandContext } from '@/app/services';
+import { tip } from '@/app/tooltips';
+import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
+import { activeOcrPage, type OcrTool } from '@/features/ocr/ocrSessionModel';
+import {
+  areasAtPoint,
+  hitTestAreas,
+  moveRect,
+  rectFromPoints,
+  resizeRect,
+  type ResizeHandle,
+} from '@/features/ocr/workspace/ocrAreaGeometry';
+import {
+  addArea,
+  extractEmbeddedText,
+  recognizeArea,
+  removeArea,
+  reorderArea,
+  selectArea,
+  setActiveTool,
+  setAreaAsCover,
+  setAreaLanguage,
+  setAreaType,
+  setZoom,
+  toggleAreaApplyCleanup,
+  toggleAreaSectionTitle,
+  unsetCover,
+  updateAreaRect,
+  useInstalledOcrPacks,
+} from '@/features/ocr/workspace/ocrWorkspaceCommands';
+import { isRunLocked, useAppState } from '@/model/store';
+import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
+
+import './ocrWorkspace.css';
+
+const DEFAULT_PAGE_WIDTH = 640;
+const DEFAULT_PAGE_HEIGHT = 900;
+const DRAG_THRESHOLD_PX = 3;
+const RESIZE_HANDLES: readonly ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignored'];
+
+function drawToolAreaType(tool: OcrTool): OcrPageAreaType | null {
+  switch (tool) {
+    case 'drawText':
+      return 'text';
+    case 'drawNotes':
+      return 'notes';
+    case 'drawImage':
+      return 'image';
+    case 'drawIgnored':
+      return 'ignored';
+    default:
+      return null;
+  }
+}
+
+type DragInteraction =
+  | {
+      kind: 'draw';
+      areaType: OcrPageAreaType;
+      startX: number;
+      startY: number;
+      current: NormalizedRect | null;
+    }
+  | {
+      kind: 'move';
+      areaId: string;
+      origRect: NormalizedRect;
+      startX: number;
+      startY: number;
+      startClientX: number;
+      startClientY: number;
+      moved: boolean;
+      wasAlreadySelected: boolean;
+      clickPoint: { x: number; y: number };
+      preview: NormalizedRect;
+    }
+  | {
+      kind: 'resize';
+      areaId: string;
+      handle: ResizeHandle;
+      origRect: NormalizedRect;
+      startX: number;
+      startY: number;
+      preview: NormalizedRect;
+    }
+  | {
+      kind: 'pan';
+      startClientX: number;
+      startClientY: number;
+      startScrollLeft: number;
+      startScrollTop: number;
+    };
+
+export function OcrPageView() {
+  const { t } = useTranslation();
+  const services = useAppServices();
+  const ctx = useCommandContext();
+  const ocrState = useAppState((s) => s.ocrState, services.store);
+  const runLocked = useAppState(isRunLocked, services.store);
+  const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const [naturalSize, setNaturalSize] = useState({
+    width: DEFAULT_PAGE_WIDTH,
+    height: DEFAULT_PAGE_HEIGHT,
+  });
+  const [drag, setDrag] = useState<DragInteraction | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    areaId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const page = activeOcrPage(ocrState);
+  const pages = ocrState?.project.pages ?? [];
+  const activePageIndex = page
+    ? Math.max(
+        0,
+        pages.findIndex((p) => p.id === page.id),
+      )
+    : 0;
+  const cover = ocrState?.project.cover ?? null;
+  const activeTool = ocrState?.activeTool ?? 'select';
+  const zoomMode = ocrState?.zoomMode ?? 'fitWidth';
+  const zoomPercent = ocrState?.zoomPercent ?? 100;
+  const selectedAreaId = ocrState?.selectedAreaId ?? null;
+
+  const installedCodeSet = useMemo(
+    () => new Set(installedPacks.map((pack) => pack.code)),
+    [installedPacks],
+  );
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const measure = () => setViewportSize({ width: vp.clientWidth, height: vp.clientHeight });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(vp);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectiveScale = useMemo(() => {
+    const natW = Math.max(1, naturalSize.width);
+    const natH = Math.max(1, naturalSize.height);
+    if (zoomMode === 'fitWidth' && viewportSize.width > 48) {
+      return Math.max(0.25, Math.min(4, (viewportSize.width - 36) / natW));
+    }
+    if (zoomMode === 'fitPage' && viewportSize.width > 48 && viewportSize.height > 48) {
+      return Math.max(
+        0.25,
+        Math.min(4, Math.min((viewportSize.width - 36) / natW, (viewportSize.height - 36) / natH)),
+      );
+    }
+    return Math.max(0.25, Math.min(4, zoomPercent / 100));
+  }, [
+    naturalSize.height,
+    naturalSize.width,
+    viewportSize.height,
+    viewportSize.width,
+    zoomMode,
+    zoomPercent,
+  ]);
+
+  const canvasWidth = Math.max(120, Math.round(naturalSize.width * effectiveScale));
+  const canvasHeight = Math.max(120, Math.round(naturalSize.height * effectiveScale));
+
+  const toNormalized = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
+    const box = canvasRef.current?.getBoundingClientRect();
+    if (!box || box.width <= 0 || box.height <= 0) return { x: 0, y: 0 };
+    return {
+      x: Math.max(0, Math.min(1, (clientX - box.left) / box.width)),
+      y: Math.max(0, Math.min(1, (clientY - box.top) / box.height)),
+    };
+  }, []);
+
+  const handleWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const basePercent = Math.round(effectiveScale * 100);
+      const delta = event.deltaY < 0 ? 10 : -10;
+      setZoom(services.store, 'custom', basePercent + delta);
+    },
+    [effectiveScale, services.store],
+  );
+
+  const handleCanvasPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!page || runLocked) return;
+      // Middle mouse button pans the viewport regardless of active tool.
+      if (event.button === 1) {
+        const vp = viewportRef.current;
+        if (!vp) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({
+          kind: 'pan',
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          startScrollLeft: vp.scrollLeft,
+          startScrollTop: vp.scrollTop,
+        });
+        return;
+      }
+      if (event.button !== 0) return;
+
+      const drawType = drawToolAreaType(activeTool);
+      const pt = toNormalized(event.clientX, event.clientY);
+
+      if (drawType) {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({
+          kind: 'draw',
+          areaType: drawType,
+          startX: pt.x,
+          startY: pt.y,
+          current: null,
+        });
+        return;
+      }
+
+      if (activeTool === 'select') {
+        const hits = areasAtPoint(page.areas, pt.x, pt.y);
+        if (hits.length > 0) {
+          event.preventDefault();
+          const alreadyHit =
+            selectedAreaId !== null ? hits.find((a) => a.id === selectedAreaId) : undefined;
+          const target = alreadyHit ?? hits[0]!;
+          if (!alreadyHit) {
+            selectArea(services.store, target.id);
+          }
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDrag({
+            kind: 'move',
+            areaId: target.id,
+            origRect: target.rect,
+            startX: pt.x,
+            startY: pt.y,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            moved: false,
+            wasAlreadySelected: Boolean(alreadyHit),
+            clickPoint: pt,
+            preview: target.rect,
+          });
+          return;
+        }
+        // Empty background click clears selection and enables drag-panning.
+        selectArea(services.store, null);
+        const vp = viewportRef.current;
+        if (vp) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDrag({
+            kind: 'pan',
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            startScrollLeft: vp.scrollLeft,
+            startScrollTop: vp.scrollTop,
+          });
+        }
+      }
+    },
+    [activeTool, page, runLocked, selectedAreaId, services.store, toNormalized],
+  );
+
+  const handleResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>, area: OcrPageArea, handle: ResizeHandle) => {
+      if (!page || runLocked || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const pt = toNormalized(event.clientX, event.clientY);
+      canvasRef.current?.setPointerCapture(event.pointerId);
+      setDrag({
+        kind: 'resize',
+        areaId: area.id,
+        handle,
+        origRect: area.rect,
+        startX: pt.x,
+        startY: pt.y,
+        preview: area.rect,
+      });
+    },
+    [page, runLocked, toNormalized],
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!drag) return;
+      if (drag.kind === 'pan') {
+        const vp = viewportRef.current;
+        if (vp) {
+          vp.scrollLeft = drag.startScrollLeft - (event.clientX - drag.startClientX);
+          vp.scrollTop = drag.startScrollTop - (event.clientY - drag.startClientY);
+        }
+        return;
+      }
+      const pt = toNormalized(event.clientX, event.clientY);
+      if (drag.kind === 'draw') {
+        const nextRect = rectFromPoints(drag.startX, drag.startY, pt.x, pt.y);
+        setDrag({ ...drag, current: nextRect });
+      } else if (drag.kind === 'move') {
+        const dist = Math.hypot(
+          event.clientX - drag.startClientX,
+          event.clientY - drag.startClientY,
+        );
+        const moved = drag.moved || dist >= DRAG_THRESHOLD_PX;
+        if (!moved) return;
+        const dx = pt.x - drag.startX;
+        const dy = pt.y - drag.startY;
+        setDrag({ ...drag, moved: true, preview: moveRect(drag.origRect, dx, dy) });
+      } else if (drag.kind === 'resize') {
+        const dx = pt.x - drag.startX;
+        const dy = pt.y - drag.startY;
+        setDrag({ ...drag, preview: resizeRect(drag.origRect, drag.handle, dx, dy) });
+      }
+    },
+    [drag, toNormalized],
+  );
+
+  const handleCanvasPointerUp = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!drag || !page) {
+        setDrag(null);
+        return;
+      }
+      if (canvasRef.current?.hasPointerCapture(event.pointerId)) {
+        canvasRef.current.releasePointerCapture(event.pointerId);
+      }
+      const current = drag;
+      setDrag(null);
+
+      if (current.kind === 'draw' && current.current) {
+        addArea(ctx, page.id, current.areaType, current.current);
+      } else if (current.kind === 'move') {
+        if (current.moved) {
+          updateAreaRect(ctx, page.id, current.areaId, current.preview);
+        } else if (current.wasAlreadySelected) {
+          // Plain click on already-selected overlapping box cycles to the next area under pointer.
+          const next = hitTestAreas(
+            page.areas,
+            current.clickPoint.x,
+            current.clickPoint.y,
+            current.areaId,
+          );
+          if (next && next.id !== current.areaId) {
+            selectArea(services.store, next.id);
+          }
+        }
+      } else if (current.kind === 'resize') {
+        updateAreaRect(ctx, page.id, current.areaId, current.preview);
+      }
+    },
+    [ctx, drag, page, services.store],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (runLocked || !page) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (drag) {
+          setDrag(null);
+          event.preventDefault();
+        } else if (activeTool !== 'select') {
+          setActiveTool(services.store, 'select');
+          event.preventDefault();
+        }
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedAreaId) {
+        event.preventDefault();
+        removeArea(ctx, page.id, selectedAreaId);
+      }
+    },
+    [activeTool, ctx, drag, page, runLocked, selectedAreaId, services.store],
+  );
+
+  const handleAreaContextMenu = useCallback(
+    (event: ReactMouseEvent, area: OcrPageArea) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (runLocked) return;
+      selectArea(services.store, area.id);
+      setContextMenu({
+        areaId: area.id,
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+      });
+    },
+    [runLocked, services.store],
+  );
+
+  const menuArea =
+    contextMenu && page ? (page.areas.find((a) => a.id === contextMenu.areaId) ?? null) : null;
+  const nonIgnoredCount = useMemo(
+    () => (page ? page.areas.filter((a) => a.type !== 'ignored').length : 0),
+    [page],
+  );
+
+  const contextMenuItems = useMemo<PopupMenuItem[]>(() => {
+    if (!menuArea || !page) return [];
+    const items: PopupMenuItem[] = [];
+    const isTextual = menuArea.type === 'text' || menuArea.type === 'notes';
+
+    if (isTextual) {
+      items.push(
+        {
+          id: 'recognize',
+          label: t(
+            menuArea.recognition
+              ? 'ocrEditor.area.context.reRecognize'
+              : 'ocrEditor.area.context.recognize',
+          ),
+          enabled: !runLocked,
+          run: () =>
+            void recognizeArea(ctx, page.id, menuArea.id, {
+              reRecognize: menuArea.recognition !== null,
+            }),
+        },
+        {
+          id: 'extractEmbedded',
+          label: t('ocrEditor.area.context.extractEmbedded'),
+          enabled: !runLocked && page.hasEmbeddedText,
+          run: () => void extractEmbeddedText(ctx, page.id, menuArea.id),
+        },
+        'separator',
+      );
+    }
+
+    items.push({
+      id: 'type',
+      label: t('ocrEditor.area.context.typeSubmenu'),
+      enabled: !runLocked,
+      run: () => undefined,
+      items: AREA_TYPES.map((areaType) => ({
+        id: areaType,
+        label: t(`ocrEditor.area.types.${areaType}`),
+        checked: menuArea.type === areaType,
+        enabled: !runLocked,
+        run: () => setAreaType(ctx, page.id, menuArea.id, areaType),
+      })),
+    });
+
+    if (menuArea.type === 'text') {
+      items.push({
+        id: 'sectionTitle',
+        label: t('ocrEditor.area.context.toggleSectionTitle'),
+        checked: menuArea.sectionTitle,
+        enabled: !runLocked,
+        run: () => toggleAreaSectionTitle(ctx, page.id, menuArea.id),
+      });
+    }
+
+    if (isTextual) {
+      const langItems: PopupMenuItem[] = [
+        {
+          id: 'auto',
+          label: t('ocrEditor.area.languageAuto'),
+          checked: !menuArea.language || menuArea.language === 'auto',
+          enabled: !runLocked,
+          run: () => setAreaLanguage(ctx, page.id, menuArea.id, 'auto'),
+        },
+        ...installedPacks.map((pack) => {
+          const name = t(`ocr.languages.${pack.code}`, {
+            defaultValue: pack.code.toUpperCase(),
+          });
+          return {
+            id: pack.code,
+            label: `${name} (${pack.code})`,
+            checked: menuArea.language === pack.code,
+            enabled: !runLocked,
+            run: () => setAreaLanguage(ctx, page.id, menuArea.id, pack.code),
+          };
+        }),
+      ];
+      items.push({
+        id: 'language',
+        label: t('ocrEditor.area.context.languageSubmenu'),
+        enabled: !runLocked,
+        run: () => undefined,
+        items: langItems,
+      });
+    }
+
+    if (menuArea.type !== 'ignored') {
+      items.push(
+        {
+          id: 'moveUp',
+          label: t('ocrEditor.area.context.moveUp'),
+          enabled: !runLocked && menuArea.order > 1,
+          run: () => reorderArea(ctx, page.id, menuArea.id, 'up'),
+        },
+        {
+          id: 'moveDown',
+          label: t('ocrEditor.area.context.moveDown'),
+          enabled: !runLocked && menuArea.order < nonIgnoredCount,
+          run: () => reorderArea(ctx, page.id, menuArea.id, 'down'),
+        },
+      );
+    }
+
+    if (menuArea.type === 'image') {
+      const isAreaCover =
+        cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === menuArea.id;
+      items.push(
+        'separator',
+        {
+          id: 'applyCleanup',
+          label: t('ocrEditor.area.context.toggleApplyCleanup'),
+          checked: menuArea.applyPageCleanup,
+          enabled: !runLocked,
+          run: () => void toggleAreaApplyCleanup(ctx, page.id, menuArea.id),
+        },
+        {
+          id: 'cover',
+          label: t(
+            isAreaCover ? 'ocrEditor.area.context.unsetCover' : 'ocrEditor.area.context.setCover',
+          ),
+          enabled: !runLocked,
+          run: () => {
+            if (isAreaCover) void unsetCover(ctx);
+            else void setAreaAsCover(ctx, page.id, menuArea.id);
+          },
+        },
+      );
+    }
+
+    items.push('separator', {
+      id: 'delete',
+      label: t('ocrEditor.area.context.delete'),
+      enabled: !runLocked,
+      run: () => removeArea(ctx, page.id, menuArea.id),
+    });
+
+    return items;
+  }, [cover, ctx, installedPacks, menuArea, nonIgnoredCount, page, runLocked, t]);
+
+  if (!ocrState || !page) {
+    return (
+      <div
+        className="mfbe-view mfbe-ocr-page-view"
+        id="panel-page"
+        role="tabpanel"
+        data-testid="panel-page"
+      />
+    );
+  }
+
+  const rev = ocrState.renderRevisionByPage[page.id] ?? 0;
+  const pageDpi = Math.round(effectiveScale * 100) > 150 ? 200 : 150;
+  const pageImageUrl = ocrRenderUrl(ocrState.sessionId, page.id, 'page', rev, {
+    dpi: pageDpi,
+    cleanup: true,
+  });
+  const isFullPageCover = cover?.kind === 'page' && cover.pageId === page.id;
+  const isDrawing = drawToolAreaType(activeTool) !== null;
+
+  return (
+    <div
+      className="mfbe-view mfbe-ocr-page-view"
+      id="panel-page"
+      role="tabpanel"
+      tabIndex={-1}
+      data-testid="panel-page"
+      onKeyDown={handleKeyDown}
+    >
+      {page.ignored ? (
+        <div
+          className="mfbe-ocr-ignored-banner"
+          role="status"
+          data-testid="ocr-page-ignored-banner"
+        >
+          {t('ocrEditor.status.ignoredNotice')}
+        </div>
+      ) : null}
+
+      <div
+        ref={viewportRef}
+        className="mfbe-ocr-viewport"
+        data-testid="ocr-page-viewport"
+        onWheel={handleWheel}
+      >
+        <div
+          ref={canvasRef}
+          className={`mfbe-ocr-canvas${isDrawing ? ' mfbe-ocr-canvas-drawing' : ''}`}
+          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }}
+          data-testid="ocr-page-canvas"
+          data-page-id={page.id}
+          data-tool={activeTool}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={() => setDrag(null)}
+        >
+          <img
+            className="mfbe-ocr-page-image"
+            src={pageImageUrl}
+            alt={t('ocrEditor.pages.pageLabel', { num: activePageIndex + 1 })}
+            draggable={false}
+            data-testid="ocr-page-image"
+            onLoad={(event) => {
+              const img = event.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+              }
+            }}
+          />
+
+          {isFullPageCover ? (
+            <div className="mfbe-ocr-full-cover-badge" data-testid="ocr-page-full-cover-badge">
+              {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+            </div>
+          ) : null}
+
+          <div className="mfbe-ocr-area-layer" data-testid="ocr-area-layer">
+            {page.areas.map((area) => {
+              const isSelected = area.id === selectedAreaId;
+              const isAreaCover =
+                cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === area.id;
+              const activeRect =
+                (drag?.kind === 'move' || drag?.kind === 'resize') && drag.areaId === area.id
+                  ? drag.preview
+                  : area.rect;
+              const isTextual = area.type === 'text' || area.type === 'notes';
+              const langMissing =
+                isTextual &&
+                area.language !== '' &&
+                area.language !== 'auto' &&
+                installedPacks.length > 0 &&
+                !installedCodeSet.has(area.language);
+              const langBadge = !isTextual
+                ? null
+                : !area.language || area.language === 'auto'
+                  ? t('ocrEditor.area.languageAuto')
+                  : langMissing
+                    ? t('ocrEditor.area.languageMissing', { code: area.language })
+                    : area.language;
+
+              return (
+                <div
+                  key={area.id}
+                  className={[
+                    'mfbe-ocr-area',
+                    `mfbe-ocr-area-${area.type}`,
+                    isSelected ? 'mfbe-ocr-area-selected' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  style={{
+                    left: `${activeRect.x * 100}%`,
+                    top: `${activeRect.y * 100}%`,
+                    width: `${activeRect.w * 100}%`,
+                    height: `${activeRect.h * 100}%`,
+                  }}
+                  data-testid={`ocr-area-${area.id}`}
+                  data-area-id={area.id}
+                  data-area-type={area.type}
+                  data-area-order={area.order}
+                  data-selected={isSelected ? 'true' : 'false'}
+                  data-cover={isAreaCover ? 'true' : 'false'}
+                  data-stale={area.recognition?.stale ? 'true' : 'false'}
+                  onContextMenu={(event) => handleAreaContextMenu(event, area)}
+                >
+                  <div className="mfbe-ocr-area-badges">
+                    {area.type !== 'ignored' ? (
+                      <span
+                        className="mfbe-ocr-badge mfbe-ocr-badge-order"
+                        data-testid={`ocr-area-order-${area.id}`}
+                      >
+                        {area.order}
+                      </span>
+                    ) : null}
+                    <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
+                      {t(`ocrEditor.area.types.${area.type}`)}
+                    </span>
+                    {langBadge ? (
+                      <span
+                        className={`mfbe-ocr-badge${langMissing ? ' mfbe-ocr-badge-warn' : ''}`}
+                        data-testid={`ocr-area-lang-${area.id}`}
+                      >
+                        {langBadge}
+                      </span>
+                    ) : null}
+                    {area.type === 'text' && area.sectionTitle ? (
+                      <span
+                        className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
+                        data-testid={`ocr-area-section-title-${area.id}`}
+                      >
+                        {t('ocrEditor.area.sectionTitleBadge')}
+                      </span>
+                    ) : null}
+                    {isAreaCover ? (
+                      <span
+                        className="mfbe-ocr-badge mfbe-ocr-badge-cover"
+                        data-testid={`ocr-area-cover-badge-${area.id}`}
+                      >
+                        {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+                      </span>
+                    ) : null}
+                    {area.recognition?.stale ? (
+                      <span
+                        className="mfbe-ocr-badge mfbe-ocr-badge-stale"
+                        data-testid={`ocr-area-stale-${area.id}`}
+                      >
+                        {t('ocrEditor.area.staleBadge')}
+                      </span>
+                    ) : area.recognition?.userEdited ? (
+                      <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
+                        {t('ocrEditor.area.editedBadge')}
+                      </span>
+                    ) : area.recognition ? (
+                      <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
+                        {t('ocrEditor.pages.recognizedBadge')}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {isSelected && !runLocked
+                    ? RESIZE_HANDLES.map((handle) => (
+                        <div
+                          key={handle}
+                          role="button"
+                          tabIndex={-1}
+                          {...tip(t('tip.ocrEditor.toolSelect'))}
+                          className={`mfbe-ocr-handle mfbe-ocr-handle-${handle}`}
+                          data-testid={`ocr-area-handle-${area.id}-${handle}`}
+                          onPointerDown={(event) => handleResizePointerDown(event, area, handle)}
+                        />
+                      ))
+                    : null}
+                </div>
+              );
+            })}
+
+            {drag?.kind === 'draw' && drag.current ? (
+              <div
+                className={`mfbe-ocr-area mfbe-ocr-area-${drag.areaType} mfbe-ocr-area-draft`}
+                style={{
+                  left: `${drag.current.x * 100}%`,
+                  top: `${drag.current.y * 100}%`,
+                  width: `${drag.current.w * 100}%`,
+                  height: `${drag.current.h * 100}%`,
+                }}
+                data-testid="ocr-area-draft"
+              />
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {contextMenu && menuArea ? (
+        <PopupMenu
+          testId="ocr-area-context-menu"
+          ariaLabel={t(`ocrEditor.area.types.${menuArea.type}`)}
+          position={{ x: contextMenu.x, y: contextMenu.y }}
+          onClose={() => setContextMenu(null)}
+          items={contextMenuItems}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export default OcrPageView;

@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { forgetBinaries, forgetBinariesExcept, observeBinaries } from './binaryUrls';
 import type { Description, Document, ValidationReport } from './document';
 import { ensureUniqueNodeIds } from './uniqueIds';
+import { syncOcrDescriptionDocument, type OcrEditorUiState } from '@/features/ocr/ocrSessionModel';
 import {
   syncActiveEntryDocument,
   type EditorMode,
@@ -19,11 +20,13 @@ import type {
   DocParseErrorData,
   JobProgress,
   Settings,
+  StartupMode,
   ToolbarVisibility,
   UiLanguage,
   ViewId,
 } from '@/rpc/types';
 
+export type { EditorMode } from '@/features/package/packageSessionModel';
 export type { ViewId } from '@/rpc/types';
 export type ConnectionStatus = RpcConnectionStatus;
 export type InsertMode = 'insert' | 'overwrite';
@@ -251,12 +254,14 @@ export interface AppState {
   uiLanguage: UiLanguage;
   /** The AI assistant (feature 005): the panel's visibility and width mirror two session keys. */
   ai: AssistantState;
-  /** Feature 022: active editor mode ('fb2' or 'package'). */
+  /** Feature 022 / 025: active editor mode ('fb2', 'package', or 'ocr'). */
   editorMode: EditorMode;
   /** Feature 022: active icon/action on the toolbar New split button ('fb2' or 'package'). */
-  toolbarNewAction: EditorMode;
+  toolbarNewAction: StartupMode;
   /** Feature 022: active FBD ZIP package state (non-null iff editorMode === 'package'). */
   packageState: FbdPackageUiState | null;
+  /** Feature 025: active Manual OCR editor state (non-null iff editorMode === 'ocr'). */
+  ocrState: OcrEditorUiState | null;
 }
 
 export const DEFAULT_TOOLBARS: ToolbarVisibility = {
@@ -339,6 +344,7 @@ export function createInitialState(overrides: Partial<AppState> = {}): AppState 
     editorMode: 'fb2',
     toolbarNewAction: 'fb2',
     packageState: null,
+    ocrState: null,
     ...overrides,
   };
 }
@@ -474,25 +480,39 @@ export const actions = {
     const document = ensureUniqueNodeIds(given); // feature 008, FR-021
     // Once a document is installed and shown, startup is ready immediately so menus and commands
     // never drop clicks while post-open background calls (doc.watch / doc.position) settle.
-    store.setState({
-      startup: 'ready',
-      document,
-      docId: document.docId,
-      path: document.path ?? null,
-      fileKind: document.fileKind,
-      newDocumentBaseline: null,
-      modified: false,
-      sourceDirty: false,
-      sourceOnly: options.sourceOnly ?? false,
-      sourceParseError: null,
-      selectionPath: '',
-      selectionNodeId: null,
-      progress: null,
-      validation: null,
-      caretInfo: null,
-      lastCheck: null,
-      contentRevision: 0,
-      activeView: options.sourceOnly ? 'source' : store.getState().activeView,
+    store.setState((s) => {
+      const inMatchingOcr =
+        s.editorMode === 'ocr' && s.ocrState !== null && s.ocrState.docId === document.docId;
+      const ocrState = inMatchingOcr
+        ? s.docId === document.docId
+          ? syncOcrDescriptionDocument(s.ocrState!, document, true)
+          : s.ocrState
+        : null;
+      return {
+        startup: 'ready',
+        document,
+        docId: document.docId,
+        path: inMatchingOcr ? ocrState!.projectPath : (document.path ?? null),
+        fileKind: document.fileKind,
+        newDocumentBaseline: null,
+        modified: inMatchingOcr ? ocrState!.modified : false,
+        sourceDirty: false,
+        sourceOnly: options.sourceOnly ?? false,
+        sourceParseError: null,
+        selectionPath: '',
+        selectionNodeId: null,
+        progress: null,
+        validation: null,
+        caretInfo: null,
+        lastCheck: null,
+        contentRevision: 0,
+        activeView: options.sourceOnly
+          ? 'source'
+          : !inMatchingOcr && s.activeView === 'page'
+            ? 'body'
+            : s.activeView,
+        ...(inMatchingOcr ? { ocrState } : s.ocrState !== null ? { ocrState: null } : {}),
+      };
     });
   },
 
@@ -506,6 +526,15 @@ export const actions = {
           document: nextDoc,
           modified: true,
           packageState: nextPkg,
+          contentRevision: s.contentRevision + 1,
+        };
+      }
+      if (s.editorMode === 'ocr' && s.ocrState && s.ocrState.docId === nextDoc.docId) {
+        const nextOcr = syncOcrDescriptionDocument(s.ocrState, nextDoc, true);
+        return {
+          document: nextDoc,
+          modified: true,
+          ocrState: nextOcr,
           contentRevision: s.contentRevision + 1,
         };
       }
@@ -583,7 +612,20 @@ export const actions = {
   },
 
   setModified(store: AppStore, modified: boolean): void {
-    store.setState({ modified });
+    store.setState((s) => {
+      if (
+        s.editorMode === 'ocr' &&
+        s.ocrState &&
+        s.docId === s.ocrState.docId &&
+        s.ocrState.modified !== modified
+      ) {
+        return {
+          modified,
+          ocrState: { ...s.ocrState, modified },
+        };
+      }
+      return { modified };
+    });
   },
 
   /** After a successful save: new path/kind, clean state. */
@@ -758,7 +800,7 @@ export const actions = {
   },
 
   /** Feature 022: updates the toolbar New split button's active mode ('fb2' | 'package'). */
-  setToolbarNewAction(store: AppStore, toolbarNewAction: EditorMode): void {
+  setToolbarNewAction(store: AppStore, toolbarNewAction: StartupMode): void {
     store.setState({ toolbarNewAction });
   },
 
@@ -770,6 +812,49 @@ export const actions = {
         ? { modified: packageState.modified, path: packageState.zipPath }
         : {}),
     }));
+  },
+
+  /** Feature 025: sets or clears the Manual OCR editor session state. */
+  setOcrState(store: AppStore, ocrState: OcrEditorUiState | null): void {
+    store.setState((s) => ({
+      ocrState,
+      ...(s.editorMode === 'ocr' && ocrState
+        ? { modified: ocrState.modified, path: ocrState.projectPath }
+        : {}),
+    }));
+  },
+
+  /** Feature 025: applies a partial patch or functional update to the active Manual OCR session. */
+  updateOcrState(
+    store: AppStore,
+    updater: Partial<OcrEditorUiState> | ((prev: OcrEditorUiState) => OcrEditorUiState),
+  ): void {
+    store.setState((s) => {
+      if (!s.ocrState) return {};
+      const next =
+        typeof updater === 'function' ? updater(s.ocrState) : { ...s.ocrState, ...updater };
+      if (next === s.ocrState) return {};
+      return {
+        ocrState: next,
+        ...(s.editorMode === 'ocr' ? { modified: next.modified, path: next.projectPath } : {}),
+      };
+    });
+  },
+
+  /** Feature 025: leaves Manual OCR mode, restoring the saved tree visibility and a valid view. */
+  exitOcrMode(store: AppStore, nextMode: Exclude<EditorMode, 'ocr'> = 'fb2'): void {
+    store.setState((s) => {
+      if (s.editorMode !== 'ocr' && !s.ocrState) return {};
+      const treeVisible = s.ocrState ? s.ocrState.fb2TreeWasVisible : s.treeVisible;
+      const activeView =
+        s.activeView === 'page' ? (nextMode === 'package' ? 'description' : 'body') : s.activeView;
+      return {
+        editorMode: nextMode,
+        ocrState: null,
+        treeVisible,
+        activeView,
+      };
+    });
   },
 };
 

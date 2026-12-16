@@ -154,6 +154,7 @@ Services::Services(CoreServerOptions opts, platform::Dirs dirs_, fs::path resour
       exclusions(dirs.config / "exclusions.txt"),
       hotkeys(dirs.config / "hotkeys.json"),
       layers(resources::Roots{}),
+      ocr_templates(dirs.config),
       notifier(notifier_),
       jobs(notifier_),
       ai(resources_dir, ai::UserLayer::of(dirs)),
@@ -411,6 +412,7 @@ struct CoreServer::Impl : rpc::Notifier {
         server::register_batch_handlers(router, *services);
         server::register_resources_handlers(router, *services);
         server::register_ocr_handlers(router, *services);
+        server::register_ocr_project_handlers(router, *services);
         server::register_spell_handlers(router, *services);
         server::register_words_handlers(router, *services);
         server::register_scripts_handlers(router, *services);
@@ -439,6 +441,7 @@ CoreServer::~CoreServer() {
         impl_->services->watcher.reset();
         impl_->services->maxima_lookup.shutdown();
         impl_->services->jobs.shutdown();
+        impl_->services->ocr_projects.close_all();
         impl_->services->batch.cleanup_all();
     }
     // libcurl was initialised lazily by the first ai.* call, if ever (feature 005, FR-094):

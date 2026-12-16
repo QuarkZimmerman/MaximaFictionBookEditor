@@ -392,16 +392,17 @@ export function registerTreeFeature(ctx: FeatureContext): void {
     },
   });
 
-  // View > Document Tree / View > Package Files: toggle + persist `session.treeVisible` in FB2 mode.
+  // View > Document Tree / Package Files / PDF Pages: toggle + persist `session.treeVisible` in FB2 mode.
   commands.replace({
     id: 'view.tree',
     group: 'view',
     tooltipKey: 'cmd.view.tree.tooltip',
     descriptionKey: 'cmd.view.tree.description',
     get labelKey() {
-      return store.getState().editorMode === 'package'
-        ? 'menu.view.packageFiles'
-        : 'menu.view.tree';
+      const mode = store.getState().editorMode;
+      if (mode === 'package') return 'menu.view.packageFiles';
+      if (mode === 'ocr') return 'menu.view.ocrPages';
+      return 'menu.view.tree';
     },
     checked: (c) => {
       feature.attachRpc(c.rpc);
@@ -409,7 +410,7 @@ export function registerTreeFeature(ctx: FeatureContext): void {
     },
     run: (c) => {
       actions.toggleTree(c.store);
-      if (c.store.getState().editorMode === 'package') return;
+      if (c.store.getState().editorMode !== 'fb2') return;
       const treeVisible = c.store.getState().treeVisible;
       const rpc = c.rpc ?? feature.rpc;
       if (rpc && c.store.getState().connection === 'connected') {

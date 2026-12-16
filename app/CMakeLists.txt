@@ -107,6 +107,8 @@ add_library(mfbe_shell_logic STATIC
   src/command_line.h
   src/context_menu.cpp
   src/context_menu.h
+  src/document_paths.cpp
+  src/document_paths.h
   src/engine_commands.cpp
   src/engine_commands.h
   src/file_dialog_request.cpp

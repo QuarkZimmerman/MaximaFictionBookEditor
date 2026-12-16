@@ -229,7 +229,9 @@ export class PackageFeature {
     const fb2TreeWasVisible =
       prev.editorMode === 'package'
         ? (prev.packageState?.fb2TreeWasVisible ?? true)
-        : prev.treeVisible;
+        : prev.editorMode === 'ocr'
+          ? (prev.ocrState?.fb2TreeWasVisible ?? true)
+          : prev.treeVisible;
 
     await this.closeActiveSessionBeforePackageSwitch(ctx);
 
@@ -265,7 +267,9 @@ export class PackageFeature {
     const fb2TreeWasVisible =
       prev.editorMode === 'package'
         ? (prev.packageState?.fb2TreeWasVisible ?? true)
-        : prev.treeVisible;
+        : prev.editorMode === 'ocr'
+          ? (prev.ocrState?.fb2TreeWasVisible ?? true)
+          : prev.treeVisible;
 
     let opened: {
       packageId: string;
@@ -333,7 +337,7 @@ export class PackageFeature {
       await ctx.rpc?.call('package.close', { packageId: oldId }).catch(() => undefined);
       resetSourceSession(ctx.store);
       ctx.undo.clear();
-    } else if (state.docId) {
+    } else if (state.editorMode === 'ocr' || state.docId) {
       await this.files.closeCurrentDocument(ctx);
     }
   }

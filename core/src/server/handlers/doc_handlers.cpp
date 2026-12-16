@@ -74,6 +74,7 @@
 #include <mfbe/log.hpp>
 #include <mfbe/mobi.hpp>
 #include <mfbe/node_ids.hpp>
+#include <mfbe/ocr_project.hpp>
 #include <mfbe/platform.hpp>
 #include <mfbe/templates.hpp>
 #include <mfbe/text_encoding.hpp>
@@ -1372,10 +1373,23 @@ void register_doc_handlers(rpc::RpcRouter& router, Services& services) {
             throw io_error(path, "file not found");
         }
         std::uintmax_t size = fs::file_size(file, ec);
+        // Feature 025: detect .fb2ocr projects by extension before archive refusal so damaged
+        // .fb2ocr files still route to ocrProject.open with the proper error message.
+        {
+            std::string ext = platform::utf8_from_path(file.extension());
+            std::transform(ext.begin(), ext.end(), ext.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext == ".fb2ocr") {
+                return json{{"ocrProjectDetected", true}, {"path", path}};
+            }
+        }
         // Feature 009: ZIP archives are read, other archive kinds refused (FR-010 to FR-022).
         refuse_other_archives(file);
         std::optional<std::string> entry;
         if (archive::detect_kind(file) == archive::Kind::zip) {
+            if (ocr_project::is_ocr_project_archive(file)) {
+                return json{{"ocrProjectDetected", true}, {"path", path}};
+            }
             ArchiveChoice choice = choose_entry(path, rpc::params::opt_string(params, "entry"));
             if (choice.package_detected) {
                 return json{{"packageDetected", true}, {"path", path}};

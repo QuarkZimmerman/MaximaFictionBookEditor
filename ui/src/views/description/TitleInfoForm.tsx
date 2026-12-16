@@ -19,6 +19,7 @@ import { TextField } from './fields';
 import { useDescriptionForm } from './formContext';
 import { GenreList } from './GenrePicker';
 import { LanguagePicker } from './LanguagePicker';
+import { OcrCoverPreview } from './OcrCoverPreview';
 import { PersonList } from './PersonList';
 import { RichField } from './RichField';
 import { RoleList } from './RoleList';
@@ -77,7 +78,11 @@ export function TitleInfoForm({ block }: TitleInfoFormProps) {
         size="wide"
       />
       <DateField fieldKey={`${block}.date`} testPrefix={`${p}-date`} />
-      {!(editorMode === 'package' && block === 'srcTitleInfo') ? (
+      {editorMode === 'ocr' ? (
+        main ? (
+          <OcrCoverPreview />
+        ) : null
+      ) : !(editorMode === 'package' && block === 'srcTitleInfo') ? (
         <CoverList fieldKey={`${block}.coverpage`} testPrefix={`${p}-cover`} />
       ) : null}
       <div className="mfbe-desc-row">

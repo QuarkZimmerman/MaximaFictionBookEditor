@@ -9,7 +9,7 @@ import type { Document } from '@/model/document';
 import type { AssistantConversation } from '@/model/store';
 import type { PackageEntryDto } from '@/rpc/types';
 
-export type EditorMode = 'fb2' | 'package';
+export type EditorMode = 'fb2' | 'package' | 'ocr';
 
 /** One managed non-FB2 book file inside the active package with its own FBD model and idle AI chat. */
 export interface FbdPackageUiEntry {
