@@ -15,6 +15,7 @@ import type { OcrProjectDocument } from '@/rpc/types';
 export const OCR_UNDO_VIEW = 'page';
 
 const MAX_HISTORY_ENTRIES = 200;
+const COALESCE_WINDOW_MS = 800;
 
 export interface OcrUndoSnapshot {
   project: OcrProjectDocument;
@@ -29,6 +30,8 @@ interface OcrHistoryEntry {
   after: OcrUndoSnapshot;
   /** Page IDs whose visual render changed (rotation/split/crop/cleanup/cover) and need cache-busting on replay. */
   bumpedPages: readonly string[];
+  coalesceKey?: string;
+  timestamp: number;
 }
 
 export class OcrUndoController {
@@ -92,9 +95,36 @@ export class OcrUndoController {
     before: OcrUndoSnapshot,
     after: OcrUndoSnapshot,
     bumpedPages: readonly string[] = [],
+    coalesceKey?: string,
   ): void {
     if (this.undo.isReplaying) return;
-    const entry: OcrHistoryEntry = { before, after, bumpedPages: [...bumpedPages] };
+    const now = Date.now();
+    const top = this.past[this.past.length - 1];
+    // Coalesce rapid bursts (typing in Verification Pane, dragging straighten/cleanup sliders)
+    // only while the coordinator's top entry is still our own ungrouped `'page'` step.
+    if (
+      coalesceKey &&
+      top &&
+      top.coalesceKey === coalesceKey &&
+      now - top.timestamp < COALESCE_WINDOW_MS &&
+      this.future.length === 0 &&
+      this.undo.peekUndo()?.view === OCR_UNDO_VIEW &&
+      this.undo.peekUndo()?.groupId === 0
+    ) {
+      top.after = after;
+      top.timestamp = now;
+      if (bumpedPages.length > 0) {
+        top.bumpedPages = [...new Set([...top.bumpedPages, ...bumpedPages])];
+      }
+      return;
+    }
+    const entry: OcrHistoryEntry = {
+      before,
+      after,
+      bumpedPages: [...bumpedPages],
+      coalesceKey,
+      timestamp: now,
+    };
     this.past.push(entry);
     if (this.past.length > MAX_HISTORY_ENTRIES) {
       this.past.shift();

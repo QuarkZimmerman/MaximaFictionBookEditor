@@ -753,6 +753,7 @@ export class FileFeature {
   /** Feature 008 (D2): a new document nothing was done to since it was made. */
   private copyUntouched(ctx: CommandContext): boolean {
     const state = ctx.store.getState();
+    if (state.editorMode !== 'fb2') return false;
     return state.path === null && !state.modified;
   }
 
@@ -760,10 +761,16 @@ export class FileFeature {
   private reportCopyState(ctx: CommandContext): void {
     if (!ctx.rpc) return;
     const state = ctx.store.getState();
+    const activePath =
+      state.editorMode === 'ocr'
+        ? (state.ocrState?.projectPath ?? '')
+        : state.editorMode === 'package'
+          ? (state.packageState?.zipPath ?? '')
+          : (state.path ?? '');
     const next = {
       state: this.copyBusy(ctx) ? ('busy' as const) : ('ready' as const),
       untouched: this.copyUntouched(ctx),
-      path: state.path ?? '',
+      path: activePath,
     };
     const key = JSON.stringify(next);
     if (key === this.reportedCopyState) return;
@@ -795,7 +802,15 @@ export class FileFeature {
 
   private async handleOneBook(ctx: CommandContext, path: string): Promise<void> {
     const { rpc } = ctx;
-    if (!rpc || ctx.store.getState().path === path) return;
+    const state = ctx.store.getState();
+    if (
+      !rpc ||
+      state.path === path ||
+      (state.editorMode === 'ocr' && state.ocrState?.projectPath === path) ||
+      (state.editorMode === 'package' && state.packageState?.zipPath === path)
+    ) {
+      return;
+    }
     if (this.copyBusy(ctx)) {
       await rpc.call('app.openInNewCopy', { paths: [path] }).catch(() => undefined);
       return;
@@ -843,6 +858,11 @@ export class FileFeature {
   ): Promise<boolean> {
     const { store, rpc } = ctx;
     if (!rpc) return false;
+    // Feature 025 (FR-025): direct `.fb2ocr` paths route straight to Manual OCR project open
+    // without disturbing the current document until the archive validates and opens cleanly.
+    if (entry === undefined && /\.fb2ocr$/i.test(path) && this.ocrBridge) {
+      return this.ocrBridge.openProject(ctx, path);
+    }
     // Feature 009: a ZIP archive of several books asks which one before the window's book is
     // closed, so Cancel leaves it as it was (D7); one of a single book is opened by its entry,
     // so the one-window rule sees the book itself (D11, FR-015).

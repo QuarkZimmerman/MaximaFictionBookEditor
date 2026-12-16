@@ -1,6 +1,9 @@
 /**
- * Manual OCR Editor workspace lifecycle, state-sync barrier, area/cover/page mutations, and
- * installed OCR language pack cache (feature 025, T030 & T035).
+ * Manual OCR Editor workspace lifecycle, state-sync barrier, area/cover/page mutations,
+ * single-area & scoped recognition, Verification Pane editing & uncertain-word navigation,
+ * fire-and-forget templates, scoped clear, non-destructive preprocessing, Auto-Analyze Layout,
+ * Scan Cleanup, `.fb2ocr` persistence, and Generate FB2 orchestration
+ * (feature 025, T030, T035, T041, T047, T054, T059, T064, T069).
  *
  * Lives exclusively inside the lazy `ocr-editor` chunk (`src/features/ocr/workspace/`).
  * Every core/worker RPC and cache-invalidating render awaits `flushSyncState()` first per
@@ -11,6 +14,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import type { CommandContext } from '@/app/commands';
 import { startModalJob } from '@/app/modalJob';
+import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
 import { getOcrFilesFeature, type StartOcrFromPdfParams } from '@/features/ocr';
 import {
   activeOcrPage,
@@ -27,7 +31,10 @@ import { loadedDocument } from '@/rpc/loaded';
 import {
   RpcErrorCode,
   type NormalizedRect,
+  type OcrAreaRecognition,
+  type OcrAreaTemplate,
   type OcrCoverTarget,
+  type OcrCropMargins,
   type OcrLanguagePack,
   type OcrLogicalPage,
   type OcrPageArea,
@@ -37,13 +44,23 @@ import {
   type OcrProjectCreateFromPdfResult,
   type OcrProjectDocument,
   type OcrProjectOpenResult,
+  type OcrScanCleanup,
 } from '@/rpc/types';
+import {
+  openOcrScanCleanupPopover,
+  showOcrAutoAnalyzeConflictDialog,
+  showOcrEmptyProjectDialog,
+  showOcrGenerateFb2Dialog,
+  showOcrScopeDialog,
+  showOcrTemplatesDialog,
+} from '@/views/ocr/ocrDialogLaunchers';
 import { resetSourceSession } from '@/views/source/sourceSession';
 
 import {
   changeAreaType,
   clampRect,
   createArea,
+  cropAreas,
   deleteArea,
   markAreaRecognitionStale,
   markPageRecognitionsStale,
@@ -55,9 +72,28 @@ import {
   splitAreas,
   unsplitAreas,
 } from './ocrAreaGeometry';
+import {
+  adjustUncertainWordsAfterEdit,
+  applyTemplateToPages,
+  captureTemplateFromPage,
+  clearAreasOnPages,
+  resolvePageScope,
+  summarizeOcrProjectForGenerate,
+  type OcrPageScope,
+  type TemplateApplyMode,
+} from './ocrTemplatesHelper';
 import { ocrUndoControllerFor } from './ocrUndoAdapter';
 
 const SYNC_DEBOUNCE_MS = 200;
+const SLIDER_BUMP_DEBOUNCE_MS = 120;
+
+const DEFAULT_CLEANUP: OcrScanCleanup = {
+  backgroundNorm: false,
+  despeckle: false,
+  brightness: 0,
+  contrast: 0,
+  invert: false,
+};
 
 /* ------------------------------------------------------------------------ */
 /* Helpers                                                                  */
@@ -77,7 +113,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function nextAreaId(project: OcrProjectDocument): string {
+function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function createProjectAreaIdGenerator(project: OcrProjectDocument): () => string {
   let maxNum = 0;
   const used = new Set<string>();
   for (const page of project.pages) {
@@ -90,16 +131,22 @@ function nextAreaId(project: OcrProjectDocument): string {
       }
     }
   }
-  let candidate = `a_${maxNum + 1}`;
-  let idx = maxNum + 2;
-  while (used.has(candidate)) {
-    candidate = `a_${idx++}`;
-  }
-  return candidate;
+  let cursor = maxNum + 1;
+  return () => {
+    let candidate = `a_${cursor++}`;
+    while (used.has(candidate)) {
+      candidate = `a_${cursor++}`;
+    }
+    used.add(candidate);
+    return candidate;
+  };
 }
 
-function nextSplitPageIds(project: OcrProjectDocument, baseId: string): [string, string] {
-  const used = new Set(project.pages.map((p) => p.id));
+function nextAreaId(project: OcrProjectDocument): string {
+  return createProjectAreaIdGenerator(project)();
+}
+
+function nextSplitPageIds(used: Set<string>, baseId: string): [string, string] {
   const pick = (suffix: string): string => {
     let candidate = `${baseId}${suffix}`;
     let n = 2;
@@ -123,12 +170,23 @@ function bumpRenderRevisions(store: AppStore, pageIds: readonly string[]): void 
   });
 }
 
+function fullCoverPageIdOf(project: OcrProjectDocument): string | null {
+  return project.cover?.kind === 'page' ? project.cover.pageId : null;
+}
+
+function activePageNumberOf(project: OcrProjectDocument, activePageId: string): number {
+  const idx = project.pages.findIndex((p) => p.id === activePageId);
+  return idx >= 0 ? idx + 1 : 1;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Debounced `ocrProject.syncState` & mandatory flush barrier               */
 /* ------------------------------------------------------------------------ */
 
 interface SyncChannel {
   timer: ReturnType<typeof setTimeout> | null;
+  bumpTimer: ReturnType<typeof setTimeout> | null;
+  pendingBumpPages: Set<string>;
   inFlight: Promise<void> | null;
   lastSyncedSessionId: string | null;
   lastSyncedProject: OcrProjectDocument | null;
@@ -139,7 +197,14 @@ const syncChannels = new WeakMap<AppStore, SyncChannel>();
 function syncChannelFor(store: AppStore): SyncChannel {
   let ch = syncChannels.get(store);
   if (!ch) {
-    ch = { timer: null, inFlight: null, lastSyncedSessionId: null, lastSyncedProject: null };
+    ch = {
+      timer: null,
+      bumpTimer: null,
+      pendingBumpPages: new Set(),
+      inFlight: null,
+      lastSyncedSessionId: null,
+      lastSyncedProject: null,
+    };
     syncChannels.set(store, ch);
   }
   return ch;
@@ -155,6 +220,11 @@ function resetSyncChannel(
     clearTimeout(ch.timer);
     ch.timer = null;
   }
+  if (ch.bumpTimer !== null) {
+    clearTimeout(ch.bumpTimer);
+    ch.bumpTimer = null;
+  }
+  ch.pendingBumpPages.clear();
   ch.lastSyncedSessionId = sessionId;
   ch.lastSyncedProject = project;
 }
@@ -216,8 +286,107 @@ async function flushAndBumpPages(
   ctx: Pick<CommandContext, 'store' | 'rpc'>,
   pageIds: readonly string[],
 ): Promise<void> {
+  const ch = syncChannelFor(ctx.store);
+  if (ch.bumpTimer !== null) {
+    clearTimeout(ch.bumpTimer);
+    ch.bumpTimer = null;
+  }
+  for (const id of pageIds) ch.pendingBumpPages.add(id);
+  const toBump = [...ch.pendingBumpPages];
+  ch.pendingBumpPages.clear();
   await flushSyncState(ctx);
-  bumpRenderRevisions(ctx.store, pageIds);
+  bumpRenderRevisions(ctx.store, toBump);
+}
+
+function scheduleFlushAndBumpPages(
+  ctx: Pick<CommandContext, 'store' | 'rpc'>,
+  pageIds: readonly string[],
+): void {
+  const ch = syncChannelFor(ctx.store);
+  for (const id of pageIds) ch.pendingBumpPages.add(id);
+  if (ch.bumpTimer !== null) clearTimeout(ch.bumpTimer);
+  ch.bumpTimer = setTimeout(() => {
+    ch.bumpTimer = null;
+    const toBump = [...ch.pendingBumpPages];
+    ch.pendingBumpPages.clear();
+    void flushAndBumpPages(ctx, toBump).catch(() => undefined);
+  }, SLIDER_BUMP_DEBOUNCE_MS);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Modeless Scan Cleanup popover singleton tracker                          */
+/* ------------------------------------------------------------------------ */
+
+const activeCleanupCloseByStore = new WeakMap<AppStore, () => void>();
+
+function closeActiveCleanupPopover(store: AppStore): void {
+  const close = activeCleanupCloseByStore.get(store);
+  if (close) {
+    activeCleanupCloseByStore.delete(store);
+    close();
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Verification Pane uncertain-word focus channel (T040 / T041)             */
+/* ------------------------------------------------------------------------ */
+
+export interface OcrUncertainFocusTarget {
+  pageId: string;
+  areaId: string;
+  start: number;
+  end: number;
+  seq: number;
+}
+
+interface UncertainFocusChannel {
+  last: OcrUncertainFocusTarget | null;
+  seq: number;
+  listeners: Set<(target: OcrUncertainFocusTarget) => void>;
+}
+
+const uncertainFocusByStore = new WeakMap<AppStore, UncertainFocusChannel>();
+
+function uncertainFocusChannelFor(store: AppStore): UncertainFocusChannel {
+  let ch = uncertainFocusByStore.get(store);
+  if (!ch) {
+    ch = { last: null, seq: 0, listeners: new Set() };
+    uncertainFocusByStore.set(store, ch);
+  }
+  return ch;
+}
+
+export function subscribeUncertainFocus(
+  store: AppStore,
+  listener: (target: OcrUncertainFocusTarget) => void,
+): () => void {
+  const ch = uncertainFocusChannelFor(store);
+  ch.listeners.add(listener);
+  return () => {
+    ch.listeners.delete(listener);
+  };
+}
+
+export function getLastUncertainFocus(store: AppStore): OcrUncertainFocusTarget | null {
+  return uncertainFocusChannelFor(store).last;
+}
+
+function resetUncertainFocus(store: AppStore): void {
+  uncertainFocusChannelFor(store).last = null;
+}
+
+function emitUncertainFocus(
+  store: AppStore,
+  pageId: string,
+  areaId: string,
+  start: number,
+  end: number,
+): void {
+  const ch = uncertainFocusChannelFor(store);
+  ch.seq += 1;
+  const target: OcrUncertainFocusTarget = { pageId, areaId, start, end, seq: ch.seq };
+  ch.last = target;
+  for (const listener of [...ch.listeners]) listener(target);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -284,6 +453,17 @@ export async function refreshInstalledOcrPacks(
   return entry.packs;
 }
 
+async function ensureInstalledPacksLoaded(
+  rpc: RpcClient | null,
+  store: AppStore,
+): Promise<OcrPacksStore> {
+  const entry = packsStoreFor(store);
+  if (rpc && !entry.loaded) {
+    await refreshInstalledOcrPacks(rpc, store);
+  }
+  return entry;
+}
+
 function attachOcrPacksRpc(store: AppStore, rpc: RpcClient | null): void {
   const entry = packsStoreFor(store);
   entry.rpc = rpc;
@@ -326,6 +506,8 @@ interface EditProjectOptions {
   activePageId?: string;
   selectedPageIds?: string[];
   selectedAreaId?: string | null;
+  /** Optional burst coalescing key (for typing or continuous slider drags). */
+  coalesceKey?: string;
 }
 
 function wireUndoReplay(ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc'>): void {
@@ -377,7 +559,7 @@ function commitProjectEdit(
 
   const after = undoCtrl.capture();
   if (after) {
-    undoCtrl.record(options.label, before, after, bumpedPages);
+    undoCtrl.record(options.label, before, after, bumpedPages, options.coalesceKey);
   }
   if (bumpedPages.length === 0) {
     scheduleSyncState(ctx);
@@ -390,6 +572,8 @@ function commitProjectEdit(
 /* ------------------------------------------------------------------------ */
 
 async function closePriorSessionBeforeOcrEntry(ctx: CommandContext): Promise<void> {
+  closeActiveCleanupPopover(ctx.store);
+  resetUncertainFocus(ctx.store);
   const state = ctx.store.getState();
   if (state.editorMode === 'ocr' && state.ocrState) {
     const oldSession = state.ocrState.sessionId;
@@ -629,7 +813,7 @@ export async function openProject(ctx: CommandContext, path: string): Promise<bo
   }
 }
 
-/** Saves the active `.fb2ocr` project atomically via `ocrProject.save`. */
+/** Saves the active `.fb2ocr` project atomically via `ocrProject.save` (T047). */
 export async function saveProject(ctx: CommandContext, saveAs = false): Promise<boolean> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
@@ -641,7 +825,7 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
   } else {
     const chosen = await rpc.call('dialog.saveFile', {
       title: ctx.t('ocrEditor.dialogs.saveTitle'),
-      filters: [{ name: ctx.t('ocrEditor.filters.ocrProject'), extensions: ['fb2ocr'] }],
+      filters: ocrProjectFileTypes(ctx.t, false),
       defaultPath: proposedOcrProjectSavePath(ocr),
       selectedFilter: 0,
       role: 'document',
@@ -703,17 +887,23 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
 }
 
 /** Prompts Save / Don't Save / Cancel when leaving a modified Manual OCR project. */
-export async function confirmDiscardOcrProject(ctx: CommandContext): Promise<boolean> {
+export async function confirmDiscardOcrProject(
+  ctx: CommandContext,
+  promptKey:
+    | 'ocrEditor.dialogs.unsavedPrompt'
+    | 'ocrEditor.dialogs.unsavedGeneratePrompt' = 'ocrEditor.dialogs.unsavedPrompt',
+  testId = 'ocr-save-changes-prompt',
+): Promise<boolean> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr || !ocr.modified) return true;
   const name =
     documentFileName({ path: ocr.projectPath }) ?? (ocr.sourceFileName || ctx.t('app.untitled'));
   const answer = await ctx.dialogs.showMessage({
-    text: ctx.t('ocrEditor.dialogs.unsavedPrompt', { name }),
+    text: ctx.t(promptKey, { name }),
     caption: ctx.t('ocrEditor.dialogs.unsavedCaption'),
     buttons: 'yesNoCancel',
     icon: 'question',
-    testId: 'ocr-save-changes-prompt',
+    testId,
   });
   if (answer === 'cancel') return false;
   if (answer === 'yes') return saveProject(ctx, false);
@@ -722,6 +912,8 @@ export async function confirmDiscardOcrProject(ctx: CommandContext): Promise<boo
 
 /** Closes the active OCR session on core and restores FB2 workspace state (`treeVisible`, `editorMode`). */
 export async function closeOcrToFb2(ctx: CommandContext): Promise<void> {
+  closeActiveCleanupPopover(ctx.store);
+  resetUncertainFocus(ctx.store);
   const ocr = ctx.store.getState().ocrState;
   resetSyncChannel(ctx.store);
   if (ocr && ctx.rpc) {
@@ -1106,6 +1298,62 @@ export function reorderArea(
   );
 }
 
+/** Updates a Text/Notes area's recognized plain text from the Verification Pane (T040/T041). */
+export function editAreaRecognitionText(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  areaId: string,
+  nextText: string,
+): void {
+  commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const page = project.pages[idx]!;
+      let changed = false;
+      const areas = page.areas.map((area) => {
+        if (area.id !== areaId) return area;
+        if (area.type !== 'text' && area.type !== 'notes') return area;
+        const prevRec = area.recognition;
+        if (prevRec && prevRec.text === nextText && prevRec.userEdited && !prevRec.stale) {
+          return area;
+        }
+        changed = true;
+        const nextRec: OcrAreaRecognition = prevRec
+          ? {
+              ...prevRec,
+              text: nextText,
+              userEdited: true,
+              stale: false,
+              uncertainWords: adjustUncertainWordsAfterEdit(
+                prevRec.text,
+                nextText,
+                prevRec.uncertainWords,
+              ),
+            }
+          : {
+              text: nextText,
+              source: 'manual',
+              detectedLang: '',
+              userEdited: true,
+              stale: false,
+              uncertainWords: [],
+            };
+        return { ...area, recognition: nextRec };
+      });
+      if (!changed) return null;
+      const pages = project.pages.slice();
+      pages[idx] = { ...page, areas };
+      return { ...project, pages };
+    },
+    {
+      label: ctx.t('ocrEditor.verification.title'),
+      coalesceKey: `text:${pageId}:${areaId}`,
+    },
+  );
+}
+
 /* ------------------------------------------------------------------------ */
 /* Single-cover management (US2, FR-014)                                    */
 /* ------------------------------------------------------------------------ */
@@ -1210,7 +1458,7 @@ export async function toggleFullPageCoverCleanup(
 }
 
 /* ------------------------------------------------------------------------ */
-/* Page ignore, clear areas & non-destructive preprocessing                 */
+/* Page ignore, scoped clear & non-destructive preprocessing (US6/US7/US8)  */
 /* ------------------------------------------------------------------------ */
 
 export function toggleIgnorePages(
@@ -1246,71 +1494,83 @@ export function toggleIgnorePages(
   );
 }
 
-export async function clearPageAreas(
+/** Clears areas across `pageIds` in one undo step, prompting when user-edited text would be lost. */
+export async function clearAreasForPageIds(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 'dialogs' | 't'>,
-  pageId: string,
-): Promise<void> {
+  pageIds: readonly string[],
+): Promise<boolean> {
   const ocr = ctx.store.getState().ocrState;
-  const page = ocr?.project.pages.find((p) => p.id === pageId);
-  if (!ocr || !page || page.areas.length === 0) return;
+  if (!ocr || pageIds.length === 0) return false;
+  const preview = clearAreasOnPages(ocr.project, pageIds);
+  if (preview.removedCount === 0) return false;
 
-  const editedCount = page.areas.filter((a) => a.recognition?.userEdited).length;
-  if (editedCount > 0) {
+  if (preview.hadEditedText) {
     const answer = await ctx.dialogs.showMessage({
-      text: ctx.t('ocrEditor.dialogs.clearEditedConfirmText', { count: editedCount }),
+      text: ctx.t('ocrEditor.dialogs.clearEditedConfirmText', { count: preview.editedAreaCount }),
       caption: ctx.t('ocrEditor.dialogs.clearEditedConfirmCaption'),
       buttons: 'yesNo',
       icon: 'warning',
       defaultButton: 'no',
       testId: 'ocr-clear-edited-confirm',
     });
-    if (answer !== 'yes') return;
+    if (answer !== 'yes') return false;
   }
 
-  const wasCoverArea = ocr.project.cover?.kind === 'area' && ocr.project.cover.pageId === pageId;
+  const targetSet = new Set(pageIds);
+  let bumpedCoverPage: string | null = null;
   const changed = commitProjectEdit(
     ctx,
     (project) => {
-      const idx = project.pages.findIndex((p) => p.id === pageId);
-      if (idx < 0) return null;
-      const pages = project.pages.slice();
-      pages[idx] = { ...pages[idx]!, areas: [] };
-      const cover =
-        project.cover?.kind === 'area' && project.cover.pageId === pageId ? null : project.cover;
-      return { ...project, pages, cover };
+      const cleared = clearAreasOnPages(project, pageIds);
+      if (cleared.removedCount === 0) return null;
+      bumpedCoverPage = cleared.clearedCoverPageId;
+      return cleared.project;
     },
     {
-      label: ctx.t('ocrEditor.pages.context.clearPageAreas'),
-      selectedAreaId: ocr.activePageId === pageId ? null : undefined,
-      bumpedPages: wasCoverArea ? [pageId] : [],
+      label: ctx.t('ocrEditor.toolbar.clear'),
+      selectedAreaId: targetSet.has(ocr.activePageId) ? null : undefined,
+      bumpedPages: preview.clearedCoverPageId ? [preview.clearedCoverPageId] : [],
     },
   );
-  if (changed && wasCoverArea) {
-    await flushAndBumpPages(ctx, [pageId]);
+  if (changed && bumpedCoverPage) {
+    await flushAndBumpPages(ctx, [bumpedCoverPage]);
   }
+  return changed;
 }
 
-export async function rotatePage(
-  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+export async function clearPageAreas(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 'dialogs' | 't'>,
   pageId: string,
+): Promise<void> {
+  await clearAreasForPageIds(ctx, [pageId]);
+}
+
+export async function rotatePages(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageIds: readonly string[],
   deltaCw: 90 | 180 | 270,
 ): Promise<void> {
+  if (pageIds.length === 0) return;
+  const targetSet = new Set(pageIds);
+  const changedIds: string[] = [];
+  const remap = deltaCw === 90 ? rotateArea90Cw : deltaCw === 270 ? rotateArea90Ccw : rotateArea180;
+
   const changed = commitProjectEdit(
     ctx,
     (project) => {
-      const idx = project.pages.findIndex((p) => p.id === pageId);
-      if (idx < 0) return null;
-      const page = project.pages[idx]!;
-      const nextRot = ((page.transform.rotationCw + deltaCw) % 360) as OcrPageRotationCw;
-      const remap =
-        deltaCw === 90 ? rotateArea90Cw : deltaCw === 270 ? rotateArea90Ccw : rotateArea180;
-      const pages = project.pages.slice();
-      pages[idx] = {
-        ...page,
-        transform: { ...page.transform, rotationCw: nextRot },
-        areas: page.areas.map(remap),
-      };
-      return { ...project, pages };
+      let modified = false;
+      const pages = project.pages.map((page) => {
+        if (!targetSet.has(page.id)) return page;
+        modified = true;
+        changedIds.push(page.id);
+        const nextRot = ((page.transform.rotationCw + deltaCw) % 360) as OcrPageRotationCw;
+        return {
+          ...page,
+          transform: { ...page.transform, rotationCw: nextRot },
+          areas: page.areas.map(remap),
+        };
+      });
+      return modified ? { ...project, pages } : null;
     },
     {
       label: ctx.t(
@@ -1320,11 +1580,189 @@ export async function rotatePage(
             ? 'menu.ocr.rotateCcw'
             : 'menu.ocr.rotate180',
       ),
-      bumpedPages: [pageId],
+      bumpedPages: pageIds,
     },
   );
-  if (changed) {
-    await flushAndBumpPages(ctx, [pageId]);
+  if (changed && changedIds.length > 0) {
+    await flushAndBumpPages(ctx, changedIds);
+  }
+}
+
+export async function rotatePage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  deltaCw: 90 | 180 | 270,
+): Promise<void> {
+  await rotatePages(ctx, [pageId], deltaCw);
+}
+
+/** Manual straighten angle update (`-15°..+15°`, non-destructive, marks recognitions stale). */
+export function setPageSkewDeg(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  rawDeg: number,
+  immediate = false,
+): void {
+  const clamped = Math.round(clampNumber(rawDeg, -15, 15) * 10) / 10;
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const page = project.pages[idx]!;
+      if (Math.abs(page.transform.skewDeg - clamped) < 0.05) return null;
+      const pages = project.pages.slice();
+      pages[idx] = {
+        ...page,
+        transform: { ...page.transform, skewDeg: clamped },
+        areas: markPageRecognitionsStale(page.areas),
+      };
+      return { ...project, pages };
+    },
+    {
+      label: ctx.t('ocrEditor.toolbar.deskew'),
+      bumpedPages: [pageId],
+      coalesceKey: `skew:${pageId}`,
+    },
+  );
+  if (!changed) return;
+  if (immediate) {
+    void flushAndBumpPages(ctx, [pageId]).catch(() => undefined);
+  } else {
+    scheduleFlushAndBumpPages(ctx, [pageId]);
+  }
+}
+
+/** Non-destructively crops one edge across `pageIds` at relative cut position `cutRatio`, remapping areas. */
+export async function cropPagesAtCut(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageIds: readonly string[],
+  edge: 'left' | 'right' | 'top' | 'bottom',
+  cutRatio: number,
+): Promise<void> {
+  if (pageIds.length === 0) return;
+  const ratio = clampNumber(cutRatio, 0.02, 0.98);
+  const targetSet = new Set(pageIds);
+  const changedIds: string[] = [];
+
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      let modified = false;
+      let nextCover = project.cover;
+      const pages = project.pages.map((page) => {
+        if (!targetSet.has(page.id)) return page;
+        const c = page.transform.crop;
+        const w0 = Math.max(0.15, 1 - c.left - c.right);
+        const h0 = Math.max(0.15, 1 - c.top - c.bottom);
+        const nextCrop: OcrCropMargins = { ...c };
+        const deltaCrop: OcrCropMargins = { left: 0, top: 0, right: 0, bottom: 0 };
+
+        if (edge === 'left') {
+          const targetLeft = clampNumber(
+            c.left + ratio * w0,
+            c.left,
+            Math.min(0.8, 0.849 - c.right),
+          );
+          const delta = (targetLeft - c.left) / w0;
+          if (delta < 0.005) return page;
+          nextCrop.left = targetLeft;
+          deltaCrop.left = delta;
+        } else if (edge === 'right') {
+          const trim = 1 - ratio;
+          const targetRight = clampNumber(
+            c.right + trim * w0,
+            c.right,
+            Math.min(0.8, 0.849 - c.left),
+          );
+          const delta = (targetRight - c.right) / w0;
+          if (delta < 0.005) return page;
+          nextCrop.right = targetRight;
+          deltaCrop.right = delta;
+        } else if (edge === 'top') {
+          const targetTop = clampNumber(c.top + ratio * h0, c.top, Math.min(0.8, 0.849 - c.bottom));
+          const delta = (targetTop - c.top) / h0;
+          if (delta < 0.005) return page;
+          nextCrop.top = targetTop;
+          deltaCrop.top = delta;
+        } else {
+          const trim = 1 - ratio;
+          const targetBottom = clampNumber(
+            c.bottom + trim * h0,
+            c.bottom,
+            Math.min(0.8, 0.849 - c.top),
+          );
+          const delta = (targetBottom - c.bottom) / h0;
+          if (delta < 0.005) return page;
+          nextCrop.bottom = targetBottom;
+          deltaCrop.bottom = delta;
+        }
+
+        const remapped = cropAreas(page.areas, deltaCrop, nextCover, page.id);
+        nextCover = remapped.cover;
+        modified = true;
+        changedIds.push(page.id);
+        return {
+          ...page,
+          transform: { ...page.transform, crop: nextCrop },
+          areas: remapped.areas,
+        };
+      });
+      return modified ? { ...project, pages, cover: nextCover } : null;
+    },
+    {
+      label: ctx.t(
+        edge === 'left'
+          ? 'ocrEditor.cutBar.cropLeft'
+          : edge === 'right'
+            ? 'ocrEditor.cutBar.cropRight'
+            : edge === 'top'
+              ? 'ocrEditor.cutBar.cropTop'
+              : 'ocrEditor.cutBar.cropBottom',
+      ),
+      bumpedPages: pageIds,
+    },
+  );
+  if (changed && changedIds.length > 0) {
+    await flushAndBumpPages(ctx, changedIds);
+  }
+}
+
+export async function resetPagesTransforms(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageIds: readonly string[],
+): Promise<void> {
+  if (pageIds.length === 0) return;
+  const targetSet = new Set(pageIds);
+  const changedIds: string[] = [];
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      let modified = false;
+      const pages = project.pages.map((page) => {
+        if (!targetSet.has(page.id)) return page;
+        modified = true;
+        changedIds.push(page.id);
+        return {
+          ...page,
+          transform: {
+            rotationCw: 0 as OcrPageRotationCw,
+            skewDeg: 0,
+            crop: { left: 0, top: 0, right: 0, bottom: 0 },
+          },
+          cleanup: { ...DEFAULT_CLEANUP },
+          areas: markPageRecognitionsStale(page.areas),
+        };
+      });
+      return modified ? { ...project, pages } : null;
+    },
+    {
+      label: ctx.t('menu.ocr.resetPageTransforms'),
+      bumpedPages: pageIds,
+    },
+  );
+  if (changed && changedIds.length > 0) {
+    await flushAndBumpPages(ctx, changedIds);
   }
 }
 
@@ -1332,38 +1770,110 @@ export async function resetPageTransforms(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   pageId: string,
 ): Promise<void> {
+  await resetPagesTransforms(ctx, [pageId]);
+}
+
+export async function splitPages(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageRatios: ReadonlyMap<string, number>,
+  mode: 'verticalLr' | 'verticalRl' | 'horizontal',
+): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr || pageRatios.size === 0) return;
+
+  const orientation = mode === 'horizontal' ? 'horizontal' : 'vertical';
+  const firstKind: OcrPageSplitKind =
+    mode === 'verticalLr'
+      ? 'verticalLeft'
+      : mode === 'verticalRl'
+        ? 'verticalRight'
+        : 'horizontalTop';
+  const secondKind: OcrPageSplitKind =
+    mode === 'verticalLr'
+      ? 'verticalRight'
+      : mode === 'verticalRl'
+        ? 'verticalLeft'
+        : 'horizontalBottom';
+
+  const newHalfIds: string[] = [];
+  let nextActiveId = ocr.activePageId;
+  let nextSelectedIds = ocr.selectedPageIds;
+
   const changed = commitProjectEdit(
     ctx,
     (project) => {
-      const idx = project.pages.findIndex((p) => p.id === pageId);
-      if (idx < 0) return null;
-      const page = project.pages[idx]!;
-      const pages = project.pages.slice();
-      pages[idx] = {
-        ...page,
-        transform: {
-          rotationCw: 0,
-          skewDeg: 0,
-          crop: { left: 0, top: 0, right: 0, bottom: 0 },
-        },
-        cleanup: {
-          backgroundNorm: false,
-          despeckle: false,
-          brightness: 0,
-          contrast: 0,
-          invert: false,
-        },
-        areas: markPageRecognitionsStale(page.areas),
-      };
-      return { ...project, pages };
+      const usedPageIds = new Set(project.pages.map((p) => p.id));
+      const nextAreaIdGen = createProjectAreaIdGenerator(project);
+      let nextCover = project.cover;
+      let modified = false;
+      const nextPages: OcrLogicalPage[] = [];
+
+      for (const page of project.pages) {
+        const requestedRatio = pageRatios.get(page.id);
+        if (requestedRatio === undefined || page.split.kind !== 'none') {
+          nextPages.push(page);
+          continue;
+        }
+        const splitRatio = clampNumber(requestedRatio, 0.15, 0.85);
+        const [idA, idB] = nextSplitPageIds(usedPageIds, page.id);
+        const { first, second } = splitAreas(page.areas, orientation, splitRatio, nextAreaIdGen);
+        const firstAreas = mode === 'verticalRl' ? second : first;
+        const secondAreas = mode === 'verticalRl' ? first : second;
+
+        const makeHalf = (
+          id: string,
+          kind: OcrPageSplitKind,
+          areas: OcrPageArea[],
+        ): OcrLogicalPage => ({
+          ...page,
+          id,
+          split: { kind, ratio: splitRatio },
+          transform: {
+            rotationCw: page.transform.rotationCw,
+            skewDeg: 0,
+            crop: { left: 0, top: 0, right: 0, bottom: 0 },
+          },
+          areas,
+        });
+
+        const halfA = makeHalf(idA, firstKind, firstAreas);
+        const halfB = makeHalf(idB, secondKind, secondAreas);
+        nextPages.push(halfA, halfB);
+        newHalfIds.push(idA, idB);
+        modified = true;
+
+        if (page.id === ocr.activePageId) {
+          nextActiveId = idA;
+          nextSelectedIds = [idA];
+        }
+
+        if (nextCover && nextCover.pageId === page.id) {
+          if (nextCover.kind === 'page') {
+            nextCover = { ...nextCover, pageId: idA };
+          } else if (nextCover.areaId) {
+            if (halfA.areas.some((a) => a.id === nextCover!.areaId)) {
+              nextCover = { ...nextCover, pageId: idA };
+            } else if (halfB.areas.some((a) => a.id === nextCover!.areaId)) {
+              nextCover = { ...nextCover, pageId: idB };
+            } else {
+              nextCover = null;
+            }
+          }
+        }
+      }
+
+      return modified ? { ...project, pages: nextPages, cover: nextCover } : null;
     },
     {
-      label: ctx.t('menu.ocr.resetPageTransforms'),
-      bumpedPages: [pageId],
+      label: ctx.t('menu.ocr.splitPage'),
+      activePageId: nextActiveId,
+      selectedPageIds: nextSelectedIds,
+      selectedAreaId: null,
+      bumpedPages: newHalfIds,
     },
   );
-  if (changed) {
-    await flushAndBumpPages(ctx, [pageId]);
+  if (changed && newHalfIds.length > 0) {
+    await flushAndBumpPages(ctx, newHalfIds);
   }
 }
 
@@ -1373,96 +1883,7 @@ export async function splitPage(
   mode: 'verticalLr' | 'verticalRl' | 'horizontal',
   ratio = 0.5,
 ): Promise<void> {
-  const ocr = ctx.store.getState().ocrState;
-  if (!ocr) return;
-  const pageIdx = ocr.project.pages.findIndex((p) => p.id === pageId);
-  if (pageIdx < 0) return;
-  const page = ocr.project.pages[pageIdx]!;
-  if (page.split.kind !== 'none') return;
-
-  const orientation = mode === 'horizontal' ? 'horizontal' : 'vertical';
-  const [idA, idB] = nextSplitPageIds(ocr.project, page.id);
-  const splitRatio = Math.max(0.15, Math.min(0.85, ratio));
-
-  const changed = commitProjectEdit(
-    ctx,
-    (project) => {
-      const idx = project.pages.findIndex((p) => p.id === pageId);
-      if (idx < 0) return null;
-      const src = project.pages[idx]!;
-      if (src.split.kind !== 'none') return null;
-
-      let seq = 0;
-      const baseNextId = () => {
-        seq += 1;
-        return `${nextAreaId(project)}_s${seq}`;
-      };
-      const { first, second } = splitAreas(src.areas, orientation, splitRatio, baseNextId);
-
-      const firstKind: OcrPageSplitKind =
-        mode === 'verticalLr'
-          ? 'verticalLeft'
-          : mode === 'verticalRl'
-            ? 'verticalRight'
-            : 'horizontalTop';
-      const secondKind: OcrPageSplitKind =
-        mode === 'verticalLr'
-          ? 'verticalRight'
-          : mode === 'verticalRl'
-            ? 'verticalLeft'
-            : 'horizontalBottom';
-
-      const firstAreas = mode === 'verticalRl' ? second : first;
-      const secondAreas = mode === 'verticalRl' ? first : second;
-
-      const makeHalf = (
-        id: string,
-        kind: OcrPageSplitKind,
-        areas: OcrPageArea[],
-      ): OcrLogicalPage => ({
-        ...src,
-        id,
-        split: { kind, ratio: splitRatio },
-        transform: {
-          rotationCw: src.transform.rotationCw,
-          skewDeg: 0,
-          crop: { left: 0, top: 0, right: 0, bottom: 0 },
-        },
-        areas,
-      });
-
-      const halfA = makeHalf(idA, firstKind, firstAreas);
-      const halfB = makeHalf(idB, secondKind, secondAreas);
-      const pages = [...project.pages.slice(0, idx), halfA, halfB, ...project.pages.slice(idx + 1)];
-
-      let nextCover = project.cover;
-      if (nextCover && nextCover.pageId === pageId) {
-        if (nextCover.kind === 'page') {
-          nextCover = { ...nextCover, pageId: idA };
-        } else if (nextCover.areaId) {
-          if (halfA.areas.some((a) => a.id === nextCover!.areaId)) {
-            nextCover = { ...nextCover, pageId: idA };
-          } else if (halfB.areas.some((a) => a.id === nextCover!.areaId)) {
-            nextCover = { ...nextCover, pageId: idB };
-          } else {
-            nextCover = null;
-          }
-        }
-      }
-
-      return { ...project, pages, cover: nextCover };
-    },
-    {
-      label: ctx.t('menu.ocr.splitPage'),
-      activePageId: idA,
-      selectedPageIds: [idA],
-      selectedAreaId: null,
-      bumpedPages: [idA, idB],
-    },
-  );
-  if (changed) {
-    await flushAndBumpPages(ctx, [idA, idB]);
-  }
+  await splitPages(ctx, new Map([[pageId, ratio]]), mode);
 }
 
 function complementarySplitKind(kind: OcrPageSplitKind): OcrPageSplitKind | null {
@@ -1553,9 +1974,252 @@ export async function unsplitPage(
   }
 }
 
+/** Applies a Manual Cut tool's current relative line across a user-chosen page scope (T063/T064). */
+export async function runCutScopeAction(
+  ctx: CommandContext,
+  orientation: 'vertical' | 'horizontal',
+  ratio: number,
+): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  const options =
+    orientation === 'vertical'
+      ? [
+          {
+            value: 'splitLr',
+            label: ctx.t('ocrEditor.cutBar.splitLr'),
+            testId: 'ocr-cut-scope-split-lr',
+          },
+          {
+            value: 'splitRl',
+            label: ctx.t('ocrEditor.cutBar.splitRl'),
+            testId: 'ocr-cut-scope-split-rl',
+          },
+          {
+            value: 'cropLeft',
+            label: ctx.t('ocrEditor.cutBar.cropLeft'),
+            testId: 'ocr-cut-scope-crop-left',
+          },
+          {
+            value: 'cropRight',
+            label: ctx.t('ocrEditor.cutBar.cropRight'),
+            testId: 'ocr-cut-scope-crop-right',
+          },
+        ]
+      : [
+          {
+            value: 'splitTb',
+            label: ctx.t('ocrEditor.cutBar.splitTb'),
+            testId: 'ocr-cut-scope-split-tb',
+          },
+          {
+            value: 'cropTop',
+            label: ctx.t('ocrEditor.cutBar.cropTop'),
+            testId: 'ocr-cut-scope-crop-top',
+          },
+          {
+            value: 'cropBottom',
+            label: ctx.t('ocrEditor.cutBar.cropBottom'),
+            testId: 'ocr-cut-scope-crop-bottom',
+          },
+        ];
+
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.cutBar.applyScope'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'all',
+    radioGroup: {
+      id: 'cutAction',
+      defaultValue: options[0]!.value,
+      options,
+    },
+  });
+  if (!choice) return false;
+
+  const targetPages = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  );
+  if (targetPages.length === 0) return false;
+  const ids = targetPages.map((p) => p.id);
+
+  switch (choice.radioValue) {
+    case 'splitLr':
+    case 'splitRl':
+    case 'splitTb': {
+      const ratios = new Map<string, number>();
+      for (const page of targetPages) {
+        if (page.split.kind === 'none') ratios.set(page.id, ratio);
+      }
+      if (ratios.size === 0) return false;
+      const mode =
+        choice.radioValue === 'splitLr'
+          ? 'verticalLr'
+          : choice.radioValue === 'splitRl'
+            ? 'verticalRl'
+            : 'horizontal';
+      await splitPages(ctx, ratios, mode);
+      return true;
+    }
+    case 'cropLeft':
+      await cropPagesAtCut(ctx, ids, 'left', ratio);
+      return true;
+    case 'cropRight':
+      await cropPagesAtCut(ctx, ids, 'right', ratio);
+      return true;
+    case 'cropTop':
+      await cropPagesAtCut(ctx, ids, 'top', ratio);
+      return true;
+    case 'cropBottom':
+      await cropPagesAtCut(ctx, ids, 'bottom', ratio);
+      return true;
+    default:
+      return false;
+  }
+}
+
 /* ------------------------------------------------------------------------ */
-/* Single-area recognition, embedded text & command entry points            */
+/* Scan Cleanup filters (US8, T068 & T069)                                  */
 /* ------------------------------------------------------------------------ */
+
+export function updatePageCleanup(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  patch: Partial<OcrScanCleanup>,
+  immediate = true,
+): void {
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const page = project.pages[idx]!;
+      const nextCleanup: OcrScanCleanup = {
+        backgroundNorm: patch.backgroundNorm ?? page.cleanup.backgroundNorm,
+        despeckle: patch.despeckle ?? page.cleanup.despeckle,
+        brightness: Math.round(clampNumber(patch.brightness ?? page.cleanup.brightness, -50, 50)),
+        contrast: Math.round(clampNumber(patch.contrast ?? page.cleanup.contrast, -50, 50)),
+        invert: patch.invert ?? page.cleanup.invert,
+      };
+      if (
+        nextCleanup.backgroundNorm === page.cleanup.backgroundNorm &&
+        nextCleanup.despeckle === page.cleanup.despeckle &&
+        nextCleanup.brightness === page.cleanup.brightness &&
+        nextCleanup.contrast === page.cleanup.contrast &&
+        nextCleanup.invert === page.cleanup.invert
+      ) {
+        return null;
+      }
+      const pages = project.pages.slice();
+      pages[idx] = {
+        ...page,
+        cleanup: nextCleanup,
+        areas: markPageRecognitionsStale(page.areas),
+      };
+      return { ...project, pages };
+    },
+    {
+      label: ctx.t('ocrEditor.cleanupPopover.title'),
+      bumpedPages: [pageId],
+      coalesceKey: immediate ? undefined : `cleanup:${pageId}`,
+    },
+  );
+  if (!changed) return;
+  if (immediate) {
+    void flushAndBumpPages(ctx, [pageId]).catch(() => undefined);
+  } else {
+    scheduleFlushAndBumpPages(ctx, [pageId]);
+  }
+}
+
+export async function applyCleanupToPages(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageIds: readonly string[],
+  cleanup: OcrScanCleanup,
+): Promise<void> {
+  if (pageIds.length === 0) return;
+  const targetSet = new Set(pageIds);
+  const changedIds: string[] = [];
+  const normalized: OcrScanCleanup = {
+    backgroundNorm: Boolean(cleanup.backgroundNorm),
+    despeckle: Boolean(cleanup.despeckle),
+    brightness: Math.round(clampNumber(cleanup.brightness, -50, 50)),
+    contrast: Math.round(clampNumber(cleanup.contrast, -50, 50)),
+    invert: Boolean(cleanup.invert),
+  };
+
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      let modified = false;
+      const pages = project.pages.map((page) => {
+        if (!targetSet.has(page.id)) return page;
+        modified = true;
+        changedIds.push(page.id);
+        return {
+          ...page,
+          cleanup: { ...normalized },
+          areas: markPageRecognitionsStale(page.areas),
+        };
+      });
+      return modified ? { ...project, pages } : null;
+    },
+    {
+      label: ctx.t('ocrEditor.cleanupPopover.title'),
+      bumpedPages: pageIds,
+    },
+  );
+  if (changed && changedIds.length > 0) {
+    await flushAndBumpPages(ctx, changedIds);
+  }
+}
+
+export async function resetPageCleanup(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+): Promise<void> {
+  await applyCleanupToPages(ctx, [pageId], DEFAULT_CLEANUP);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Single-area & scoped recognition, embedded text & uncertain navigation   */
+/* ------------------------------------------------------------------------ */
+
+async function ensureLanguagesInstalled(
+  ctx: CommandContext,
+  languages: readonly string[],
+): Promise<boolean> {
+  const explicit = [...new Set(languages.filter((lang) => lang && lang !== 'auto'))];
+  if (explicit.length === 0) return true;
+  const packsStore = await ensureInstalledPacksLoaded(ctx.rpc, ctx.store);
+  if (!packsStore.loaded) return true;
+  const installed = new Set(packsStore.packs.map((p) => p.code));
+  const missing = explicit.find((code) => !installed.has(code));
+  if (!missing) return true;
+  await ctx.dialogs.showMessage({
+    text: ctx.t('ocrEditor.errors.missingLanguagePack', { code: missing }),
+    caption: ctx.t('dialog.error.caption'),
+    icon: 'warning',
+    testId: 'ocr-missing-language-pack',
+  });
+  return false;
+}
+
+async function confirmOverwriteEditedText(ctx: CommandContext): Promise<boolean> {
+  const answer = await ctx.dialogs.showMessage({
+    text: ctx.t('ocrEditor.dialogs.reRecognizeConfirmText'),
+    caption: ctx.t('ocrEditor.dialogs.reRecognizeConfirmCaption'),
+    buttons: 'yesNo',
+    icon: 'warning',
+    defaultButton: 'no',
+    testId: 'ocr-rerecognize-confirm',
+  });
+  return answer === 'yes';
+}
 
 export async function recognizeArea(
   ctx: CommandContext,
@@ -1570,17 +2234,12 @@ export async function recognizeArea(
   const area = page?.areas.find((a) => a.id === areaId);
   if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
 
-  if (area.recognition?.userEdited && opts.reRecognize !== false) {
-    const answer = await ctx.dialogs.showMessage({
-      text: ctx.t('ocrEditor.dialogs.reRecognizeConfirmText'),
-      caption: ctx.t('ocrEditor.dialogs.reRecognizeConfirmCaption'),
-      buttons: 'yesNo',
-      icon: 'warning',
-      defaultButton: 'no',
-      testId: 'ocr-rerecognize-confirm',
-    });
-    if (answer !== 'yes') return false;
+  // Never silently overwrite manually edited text (FR-023, T041).
+  if (area.recognition?.userEdited) {
+    if (!(await confirmOverwriteEditedText(ctx))) return false;
   }
+
+  if (!(await ensureLanguagesInstalled(ctx, [area.language]))) return false;
 
   await flushSyncState(ctx);
   let jobId: string | null = null;
@@ -1618,7 +2277,13 @@ export async function recognizeArea(
         pages[idx] = { ...p, areas };
         return { ...project, pages };
       },
-      { label: ctx.t('ocrEditor.area.context.recognize') },
+      {
+        label: ctx.t(
+          opts.reRecognize
+            ? 'ocrEditor.area.context.reRecognize'
+            : 'ocrEditor.area.context.recognize',
+        ),
+      },
     );
     return true;
   } catch (error) {
@@ -1637,6 +2302,130 @@ export async function recognizeArea(
   }
 }
 
+export async function recognizePages(
+  ctx: CommandContext,
+  pageIds: readonly string[],
+  overwriteExisting = false,
+): Promise<number> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr || pageIds.length === 0) return 0;
+
+  const targetPageSet = new Set(pageIds);
+  const fullCoverId = fullCoverPageIdOf(ocr.project);
+  const targets: { pageId: string; areaId: string }[] = [];
+  const languages: string[] = [];
+  let hasEditedTarget = false;
+
+  for (const page of ocr.project.pages) {
+    if (!targetPageSet.has(page.id) || page.ignored || (fullCoverId && page.id === fullCoverId)) {
+      continue;
+    }
+    const orderedTextual = page.areas
+      .filter((a) => a.type === 'text' || a.type === 'notes')
+      .sort((a, b) => a.order - b.order);
+    for (const area of orderedTextual) {
+      if (!overwriteExisting && area.recognition !== null) continue;
+      if (area.recognition?.userEdited) hasEditedTarget = true;
+      targets.push({ pageId: page.id, areaId: area.id });
+      languages.push(area.language);
+    }
+  }
+
+  if (targets.length === 0) return 0;
+
+  if (hasEditedTarget) {
+    if (!(await confirmOverwriteEditedText(ctx))) return 0;
+  }
+
+  if (!(await ensureLanguagesInstalled(ctx, languages))) return 0;
+
+  await flushSyncState(ctx);
+  wireUndoReplay(ctx);
+  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
+  const before = undoCtrl.capture();
+
+  let jobId: string | null = null;
+  let cancelled = false;
+  let completedCount = 0;
+
+  const applyCompleted = (pageId: string, areaId: string, recognition: OcrAreaRecognition) => {
+    completedCount += 1;
+    actions.updateOcrState(ctx.store, (prev) => {
+      const idx = prev.project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return prev;
+      const page = prev.project.pages[idx]!;
+      const areas = page.areas.map((a) => (a.id === areaId ? { ...a, recognition } : a));
+      const pages = prev.project.pages.slice();
+      pages[idx] = { ...page, areas };
+      return {
+        ...prev,
+        modified: true,
+        project: { ...prev.project, pages },
+      };
+    });
+  };
+
+  const modal = startModalJob(
+    ctx.t('ocrEditor.progress.recognizing', { done: 0, total: targets.length }),
+    () => {
+      cancelled = true;
+      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+    },
+  );
+
+  try {
+    await rpc.runJob(
+      'ocrProject.recognizeScope',
+      {
+        sessionId: ocr.sessionId,
+        targets,
+        overwriteExisting,
+      },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : targets.length;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.recognizing', { done: progress.done, total }),
+          );
+          if (progress.completed) {
+            applyCompleted(
+              progress.completed.pageId,
+              progress.completed.areaId,
+              progress.completed.recognition,
+            );
+          }
+        },
+      },
+    );
+  } catch (error) {
+    if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      await ctx.dialogs.showMessage({
+        text: ctx.t('ocrEditor.errors.recognizeFailed', { reason: errorMessage(error) }),
+        caption: ctx.t('dialog.error.caption'),
+        icon: 'error',
+        testId: 'ocr-recognize-failed',
+      });
+    }
+  } finally {
+    modal.end();
+    if (completedCount > 0 && before) {
+      const after = undoCtrl.capture();
+      if (after) {
+        undoCtrl.record(ctx.t('ocrEditor.toolbar.recognize'), before, after, []);
+      }
+      scheduleSyncState(ctx);
+    }
+  }
+
+  return completedCount;
+}
+
 export async function extractEmbeddedText(
   ctx: CommandContext,
   pageId: string,
@@ -1651,6 +2440,10 @@ export async function extractEmbeddedText(
   if (!page.hasEmbeddedText) {
     actions.setStatusMessage(ctx.store, ctx.t('ocrEditor.errors.noEmbeddedText'));
     return false;
+  }
+
+  if (area.recognition?.userEdited) {
+    if (!(await confirmOverwriteEditedText(ctx))) return false;
   }
 
   await flushSyncState(ctx);
@@ -1690,180 +2483,896 @@ export async function extractEmbeddedText(
   }
 }
 
-export function jumpToNextUncertainWord(ctx: Pick<CommandContext, 'store' | 't'>): void {
+/**
+ * Steps to the next low-confidence word (`conf < 75`) across Text/Notes areas in reading order
+ * on the current page and then subsequent non-ignored pages (wrapping around cleanly), opening
+ * the Verification Pane and emitting focus+selection coordinates (T040/T041).
+ */
+export function jumpToNextUncertainWord(ctx: Pick<CommandContext, 'store' | 't'>): boolean {
   const ocr = ctx.store.getState().ocrState;
-  if (!ocr) return;
+  if (!ocr) return false;
   const pages = ocr.project.pages;
-  const startPageIdx = Math.max(
-    0,
-    pages.findIndex((p) => p.id === ocr.activePageId),
-  );
-  for (let offset = 0; offset < pages.length; offset += 1) {
-    const page = pages[(startPageIdx + offset) % pages.length]!;
-    if (page.ignored) continue;
-    for (const area of page.areas) {
-      if (
-        (area.type === 'text' || area.type === 'notes') &&
-        (area.recognition?.uncertainWords.length ?? 0) > 0
-      ) {
-        if (offset === 0 && area.id === ocr.selectedAreaId) continue;
-        selectPage(ctx.store, page.id);
-        selectArea(ctx.store, area.id);
-        return;
+  const fullCoverId = fullCoverPageIdOf(ocr.project);
+
+  interface UncertainEntry {
+    pageIndex: number;
+    pageId: string;
+    areaId: string;
+    areaOrder: number;
+    start: number;
+    end: number;
+  }
+
+  const all: UncertainEntry[] = [];
+  for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
+    const page = pages[pIdx]!;
+    if (page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
+    const textual = page.areas
+      .filter((a) => a.type === 'text' || a.type === 'notes')
+      .sort((a, b) => a.order - b.order);
+    for (const area of textual) {
+      const words = area.recognition?.uncertainWords;
+      if (!words || words.length === 0) continue;
+      for (const word of words) {
+        if (word.end > word.start) {
+          all.push({
+            pageIndex: pIdx,
+            pageId: page.id,
+            areaId: area.id,
+            areaOrder: area.order,
+            start: word.start,
+            end: word.end,
+          });
+        }
       }
     }
   }
-  actions.setStatusMessage(ctx.store, ctx.t('ocrEditor.verification.noUncertainLeft'));
+
+  if (all.length === 0) {
+    actions.setStatusMessage(ctx.store, ctx.t('ocrEditor.verification.noUncertainLeft'));
+    return false;
+  }
+
+  const last = getLastUncertainFocus(ctx.store);
+  const activePageIdx = Math.max(
+    0,
+    pages.findIndex((p) => p.id === ocr.activePageId),
+  );
+  const activeArea = selectedOcrArea(ocr);
+
+  let chosen: UncertainEntry | undefined;
+  if (last && last.pageId === ocr.activePageId && last.areaId === ocr.selectedAreaId) {
+    const lastIdx = all.findIndex(
+      (item) =>
+        item.pageId === last.pageId &&
+        item.areaId === last.areaId &&
+        item.start === last.start &&
+        item.end === last.end,
+    );
+    if (lastIdx >= 0) {
+      chosen = all[(lastIdx + 1) % all.length];
+    } else {
+      chosen =
+        all.find(
+          (item) =>
+            item.pageIndex > activePageIdx ||
+            (item.pageIndex === activePageIdx &&
+              (item.areaOrder > (activeArea?.order ?? 0) ||
+                (item.areaId === last.areaId && item.start > last.start))),
+        ) ?? all[0];
+    }
+  } else {
+    chosen =
+      all.find(
+        (item) =>
+          item.pageIndex > activePageIdx ||
+          (item.pageIndex === activePageIdx && item.areaOrder >= (activeArea?.order ?? 1)),
+      ) ?? all[0];
+  }
+
+  if (!chosen) return false;
+  if (ocr.verificationDock === 'hidden') {
+    toggleVerificationDock(ctx.store, 'side');
+  }
+  if (ocr.activePageId !== chosen.pageId) {
+    selectPage(ctx.store, chosen.pageId);
+  }
+  selectArea(ctx.store, chosen.areaId);
+  emitUncertainFocus(ctx.store, chosen.pageId, chosen.areaId, chosen.start, chosen.end);
+  return true;
 }
 
 /* ------------------------------------------------------------------------ */
-/* Command entry points (wired cleanly; extended with dialogs in US3/US5-8) */
+/* Auto-Analyze Layout helpers (US8, T068 & T069)                           */
 /* ------------------------------------------------------------------------ */
 
-export async function runClearAreasCommand(ctx: CommandContext): Promise<void> {
-  const pageId = ctx.store.getState().ocrState?.activePageId;
-  if (!pageId) return;
-  await clearPageAreas(ctx, pageId);
+async function analyzePagesDirect(
+  ctx: CommandContext,
+  pageIds: readonly string[],
+  markHeadersFootersIgnored: boolean,
+): Promise<boolean> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr || pageIds.length === 0) return false;
+
+  await flushSyncState(ctx);
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(
+    ctx.t('ocrEditor.progress.analyzing', { done: 0, total: pageIds.length }),
+    () => {
+      cancelled = true;
+      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+    },
+  );
+
+  try {
+    const result = await rpc.runJob(
+      'ocrProject.analyzeLayout',
+      {
+        sessionId: ocr.sessionId,
+        pageIds: [...pageIds],
+        markHeadersFootersIgnored,
+      },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : pageIds.length;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.analyzing', { done: progress.done, total }),
+          );
+        },
+      },
+    );
+
+    const byPage = new Map<string, OcrPageArea[]>();
+    for (const item of result.pages) {
+      byPage.set(item.pageId, item.areas);
+    }
+    if (byPage.size === 0) return false;
+
+    let clearedCoverPage: string | null = null;
+    const changed = commitProjectEdit(
+      ctx,
+      (project) => {
+        const nextId = createProjectAreaIdGenerator(project);
+        let nextCover = project.cover;
+        let modified = false;
+
+        const pages = project.pages.map((page) => {
+          const detected = byPage.get(page.id);
+          if (!detected) return page;
+          modified = true;
+          // Strictly enforce FR-013a: Auto-Analyze NEVER auto-tags Section Title.
+          const sanitized: OcrPageArea[] = detected.map((area) => {
+            const isTextual = area.type === 'text' || area.type === 'notes';
+            return {
+              ...area,
+              id: nextId(),
+              rect: clampRect(area.rect),
+              sectionTitle: false,
+              language: isTextual ? area.language.trim() || 'auto' : '',
+              applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
+              recognition: null,
+            };
+          });
+          if (nextCover?.kind === 'area' && nextCover.pageId === page.id) {
+            clearedCoverPage = page.id;
+            nextCover = null;
+          }
+          return {
+            ...page,
+            areas: reindexReadingOrder(sanitized),
+          };
+        });
+        return modified ? { ...project, pages, cover: nextCover } : null;
+      },
+      {
+        label: ctx.t('menu.ocr.analyzeLayout'),
+        selectedAreaId: byPage.has(ocr.activePageId) ? null : undefined,
+      },
+    );
+    if (changed) {
+      await flushSyncState(ctx);
+      if (clearedCoverPage) {
+        bumpRenderRevisions(ctx.store, [clearedCoverPage]);
+      }
+    }
+    return true;
+  } catch (error) {
+    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      return false;
+    }
+    actions.setStatusMessage(ctx.store, errorMessage(error));
+    return false;
+  } finally {
+    modal.end();
+  }
 }
 
-export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void> {
+export async function analyzePagesWithConflictCheck(
+  ctx: CommandContext,
+  targetPages: readonly OcrLogicalPage[],
+  markHeadersFootersIgnored = true,
+): Promise<boolean> {
+  if (targetPages.length === 0) return false;
+  let finalPages = [...targetPages];
+  const conflictPages = finalPages.filter((p) => p.areas.length > 0);
+  if (conflictPages.length > 0) {
+    const choice = await showOcrAutoAnalyzeConflictDialog(ctx.dialogs, conflictPages.length);
+    if (choice === 'cancel') return false;
+    if (choice === 'skip') {
+      finalPages = finalPages.filter((p) => p.areas.length === 0);
+    }
+  }
+  if (finalPages.length === 0) return false;
+  return analyzePagesDirect(
+    ctx,
+    finalPages.map((p) => p.id),
+    markHeadersFootersIgnored,
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Templates helpers (US6, T058 & T059)                                     */
+/* ------------------------------------------------------------------------ */
+
+export async function saveCurrentPageAsTemplate(
+  ctx: CommandContext,
+): Promise<OcrAreaTemplate | null> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
   const page = activeOcrPage(ocr);
-  if (!rpc || !ocr || !page) return;
-  await flushSyncState(ctx);
+  if (!rpc || !ocr || !page || page.areas.length === 0) return null;
+
+  const answer = await ctx.dialogs.showInput({
+    caption: ctx.t('ocrEditor.templatesDialog.saveCurrentCaption'),
+    prompt: ctx.t('ocrEditor.templatesDialog.saveCurrentPrompt'),
+    buttons: 'okCancel',
+    validate: (value) =>
+      value.trim().length === 0 ? ctx.t('ocrEditor.templatesDialog.nameRequired') : null,
+    testId: 'ocr-save-template-input',
+  });
+  if (answer.button !== 'ok') return null;
+  const trimmedName = answer.value.trim();
+  if (!trimmedName) return null;
+
   try {
-    const result = await rpc.runJob('ocrProject.analyzeLayout', {
-      sessionId: ocr.sessionId,
-      pageIds: [page.id],
-      markHeadersFootersIgnored: true,
+    const listed = await rpc.call('ocrTemplates.list', {});
+    const existing = (listed.templates ?? []).find(
+      (tpl) => tpl.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+    );
+    const id = existing?.id ?? `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const template = captureTemplateFromPage(page, trimmedName, id);
+    const saved = await rpc.call('ocrTemplates.save', { template });
+    return saved.template;
+  } catch (error) {
+    await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.errors.templateError', { reason: errorMessage(error) }),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'ocr-template-error',
     });
-    const analyzed = result.pages.find((p) => p.pageId === page.id);
-    if (!analyzed) return;
-    commitProjectEdit(
+    return null;
+  }
+}
+
+export function applyTemplateWithScope(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  template: OcrAreaTemplate,
+  scope: OcrPageScope,
+  mode: TemplateApplyMode,
+): void {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+    {
+      skipIgnored: true,
+      skipFullCoverPageId: fullCoverPageIdOf(ocr.project),
+    },
+  );
+  if (resolved.length === 0) return;
+
+  const pageIds = resolved.map((p) => p.id);
+  let bumpedCoverPage: string | null = null;
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      const applied = applyTemplateToPages(project, template, pageIds, mode);
+      if (applied.affectedPageIds.length === 0) return null;
+      bumpedCoverPage = applied.clearedCoverPageId;
+      return applied.project;
+    },
+    {
+      label: ctx.t('ocrEditor.toolbar.templates'),
+      selectedAreaId: pageIds.includes(ocr.activePageId) && mode === 'replace' ? null : undefined,
+    },
+  );
+  if (changed && bumpedCoverPage) {
+    void flushAndBumpPages(ctx, [bumpedCoverPage]).catch(() => undefined);
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Scoped preprocessing commands (US7, T064)                                */
+/* ------------------------------------------------------------------------ */
+
+export async function autoDeskewPages(
+  ctx: CommandContext,
+  pageIds: readonly string[],
+): Promise<boolean> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr || pageIds.length === 0) return false;
+
+  await flushSyncState(ctx);
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(
+    ctx.t('ocrEditor.progress.preprocessing', { done: 0, total: pageIds.length }),
+    () => {
+      cancelled = true;
+      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+    },
+  );
+
+  try {
+    const res = await rpc.runJob(
+      'ocrProject.autoDeskew',
+      { sessionId: ocr.sessionId, pageIds: [...pageIds] },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : pageIds.length;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.preprocessing', { done: progress.done, total }),
+          );
+        },
+      },
+    );
+    const skewByPage = new Map<string, number>();
+    for (const item of res.results) {
+      skewByPage.set(item.pageId, Math.round(clampNumber(item.skewDeg, -15, 15) * 10) / 10);
+    }
+    if (skewByPage.size === 0) return false;
+    const changedIds: string[] = [];
+    const changed = commitProjectEdit(
       ctx,
       (project) => {
-        const idx = project.pages.findIndex((p) => p.id === page.id);
-        if (idx < 0) return null;
-        const pages = project.pages.slice();
-        pages[idx] = { ...pages[idx]!, areas: reindexReadingOrder(analyzed.areas) };
-        const cover =
-          project.cover?.kind === 'area' && project.cover.pageId === page.id ? null : project.cover;
-        return { ...project, pages, cover };
+        let modified = false;
+        const pages = project.pages.map((page) => {
+          const nextSkew = skewByPage.get(page.id);
+          if (nextSkew === undefined) return page;
+          modified = true;
+          changedIds.push(page.id);
+          return {
+            ...page,
+            transform: { ...page.transform, skewDeg: nextSkew },
+            areas: markPageRecognitionsStale(page.areas),
+          };
+        });
+        return modified ? { ...project, pages } : null;
       },
-      { label: ctx.t('menu.ocr.analyzeLayout'), selectedAreaId: null },
+      { label: ctx.t('menu.ocr.autoDeskew'), bumpedPages: [...skewByPage.keys()] },
     );
+    if (changed && changedIds.length > 0) {
+      await flushAndBumpPages(ctx, changedIds);
+    }
+    return changed;
   } catch (error) {
-    if (error instanceof RpcError && error.code === RpcErrorCode.cancelled) return;
-    actions.setStatusMessage(ctx.store, errorMessage(error));
+    if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      actions.setStatusMessage(ctx.store, errorMessage(error));
+    }
+    return false;
+  } finally {
+    modal.end();
   }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Top-level command entry points (wired from `features/ocr/index.ts`)      */
+/* ------------------------------------------------------------------------ */
+
+export async function runClearAreasCommand(ctx: CommandContext): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.clear'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  );
+  await clearAreasForPageIds(
+    ctx,
+    resolved.map((p) => p.id),
+  );
+}
+
+export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.analyze'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+    checkboxes: [
+      {
+        id: 'markHeadersFooters',
+        label: ctx.t('ocrEditor.scopeDialog.markHeadersFooters'),
+        defaultChecked: true,
+        testId: 'ocr-scope-mark-headers-footers',
+      },
+    ],
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+    {
+      skipIgnored: true,
+      skipFullCoverPageId: fullCoverPageIdOf(ocr.project),
+    },
+  );
+  await analyzePagesWithConflictCheck(ctx, resolved, Boolean(choice.checkboxes.markHeadersFooters));
 }
 
 export async function runRecognizeScopeCommand(ctx: CommandContext): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
-  const area = selectedOcrArea(ocr);
-  if (area && (area.type === 'text' || area.type === 'notes')) {
-    await recognizeArea(ctx, ocr.activePageId, area.id, { reRecognize: false });
-    return;
-  }
-  const page = activeOcrPage(ocr);
-  if (!page) return;
-  const firstUnrecognized = page.areas.find(
-    (a) => (a.type === 'text' || a.type === 'notes') && a.recognition === null,
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.recognize'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'all',
+    checkboxes: [
+      {
+        id: 'overwriteExisting',
+        label: ctx.t('ocrEditor.scopeDialog.overwriteExisting'),
+        defaultChecked: false,
+        testId: 'ocr-scope-overwrite-existing',
+      },
+    ],
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+    {
+      skipIgnored: true,
+      skipFullCoverPageId: fullCoverPageIdOf(ocr.project),
+    },
   );
-  if (firstUnrecognized) {
-    await recognizeArea(ctx, page.id, firstUnrecognized.id, { reRecognize: false });
-  }
+  await recognizePages(
+    ctx,
+    resolved.map((p) => p.id),
+    Boolean(choice.checkboxes.overwriteExisting),
+  );
 }
 
 export async function runSaveTemplateCommand(ctx: CommandContext): Promise<void> {
-  // Extended with OcrTemplatesDialog in Phase 8 (US6).
-  if (!ctx.store.getState().ocrState) return;
+  await saveCurrentPageAsTemplate(ctx);
 }
 
 export async function runManageTemplatesCommand(ctx: CommandContext): Promise<void> {
-  // Extended with OcrTemplatesDialog in Phase 8 (US6).
-  if (!ctx.store.getState().ocrState) return;
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return;
+  const packsStore = await ensureInstalledPacksLoaded(rpc, ctx.store);
+  await showOcrTemplatesDialog(ctx.dialogs, {
+    rpc,
+    dialogs: ctx.dialogs,
+    installedPacks: packsStore.packs,
+    activePage: activeOcrPage(ocr),
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    totalPages: ocr.project.pages.length,
+    selectedPageCount: ocr.selectedPageIds.length,
+    onSaveCurrentPage: () => saveCurrentPageAsTemplate(ctx),
+    onApplyTemplate: (template, scope, mode) => applyTemplateWithScope(ctx, template, scope, mode),
+    onLoadToCurrentPage: (template) =>
+      applyTemplateWithScope(ctx, template, { kind: 'current' }, 'replace'),
+  });
 }
 
 export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
-  if (!rpc || !ocr || !ocr.activePageId) return;
+  if (!rpc || !ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.rotateCw'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  );
+  if (resolved.length === 0) return;
+
   await flushSyncState(ctx);
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(
+    ctx.t('ocrEditor.progress.preprocessing', { done: 0, total: resolved.length }),
+    () => {
+      cancelled = true;
+      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+    },
+  );
+
   try {
-    const res = await rpc.runJob('ocrProject.autoRotate', {
-      sessionId: ocr.sessionId,
-      pageIds: [ocr.activePageId],
-    });
-    const hit = res.results.find((r) => r.pageId === ocr.activePageId);
-    if (hit && hit.deltaCw !== 0) {
-      await rotatePage(ctx, ocr.activePageId, hit.deltaCw);
+    const res = await rpc.runJob(
+      'ocrProject.autoRotate',
+      { sessionId: ocr.sessionId, pageIds: resolved.map((p) => p.id) },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : resolved.length;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.preprocessing', { done: progress.done, total }),
+          );
+        },
+      },
+    );
+    const deltaByPage = new Map<string, 90 | 180 | 270>();
+    for (const item of res.results) {
+      if (item.deltaCw === 90 || item.deltaCw === 180 || item.deltaCw === 270) {
+        deltaByPage.set(item.pageId, item.deltaCw);
+      }
+    }
+    if (deltaByPage.size === 0) return;
+
+    const changedIds: string[] = [];
+    const changed = commitProjectEdit(
+      ctx,
+      (project) => {
+        let modified = false;
+        const pages = project.pages.map((page) => {
+          const delta = deltaByPage.get(page.id);
+          if (!delta) return page;
+          modified = true;
+          changedIds.push(page.id);
+          const nextRot = ((page.transform.rotationCw + delta) % 360) as OcrPageRotationCw;
+          const remap =
+            delta === 90 ? rotateArea90Cw : delta === 270 ? rotateArea90Ccw : rotateArea180;
+          return {
+            ...page,
+            transform: { ...page.transform, rotationCw: nextRot },
+            areas: page.areas.map(remap),
+          };
+        });
+        return modified ? { ...project, pages } : null;
+      },
+      { label: ctx.t('menu.ocr.autoRotate'), bumpedPages: [...deltaByPage.keys()] },
+    );
+    if (changed && changedIds.length > 0) {
+      await flushAndBumpPages(ctx, changedIds);
     }
   } catch (error) {
-    if (error instanceof RpcError && error.code === RpcErrorCode.cancelled) return;
-    actions.setStatusMessage(ctx.store, errorMessage(error));
+    if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      actions.setStatusMessage(ctx.store, errorMessage(error));
+    }
+  } finally {
+    modal.end();
   }
 }
 
 export async function runAutoDeskewCommand(ctx: CommandContext): Promise<void> {
-  const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
-  if (!rpc || !ocr || !ocr.activePageId) return;
-  await flushSyncState(ctx);
-  try {
-    const res = await rpc.runJob('ocrProject.autoDeskew', {
-      sessionId: ocr.sessionId,
-      pageIds: [ocr.activePageId],
-    });
-    const hit = res.results.find((r) => r.pageId === ocr.activePageId);
-    if (!hit) return;
-    const changed = commitProjectEdit(
-      ctx,
-      (project) => {
-        const idx = project.pages.findIndex((p) => p.id === ocr.activePageId);
-        if (idx < 0) return null;
-        const page = project.pages[idx]!;
-        const pages = project.pages.slice();
-        pages[idx] = {
-          ...page,
-          transform: { ...page.transform, skewDeg: hit.skewDeg },
-          areas: markPageRecognitionsStale(page.areas),
-        };
-        return { ...project, pages };
-      },
-      { label: ctx.t('menu.ocr.autoDeskew'), bumpedPages: [ocr.activePageId] },
-    );
-    if (changed) await flushAndBumpPages(ctx, [ocr.activePageId]);
-  } catch (error) {
-    if (error instanceof RpcError && error.code === RpcErrorCode.cancelled) return;
-    actions.setStatusMessage(ctx.store, errorMessage(error));
-  }
+  if (!ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.deskew'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  );
+  await autoDeskewPages(
+    ctx,
+    resolved.map((p) => p.id),
+  );
 }
 
-export async function runScanCleanupCommand(ctx: CommandContext): Promise<void> {
-  // Extended with OcrScanCleanupPopover in Phase 10 (US8).
-  if (!ctx.store.getState().ocrState) return;
-}
-
-export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> {
+export async function runSplitPagesCommand(ctx: CommandContext): Promise<void> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
   if (!rpc || !ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.split'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+    radioGroup: {
+      id: 'splitDirection',
+      label: ctx.t('ocrEditor.scopeDialog.splitDirection'),
+      defaultValue: 'verticalLr',
+      options: [
+        {
+          value: 'verticalLr',
+          label: ctx.t('ocrEditor.scopeDialog.splitVerticalLr'),
+          testId: 'ocr-split-vertical-lr',
+        },
+        {
+          value: 'verticalRl',
+          label: ctx.t('ocrEditor.scopeDialog.splitVerticalRl'),
+          testId: 'ocr-split-vertical-rl',
+        },
+        {
+          value: 'horizontal',
+          label: ctx.t('ocrEditor.scopeDialog.splitHorizontal'),
+          testId: 'ocr-split-horizontal',
+        },
+      ],
+    },
+    checkboxes: [
+      {
+        id: 'autoGutter',
+        label: ctx.t('ocrEditor.scopeDialog.splitAutoGutter'),
+        defaultChecked: true,
+        testId: 'ocr-split-auto-gutter',
+      },
+    ],
+  });
+  if (!choice) return;
+
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  ).filter((p) => p.split.kind === 'none');
+  if (resolved.length === 0) return;
+
+  const mode = (choice.radioValue ?? 'verticalLr') as 'verticalLr' | 'verticalRl' | 'horizontal';
+  const ratios = new Map<string, number>();
+
+  if (choice.checkboxes.autoGutter) {
+    await flushSyncState(ctx);
+    let jobId: string | null = null;
+    let cancelled = false;
+    const modal = startModalJob(
+      ctx.t('ocrEditor.progress.preprocessing', { done: 0, total: resolved.length }),
+      () => {
+        cancelled = true;
+        if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+      },
+    );
+    try {
+      const res = await rpc.runJob(
+        'ocrProject.autoSplit',
+        {
+          sessionId: ocr.sessionId,
+          pageIds: resolved.map((p) => p.id),
+          orientation: mode === 'horizontal' ? 'horizontal' : 'vertical',
+        },
+        {
+          onStart: (id) => {
+            jobId = id;
+          },
+          onProgress: (progress) => {
+            const total = progress.total > 0 ? progress.total : resolved.length;
+            modal.progress(
+              progress.done,
+              total,
+              ctx.t('ocrEditor.progress.preprocessing', { done: progress.done, total }),
+            );
+          },
+        },
+      );
+      for (const item of res.results) {
+        ratios.set(item.pageId, item.ratio);
+      }
+      for (const page of resolved) {
+        if (!ratios.has(page.id)) ratios.set(page.id, 0.5);
+      }
+    } catch (error) {
+      if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+        return;
+      }
+      actions.setStatusMessage(ctx.store, errorMessage(error));
+      return;
+    } finally {
+      modal.end();
+    }
+  } else {
+    for (const page of resolved) ratios.set(page.id, 0.5);
+  }
+
+  await splitPages(ctx, ratios, mode);
+}
+
+export async function runScanCleanupCommand(ctx: CommandContext): Promise<void> {
+  if (!ctx.store.getState().ocrState) return;
+  // Toggle if already open for this store.
+  if (activeCleanupCloseByStore.has(ctx.store)) {
+    closeActiveCleanupPopover(ctx.store);
+    return;
+  }
+
+  const handle = openOcrScanCleanupPopover(ctx.dialogs, {
+    onChangeCleanup: (pageId, patch, immediate) => updatePageCleanup(ctx, pageId, patch, immediate),
+    onResetCleanup: (pageId) => void resetPageCleanup(ctx, pageId),
+    onApplyToScope: (cleanup) => {
+      void (async () => {
+        const latest = ctx.store.getState().ocrState;
+        if (!latest) return;
+        const choice = await showOcrScopeDialog(ctx.dialogs, {
+          caption: ctx.t('ocrEditor.cleanupPopover.applyScope'),
+          totalPages: latest.project.pages.length,
+          activePageNumber: activePageNumberOf(latest.project, latest.activePageId),
+          selectedPageCount: latest.selectedPageIds.length,
+          defaultKind: latest.selectedPageIds.length > 1 ? 'selected' : 'all',
+        });
+        if (!choice) return;
+        const resolved = resolvePageScope(
+          latest.project.pages,
+          choice.scope,
+          latest.activePageId,
+          latest.selectedPageIds,
+        );
+        await applyCleanupToPages(
+          ctx,
+          resolved.map((p) => p.id),
+          cleanup,
+        );
+      })();
+    },
+  });
+  activeCleanupCloseByStore.set(ctx.store, handle.close);
+  await handle.closed;
+  if (activeCleanupCloseByStore.get(ctx.store) === handle.close) {
+    activeCleanupCloseByStore.delete(ctx.store);
+  }
+}
+
+/**
+ * Full **Generate FB2** orchestration (T054; FR-026, FR-027, FR-028):
+ * 1. Flush pending `syncState`.
+ * 2. Prompt Save / Don't Save / Cancel if OCR project is modified.
+ * 3. Empty-project guard offering *Auto-analyze & recognize all pages* or *Cancel*.
+ * 4. Compact `OcrGenerateFb2Dialog` with persistent `rejoinHyphens` & `mergeParagraphs`.
+ * 5. Run `ocrProject.generateFb2` with modal progress & Cancel.
+ * 6. Close OCR session, restore FB2 workspace & Binary Objects, load unsaved FB2, show summary.
+ */
+export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> {
+  const rpc = ctx.rpc;
+  if (!rpc || !ctx.store.getState().ocrState) return;
+
   await flushSyncState(ctx);
-  if (ocr.modified) {
-    const proceed = await confirmDiscardOcrProject(ctx);
+  const initialOcr = ctx.store.getState().ocrState;
+  if (!initialOcr) return;
+
+  // Step 2: Unsaved changes prompt
+  if (initialOcr.modified) {
+    const proceed = await confirmDiscardOcrProject(
+      ctx,
+      'ocrEditor.dialogs.unsavedGeneratePrompt',
+      'ocr-generate-unsaved-prompt',
+    );
     if (!proceed) return;
   }
-  const rejoinHyphens = ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
-  const mergeParagraphs = ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+
+  // Step 3: Empty-project guard
+  let currentOcr = ctx.store.getState().ocrState;
+  if (!currentOcr) return;
+  const preSummary = summarizeOcrProjectForGenerate(currentOcr.project);
+  if (!preSummary.hasAnyContent) {
+    const emptyChoice = await showOcrEmptyProjectDialog(ctx.dialogs);
+    if (emptyChoice !== 'autoAnalyze') return;
+    const includedIds = currentOcr.project.pages.filter((p) => !p.ignored).map((p) => p.id);
+    if (includedIds.length === 0) return;
+    const analyzed = await analyzePagesDirect(ctx, includedIds, true);
+    if (!analyzed) return;
+    await flushSyncState(ctx);
+    currentOcr = ctx.store.getState().ocrState;
+    if (!currentOcr) return;
+  }
+
+  // Step 4: Generate FB2 summary & options dialog
+  const defaultRejoin = ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
+  const defaultMerge = ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+  const dialogChoice = await showOcrGenerateFb2Dialog(ctx.dialogs, currentOcr.project, {
+    rejoinHyphens: defaultRejoin,
+    mergeParagraphs: defaultMerge,
+  });
+  if (!dialogChoice) return;
+
+  if (
+    dialogChoice.rejoinHyphens !== defaultRejoin ||
+    dialogChoice.mergeParagraphs !== defaultMerge
+  ) {
+    await rpc
+      .call('settings.set', {
+        patch: {
+          ocrEditor: {
+            rejoinHyphens: dialogChoice.rejoinHyphens,
+            mergeParagraphs: dialogChoice.mergeParagraphs,
+          },
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  // Step 5: Flush state and run `ocrProject.generateFb2` with modal progress & Cancel
+  await flushSyncState(ctx);
+  const latestOcr = ctx.store.getState().ocrState;
+  if (!latestOcr) return;
+
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(ctx.t('ocrEditor.progress.generating', { done: 0, total: 1 }), () => {
+    cancelled = true;
+    if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+  });
+
   try {
-    const result = await rpc.runJob('ocrProject.generateFb2', {
-      sessionId: ocr.sessionId,
-      rejoinHyphens,
-      mergeParagraphs,
-    });
+    const result = await rpc.runJob(
+      'ocrProject.generateFb2',
+      {
+        sessionId: latestOcr.sessionId,
+        rejoinHyphens: dialogChoice.rejoinHyphens,
+        mergeParagraphs: dialogChoice.mergeParagraphs,
+      },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : 1;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.generating', { done: progress.done, total }),
+          );
+        },
+      },
+    );
+    modal.end();
+
+    // Step 6: Switch cleanly back to normal FB2 mode with the generated unsaved document
     const files = getOcrFilesFeature(ctx.store);
     if (files) {
       await files.loadImported(ctx, result.document);
@@ -1872,8 +3381,22 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
       actions.setDocument(ctx.store, loadedDocument(result.document));
       actions.setModified(ctx.store, true);
     }
+
+    actions.setStatusMessage(
+      ctx.store,
+      ctx.t('ocrEditor.generateDialog.doneSummary', {
+        pages: result.summary.pagesProcessed,
+        reused: result.summary.areasReused,
+        recognized: result.summary.areasRecognizedOnFly,
+        images: result.summary.imagesCropped,
+        notes: result.summary.notesCount,
+      }),
+    );
   } catch (error) {
-    if (error instanceof RpcError && error.code === RpcErrorCode.cancelled) return;
+    modal.end();
+    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      return;
+    }
     await ctx.dialogs.showMessage({
       text: ctx.t('ocrEditor.errors.generateFailed', { reason: errorMessage(error) }),
       caption: ctx.t('dialog.error.caption'),

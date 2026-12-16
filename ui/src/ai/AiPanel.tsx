@@ -36,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { getAiFeature } from '@/ai';
 import { useCommandContext } from '@/app/services';
 import { issueMessage } from '@/dialogs/validation';
+import { selectedOcrArea } from '@/features/ocr/ocrSessionModel';
 import { activePackageEntry } from '@/features/package/packageSessionModel';
 import { getSettingsFeature } from '@/features/settings/apply';
 import { openSettingsDialog } from '@/features/settings/index';
@@ -149,6 +150,7 @@ export function changesText(t: TFunction, changes: unknown): string {
   const record = changes as Record<string, unknown>;
   const body = asNumber(record.body);
   const description = asNumber(record.description);
+  const ocr = asNumber(record.ocr);
   const fields = Array.isArray(record.fields)
     ? record.fields.filter((f): f is string => typeof f === 'string' && f !== '')
     : [];
@@ -164,6 +166,7 @@ export function changesText(t: TFunction, changes: unknown): string {
         : t('ai.activity.changesDescription', { count: description }),
     );
   }
+  if (ocr > 0 && parts.length > 0) parts.push(t('ai.count.changes', { count: ocr }));
   if (parts.length > 0) return parts.join(', ');
   const total = asNumber(record.total);
   return total > 0 ? t('ai.count.changes', { count: total }) : '';
@@ -430,6 +433,7 @@ export function AiPanel() {
   const hasDocument = useAppState((s) => s.document !== null, store);
   const editorMode = useAppState((s) => s.editorMode, store);
   const packageState = useAppState((s) => s.packageState, store);
+  const ocrState = useAppState((s) => s.ocrState, store);
   const locked = useAppState((s) => isRunLocked(s), store);
   const lockKind = useAppState((s) => s.runLock?.kind ?? null, store);
 
@@ -461,10 +465,13 @@ export function AiPanel() {
     };
   }, []);
 
+  const ocrDisabled = editorMode === 'ocr' && settings?.ai?.mode === 'disabled';
+
   // The header: the target of the latest settings snapshot (FR-041; "settings OK, target
   // changed" updates it - the previous one stays shown until the new one is known). The
   // service list is the core's; nothing reaches a service here.
   useEffect(() => {
+    if (ocrDisabled) return;
     let cancelled = false;
     resolveActiveTarget(rpc ?? NO_RPC, settings, store.getState().ai.customModels)
       .then((resolved) => {
@@ -477,7 +484,7 @@ export function AiPanel() {
     return () => {
       cancelled = true;
     };
-  }, [rpc, settings, store]);
+  }, [ocrDisabled, rpc, settings, store]);
 
   // The popup's "Continue in panel" and the turn-on ask for the focus (`panelFocus`).
   useEffect(() => {
@@ -514,7 +521,13 @@ export function AiPanel() {
   }, [conversation.activity.length]);
 
   const isPackage = editorMode === 'package';
+  const isOcr = editorMode === 'ocr';
   const activeEntry = isPackage ? activePackageEntry(packageState) : null;
+  const activeOcrArea = isOcr ? selectedOcrArea(ocrState) : null;
+  const hasRecognizedOcrTextArea =
+    activeOcrArea !== null &&
+    (activeOcrArea.type === 'text' || activeOcrArea.type === 'notes') &&
+    activeOcrArea.recognition !== null;
   const running = live !== null;
   const sendable = hasDocument && !locked && target.kind === 'ok';
   const trimmed = instruction.trim();
@@ -606,6 +619,9 @@ export function AiPanel() {
 
   /* ------------------------------------------------------------ texts */
 
+  // Feature 025 (FR-009a): when AI is disabled in Settings, the panel is completely absent in OCR mode.
+  if (ocrDisabled) return null;
+
   let serviceText: string;
   let serviceNote: string | null = null;
   if (target.kind === 'ok') {
@@ -669,6 +685,11 @@ export function AiPanel() {
         {isPackage && activeEntry ? (
           <div className="mfbe-ai-service-note" data-testid="ai-package-mode-hint">
             {t('package.ai.descriptionOnlyHint', { fileName: activeEntry.fileName })}
+          </div>
+        ) : null}
+        {isOcr && !hasRecognizedOcrTextArea ? (
+          <div className="mfbe-ai-service-note" data-testid="ai-ocr-mode-hint">
+            {t('ocrEditor.ai.noActiveArea')}
           </div>
         ) : null}
       </header>

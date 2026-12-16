@@ -18,6 +18,7 @@ import {
   setActiveTool,
   setAreaLanguage,
   setAreaType,
+  setPageSkewDeg,
   setZoom,
   stepPage,
   toggleAreaApplyCleanup,
@@ -379,7 +380,13 @@ export function OcrToolbar() {
             aria-pressed={cleanupChecked}
             data-testid="ocr-tb-area-cleanup"
             disabled={runLocked || !page}
-            {...tip(t('tip.ocrEditor.cleanupToggle'))}
+            {...tip(
+              t(
+                isImage
+                  ? 'ocrEditor.area.context.toggleApplyCleanup'
+                  : 'ocrEditor.pages.context.toggleCoverCleanup',
+              ),
+            )}
             onClick={() => {
               if (!page) return;
               if (isImage && area) void toggleAreaApplyCleanup(ctx, page.id, area.id);
@@ -414,6 +421,54 @@ export function OcrToolbar() {
           onClick={() => void services.commands.execute('ocr.rotateCw', ctx)}
         >
           {t('ocrEditor.toolbar.rotateCw')}
+        </button>
+        <label className="mfbe-ocr-tb-field" {...tip(t('tip.ocrEditor.straightenAngle'))}>
+          <span className="mfbe-ocr-tb-label">{t('ocrEditor.toolbar.straightenLabel')}</span>
+          <input
+            type="number"
+            className="mfbe-ocr-tb-angle-input"
+            min={-15}
+            max={15}
+            step={0.5}
+            disabled={runLocked || !page}
+            value={page ? page.transform.skewDeg : 0}
+            data-testid="ocr-straighten-input"
+            {...tip(t('tip.ocrEditor.straightenAngle'))}
+            onChange={(event) => {
+              if (!page) return;
+              const next = Number.parseFloat(event.target.value);
+              if (Number.isFinite(next)) {
+                setPageSkewDeg(ctx, page.id, next, false);
+              }
+            }}
+            onBlur={(event) => {
+              if (!page) return;
+              const next = Number.parseFloat(event.target.value);
+              if (Number.isFinite(next)) {
+                setPageSkewDeg(ctx, page.id, next, true);
+              }
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          className="mfbe-ocr-tb-btn"
+          data-testid="ocr-tb-deskew"
+          disabled={runLocked || !page}
+          {...tip(t('tip.ocrEditor.deskew'))}
+          onClick={() => void services.commands.execute('ocr.autoDeskew', ctx)}
+        >
+          {t('ocrEditor.toolbar.deskew')}
+        </button>
+        <button
+          type="button"
+          className="mfbe-ocr-tb-btn"
+          data-testid="ocr-tb-split"
+          disabled={runLocked || !page}
+          {...tip(t('tip.ocrEditor.split'))}
+          onClick={() => void services.commands.execute('ocr.splitPage', ctx)}
+        >
+          {t('ocrEditor.toolbar.split')}
         </button>
         <button
           type="button"

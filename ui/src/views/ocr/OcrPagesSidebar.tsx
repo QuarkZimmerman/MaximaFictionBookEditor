@@ -23,9 +23,12 @@ import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import {
-  clearPageAreas,
-  resetPageTransforms,
-  rotatePage,
+  analyzePagesWithConflictCheck,
+  autoDeskewPages,
+  clearAreasForPageIds,
+  recognizePages,
+  resetPagesTransforms,
+  rotatePages,
   selectPage,
   setPageAsCover,
   splitPage,
@@ -171,6 +174,11 @@ export function OcrPagesSidebar() {
         run: () => void toggleFullPageCoverCleanup(ctx, menuPage.id),
       });
     }
+    const targetPages = pages.filter((p) => targetIds.includes(p.id));
+    const analyzablePages = targetPages.filter(
+      (p) => !p.ignored && !(cover?.kind === 'page' && cover.pageId === p.id),
+    );
+    const anyHasAreas = targetPages.some((p) => p.areas.length > 0);
     items.push(
       'separator',
       {
@@ -183,16 +191,35 @@ export function OcrPagesSidebar() {
       },
       'separator',
       {
+        id: 'analyzePage',
+        label: t('ocrEditor.pages.context.analyzePage'),
+        enabled: !runLocked && analyzablePages.length > 0,
+        run: () => void analyzePagesWithConflictCheck(ctx, analyzablePages, true),
+      },
+      {
+        id: 'recognizePage',
+        label: t('ocrEditor.pages.context.recognizePage'),
+        enabled: !runLocked && analyzablePages.length > 0 && anyHasAreas,
+        run: () => void recognizePages(ctx, targetIds, false),
+      },
+      'separator',
+      {
         id: 'rotateCw',
         label: t('ocrEditor.pages.context.rotateCw'),
         enabled: !runLocked,
-        run: () => void rotatePage(ctx, menuPage.id, 90),
+        run: () => void rotatePages(ctx, targetIds, 90),
       },
       {
         id: 'rotateCcw',
         label: t('ocrEditor.pages.context.rotateCcw'),
         enabled: !runLocked,
-        run: () => void rotatePage(ctx, menuPage.id, 270),
+        run: () => void rotatePages(ctx, targetIds, 270),
+      },
+      {
+        id: 'autoDeskew',
+        label: t('ocrEditor.pages.context.autoDeskew'),
+        enabled: !runLocked,
+        run: () => void autoDeskewPages(ctx, targetIds),
       },
     );
     if (!isSplit) {
@@ -229,14 +256,14 @@ export function OcrPagesSidebar() {
         id: 'resetTransforms',
         label: t('ocrEditor.pages.context.resetTransforms'),
         enabled: !runLocked,
-        run: () => void resetPageTransforms(ctx, menuPage.id),
+        run: () => void resetPagesTransforms(ctx, targetIds),
       },
       'separator',
       {
         id: 'clearPageAreas',
         label: t('ocrEditor.pages.context.clearPageAreas'),
-        enabled: !runLocked && menuPage.areas.length > 0,
-        run: () => void clearPageAreas(ctx, menuPage.id),
+        enabled: !runLocked && anyHasAreas,
+        run: () => void clearAreasForPageIds(ctx, targetIds),
       },
     );
     return items;

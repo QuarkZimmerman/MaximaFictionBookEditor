@@ -208,11 +208,22 @@ function infoLabel(t: TFunction, info: unknown, document: Document | null): stri
   return path || id;
 }
 
+/** Optional Manual OCR context for provisional `callSummary` lines (page number and char count). */
+export interface CallSummaryOptions {
+  ocrPageNumber?: number;
+  ocrCharCount?: number;
+}
+
 /**
  * The summary of a call before it runs: what is about to be read or changed, named from the
  * arguments (the reference resolved against the working copy as it stands).
  */
-export function callSummary(t: TFunction, call: SummarisedCall, document: Document): string {
+export function callSummary(
+  t: TFunction,
+  call: SummarisedCall,
+  document: Document,
+  options?: CallSummaryOptions,
+): string {
   const { name, args } = call;
   const node = asString(args.node);
   switch (name) {
@@ -260,6 +271,17 @@ export function callSummary(t: TFunction, call: SummarisedCall, document: Docume
       return t('ai.activity.summary.replaceAll', { text: asString(args.text) });
     case 'set_description':
       return t('ai.activity.summary.setDescription');
+    // Feature 025: Manual OCR area plain-text tools report page/char counts only, never text.
+    case 'get_ocr_area_text':
+      return t('ocrEditor.ai.readAreaSummary', {
+        page: options?.ocrPageNumber ?? '—',
+        chars: options?.ocrCharCount ?? 0,
+      });
+    case 'set_ocr_area_text':
+      return t('ocrEditor.ai.writeAreaSummary', {
+        page: options?.ocrPageNumber ?? '—',
+        chars: asString(args.text).length,
+      });
     // US6: the script tools name the script id or the resource URI - never a file's content.
     case 'list_scripts': {
       // Feature 007: what the list was narrowed to.
@@ -471,6 +493,18 @@ function ownResultSummary(
       return fields.length === 0
         ? null
         : t('ai.activity.summary.setDescriptionFields', { fields: fields.join(', ') });
+    }
+    case 'get_ocr_area_text': {
+      const page = asNumber(result.pageNumber);
+      const text = typeof result.text === 'string' ? result.text : undefined;
+      if (page === undefined || text === undefined) return null;
+      return t('ocrEditor.ai.readAreaSummary', { page, chars: text.length });
+    }
+    case 'set_ocr_area_text': {
+      const page = asNumber(result.pageNumber);
+      const chars = asNumber(result.charCount);
+      if (page === undefined || chars === undefined) return null;
+      return t('ocrEditor.ai.writeAreaSummary', { page, chars });
     }
     default:
       return null;

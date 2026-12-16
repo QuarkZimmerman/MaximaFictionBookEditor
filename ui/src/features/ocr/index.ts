@@ -14,7 +14,7 @@ import {
   type CommandContext,
   type CommandRegistry,
 } from '@/app/commands';
-import { fileType } from '@/dialogs/fileTypes';
+import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
 import { showArchiveBookChooser } from '@/dialogs/show';
 import type { FileFeature } from '@/features/file/fileCommands';
 import { pdfImportReason } from '@/features/pdf/importCommand';
@@ -181,15 +181,17 @@ export function registerOcrFeature(
         if (!rpc || !(await files.confirmDiscardChanges(ctx))) return;
         const { paths } = await rpc.call('dialog.openFile', {
           title: ctx.t('ocrEditor.dialogs.openTitle'),
-          filters: [
-            { name: ctx.t('ocrEditor.filters.ocrProject'), extensions: ['fb2ocr'] },
-            fileType(ctx.t('fileDialogs.types.all'), ['*']),
-          ],
+          filters: ocrProjectFileTypes(ctx.t, true),
           selectedFilter: 0,
           role: 'document',
         });
         const chosen = paths[0];
         if (!chosen) return;
+        const current = ctx.store.getState();
+        if (current.editorMode === 'ocr' && current.ocrState?.projectPath === chosen) {
+          window.focus();
+          return;
+        }
         await OcrFileBridge.openProject(ctx, chosen);
       },
     },
@@ -423,10 +425,11 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
         const mod = await loadWorkspace();
-        await mod.rotatePage(ctx, pageId, 90);
+        await mod.rotatePages(ctx, targets, 90);
       },
     },
     {
@@ -437,10 +440,11 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
         const mod = await loadWorkspace();
-        await mod.rotatePage(ctx, pageId, 270);
+        await mod.rotatePages(ctx, targets, 270);
       },
     },
     {
@@ -451,10 +455,11 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
         const mod = await loadWorkspace();
-        await mod.rotatePage(ctx, pageId, 180);
+        await mod.rotatePages(ctx, targets, 180);
       },
     },
     {
@@ -487,15 +492,10 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.splitPage',
       descriptionKey: 'tip.ocrEditor.split',
       visible: inOcrMode,
-      enabled: (ctx) => {
-        const page = activeOcrPage(ctx.store.getState().ocrState);
-        return inOcrMode(ctx) && page?.split.kind === 'none';
-      },
+      enabled: hasOcrPages,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
         const mod = await loadWorkspace();
-        await mod.splitPage(ctx, pageId, 'verticalLr');
+        await mod.runSplitPagesCommand(ctx);
       },
     },
     {
@@ -535,10 +535,11 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
         const mod = await loadWorkspace();
-        await mod.resetPageTransforms(ctx, pageId);
+        await mod.resetPagesTransforms(ctx, targets);
       },
     },
 

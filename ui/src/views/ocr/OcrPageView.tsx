@@ -38,18 +38,22 @@ import {
 } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
   addArea,
+  cropPagesAtCut,
   extractEmbeddedText,
   recognizeArea,
   removeArea,
   reorderArea,
+  runCutScopeAction,
   selectArea,
   setActiveTool,
   setAreaAsCover,
   setAreaLanguage,
   setAreaType,
   setZoom,
+  splitPage,
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
+  toggleVerificationDock,
   unsetCover,
   updateAreaRect,
   useInstalledOcrPacks,
@@ -57,6 +61,7 @@ import {
 import { isRunLocked, useAppState } from '@/model/store';
 import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
 
+import { OcrVerificationPane } from './OcrVerificationPane';
 import './ocrWorkspace.css';
 
 const DEFAULT_PAGE_WIDTH = 640;
@@ -116,6 +121,10 @@ type DragInteraction =
       startClientY: number;
       startScrollLeft: number;
       startScrollTop: number;
+    }
+  | {
+      kind: 'cut';
+      orientation: 'vertical' | 'horizontal';
     };
 
 export function OcrPageView() {
@@ -134,6 +143,10 @@ export function OcrPageView() {
     height: DEFAULT_PAGE_HEIGHT,
   });
   const [drag, setDrag] = useState<DragInteraction | null>(null);
+  const [cutRatioByTool, setCutRatioByTool] = useState<{
+    cutVertical: number;
+    cutHorizontal: number;
+  }>({ cutVertical: 0.5, cutHorizontal: 0.5 });
   const [contextMenu, setContextMenu] = useState<{
     areaId: string;
     x: number;
@@ -153,6 +166,22 @@ export function OcrPageView() {
   const zoomMode = ocrState?.zoomMode ?? 'fitWidth';
   const zoomPercent = ocrState?.zoomPercent ?? 100;
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
+  const verificationDock = ocrState?.verificationDock ?? 'side';
+  const isCutTool = activeTool === 'cutVertical' || activeTool === 'cutHorizontal';
+  const cutRatio =
+    activeTool === 'cutHorizontal' ? cutRatioByTool.cutHorizontal : cutRatioByTool.cutVertical;
+
+  const setCutRatioForOrientation = useCallback(
+    (orientation: 'vertical' | 'horizontal', ratio: number) => {
+      const clamped = Math.max(0.05, Math.min(0.95, ratio));
+      setCutRatioByTool((prev) =>
+        orientation === 'vertical'
+          ? { ...prev, cutVertical: clamped }
+          : { ...prev, cutHorizontal: clamped },
+      );
+    },
+    [],
+  );
 
   const installedCodeSet = useMemo(
     () => new Set(installedPacks.map((pack) => pack.code)),
@@ -238,6 +267,16 @@ export function OcrPageView() {
       const drawType = drawToolAreaType(activeTool);
       const pt = toNormalized(event.clientX, event.clientY);
 
+      if (activeTool === 'cutVertical' || activeTool === 'cutHorizontal') {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const orientation = activeTool === 'cutVertical' ? 'vertical' : 'horizontal';
+        const nextPos = orientation === 'vertical' ? pt.x : pt.y;
+        setCutRatioForOrientation(orientation, nextPos);
+        setDrag({ kind: 'cut', orientation });
+        return;
+      }
+
       if (drawType) {
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -292,7 +331,15 @@ export function OcrPageView() {
         }
       }
     },
-    [activeTool, page, runLocked, selectedAreaId, services.store, toNormalized],
+    [
+      activeTool,
+      page,
+      runLocked,
+      selectedAreaId,
+      services.store,
+      setCutRatioForOrientation,
+      toNormalized,
+    ],
   );
 
   const handleResizePointerDown = useCallback(
@@ -327,6 +374,11 @@ export function OcrPageView() {
         return;
       }
       const pt = toNormalized(event.clientX, event.clientY);
+      if (drag.kind === 'cut') {
+        const nextPos = drag.orientation === 'vertical' ? pt.x : pt.y;
+        setCutRatioForOrientation(drag.orientation, nextPos);
+        return;
+      }
       if (drag.kind === 'draw') {
         const nextRect = rectFromPoints(drag.startX, drag.startY, pt.x, pt.y);
         setDrag({ ...drag, current: nextRect });
@@ -346,7 +398,7 @@ export function OcrPageView() {
         setDrag({ ...drag, preview: resizeRect(drag.origRect, drag.handle, dx, dy) });
       }
     },
-    [drag, toNormalized],
+    [drag, setCutRatioForOrientation, toNormalized],
   );
 
   const handleCanvasPointerUp = useCallback(
@@ -603,188 +655,369 @@ export function OcrPageView() {
       data-testid="panel-page"
       onKeyDown={handleKeyDown}
     >
-      {page.ignored ? (
-        <div
-          className="mfbe-ocr-ignored-banner"
-          role="status"
-          data-testid="ocr-page-ignored-banner"
-        >
-          {t('ocrEditor.status.ignoredNotice')}
-        </div>
-      ) : null}
-
-      <div
-        ref={viewportRef}
-        className="mfbe-ocr-viewport"
-        data-testid="ocr-page-viewport"
-        onWheel={handleWheel}
-      >
-        <div
-          ref={canvasRef}
-          className={`mfbe-ocr-canvas${isDrawing ? ' mfbe-ocr-canvas-drawing' : ''}`}
-          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }}
-          data-testid="ocr-page-canvas"
-          data-page-id={page.id}
-          data-tool={activeTool}
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handleCanvasPointerMove}
-          onPointerUp={handleCanvasPointerUp}
-          onPointerCancel={() => setDrag(null)}
-        >
-          <img
-            className="mfbe-ocr-page-image"
-            src={pageImageUrl}
-            alt={t('ocrEditor.pages.pageLabel', { num: activePageIndex + 1 })}
-            draggable={false}
-            data-testid="ocr-page-image"
-            onLoad={(event) => {
-              const img = event.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-              }
-            }}
-          />
-
-          {isFullPageCover ? (
-            <div className="mfbe-ocr-full-cover-badge" data-testid="ocr-page-full-cover-badge">
-              {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+      <div className={`mfbe-ocr-workspace-split mfbe-ocr-workspace-split-${verificationDock}`}>
+        <div className="mfbe-ocr-page-pane">
+          {page.ignored ? (
+            <div
+              className="mfbe-ocr-ignored-banner"
+              role="status"
+              data-testid="ocr-page-ignored-banner"
+            >
+              {t('ocrEditor.status.ignoredNotice')}
             </div>
           ) : null}
 
-          <div className="mfbe-ocr-area-layer" data-testid="ocr-area-layer">
-            {page.areas.map((area) => {
-              const isSelected = area.id === selectedAreaId;
-              const isAreaCover =
-                cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === area.id;
-              const activeRect =
-                (drag?.kind === 'move' || drag?.kind === 'resize') && drag.areaId === area.id
-                  ? drag.preview
-                  : area.rect;
-              const isTextual = area.type === 'text' || area.type === 'notes';
-              const langMissing =
-                isTextual &&
-                area.language !== '' &&
-                area.language !== 'auto' &&
-                installedPacks.length > 0 &&
-                !installedCodeSet.has(area.language);
-              const langBadge = !isTextual
-                ? null
-                : !area.language || area.language === 'auto'
-                  ? t('ocrEditor.area.languageAuto')
-                  : langMissing
-                    ? t('ocrEditor.area.languageMissing', { code: area.language })
-                    : area.language;
+          {isCutTool ? (
+            <div
+              className="mfbe-ocr-cut-action-bar"
+              role="toolbar"
+              aria-label={t('ocrEditor.cutBar.applyScope')}
+              data-testid="ocr-cut-action-bar"
+            >
+              <span className="mfbe-ocr-cut-prompt" data-testid="ocr-cut-prompt">
+                {t(
+                  activeTool === 'cutVertical'
+                    ? 'ocrEditor.cutBar.verticalPrompt'
+                    : 'ocrEditor.cutBar.horizontalPrompt',
+                  { percent: Math.round(cutRatio * 100) },
+                )}
+              </span>
 
-              return (
-                <div
-                  key={area.id}
-                  className={[
-                    'mfbe-ocr-area',
-                    `mfbe-ocr-area-${area.type}`,
-                    isSelected ? 'mfbe-ocr-area-selected' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  style={{
-                    left: `${activeRect.x * 100}%`,
-                    top: `${activeRect.y * 100}%`,
-                    width: `${activeRect.w * 100}%`,
-                    height: `${activeRect.h * 100}%`,
-                  }}
-                  data-testid={`ocr-area-${area.id}`}
-                  data-area-id={area.id}
-                  data-area-type={area.type}
-                  data-area-order={area.order}
-                  data-selected={isSelected ? 'true' : 'false'}
-                  data-cover={isAreaCover ? 'true' : 'false'}
-                  data-stale={area.recognition?.stale ? 'true' : 'false'}
-                  onContextMenu={(event) => handleAreaContextMenu(event, area)}
-                >
-                  <div className="mfbe-ocr-area-badges">
-                    {area.type !== 'ignored' ? (
-                      <span
-                        className="mfbe-ocr-badge mfbe-ocr-badge-order"
-                        data-testid={`ocr-area-order-${area.id}`}
-                      >
-                        {area.order}
-                      </span>
-                    ) : null}
-                    <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
-                      {t(`ocrEditor.area.types.${area.type}`)}
-                    </span>
-                    {langBadge ? (
-                      <span
-                        className={`mfbe-ocr-badge${langMissing ? ' mfbe-ocr-badge-warn' : ''}`}
-                        data-testid={`ocr-area-lang-${area.id}`}
-                      >
-                        {langBadge}
-                      </span>
-                    ) : null}
-                    {area.type === 'text' && area.sectionTitle ? (
-                      <span
-                        className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
-                        data-testid={`ocr-area-section-title-${area.id}`}
-                      >
-                        {t('ocrEditor.area.sectionTitleBadge')}
-                      </span>
-                    ) : null}
-                    {isAreaCover ? (
-                      <span
-                        className="mfbe-ocr-badge mfbe-ocr-badge-cover"
-                        data-testid={`ocr-area-cover-badge-${area.id}`}
-                      >
-                        {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
-                      </span>
-                    ) : null}
-                    {area.recognition?.stale ? (
-                      <span
-                        className="mfbe-ocr-badge mfbe-ocr-badge-stale"
-                        data-testid={`ocr-area-stale-${area.id}`}
-                      >
-                        {t('ocrEditor.area.staleBadge')}
-                      </span>
-                    ) : area.recognition?.userEdited ? (
-                      <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
-                        {t('ocrEditor.area.editedBadge')}
-                      </span>
-                    ) : area.recognition ? (
-                      <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
-                        {t('ocrEditor.pages.recognizedBadge')}
-                      </span>
-                    ) : null}
-                  </div>
+              {activeTool === 'cutVertical' ? (
+                <>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked || page.split.kind !== 'none'}
+                    data-testid="ocr-cut-split-lr"
+                    {...tip(t('tip.ocrEditor.split'))}
+                    onClick={() => {
+                      void splitPage(ctx, page.id, 'verticalLr', cutRatio);
+                      setActiveTool(services.store, 'select');
+                    }}
+                  >
+                    {t('ocrEditor.cutBar.splitLr')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked || page.split.kind !== 'none'}
+                    data-testid="ocr-cut-split-rl"
+                    {...tip(t('tip.ocrEditor.split'))}
+                    onClick={() => {
+                      void splitPage(ctx, page.id, 'verticalRl', cutRatio);
+                      setActiveTool(services.store, 'select');
+                    }}
+                  >
+                    {t('ocrEditor.cutBar.splitRl')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked}
+                    data-testid="ocr-cut-crop-left"
+                    {...tip(t('tip.ocrEditor.toolCutVertical'))}
+                    onClick={() => void cropPagesAtCut(ctx, [page.id], 'left', cutRatio)}
+                  >
+                    {t('ocrEditor.cutBar.cropLeft')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked}
+                    data-testid="ocr-cut-crop-right"
+                    {...tip(t('tip.ocrEditor.toolCutVertical'))}
+                    onClick={() => void cropPagesAtCut(ctx, [page.id], 'right', cutRatio)}
+                  >
+                    {t('ocrEditor.cutBar.cropRight')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked || page.split.kind !== 'none'}
+                    data-testid="ocr-cut-split-tb"
+                    {...tip(t('tip.ocrEditor.split'))}
+                    onClick={() => {
+                      void splitPage(ctx, page.id, 'horizontal', cutRatio);
+                      setActiveTool(services.store, 'select');
+                    }}
+                  >
+                    {t('ocrEditor.cutBar.splitTb')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked}
+                    data-testid="ocr-cut-crop-top"
+                    {...tip(t('tip.ocrEditor.toolCutHorizontal'))}
+                    onClick={() => void cropPagesAtCut(ctx, [page.id], 'top', cutRatio)}
+                  >
+                    {t('ocrEditor.cutBar.cropTop')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    disabled={runLocked}
+                    data-testid="ocr-cut-crop-bottom"
+                    {...tip(t('tip.ocrEditor.toolCutHorizontal'))}
+                    onClick={() => void cropPagesAtCut(ctx, [page.id], 'bottom', cutRatio)}
+                  >
+                    {t('ocrEditor.cutBar.cropBottom')}
+                  </button>
+                </>
+              )}
 
-                  {isSelected && !runLocked
-                    ? RESIZE_HANDLES.map((handle) => (
-                        <div
-                          key={handle}
-                          role="button"
-                          tabIndex={-1}
-                          {...tip(t('tip.ocrEditor.toolSelect'))}
-                          className={`mfbe-ocr-handle mfbe-ocr-handle-${handle}`}
-                          data-testid={`ocr-area-handle-${area.id}-${handle}`}
-                          onPointerDown={(event) => handleResizePointerDown(event, area, handle)}
-                        />
-                      ))
-                    : null}
-                </div>
-              );
-            })}
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn"
+                disabled={runLocked}
+                data-testid="ocr-cut-apply-scope"
+                {...tip(t('tip.ocrEditor.scopeOption'))}
+                onClick={() =>
+                  void runCutScopeAction(
+                    ctx,
+                    activeTool === 'cutVertical' ? 'vertical' : 'horizontal',
+                    cutRatio,
+                  )
+                }
+              >
+                {t('ocrEditor.cutBar.applyScope')}
+              </button>
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn"
+                data-testid="ocr-cut-cancel"
+                {...tip(t('ocrEditor.cutBar.cancel'))}
+                onClick={() => setActiveTool(services.store, 'select')}
+              >
+                {t('ocrEditor.cutBar.cancel')}
+              </button>
+            </div>
+          ) : null}
 
-            {drag?.kind === 'draw' && drag.current ? (
-              <div
-                className={`mfbe-ocr-area mfbe-ocr-area-${drag.areaType} mfbe-ocr-area-draft`}
-                style={{
-                  left: `${drag.current.x * 100}%`,
-                  top: `${drag.current.y * 100}%`,
-                  width: `${drag.current.w * 100}%`,
-                  height: `${drag.current.h * 100}%`,
+          {verificationDock === 'hidden' ? (
+            <div className="mfbe-ocr-show-pane-bar">
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                data-testid="ocr-show-verification-pane"
+                {...tip(t('tip.ocrEditor.showPane'))}
+                onClick={() => toggleVerificationDock(services.store, 'side')}
+              >
+                {t('ocrEditor.verification.showPane')}
+              </button>
+            </div>
+          ) : null}
+
+          <div
+            ref={viewportRef}
+            className="mfbe-ocr-viewport"
+            data-testid="ocr-page-viewport"
+            onWheel={handleWheel}
+          >
+            <div
+              ref={canvasRef}
+              className={`mfbe-ocr-canvas${isDrawing ? ' mfbe-ocr-canvas-drawing' : ''}${isCutTool ? ' mfbe-ocr-canvas-cutting' : ''}`}
+              style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px` }}
+              data-testid="ocr-page-canvas"
+              data-page-id={page.id}
+              data-tool={activeTool}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={() => setDrag(null)}
+            >
+              <img
+                className="mfbe-ocr-page-image"
+                src={pageImageUrl}
+                alt={t('ocrEditor.pages.pageLabel', { num: activePageIndex + 1 })}
+                draggable={false}
+                data-testid="ocr-page-image"
+                onLoad={(event) => {
+                  const img = event.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                  }
                 }}
-                data-testid="ocr-area-draft"
               />
-            ) : null}
+
+              {isFullPageCover ? (
+                <div className="mfbe-ocr-full-cover-badge" data-testid="ocr-page-full-cover-badge">
+                  {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+                </div>
+              ) : null}
+
+              <div className="mfbe-ocr-area-layer" data-testid="ocr-area-layer">
+                {page.areas.map((area) => {
+                  const isSelected = area.id === selectedAreaId;
+                  const isAreaCover =
+                    cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === area.id;
+                  const activeRect =
+                    (drag?.kind === 'move' || drag?.kind === 'resize') && drag.areaId === area.id
+                      ? drag.preview
+                      : area.rect;
+                  const isTextual = area.type === 'text' || area.type === 'notes';
+                  const langMissing =
+                    isTextual &&
+                    area.language !== '' &&
+                    area.language !== 'auto' &&
+                    installedPacks.length > 0 &&
+                    !installedCodeSet.has(area.language);
+                  const langBadge = !isTextual
+                    ? null
+                    : !area.language || area.language === 'auto'
+                      ? t('ocrEditor.area.languageAuto')
+                      : langMissing
+                        ? t('ocrEditor.area.languageMissing', { code: area.language })
+                        : area.language;
+
+                  return (
+                    <div
+                      key={area.id}
+                      className={[
+                        'mfbe-ocr-area',
+                        `mfbe-ocr-area-${area.type}`,
+                        isSelected ? 'mfbe-ocr-area-selected' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      style={{
+                        left: `${activeRect.x * 100}%`,
+                        top: `${activeRect.y * 100}%`,
+                        width: `${activeRect.w * 100}%`,
+                        height: `${activeRect.h * 100}%`,
+                      }}
+                      data-testid={`ocr-area-${area.id}`}
+                      data-area-id={area.id}
+                      data-area-type={area.type}
+                      data-area-order={area.order}
+                      data-selected={isSelected ? 'true' : 'false'}
+                      data-cover={isAreaCover ? 'true' : 'false'}
+                      data-stale={area.recognition?.stale ? 'true' : 'false'}
+                      onContextMenu={(event) => handleAreaContextMenu(event, area)}
+                    >
+                      <div className="mfbe-ocr-area-badges">
+                        {area.type !== 'ignored' ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-order"
+                            data-testid={`ocr-area-order-${area.id}`}
+                          >
+                            {area.order}
+                          </span>
+                        ) : null}
+                        <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
+                          {t(`ocrEditor.area.types.${area.type}`)}
+                        </span>
+                        {langBadge ? (
+                          <span
+                            className={`mfbe-ocr-badge${langMissing ? ' mfbe-ocr-badge-warn' : ''}`}
+                            data-testid={`ocr-area-lang-${area.id}`}
+                          >
+                            {langBadge}
+                          </span>
+                        ) : null}
+                        {area.type === 'text' && area.sectionTitle ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
+                            data-testid={`ocr-area-section-title-${area.id}`}
+                          >
+                            {t('ocrEditor.area.sectionTitleBadge')}
+                          </span>
+                        ) : null}
+                        {isAreaCover ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-cover"
+                            data-testid={`ocr-area-cover-badge-${area.id}`}
+                          >
+                            {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+                          </span>
+                        ) : null}
+                        {area.recognition?.stale ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-stale"
+                            data-testid={`ocr-area-stale-${area.id}`}
+                          >
+                            {t('ocrEditor.area.staleBadge')}
+                          </span>
+                        ) : area.recognition?.userEdited ? (
+                          <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
+                            {t('ocrEditor.area.editedBadge')}
+                          </span>
+                        ) : area.recognition ? (
+                          <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
+                            {t('ocrEditor.pages.recognizedBadge')}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {isSelected && !runLocked
+                        ? RESIZE_HANDLES.map((handle) => (
+                            <div
+                              key={handle}
+                              role="button"
+                              tabIndex={-1}
+                              {...tip(t('tip.ocrEditor.toolSelect'))}
+                              className={`mfbe-ocr-handle mfbe-ocr-handle-${handle}`}
+                              data-testid={`ocr-area-handle-${area.id}-${handle}`}
+                              onPointerDown={(event) =>
+                                handleResizePointerDown(event, area, handle)
+                              }
+                            />
+                          ))
+                        : null}
+                    </div>
+                  );
+                })}
+
+                {drag?.kind === 'draw' && drag.current ? (
+                  <div
+                    className={`mfbe-ocr-area mfbe-ocr-area-${drag.areaType} mfbe-ocr-area-draft`}
+                    style={{
+                      left: `${drag.current.x * 100}%`,
+                      top: `${drag.current.y * 100}%`,
+                      width: `${drag.current.w * 100}%`,
+                      height: `${drag.current.h * 100}%`,
+                    }}
+                    data-testid="ocr-area-draft"
+                  />
+                ) : null}
+
+                {isCutTool ? (
+                  <div
+                    className={`mfbe-ocr-cut-guideline ${
+                      activeTool === 'cutVertical'
+                        ? 'mfbe-ocr-cut-guideline-vertical'
+                        : 'mfbe-ocr-cut-guideline-horizontal'
+                    }`}
+                    style={
+                      activeTool === 'cutVertical'
+                        ? { left: `${cutRatio * 100}%` }
+                        : { top: `${cutRatio * 100}%` }
+                    }
+                    data-testid="ocr-cut-guideline"
+                    data-orientation={activeTool === 'cutVertical' ? 'vertical' : 'horizontal'}
+                    data-ratio={cutRatio.toFixed(3)}
+                    onPointerDown={(event) => {
+                      if (runLocked || event.button !== 0) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      canvasRef.current?.setPointerCapture(event.pointerId);
+                      setDrag({
+                        kind: 'cut',
+                        orientation: activeTool === 'cutVertical' ? 'vertical' : 'horizontal',
+                      });
+                    }}
+                  />
+                ) : null}
+              </div>
+            </div>
           </div>
         </div>
+
+        <OcrVerificationPane />
       </div>
 
       {contextMenu && menuArea ? (

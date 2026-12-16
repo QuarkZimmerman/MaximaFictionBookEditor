@@ -33,17 +33,25 @@ export function documentFileTypes(t: TFunction): FileFilter[] {
 }
 
 /**
- * File > Open: every kind of book together first and selected (the requester at the smoke test
- * of 0.0.7-rc.6), then each kind - ZIP archives included (feature 009) - and all files.
+ * File > Open: every kind of book and OCR project together first and selected (the requester at the
+ * smoke test of 0.0.7-rc.6), then each kind - ZIP archives (feature 009) and Manual OCR projects
+ * (feature 025, FR-025) included - and all files.
  */
 export function openFileTypes(t: TFunction): FileFilter[] {
   return [
-    fileType(t('fileDialogs.types.books'), ['fb2', 'fbd', 'zip']),
+    fileType(t('fileDialogs.types.books'), ['fb2', 'fbd', 'zip', 'fb2ocr']),
     fileType(t('fileDialogs.types.fictionBook'), ['fb2']),
     fileType(t('fileDialogs.types.fictionBookDescriptors'), ['fbd']),
     fileType(t('fileDialogs.types.zipArchives'), ['zip']),
+    { name: t('ocrEditor.filters.ocrProject'), extensions: ['fb2ocr'] },
     fileType(t('fileDialogs.types.all'), ['*']),
   ];
+}
+
+/** Feature 025 (T047): File > Open OCR Project... and OCR Save As dialog filters (`.fb2ocr`). */
+export function ocrProjectFileTypes(t: TFunction, includeAll = true): FileFilter[] {
+  const primary: FileFilter = { name: t('ocrEditor.filters.ocrProject'), extensions: ['fb2ocr'] };
+  return includeAll ? [primary, fileType(t('fileDialogs.types.all'), ['*'])] : [primary];
 }
 
 /** Feature 010 (US8): File > Import > Markdown File.... */

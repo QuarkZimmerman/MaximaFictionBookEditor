@@ -214,9 +214,11 @@ export class AiFeature {
   /**
    * True while a visible panel is the inert one of FR-096: the mode is `disabled` and the
    * panel is shown (App.tsx renders the static `DisabledPanel` then; nothing is loaded).
+   * Always false in Manual OCR mode (feature 025 FR-009a: disabled AI is completely absent).
    */
   get inert(): boolean {
-    return this.statusValue === 'disabled' && this.store.getState().ai.visible;
+    const state = this.store.getState();
+    return state.editorMode !== 'ocr' && this.statusValue === 'disabled' && state.ai.visible;
   }
 
   /**
@@ -286,7 +288,9 @@ export class AiFeature {
    */
   async toggle(ctx: CommandContext): Promise<void> {
     this.lastContext = ctx;
-    if (this.store.getState().ai.visible) {
+    const state = this.store.getState();
+    if (state.editorMode === 'ocr' && modeOf(state.settings) === 'disabled') return;
+    if (state.ai.visible) {
       await this.close(ctx);
       return;
     }
@@ -617,9 +621,14 @@ export class AiFeature {
       ...cmdKeys('ai.toggle', 'menu.view.aiAssistant'),
       icon: AI_TOGGLE_ICON,
       checked: (ctx) => ctx.store.getState().ai.visible,
+      visible: (ctx) => {
+        const state = ctx.store.getState();
+        return !(state.editorMode === 'ocr' && modeOf(state.settings) === 'disabled');
+      },
       enabled: (ctx) => {
         this.lastContext = ctx;
-        return true;
+        const state = ctx.store.getState();
+        return !(state.editorMode === 'ocr' && modeOf(state.settings) === 'disabled');
       },
       duringScriptRun: 'allowed',
       run: (ctx) => this.toggle(ctx),
@@ -635,7 +644,10 @@ export class AiFeature {
       id: 'ai.ask',
       group: 'tools',
       ...cmdKeys('ai.ask'),
-      visible: (ctx) => ctx.store.getState().ai.on,
+      visible: (ctx) => {
+        const state = ctx.store.getState();
+        return state.ai.on && state.editorMode !== 'ocr';
+      },
       enabled: (ctx) => {
         remember(ctx);
         return this.canAsk(ctx);
