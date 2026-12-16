@@ -15,6 +15,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 using namespace mfbe;
 using nlohmann::json;
@@ -198,4 +199,71 @@ TEST_CASE("ocrProject RPC lifecycle, HTTP render auth, doc.open detection, and g
     CHECK(t_del["result"]["templates"].empty());
 
     fx.call("ocrProject.close", {{"sessionId", sid2}});
+}
+
+TEST_CASE("Manual OCR project session tears down its worker when the owning WebSocket disconnects",
+          "[ocr_project][rpc]") {
+    const fs::path pdf = ocr_fixture("clean-ocr-layer.pdf");
+    REQUIRE(fs::is_regular_file(pdf));
+
+    test::TempDir data{"mfbe-ocr-rpc-disc"};
+    CoreServerOptions options;
+    options.data_dir = platform::utf8_from_path(data.path());
+    options.test_hooks = true;
+    auto server = CoreServer::start(options);
+
+    std::string session_id;
+    std::string first_page_id;
+    {
+        test::WsClient owner;
+        REQUIRE(owner.open(server->port(), "/rpc?token=" + server->token()) == 101);
+        const json resp = owner.call("ocrProject.createFromPdf",
+                                     {{"path", platform::utf8_from_path(pdf)}}, 30000);
+        REQUIRE(resp.contains("result"));
+        const std::string job_id = resp["result"]["jobId"].get<std::string>();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::chrono::steady_clock::now() < deadline && session_id.empty()) {
+            for (const auto& msg : owner.inbox) {
+                if (msg.value("method", "") == "job.done" && msg["params"]["jobId"] == job_id) {
+                    session_id = msg["params"]["result"]["sessionId"].get<std::string>();
+                    first_page_id =
+                        msg["params"]["result"]["project"]["pages"][0]["id"].get<std::string>();
+                    break;
+                }
+            }
+            if (session_id.empty()) {
+                const auto msg = owner.receive_json(10000);
+                REQUIRE(msg.has_value());
+                if (msg->value("method", "") == "job.done" && (*msg)["params"]["jobId"] == job_id) {
+                    session_id = (*msg)["params"]["result"]["sessionId"].get<std::string>();
+                    first_page_id =
+                        (*msg)["params"]["result"]["project"]["pages"][0]["id"].get<std::string>();
+                }
+            }
+        }
+        REQUIRE_FALSE(session_id.empty());
+        REQUIRE_FALSE(first_page_id.empty());
+
+        const auto ok_render = test::http_get(
+            server->port(), "/ocr-project/" + session_id + "/render?pageId=" + first_page_id +
+                                "&kind=thumb&rev=0&token=" + server->token());
+        CHECK(ok_render.status == 200);
+        // `owner` closes on scope exit without calling ocrProject.close.
+    }
+
+    // Wait briefly for the server loop to process the WebSocket close frame and tear down the
+    // session.
+    int render_status = 200;
+    const auto wait_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < wait_deadline) {
+        const auto probe = test::http_get(
+            server->port(), "/ocr-project/" + session_id + "/render?pageId=" + first_page_id +
+                                "&kind=thumb&rev=0&token=" + server->token());
+        render_status = probe.status;
+        if (render_status == 404) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    CHECK(render_status == 404);
 }

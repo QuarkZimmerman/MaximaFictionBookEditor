@@ -472,10 +472,12 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
         const int jpeg_quality = services.conversion_policy().jpeg_quality;
         const fs::path fonts_dir = services.resources_dir / "fonts";
+        const std::string owner_client = ctx.client_id;
 
         const std::string job_id = ctx.jobs.start([&services, path_opt, entry_opt, password_opt,
                                                    handoff_token, fbd_opt, ocr_opts, jpeg_quality,
-                                                   fonts_dir](rpc::JobControl& control) -> json {
+                                                   fonts_dir,
+                                                   owner_client](rpc::JobControl& control) -> json {
             services.ocr_projects.cleanup_stale_scratch(services.dirs.state);
             const std::string session_id = services.ocr_projects.next_session_id();
             const fs::path scratch_dir = services.dirs.state / "ocr-editor" / session_id;
@@ -611,7 +613,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             ocr_project::normalize_project(project);
 
             auto session = std::make_shared<ocr_project::OcrProjectSession>(
-                session_id, doc_id, scratch_dir, pdf_dst, std::nullopt, project, std::move(worker));
+                session_id, doc_id, scratch_dir, pdf_dst, std::nullopt, project, std::move(worker),
+                owner_client);
             services.ocr_projects.add(session);
 
             return json{{"opened", true},
@@ -633,10 +636,11 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
         const int jpeg_quality = services.conversion_policy().jpeg_quality;
         const fs::path fonts_dir = services.resources_dir / "fonts";
+        const std::string owner_client = ctx.client_id;
 
         const std::string job_id = ctx.jobs.start([&services, path_utf8, password_opt, ocr_opts,
-                                                   jpeg_quality,
-                                                   fonts_dir](rpc::JobControl& control) -> json {
+                                                   jpeg_quality, fonts_dir,
+                                                   owner_client](rpc::JobControl& control) -> json {
             services.ocr_projects.cleanup_stale_scratch(services.dirs.state);
             const fs::path archive_path = platform::path_from_utf8(path_utf8);
             const std::string session_id = services.ocr_projects.next_session_id();
@@ -714,7 +718,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
 
             auto session = std::make_shared<ocr_project::OcrProjectSession>(
                 session_id, doc_id, scratch_dir, extracted_pdf, archive_path, project,
-                std::move(worker));
+                std::move(worker), owner_client);
             services.ocr_projects.add(session);
 
             return json{{"opened", true},

@@ -264,7 +264,7 @@ std::string Session::read(const std::function<bool(const std::string&, int, int)
                 }
             }
             if (chosen == "auto") {
-                reader_->set_silence_timeout(30s);
+                reader_->set_silence_timeout(60s);
                 if (!reader_->send_line(R"({"action":"auto"})")) {
                     return ended_reason();
                 }

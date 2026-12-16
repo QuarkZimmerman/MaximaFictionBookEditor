@@ -34,7 +34,8 @@ public:
     OcrProjectSession(std::string session_id, std::string doc_id, std::filesystem::path scratch_dir,
                       std::filesystem::path source_pdf_path,
                       std::optional<std::filesystem::path> project_path, OcrProjectDocument project,
-                      std::unique_ptr<OcrInteractiveWorker> worker);
+                      std::unique_ptr<OcrInteractiveWorker> worker,
+                      std::string owner_client_id = {});
     ~OcrProjectSession();
 
     OcrProjectSession(const OcrProjectSession&) = delete;
@@ -42,6 +43,7 @@ public:
 
     const std::string& session_id() const { return session_id_; }
     const std::string& doc_id() const { return doc_id_; }
+    const std::string& owner_client_id() const { return owner_client_id_; }
     const std::filesystem::path& scratch_dir() const { return scratch_dir_; }
     const std::filesystem::path& source_pdf_path() const { return source_pdf_path_; }
 
@@ -79,6 +81,7 @@ private:
 
     std::string session_id_;
     std::string doc_id_;
+    std::string owner_client_id_;
     std::filesystem::path scratch_dir_;
     std::filesystem::path cache_dir_;
     std::filesystem::path source_pdf_path_;
@@ -106,6 +109,9 @@ public:
     std::shared_ptr<OcrProjectSession> find(const std::string& session_id) const;
     // Closes and removes one session, returning its synthetic docId (or empty if not found).
     std::string close(const std::string& session_id);
+    // Closes sessions owned by a disconnected RPC client so interactive workers never leak when a
+    // tab reloads, closes, or crashes; returns their synthetic docIds.
+    std::vector<std::string> close_by_owner(const std::string& client_id);
     // Closes every active session and tears down workers/scratch directories on server exit.
     std::vector<std::string> close_all();
 

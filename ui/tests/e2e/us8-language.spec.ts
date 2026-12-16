@@ -99,14 +99,19 @@ function plain(label: string): string {
 
 const EN = loadCatalogue('en');
 const RU = loadCatalogue('ru');
+const RU_VALUES = new Set([...RU.values()].map(plain));
 
-/** English texts of keys whose Russian text differs -> the keys (what must never show up in RU). */
+/**
+ * English texts of keys whose Russian text differs -> the keys (what must never show up in RU).
+ * Exclude values that legitimately appear verbatim in the Russian catalogue (e.g. `OCR`, which is
+ * allowlisted on `settings.tabs.ocr` while `menu.ocr.caption` translates to `Распознавание`).
+ */
 const ENGLISH_ONLY = new Map<string, string[]>();
 for (const [key, text] of EN) {
   const ru = RU.get(key);
   if (ru === undefined) continue;
   const en = plain(text);
-  if (en === '' || plain(ru) === en) continue;
+  if (en === '' || plain(ru) === en || RU_VALUES.has(en)) continue;
   if (!ENGLISH_ONLY.has(en)) ENGLISH_ONLY.set(en, []);
   ENGLISH_ONLY.get(en)!.push(key);
 }

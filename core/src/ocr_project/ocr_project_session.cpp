@@ -56,9 +56,11 @@ OcrProjectSession::OcrProjectSession(std::string session_id, std::string doc_id,
                                      fs::path scratch_dir, fs::path source_pdf_path,
                                      std::optional<fs::path> project_path,
                                      OcrProjectDocument project,
-                                     std::unique_ptr<OcrInteractiveWorker> worker)
+                                     std::unique_ptr<OcrInteractiveWorker> worker,
+                                     std::string owner_client_id)
     : session_id_(std::move(session_id)),
       doc_id_(std::move(doc_id)),
+      owner_client_id_(std::move(owner_client_id)),
       scratch_dir_(std::move(scratch_dir)),
       cache_dir_(scratch_dir_ / "cache"),
       source_pdf_path_(std::move(source_pdf_path)),
@@ -351,6 +353,30 @@ std::string OcrProjectRegistry::close(const std::string& session_id) {
     const std::string doc_id = session->doc_id();
     session->cleanup();
     return doc_id;
+}
+
+std::vector<std::string> OcrProjectRegistry::close_by_owner(const std::string& client_id) {
+    if (client_id.empty()) {
+        return {};
+    }
+    std::vector<std::shared_ptr<OcrProjectSession>> owned;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = sessions_.begin(); it != sessions_.end();) {
+            if (it->second && it->second->owner_client_id() == client_id) {
+                owned.push_back(std::move(it->second));
+                it = sessions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    std::vector<std::string> doc_ids;
+    for (auto& s : owned) {
+        doc_ids.push_back(s->doc_id());
+        s->cleanup();
+    }
+    return doc_ids;
 }
 
 std::vector<std::string> OcrProjectRegistry::close_all() {

@@ -331,7 +331,7 @@ void OcrInteractiveWorker::stop() {
         return;
     }
     bool failed = false;
-    (void)send_and_wait_locked(json{{"op", "quit"}}, std::chrono::seconds(2), failed);
+    (void)send_and_wait_locked(json{{"op", "quit"}}, std::chrono::milliseconds(500), failed);
     proc_->kill();
     proc_.reset();
 }
