@@ -53,7 +53,7 @@
     },
     "filters": {
       "ocrProject": "OCR Projects (*.fb2ocr)",
-      "allSupportedWithOcr": "FictionBook & OCR files (*.fb2, *.fbd, *.xml, *.zip, *.fb2ocr)"
+      "allSupportedWithOcr": "FictionBook and OCR files (*.fb2, *.fbd, *.xml, *.zip, *.fb2ocr)"
     },
     "dialogs": {
       "openTitle": "Open OCR Project",
@@ -68,7 +68,7 @@
       "choiceCancel": "Cancel",
       "emptyProjectCaption": "No Content Areas Defined",
       "emptyProjectText": "No Text, Notes, Image, or Cover areas are defined across the included pages of this project. Would you like to automatically analyze layout and recognize all included pages, or cancel?",
-      "emptyProjectAuto": "Auto-Analyze & Recognize All",
+      "emptyProjectAuto": "Auto-Analyze and Recognize All",
       "reRecognizeConfirmCaption": "Overwrite Edited Text",
       "reRecognizeConfirmText": "This area contains manually edited text. Re-recognizing it will replace your edits. Continue?",
       "clearEditedConfirmCaption": "Clear Areas With Edited Text",

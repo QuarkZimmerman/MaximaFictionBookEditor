@@ -23,9 +23,11 @@ export function OcrCoverPreview() {
   if (!ocrState || !cover) {
     return (
       <SubSection id="description-ocr-cover" title={t('ocrEditor.coverPreview.label')}>
-        <EmptyHint>
-          <span data-testid="ocr-cover-preview-empty">{t('ocrEditor.coverPreview.none')}</span>
-        </EmptyHint>
+        <div data-testid="ocr-cover-preview">
+          <EmptyHint>
+            <span data-testid="ocr-cover-preview-empty">{t('ocrEditor.coverPreview.none')}</span>
+          </EmptyHint>
+        </div>
       </SubSection>
     );
   }

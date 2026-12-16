@@ -30,6 +30,7 @@ import { RpcError, type RpcClient } from '@/rpc/client';
 import { loadedDocument } from '@/rpc/loaded';
 import {
   RpcErrorCode,
+  type Document,
   type NormalizedRect,
   type OcrAreaRecognition,
   type OcrAreaTemplate,
@@ -190,6 +191,7 @@ interface SyncChannel {
   inFlight: Promise<void> | null;
   lastSyncedSessionId: string | null;
   lastSyncedProject: OcrProjectDocument | null;
+  lastSyncedDocument: Document | null;
 }
 
 const syncChannels = new WeakMap<AppStore, SyncChannel>();
@@ -204,6 +206,7 @@ function syncChannelFor(store: AppStore): SyncChannel {
       inFlight: null,
       lastSyncedSessionId: null,
       lastSyncedProject: null,
+      lastSyncedDocument: null,
     };
     syncChannels.set(store, ch);
   }
@@ -214,6 +217,7 @@ function resetSyncChannel(
   store: AppStore,
   sessionId: string | null = null,
   project: OcrProjectDocument | null = null,
+  doc: Document | null = null,
 ): void {
   const ch = syncChannelFor(store);
   if (ch.timer !== null) {
@@ -227,6 +231,7 @@ function resetSyncChannel(
   ch.pendingBumpPages.clear();
   ch.lastSyncedSessionId = sessionId;
   ch.lastSyncedProject = project;
+  ch.lastSyncedDocument = doc;
 }
 
 /** Schedules a debounced background `ocrProject.syncState` push. */
@@ -242,7 +247,8 @@ export function scheduleSyncState(ctx: Pick<CommandContext, 'store' | 'rpc'>): v
 
 /**
  * Mandatory flush-before-call barrier (`contracts/rpc-api.md` §3.3): awaits any in-flight sync and
- * pushes the latest `ocrState.project` to the core session before worker/render/save/generate RPCs.
+ * pushes the latest `ocrState.project` and synthetic `document` (Description edits) to the core
+ * session before worker/render/save/generate RPCs.
  */
 export async function flushSyncState(ctx: Pick<CommandContext, 'store' | 'rpc'>): Promise<void> {
   const rpc = ctx.rpc;
@@ -255,19 +261,30 @@ export async function flushSyncState(ctx: Pick<CommandContext, 'store' | 'rpc'>)
   if (ch.inFlight) {
     await ch.inFlight.catch(() => undefined);
   }
-  const ocr = ctx.store.getState().ocrState;
+  const state = ctx.store.getState();
+  const ocr = state.ocrState;
+  const doc = state.document;
   if (!ocr) return;
-  if (ch.lastSyncedSessionId === ocr.sessionId && ch.lastSyncedProject === ocr.project) {
+  if (
+    ch.lastSyncedSessionId === ocr.sessionId &&
+    ch.lastSyncedProject === ocr.project &&
+    ch.lastSyncedDocument === doc
+  ) {
     return;
   }
   const sessionId = ocr.sessionId;
   const project = ocr.project;
   const task = rpc
-    .call('ocrProject.syncState', { sessionId, project })
+    .call('ocrProject.syncState', {
+      sessionId,
+      project,
+      ...(doc ? { document: doc } : {}),
+    })
     .then(() => {
       if (ctx.store.getState().ocrState?.sessionId === sessionId) {
         ch.lastSyncedSessionId = sessionId;
         ch.lastSyncedProject = project;
+        ch.lastSyncedDocument = doc;
       }
     })
     .finally(() => {
@@ -276,8 +293,12 @@ export async function flushSyncState(ctx: Pick<CommandContext, 'store' | 'rpc'>)
   ch.inFlight = task;
   await task;
   // Re-check once in case edits landed while the previous sync was in flight.
-  const latest = ctx.store.getState().ocrState;
-  if (latest && latest.sessionId === sessionId && latest.project !== ch.lastSyncedProject) {
+  const latest = ctx.store.getState();
+  if (
+    latest.ocrState &&
+    latest.ocrState.sessionId === sessionId &&
+    (latest.ocrState.project !== ch.lastSyncedProject || latest.document !== ch.lastSyncedDocument)
+  ) {
     await flushSyncState(ctx);
   }
 }
@@ -641,9 +662,10 @@ async function enterOcrSession(
       conversation: emptyConversation(),
     },
   });
-  actions.setDocument(ctx.store, loadedDocument(opened.document));
+  const loaded = loadedDocument(opened.document);
+  actions.setDocument(ctx.store, loaded);
 
-  resetSyncChannel(ctx.store, opened.sessionId, opened.project);
+  resetSyncChannel(ctx.store, opened.sessionId, opened.project, loaded);
   const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
   undoCtrl.clear();
   wireUndoReplay(ctx);
@@ -835,7 +857,9 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
   }
 
   await flushSyncState(ctx);
-  const latest = ctx.store.getState().ocrState;
+  const latestState = ctx.store.getState();
+  const latest = latestState.ocrState;
+  const latestDoc = latestState.document;
   if (!latest) return false;
 
   let jobId: string | null = null;
@@ -851,6 +875,7 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
         sessionId: latest.sessionId,
         path: targetPath,
         project: latest.project,
+        ...(latestDoc ? { document: latestDoc } : {}),
       },
       {
         onStart: (id) => {
@@ -865,6 +890,7 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
       projectPath: saved.path,
       modified: false,
     });
+    actions.setModified(ctx.store, false);
     void getOcrFilesFeature(ctx.store)?.recent.refresh(rpc);
     return true;
   } catch (error) {
@@ -894,8 +920,9 @@ export async function confirmDiscardOcrProject(
     | 'ocrEditor.dialogs.unsavedGeneratePrompt' = 'ocrEditor.dialogs.unsavedPrompt',
   testId = 'ocr-save-changes-prompt',
 ): Promise<boolean> {
-  const ocr = ctx.store.getState().ocrState;
-  if (!ocr || !ocr.modified) return true;
+  const state = ctx.store.getState();
+  const ocr = state.ocrState;
+  if (!ocr || (!ocr.modified && !state.modified)) return true;
   const name =
     documentFileName({ path: ocr.projectPath }) ?? (ocr.sourceFileName || ctx.t('app.untitled'));
   const answer = await ctx.dialogs.showMessage({
@@ -3286,7 +3313,7 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
   if (!initialOcr) return;
 
   // Step 2: Unsaved changes prompt
-  if (initialOcr.modified) {
+  if (initialOcr.modified || ctx.store.getState().modified) {
     const proceed = await confirmDiscardOcrProject(
       ctx,
       'ocrEditor.dialogs.unsavedGeneratePrompt',

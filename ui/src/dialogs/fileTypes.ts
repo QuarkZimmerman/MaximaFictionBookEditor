@@ -32,6 +32,17 @@ export function documentFileTypes(t: TFunction): FileFilter[] {
   ];
 }
 
+/** Import Description: book and descriptor files only (`.fb2`, `.fbd`, `.zip`) — never `.fb2ocr`. */
+export function bookOpenFileTypes(t: TFunction): FileFilter[] {
+  return [
+    fileType(t('fileDialogs.types.books'), ['fb2', 'fbd', 'zip']),
+    fileType(t('fileDialogs.types.fictionBook'), ['fb2']),
+    fileType(t('fileDialogs.types.fictionBookDescriptors'), ['fbd']),
+    fileType(t('fileDialogs.types.zipArchives'), ['zip']),
+    fileType(t('fileDialogs.types.all'), ['*']),
+  ];
+}
+
 /**
  * File > Open: every kind of book and OCR project together first and selected (the requester at the
  * smoke test of 0.0.7-rc.6), then each kind - ZIP archives (feature 009) and Manual OCR projects

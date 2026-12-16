@@ -7,12 +7,70 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### In short
 
-- Interactive Manual OCR Editor mode for scanned and mixed PDF books
-- Self-contained .fb2ocr projects, reusable templates, scan cleanup, and FB2 generation
+- Interactive Manual OCR Editor mode for scanned and mixed PDF books (Auto vs Manual OCR choice)
+- Four color-coded page areas (Text with Section Title, Notes, Image, Ignored) plus single Cover
+- Docked Verification Pane with low-confidence highlights, Next uncertain word, and edit protection
+- Non-destructive scan preprocessing: Rotate, Deskew, Split, Manual Cut/Crop, Cleanup, Ignore Page
+- Self-contained .fb2ocr projects, persistent Area Templates Library, and clean FB2 2.1 generation
+- Mode-aware 7-tool AI Assistant proofreading in Manual OCR mode (completely silent when disabled)
 
 ### Added
 
-- Interactive Manual OCR Editor mode (feature 025) for scanned and mixed PDFs.
+- **Interactive Manual OCR Editor Mode** (feature 025) integrates an offline, FineReader-style
+  workspace for converting scanned and mixed PDFs into valid FictionBook 2.1 e-books:
+  - *File -> Import -> PDF File...* (with *Use OCR* checked) continues importing clean searchable
+    PDFs — even those with embedded raster illustrations — immediately without prompting, and
+    pauses once after Pass 1 when at least one full page needs recognition to offer **Automatic
+    OCR** (resuming without repeating Pass 1), **Manual OCR**, or **Cancel**. *File -> Import ->
+    PDF File (Manual OCR)...* opens any PDF (bare or inside a `.zip` archive) directly in Manual
+    OCR mode, while Batch Converter stays strictly unattended.
+  - Dedicated workspace: left virtualized **PDF Pages** thumbnail list replaces the FB2 document
+    tree (with multi-select, right-click **Ignore Page / Unignore Page** dimmed state, and
+    **Set as Cover**), main tabs show **Page** and filtered **Description** (hiding Body, Source,
+    Styles, Binary objects, and FB2 File info while displaying a live read-only Cover preview),
+    the standard FB2 toolbars are replaced by the **OCR toolbar**, FB2 menus and user scripts are
+    disabled, and the top-level **OCR** menu appears exclusively in Manual OCR mode.
+  - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
+    Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
+    one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and
+    unambiguous same-page `<a type="note">` linking plus safe unlinked fallback), **Image** (clean
+    RGB crop by default with optional per-image Scan Cleanup opt-in), and **Ignored** (excluded
+    from output and masked solid white when overlapping Text/Notes regions). Each Text/Notes area
+    supports `Auto` or explicit per-area installed OCR language and explicit `1..K` reading order;
+    at most one Image area or full page may be marked as **Cover**.
+  - Single-area and scoped **Recognize (OCR)** (Current / Selected / All / Range / Odd / Even,
+    skipping Ignored pages and full-page Cover) plus **Extract embedded text** on searchable
+    pages; docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`) displaying all
+    Text/Notes areas on the active page in reading order with low-confidence word highlighting,
+    cross-area/cross-page **Next uncertain word** stepping, stale-edit indicators that preserve
+    manual edits, and confirmation before re-recognizing user-edited text.
+  - **Area Templates Library** stored across projects in `<Config>/ocr-templates.json` (portable
+    and installed isolated) via the **Templates Manager** dialog (visual preview, direct bounds
+    and property editor, fire-and-forget scoped Apply with Replace/Add, Rename, Delete, Load) and
+    scoped **Clear Areas** with edited-text confirmation and single-step Undo.
+  - Non-destructive scan preprocessing across Current / Selected / All / Range / Odd / Even
+    (never modifying `source.pdf`): **Rotate** (90° CW/CCW, 180°, Auto-rotate OSD), **Deskew**
+    (Auto-deskew + Manual Straighten `-15°..+15°`), **Split Page in Two** (Vertical L->R / R->L
+    or Horizontal Top->Bottom with auto-gutter detection or interactive **Manual Vertical Cut** /
+    **Manual Horizontal Cut** guidelines to split or crop margins, plus **Unsplit**), **Reset Page
+    Transforms**, offline **Auto-Analyze Layout** (with optional Ignored header/footer detection
+    and Replace/Skip/Cancel conflict dialog), and non-destructive **Scan Cleanup** filters
+    (Background normalization, Despeckle, Brightness, Contrast, Invert).
+  - Self-contained **`.fb2ocr`** ZIP64 project format (`project.xml` DEFLATE + unmodified
+    `source.pdf` STORE written atomically with 64 KiB raw pass-through via shared
+    `StreamingZipWriter`), openable via *File -> Open OCR Project...*, *File -> Open*, Recent
+    Files, drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI,
+    Linux `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing).
+  - **Generate FB2** prompts to save unsaved `.fb2ocr` edits, guards empty zero-area projects
+    (offering *Auto-analyze & recognize all pages*), shows a compact summary dialog with
+    persistent cross-page *Rejoin hyphenated words* and *Merge split paragraphs across pages*
+    options, reuses recognized/edited text without re-OCR, assembles valid UTF-8 FB2 2.1 in
+    memory, and switches cleanly back to normal FB2 editing mode.
+  - **AI Assistant** in Manual OCR mode (when enabled in Settings; completely absent with no
+    toggle or placeholder panel when disabled) exposes strictly 7 tools: 5 Description tools
+    (with coverpage guard) plus `get_ocr_area_text` and `set_ocr_area_text` operating exclusively
+    on the active Text/Notes area's plain text with one-step Undo, Cancel discard, and zero image
+    or PDF exposure.
 
 ## 0.0.16 - 2026-11-30
 

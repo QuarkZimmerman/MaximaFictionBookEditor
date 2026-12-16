@@ -679,6 +679,57 @@ page size*, *Margins* (Narrow / Standard / Wide / Custom mm reusing PDF proporti
 built-in default, *Reset*, and *Reset all*. The Document export and import modules load lazily on
 demand only when used.
 
+## Manual OCR Editor Mode
+
+When importing a scanned or image-heavy PDF via *File > Import > PDF File…* with OCR enabled, the
+editor detects whether any pages require recognition and asks whether to run **Automatic OCR**
+(existing one-shot import) or open **Manual OCR Editor** mode. Searchable text PDFs continue
+importing directly without prompting, and *File > Import > PDF File (Manual OCR)…* opens any PDF
+directly in Manual OCR Editor mode. *Tools > Batch Converter…* remains non-interactive and always
+uses Automatic OCR.
+
+- **Focused workspace**: the Document Structure sidebar switches to a virtualized **PDF Pages**
+  thumbnail list, the view switcher shows **Page** and **Description** only (*Body*, *Source*, and
+  *Styles* are hidden; *Binary Objects* stays hidden inside *Description* until an FB2 book is
+  generated, replaced by a live cover preview), a dedicated **OCR** menu and OCR toolbar appear,
+  and FB2-only menus and toolbars are disabled.
+- **Area zoning and semantics**: draw, drag, resize, delete, and reorder semi-transparent areas on
+  each page in four types — **Text** (with an optional **Section Title** flag for starting a new
+  FB2 `<section>`), **Notes** (assembled into `<body name="notes">`), **Image** (embedded as
+  JPEG/PNG with optional per-image scan-cleanup opt-in), and **Ignored** (skipped and excluded
+  from recognition). Each Text or Notes area supports `Auto` or any installed OCR language pack,
+  and any single Image area or whole page can be marked as the book **Cover** (updating the
+  Description cover preview live).
+- **Interactive OCR & Verification Pane**: right-click an area or run scoped recognition (*Current
+  page*, *Selected pages*, *All pages*, *Page range*, *Odd pages*, or *Even pages*) with progress
+  and cancellation. Open the dockable **Verification Pane** (side or bottom) to inspect, proofread,
+  or copy embedded PDF text for each Text/Notes area, jump between low-confidence uncertain areas,
+  and keep manually edited text protected during subsequent recognition and FB2 generation.
+- **Templates Library & scoped clearing**: save the active page's layout as a reusable named
+  template in the **Templates** manager, edit template areas directly, and apply templates in a
+  fire-and-forget step across any page scope (automatically skipping ignored pages and full-page
+  covers). Scoped **Clear Areas** removes areas across a chosen scope as one undoable step.
+- **Non-destructive scan preprocessing & auto-layout**: rotate pages (`90°` CW/CCW), auto-deskew
+  or manually straighten (`-15°` to `+15°`), apply **Manual Vertical/Horizontal Cut** (split a
+  two-page spread L->R, R->L, or Top->Bottom, or crop one side, with optional multi-page scope and
+  Unsplit), toggle **Ignore Page** from the page context menu (dimming skipped pages in the list),
+  adjust **Scan Cleanup** (background normalization, despeckle, invert, brightness/contrast) for
+  recognition without altering source artwork unless opted in, or run offline **Auto-Analyze
+  Layout** (prompting to Replace, Skip, or Cancel when areas already exist).
+- **Self-contained `.fb2ocr` projects**: save and reopen projects via *File > Save*, *File > Save
+  As…*, *File > Open…*, *File > Open OCR Project…*, Recent files, or OS file associations (for
+  installed MSI, DEB, RPM, AppImage, and DMG builds). Each `.fb2ocr` ZIP embeds the original PDF
+  alongside `project.xml` (areas, language tags, edited texts, transforms, cover selection, and
+  book metadata) so projects remain completely portable even after the source PDF moves.
+- **Generate FB2**: click **Generate FB2** (or *OCR > Generate FB2…*), save if dirty, optionally
+  toggle *Rejoin end-of-line hyphens* and *Merge paragraphs across pages*, recognize any remaining
+  unrecognized areas while preserving edited text, and transition straight into normal FB2 editing
+  mode with a valid FB2 2.1 document in memory.
+- **AI Assistant in Manual OCR mode**: when an AI provider is enabled, the AI Assistant panel
+  operates in a text-only OCR proofreading mode with seven tools scoped to *Description* metadata
+  and already-recognized Text/Notes areas (never sending PDF bytes or page images). When AI is set
+  to *Disabled*, all AI controls remain completely hidden.
+
 ## Batch Converter
 
 *Tools > Batch Converter…* converts whole folders and folder trees of e-books unattended without altering

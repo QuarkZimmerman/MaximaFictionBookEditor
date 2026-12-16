@@ -63,10 +63,11 @@ const ENCODING_LABEL: Record<Language, string> = {
 /** The type names the dialogs must show (FR-010, FR-011). */
 const NAMES: Record<Language, Record<string, string>> = {
   en: {
-    books: 'Book files (*.fb2;*.fbd;*.zip)',
+    books: 'Book files (*.fb2;*.fbd;*.zip;*.fb2ocr)',
     zip: 'ZIP archives (*.zip)',
     fb2: 'FictionBook files (*.fb2)',
     fbd: 'FictionBook descriptors (*.fbd)',
+    ocr: 'OCR Projects (*.fb2ocr)',
     all: 'All files (*.*)',
     supported: 'Supported images (*.jpg;*.jpeg;*.png)',
     jpeg: 'JPEG (*.jpg)',
@@ -80,10 +81,11 @@ const NAMES: Record<Language, Record<string, string>> = {
     dictionaries: 'Dictionaries (*.dic)',
   },
   ru: {
-    books: 'Файлы книг (*.fb2;*.fbd;*.zip)',
+    books: 'Файлы книг (*.fb2;*.fbd;*.zip;*.fb2ocr)',
     zip: 'Архивы ZIP (*.zip)',
     fb2: 'Файлы FictionBook (*.fb2)',
     fbd: 'Описания FictionBook (*.fbd)',
+    ocr: 'Проекты OCR (*.fb2ocr)',
     all: 'Все файлы (*.*)',
     supported: 'Поддерживаемые изображения (*.jpg;*.jpeg;*.png)',
     jpeg: 'JPEG (*.jpg)',
@@ -97,10 +99,11 @@ const NAMES: Record<Language, Record<string, string>> = {
     dictionaries: 'Словари (*.dic)',
   },
   uk: {
-    books: 'Файли книг (*.fb2;*.fbd;*.zip)',
+    books: 'Файли книг (*.fb2;*.fbd;*.zip;*.fb2ocr)',
     zip: 'Архіви ZIP (*.zip)',
     fb2: 'Файли FictionBook (*.fb2)',
     fbd: 'Описи FictionBook (*.fbd)',
+    ocr: 'Проєкти OCR (*.fb2ocr)',
     all: 'Усі файли (*.*)',
     supported: 'Підтримувані зображення (*.jpg;*.jpeg;*.png)',
     jpeg: 'JPEG (*.jpg)',
@@ -144,10 +147,11 @@ function documentTypes(names: Record<string, string>): FileType[] {
 /** File > Open: every kind of book together first (the requester at the rc.6 smoke test). */
 function openTypes(names: Record<string, string>): FileType[] {
   return [
-    { name: names.books!, extensions: ['fb2', 'fbd', 'zip'] },
+    { name: names.books!, extensions: ['fb2', 'fbd', 'zip', 'fb2ocr'] },
     { name: names.fb2!, extensions: ['fb2'] },
     { name: names.fbd!, extensions: ['fbd'] },
     { name: names.zip!, extensions: ['zip'] },
+    { name: names.ocr!, extensions: ['fb2ocr'] },
     { name: names.all!, extensions: ['*'] },
   ];
 }

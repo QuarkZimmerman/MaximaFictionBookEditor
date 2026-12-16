@@ -2600,11 +2600,11 @@ export interface RpcMethods {
     result: MaybeJob<OcrProjectOpenResult>;
   };
   'ocrProject.syncState': {
-    params: { sessionId: string; project: OcrProjectDocument };
+    params: { sessionId: string; project: OcrProjectDocument; document?: Document };
     result: { ok: true };
   };
   'ocrProject.save': {
-    params: { sessionId: string; path: string; project: OcrProjectDocument };
+    params: { sessionId: string; path: string; project: OcrProjectDocument; document?: Document };
     result: MaybeJob<{ path: string; bytes: number }>;
   };
   'ocrProject.close': {

@@ -137,6 +137,11 @@ test.describe('US1 (feature 020) - interactive image-only, rotated and garbled P
       question: false,
       useOcr: true,
     });
+    // Feature 025: scanned PDFs pause once after Pass 1 to choose Automatic vs Manual OCR.
+    // Pick Automatic OCR so Pass 2 Tesseract recognition starts, then cancel mid-run.
+    const ocrChoice = page.getByTestId('ocr-mode-choice-dialog');
+    await expect(ocrChoice).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('ocr-choice-auto').click();
     const modal = page.getByTestId('modal-job');
     await expect(modal).toBeVisible({ timeout: 15_000 });
     const t0 = Date.now();

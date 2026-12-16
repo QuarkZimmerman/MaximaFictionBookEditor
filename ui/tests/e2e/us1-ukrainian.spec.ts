@@ -994,10 +994,11 @@ test.describe('US1 (feature 003) - the interface in Ukrainian (?lang=uk)', () =>
     const request = requests[before]!;
     const names = (request.filters ?? []).map((filter) => filter.name);
     expect(names).toEqual([
-      `${uiText(UK, 'fileDialogs.types.books')} (*.fb2;*.fbd;*.zip)`,
+      `${uiText(UK, 'fileDialogs.types.books')} (*.fb2;*.fbd;*.zip;*.fb2ocr)`,
       `${uiText(UK, 'fileDialogs.types.fictionBook')} (*.fb2)`,
       `${uiText(UK, 'fileDialogs.types.fictionBookDescriptors')} (*.fbd)`,
       `${uiText(UK, 'fileDialogs.types.zipArchives')} (*.zip)`,
+      uiText(UK, 'ocrEditor.filters.ocrProject'),
       `${uiText(UK, 'fileDialogs.types.all')} (*.*)`,
     ]);
     const problems = [request.title, ...names]

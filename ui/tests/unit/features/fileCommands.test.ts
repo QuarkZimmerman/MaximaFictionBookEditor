@@ -173,10 +173,14 @@ describe('file flows (T052)', () => {
     expect(flowCalls(rpc)[0]!.params).toEqual({
       title: 'Open',
       filters: [
-        { name: 'Book files (*.fb2;*.fbd;*.zip)', extensions: ['fb2', 'fbd', 'zip'] },
+        {
+          name: 'Book files (*.fb2;*.fbd;*.zip;*.fb2ocr)',
+          extensions: ['fb2', 'fbd', 'zip', 'fb2ocr'],
+        },
         { name: 'FictionBook files (*.fb2)', extensions: ['fb2'] },
         { name: 'FictionBook descriptors (*.fbd)', extensions: ['fbd'] },
         { name: 'ZIP archives (*.zip)', extensions: ['zip'] },
+        { name: 'OCR Projects (*.fb2ocr)', extensions: ['fb2ocr'] },
         { name: 'All files (*.*)', extensions: ['*'] },
       ],
       selectedFilter: 0,

@@ -734,6 +734,18 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         auto session = require_session(services, params);
         const json& proj_json = rpc::params::object_field(params, "project");
         session->update_project(ocr_project::project_from_json(proj_json));
+        if (params.contains("document") && params["document"].is_object()) {
+            try {
+                model::Document synced = model::document_from_json(params["document"]);
+                if (auto* ds = services.documents.find(session->doc_id()); ds != nullptr) {
+                    synced.docId = ds->docId;
+                    ds->snapshot = std::move(synced);
+                }
+            } catch (const model::CodecError& e) {
+                throw rpc::invalid_params("document: " + e.detail,
+                                          json{{"field", "document" + e.path}});
+            }
+        }
         return json{{"ok", true}};
     });
 
@@ -746,6 +758,18 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         std::optional<ocr_project::OcrProjectDocument> override_project;
         if (params.contains("project") && params["project"].is_object()) {
             override_project = ocr_project::project_from_json(params["project"]);
+        }
+        if (params.contains("document") && params["document"].is_object()) {
+            try {
+                model::Document synced = model::document_from_json(params["document"]);
+                if (auto* ds = services.documents.find(session->doc_id()); ds != nullptr) {
+                    synced.docId = ds->docId;
+                    ds->snapshot = std::move(synced);
+                }
+            } catch (const model::CodecError& e) {
+                throw rpc::invalid_params("document: " + e.detail,
+                                          json{{"field", "document" + e.path}});
+            }
         }
 
         const std::string job_id = ctx.jobs.start(

@@ -143,7 +143,9 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
                             {"tocPlacement", "afterTitle"},
                             {"notesPlacement", "footnotes"},
                             {"zip", false}});
-    CHECK(d.size() == 15);
+    // Feature 025 (contracts/rpc-api.md): Manual OCR Editor Generate FB2 defaults.
+    CHECK(d["ocrEditor"] == json{{"rejoinHyphens", true}, {"mergeParagraphs", true}});
+    CHECK(d.size() == 16);
 }
 
 TEST_CASE(

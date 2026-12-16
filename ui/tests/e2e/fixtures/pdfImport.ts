@@ -64,11 +64,22 @@ export async function pdfImportDone(
   const summary = page.getByTestId('dialog-pdf-import-summary');
   const failed = page.getByTestId('dialog-pdf-import-failed');
   const progress = page.getByTestId('modal-job');
+  const ocrChoice = page.getByTestId('ocr-mode-choice-dialog');
   await expect
     .poll(
-      async () =>
-        (await failed.isVisible()) ||
-        ((await shownDocId(page)) !== before && !(await progress.isVisible())),
+      async () => {
+        if (await ocrChoice.isVisible()) {
+          await page
+            .getByTestId('ocr-choice-auto')
+            .click({ timeout: 5_000 })
+            .catch(() => {});
+          return false;
+        }
+        return (
+          (await failed.isVisible()) ||
+          ((await shownDocId(page)) !== before && !(await progress.isVisible()))
+        );
+      },
       { timeout },
     )
     .toBe(true);
