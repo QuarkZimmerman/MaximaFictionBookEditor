@@ -329,11 +329,14 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect
         .poll(async () => (await bodyTextarea.inputValue()).trim().length, { timeout: 45_000 })
         .toBeGreaterThan(0);
+      await expect(page.getByTestId('modal-job')).toHaveCount(0, { timeout: 45_000 });
       await expect(titleTextarea).toHaveValue('Chapter One: The Lantern');
 
       // Also put clean note text so we can verify `<body name="notes">` in generated FB2.
       const notesTextarea = page.getByTestId(`ocr-verify-textarea-${notesAreaId}`);
       await notesTextarea.fill('Footnote verified in Manual OCR mode.');
+      await expect(notesTextarea).toHaveValue('Footnote verified in Manual OCR mode.');
+      await expect(page.getByTestId(`ocr-verify-edited-${notesAreaId}`)).toBeVisible();
 
       // Save self-contained `.fb2ocr` project.
       await core.enqueueDialog('dialog.saveFile', { path: projectPath });

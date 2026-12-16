@@ -2382,7 +2382,11 @@ export async function recognizePages(
       const idx = prev.project.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return prev;
       const page = prev.project.pages[idx]!;
-      const areas = page.areas.map((a) => (a.id === areaId ? { ...a, recognition } : a));
+      const areas = page.areas.map((a) => {
+        if (a.id !== areaId) return a;
+        if (!overwriteExisting && a.recognition?.userEdited) return a;
+        return { ...a, recognition };
+      });
       const pages = prev.project.pages.slice();
       pages[idx] = { ...page, areas };
       return {
