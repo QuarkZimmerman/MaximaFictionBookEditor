@@ -1949,12 +1949,14 @@ export async function unsplitPage(
 
   const nextSib = ocr.project.pages[idx + 1];
   const prevSib = ocr.project.pages[idx - 1];
-  const pairStart =
-    nextSib && nextSib.sourcePage === page.sourcePage && nextSib.split.kind === complement
-      ? idx
-      : prevSib && prevSib.sourcePage === page.sourcePage && prevSib.split.kind === complement
-        ? idx - 1
-        : -1;
+  const sameSource = (other: OcrLogicalPage | undefined): boolean =>
+    Boolean(
+      other &&
+      (other.sourceId ?? '') === (page.sourceId ?? '') &&
+      other.sourcePage === page.sourcePage &&
+      other.split.kind === complement,
+    );
+  const pairStart = sameSource(nextSib) ? idx : sameSource(prevSib) ? idx - 1 : -1;
   if (pairStart < 0) return;
 
   const first = ocr.project.pages[pairStart]!;

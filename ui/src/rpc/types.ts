@@ -2742,8 +2742,17 @@ export interface OcrPageArea {
   recognition: OcrAreaRecognition | null;
 }
 
+export interface OcrProjectSource {
+  id: string;
+  entry: string;
+  fileName: string;
+  mediaType: string;
+  pageCount: number;
+}
+
 export interface OcrLogicalPage {
   id: string;
+  sourceId?: string;
   sourcePage: number;
   split: OcrPageSplit;
   transform: OcrPageTransform;
@@ -2764,6 +2773,7 @@ export interface OcrProjectDocument {
   schemaVersion: 1;
   sourceFileName: string;
   sourcePageCount: number;
+  sources?: OcrProjectSource[];
   pages: OcrLogicalPage[];
   cover: OcrCoverTarget | null;
   descriptionXml: string;

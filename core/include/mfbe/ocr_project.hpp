@@ -80,9 +80,18 @@ struct OcrPageArea {
     std::optional<OcrAreaRecognition> recognition;
 };
 
+struct OcrProjectSource {
+    std::string id;                              // stable id within project, e.g. "s_1", "s_2"
+    std::string entry;                           // ZIP path inside archive, e.g. "sources/s_1.pdf"
+    std::string file_name;                       // original user-facing filename
+    std::string media_type = "application/pdf";  // MIME type (application/pdf, image/tiff, ...)
+    int page_count = 1;                          // physical pages/frames inside this source (>= 1)
+};
+
 struct OcrLogicalPage {
     std::string id;
-    int source_page = 1;  // 1-based physical page in source.pdf
+    std::string source_id;  // OcrProjectSource::id (defaults to first source)
+    int source_page = 1;    // 1-based physical page/frame within the referenced source
     OcrPageSplit split{};
     OcrPageTransform transform{};
     OcrScanCleanup cleanup{};
@@ -100,8 +109,9 @@ struct OcrCoverTarget {
 
 struct OcrProjectDocument {
     int schema_version = kProjectSchemaVersion;
-    std::string source_file_name;
-    int source_page_count = 0;
+    std::string source_file_name;  // project/primary source display name (e.g. PDF name or folder)
+    int source_page_count = 0;     // total physical pages across all sources
+    std::vector<OcrProjectSource> sources;
     std::vector<OcrLogicalPage> pages;
     std::optional<OcrCoverTarget> cover;
     std::string description_xml;
@@ -136,25 +146,30 @@ struct ArchiveOpenResult {
     bool ok = false;
     bool unsupported_version = false;
     OcrProjectDocument project;
+    // Maps each declared OcrProjectSource::id to its extracted file path inside `extract_dir`.
+    std::map<std::string, std::filesystem::path> extracted_sources;
     std::string error;
 };
 
-// True if `path` is a valid .fb2ocr archive (has project.xml + source.pdf and no .fb2/.fbd).
+// True if `path` is a valid .fb2ocr archive (has project.xml + at least one embedded source under
+// `sources/` or legacy `source.pdf`, and no .fb2/.fbd entries).
 bool is_ocr_project_archive(const std::filesystem::path& path);
 
-// Validates ZIP/XML limits, parses project.xml, and extracts source.pdf to `extracted_pdf_path`.
+// Validates ZIP/XML limits, parses project.xml, and extracts every declared source file into
+// `extract_dir` (validating file magic headers per media type and enforcing CRC/size/ratio bounds).
 ArchiveOpenResult open_ocr_project_archive(const std::filesystem::path& archive_path,
-                                           const std::filesystem::path& extracted_pdf_path);
+                                           const std::filesystem::path& extract_dir);
 
 using SaveProgressFn = std::function<void(std::uint64_t done_bytes, std::uint64_t total_bytes)>;
 using SaveCancelFn = std::function<bool()>;
 
-// Atomically writes a self-contained .fb2ocr archive (deflated project.xml + stored source.pdf).
-// When `previous_archive_path` exists and contains `source.pdf`, streams `source.pdf` directly
-// with zero-copy pass-through; otherwise streams from `source_pdf_disk_path`.
+// Atomically writes a self-contained .fb2ocr archive (deflated project.xml + stored source files
+// declared in `project.sources`). For each source, prefers zero-copy 64 KiB raw pass-through from
+// `previous_archive_path` when an unmodified stored entry exists; otherwise streams from
+// `source_disk_paths` (keyed by OcrProjectSource::id).
 bool save_ocr_project_archive(const std::filesystem::path& target_path,
                               const OcrProjectDocument& project,
-                              const std::filesystem::path& source_pdf_disk_path,
+                              const std::map<std::string, std::filesystem::path>& source_disk_paths,
                               const std::optional<std::filesystem::path>& previous_archive_path,
                               std::string& error_out, std::uint64_t& bytes_written_out,
                               const SaveProgressFn& on_progress = {},

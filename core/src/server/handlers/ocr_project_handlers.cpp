@@ -488,7 +488,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 fs::remove_all(scratch_dir, rm_ec);
             };
 
-            const fs::path pdf_dst = scratch_dir / "source.pdf";
+            const fs::path pdf_dst = scratch_dir / "sources" / "s_1.pdf";
+            fs::create_directories(pdf_dst.parent_path(), ec);
             std::string source_file_name = "document.pdf";
             std::optional<std::string> effective_password = password_opt;
 
@@ -586,10 +587,13 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             project.schema_version = ocr_project::kProjectSchemaVersion;
             project.source_file_name = source_file_name;
             project.source_page_count = started.pages;
+            project.sources.push_back(ocr_project::OcrProjectSource{
+                "s_1", "sources/s_1.pdf", source_file_name, "application/pdf", started.pages});
             project.pages.reserve(static_cast<std::size_t>(started.pages));
             for (int n = 1; n <= started.pages; ++n) {
                 ocr_project::OcrLogicalPage lp;
                 lp.id = "lp_" + std::to_string(n);
+                lp.source_id = "s_1";
                 lp.source_page = n;
                 if (static_cast<std::size_t>(n - 1) < started.page_info.size()) {
                     lp.has_embedded_text =
@@ -612,9 +616,10 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             project.description_xml = extract_description_xml(synthetic_doc);
             ocr_project::normalize_project(project);
 
+            std::map<std::string, fs::path> source_paths{{"s_1", pdf_dst}};
             auto session = std::make_shared<ocr_project::OcrProjectSession>(
-                session_id, doc_id, scratch_dir, pdf_dst, std::nullopt, project, std::move(worker),
-                owner_client);
+                session_id, doc_id, scratch_dir, std::move(source_paths), std::nullopt, project,
+                std::move(worker), owner_client);
             services.ocr_projects.add(session);
 
             return json{{"opened", true},
@@ -652,8 +657,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 fs::remove_all(scratch_dir, rm_ec);
             };
 
-            const fs::path extracted_pdf = scratch_dir / "source.pdf";
-            const auto opened = ocr_project::open_ocr_project_archive(archive_path, extracted_pdf);
+            const auto opened = ocr_project::open_ocr_project_archive(archive_path, scratch_dir);
             if (!opened.ok) {
                 remove_scratch();
                 if (opened.unsupported_version) {
@@ -662,6 +666,21 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 }
                 throw project_invalid(opened.error, path_utf8);
             }
+            if (opened.project.sources.size() != 1 ||
+                opened.project.sources.front().media_type != "application/pdf") {
+                remove_scratch();
+                throw project_invalid(
+                    "this version currently opens single-PDF .fb2ocr projects; multi-file and "
+                    "image-folder projects require a newer version",
+                    path_utf8);
+            }
+            const auto& primary_source = opened.project.sources.front();
+            const auto src_path_it = opened.extracted_sources.find(primary_source.id);
+            if (src_path_it == opened.extracted_sources.end()) {
+                remove_scratch();
+                throw project_invalid("extracted source PDF is missing from archive", path_utf8);
+            }
+            const fs::path extracted_pdf = src_path_it->second;
 
             control.check_cancelled();
             auto worker = std::make_unique<ocr_project::OcrInteractiveWorker>(
@@ -681,8 +700,11 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             }
 
             ocr_project::OcrProjectDocument project = opened.project;
+            project.sources.front().page_count = started.pages;
             project.source_page_count = started.pages;
+            const std::string primary_source_id = project.sources.front().id;
             for (auto& lp : project.pages) {
+                lp.source_id = primary_source_id;
                 const int sp = std::clamp(lp.source_page, 1, started.pages);
                 lp.source_page = sp;
                 if (static_cast<std::size_t>(sp - 1) < started.page_info.size()) {
@@ -694,6 +716,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 for (int n = 1; n <= started.pages; ++n) {
                     ocr_project::OcrLogicalPage lp;
                     lp.id = "lp_" + std::to_string(n);
+                    lp.source_id = primary_source_id;
                     lp.source_page = n;
                     if (static_cast<std::size_t>(n - 1) < started.page_info.size()) {
                         lp.has_embedded_text =
@@ -717,7 +740,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             project.description_xml = extract_description_xml(synthetic_doc);
 
             auto session = std::make_shared<ocr_project::OcrProjectSession>(
-                session_id, doc_id, scratch_dir, extracted_pdf, archive_path, project,
+                session_id, doc_id, scratch_dir, opened.extracted_sources, archive_path, project,
                 std::move(worker), owner_client);
             services.ocr_projects.add(session);
 
@@ -791,8 +814,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 std::string err;
                 std::uint64_t bytes = 0;
                 const bool ok = ocr_project::save_ocr_project_archive(
-                    target_path, project, session->source_pdf_path(), session->project_path(), err,
-                    bytes,
+                    target_path, project, session->source_disk_paths(), session->project_path(),
+                    err, bytes,
                     [&control](std::uint64_t done, std::uint64_t total) {
                         if (total > 0) {
                             control.progress("save", static_cast<std::int64_t>(done),

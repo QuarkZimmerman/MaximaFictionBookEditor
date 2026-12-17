@@ -131,6 +131,30 @@ bool get_attr_bool(xmlNodePtr node, const char* name, bool fallback = false) {
     return fallback;
 }
 
+bool is_safe_xml_source_entry(std::string_view name) {
+    if (name.empty() || name == "project.xml" || name.front() == '/' || name.front() == '\\' ||
+        name.back() == '/') {
+        return false;
+    }
+    if (name.find('\0') != std::string_view::npos || name.find('\\') != std::string_view::npos) {
+        return false;
+    }
+    std::size_t pos = 0;
+    while (pos <= name.size()) {
+        const std::size_t slash = name.find('/', pos);
+        const std::string_view seg = name.substr(
+            pos, slash == std::string_view::npos ? std::string_view::npos : slash - pos);
+        if (seg.empty() || seg == "." || seg == "..") {
+            return false;
+        }
+        if (slash == std::string_view::npos) {
+            break;
+        }
+        pos = slash + 1;
+    }
+    return true;
+}
+
 std::string node_text_content(xmlNodePtr node) {
     xmlChar* raw = xmlNodeGetContent(node);
     if (raw == nullptr) {
@@ -152,8 +176,20 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
     out += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     out += "<fb2ocr-project version=\"" + std::to_string(doc.schema_version) + "\" xmlns=\"" +
            kProjectNs + "\">\n";
-    out += "  <source filename=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) +
-           "\" pages=\"" + std::to_string(doc.source_page_count) + "\"/>\n";
+    out += "  <sources";
+    if (!doc.source_file_name.empty() &&
+        (doc.sources.size() != 1 || doc.source_file_name != doc.sources.front().file_name)) {
+        out += " name=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) + "\"";
+    }
+    out += ">\n";
+    for (const auto& src : doc.sources) {
+        out += "    <source id=\"" + xml::escape_attribute(sanitize_xml10(src.id)) + "\" entry=\"" +
+               xml::escape_attribute(sanitize_xml10(src.entry)) + "\" filename=\"" +
+               xml::escape_attribute(sanitize_xml10(src.file_name)) + "\" media-type=\"" +
+               xml::escape_attribute(sanitize_xml10(src.media_type)) + "\" pages=\"" +
+               std::to_string(src.page_count) + "\"/>\n";
+    }
+    out += "  </sources>\n";
 
     if (doc.cover.has_value()) {
         out += "  <cover kind=\"" + xml::escape_attribute(doc.cover->kind) + "\" page-id=\"" +
@@ -171,7 +207,8 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
 
     out += "  <pages>\n";
     for (const auto& page : doc.pages) {
-        out += "    <page id=\"" + xml::escape_attribute(page.id) + "\" source-page=\"" +
+        out += "    <page id=\"" + xml::escape_attribute(page.id) + "\" source-id=\"" +
+               xml::escape_attribute(sanitize_xml10(page.source_id)) + "\" source-page=\"" +
                std::to_string(page.source_page) + "\" ignored=\"" + bool_str(page.ignored) +
                "\">\n";
         out += "      <split kind=\"" + xml::escape_attribute(page.split.kind) + "\" ratio=\"" +
@@ -288,9 +325,45 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
         if (child->type != XML_ELEMENT_NODE) {
             continue;
         }
-        if (name_eq(child->name, "source")) {
-            doc.source_file_name = get_attr_str(child, "filename");
-            doc.source_page_count = get_attr_int(child, "pages", 0);
+        if (name_eq(child->name, "sources")) {
+            if (auto project_name = get_attr(child, "name");
+                project_name && !project_name->empty()) {
+                doc.source_file_name = *project_name;
+            }
+            for (xmlNodePtr sn = child->children; sn != nullptr; sn = sn->next) {
+                if (sn->type != XML_ELEMENT_NODE || !name_eq(sn->name, "source")) {
+                    continue;
+                }
+                OcrProjectSource src;
+                src.id = get_attr_str(sn, "id");
+                src.entry = get_attr_str(sn, "entry");
+                if (!src.entry.empty() && !is_safe_xml_source_entry(src.entry)) {
+                    res.error = "project.xml contains unsafe source entry path";
+                    return res;
+                }
+                src.file_name = get_attr_str(sn, "filename");
+                src.media_type = get_attr_str(sn, "media-type", "application/pdf");
+                src.page_count = std::max(1, get_attr_int(sn, "pages", 1));
+                doc.sources.push_back(std::move(src));
+            }
+        } else if (name_eq(child->name, "source")) {
+            // Backward compatibility with early pre-release v1 files that stored a single top-level
+            // <source filename="..." pages="..."/> backed by `source.pdf`.
+            OcrProjectSource src;
+            src.id = get_attr_str(child, "id", "s_1");
+            src.entry = get_attr_str(child, "entry", "source.pdf");
+            if (!is_safe_xml_source_entry(src.entry)) {
+                res.error = "project.xml contains unsafe source entry path";
+                return res;
+            }
+            src.file_name = get_attr_str(child, "filename");
+            src.media_type = get_attr_str(child, "media-type", "application/pdf");
+            src.page_count = std::max(1, get_attr_int(child, "pages", 1));
+            if (doc.source_file_name.empty()) {
+                doc.source_file_name = src.file_name;
+            }
+            doc.source_page_count += src.page_count;
+            doc.sources.push_back(std::move(src));
         } else if (name_eq(child->name, "cover")) {
             OcrCoverTarget cov;
             cov.kind = get_attr_str(child, "kind", "page");
@@ -307,6 +380,7 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                 }
                 OcrLogicalPage page;
                 page.id = get_attr_str(pnode, "id");
+                page.source_id = get_attr_str(pnode, "source-id");
                 page.source_page = get_attr_int(pnode, "source-page", 1);
                 page.ignored = get_attr_bool(pnode, "ignored", false);
 

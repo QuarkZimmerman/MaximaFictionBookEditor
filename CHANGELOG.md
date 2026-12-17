@@ -61,9 +61,11 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     Transforms**, offline **Auto-Analyze Layout** (with optional Ignored header/footer detection
     and Replace/Skip/Cancel conflict dialog), and non-destructive **Scan Cleanup** filters
     (Background normalization, Despeckle, Brightness, Contrast, Invert).
-  - Self-contained **`.fb2ocr`** ZIP64 project format (`project.xml` DEFLATE + unmodified
-    `source.pdf` STORE written atomically with 64 KiB raw pass-through via shared
-    `StreamingZipWriter`), openable via *File -> Open OCR Project...*, *File -> Open*, Recent
+  - Self-contained **`.fb2ocr`** ZIP64 project format (`project.xml` DEFLATE + multi-source
+    `sources/` STORE entries written atomically with 64 KiB raw pass-through via shared
+    `StreamingZipWriter` — storing `sources/s_1.pdf` today while natively supporting multiple
+    embedded PDF/TIFF/JPEG/PNG/WebP source files with per-page source bindings for future
+    image-folder workflows), openable via *File -> Open OCR Project...*, *File -> Open*, Recent
     Files, drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI,
     Linux `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing).
   - **Generate FB2** prompts to save unsaved `.fb2ocr` edits, guards empty zero-area projects

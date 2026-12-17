@@ -53,7 +53,8 @@ json cleanup_to_req_json(const OcrScanCleanup& cl) {
 }  // namespace
 
 OcrProjectSession::OcrProjectSession(std::string session_id, std::string doc_id,
-                                     fs::path scratch_dir, fs::path source_pdf_path,
+                                     fs::path scratch_dir,
+                                     std::map<std::string, fs::path> source_disk_paths,
                                      std::optional<fs::path> project_path,
                                      OcrProjectDocument project,
                                      std::unique_ptr<OcrInteractiveWorker> worker,
@@ -63,7 +64,7 @@ OcrProjectSession::OcrProjectSession(std::string session_id, std::string doc_id,
       owner_client_id_(std::move(owner_client_id)),
       scratch_dir_(std::move(scratch_dir)),
       cache_dir_(scratch_dir_ / "cache"),
-      source_pdf_path_(std::move(source_pdf_path)),
+      source_disk_paths_(std::move(source_disk_paths)),
       project_path_(std::move(project_path)),
       project_(std::move(project)),
       worker_(std::move(worker)) {
@@ -92,22 +93,26 @@ OcrProjectDocument OcrProjectSession::project_snapshot() const {
 
 void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    // Preserve runtime-computed `has_embedded_text` per physical source page when UI sends state.
-    std::map<int, bool> embedded_by_source;
+    // Preserve runtime-computed `has_embedded_text` per (source_id, source_page) and source
+    // declarations when UI syncs edited pages/areas.
+    std::map<std::pair<std::string, int>, bool> embedded_by_source;
     for (const auto& p : project_.pages) {
-        embedded_by_source[p.source_page] = p.has_embedded_text;
+        embedded_by_source[{p.source_id, p.source_page}] = p.has_embedded_text;
     }
     OcrProjectDocument merged = next_project;
+    if (merged.sources.empty()) {
+        merged.sources = project_.sources;
+    }
     if (merged.source_page_count <= 0) {
         merged.source_page_count = project_.source_page_count;
     }
+    normalize_project(merged);
     for (auto& p : merged.pages) {
-        if (const auto it = embedded_by_source.find(p.source_page);
+        if (const auto it = embedded_by_source.find({p.source_id, p.source_page});
             it != embedded_by_source.end()) {
             p.has_embedded_text = it->second;
         }
     }
-    normalize_project(merged);
     project_ = std::move(merged);
 }
 

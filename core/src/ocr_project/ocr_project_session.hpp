@@ -32,7 +32,7 @@ public:
     static constexpr std::uint64_t kMaxDiskCacheBytes = 128ull * 1024 * 1024;  // 128 MiB cap
 
     OcrProjectSession(std::string session_id, std::string doc_id, std::filesystem::path scratch_dir,
-                      std::filesystem::path source_pdf_path,
+                      std::map<std::string, std::filesystem::path> source_disk_paths,
                       std::optional<std::filesystem::path> project_path, OcrProjectDocument project,
                       std::unique_ptr<OcrInteractiveWorker> worker,
                       std::string owner_client_id = {});
@@ -45,7 +45,9 @@ public:
     const std::string& doc_id() const { return doc_id_; }
     const std::string& owner_client_id() const { return owner_client_id_; }
     const std::filesystem::path& scratch_dir() const { return scratch_dir_; }
-    const std::filesystem::path& source_pdf_path() const { return source_pdf_path_; }
+    const std::map<std::string, std::filesystem::path>& source_disk_paths() const {
+        return source_disk_paths_;
+    }
 
     std::optional<std::filesystem::path> project_path() const;
     void set_project_path(std::filesystem::path path);
@@ -84,7 +86,7 @@ private:
     std::string owner_client_id_;
     std::filesystem::path scratch_dir_;
     std::filesystem::path cache_dir_;
-    std::filesystem::path source_pdf_path_;
+    std::map<std::string, std::filesystem::path> source_disk_paths_;
 
     mutable std::mutex state_mutex_;
     std::optional<std::filesystem::path> project_path_;

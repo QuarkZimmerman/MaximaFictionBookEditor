@@ -3,8 +3,11 @@
 #include <mfbe/ocr_project.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <map>
 #include <set>
+#include <string_view>
 
 namespace mfbe::ocr_project {
 namespace {
@@ -75,6 +78,76 @@ bool valid_area_type(const std::string& t) {
 
 bool valid_rec_source(const std::string& s) {
     return s == "ocr" || s == "embedded" || s == "manual";
+}
+
+bool is_safe_archive_entry(std::string_view name) {
+    if (name.empty() || name == "project.xml" || name.front() == '/' || name.front() == '\\' ||
+        name.back() == '/') {
+        return false;
+    }
+    if (name.find('\0') != std::string_view::npos || name.find('\\') != std::string_view::npos) {
+        return false;
+    }
+    std::size_t pos = 0;
+    while (pos <= name.size()) {
+        const std::size_t slash = name.find('/', pos);
+        const std::string_view seg = name.substr(
+            pos, slash == std::string_view::npos ? std::string_view::npos : slash - pos);
+        if (seg.empty() || seg == "." || seg == "..") {
+            return false;
+        }
+        if (slash == std::string_view::npos) {
+            break;
+        }
+        pos = slash + 1;
+    }
+    return true;
+}
+
+std::string default_extension_for_media_type(std::string_view media_type) {
+    if (media_type == "application/pdf") {
+        return ".pdf";
+    }
+    if (media_type == "image/tiff") {
+        return ".tif";
+    }
+    if (media_type == "image/jpeg") {
+        return ".jpg";
+    }
+    if (media_type == "image/png") {
+        return ".png";
+    }
+    if (media_type == "image/webp") {
+        return ".webp";
+    }
+    if (media_type == "image/bmp") {
+        return ".bmp";
+    }
+    if (media_type == "image/gif") {
+        return ".gif";
+    }
+    return ".bin";
+}
+
+json source_to_json(const OcrProjectSource& src) {
+    return json{{"id", src.id},
+                {"entry", src.entry},
+                {"fileName", src.file_name},
+                {"mediaType", src.media_type},
+                {"pageCount", src.page_count}};
+}
+
+OcrProjectSource source_from_json(const json& j) {
+    OcrProjectSource s;
+    if (!j.is_object()) {
+        return s;
+    }
+    s.id = j.value("id", std::string{});
+    s.entry = j.value("entry", std::string{});
+    s.file_name = j.value("fileName", std::string{});
+    s.media_type = j.value("mediaType", std::string("application/pdf"));
+    s.page_count = std::max(1, j.value("pageCount", 1));
+    return s;
 }
 
 json rect_to_json(const NormalizedRect& r) {
@@ -193,6 +266,7 @@ json to_json(const OcrLogicalPage& page) {
     }
     return json{
         {"id", page.id},
+        {"sourceId", page.source_id},
         {"sourcePage", page.source_page},
         {"split", {{"kind", page.split.kind}, {"ratio", page.split.ratio}}},
         {"transform",
@@ -221,6 +295,7 @@ OcrLogicalPage page_from_json(const json& j) {
         return p;
     }
     p.id = j.value("id", std::string{});
+    p.source_id = j.value("sourceId", std::string{});
     p.source_page = std::max(1, j.value("sourcePage", 1));
     if (j.contains("split") && j["split"].is_object()) {
         const auto& s = j["split"];
@@ -260,6 +335,10 @@ OcrLogicalPage page_from_json(const json& j) {
 }
 
 json to_json(const OcrProjectDocument& doc) {
+    json sources = json::array();
+    for (const auto& s : doc.sources) {
+        sources.push_back(source_to_json(s));
+    }
     json pages = json::array();
     for (const auto& p : doc.pages) {
         pages.push_back(to_json(p));
@@ -276,6 +355,7 @@ json to_json(const OcrProjectDocument& doc) {
     return json{{"schemaVersion", doc.schema_version},
                 {"sourceFileName", doc.source_file_name},
                 {"sourcePageCount", doc.source_page_count},
+                {"sources", std::move(sources)},
                 {"pages", std::move(pages)},
                 {"cover", std::move(cover)},
                 {"descriptionXml", doc.description_xml}};
@@ -289,6 +369,13 @@ OcrProjectDocument project_from_json(const json& j) {
     doc.schema_version = j.value("schemaVersion", kProjectSchemaVersion);
     doc.source_file_name = j.value("sourceFileName", std::string{});
     doc.source_page_count = std::max(0, j.value("sourcePageCount", 0));
+    if (j.contains("sources") && j["sources"].is_array()) {
+        for (const auto& item : j["sources"]) {
+            if (item.is_object()) {
+                doc.sources.push_back(source_from_json(item));
+            }
+        }
+    }
     if (j.contains("pages") && j["pages"].is_array()) {
         for (const auto& item : j["pages"]) {
             if (item.is_object()) {
@@ -320,6 +407,62 @@ void normalize_project(OcrProjectDocument& doc) {
         doc.source_page_count = 0;
     }
 
+    // Ensure at least one source exists (synthesizing the default single PDF source for legacy
+    // callers that only populated source_file_name / source_page_count).
+    if (doc.sources.empty()) {
+        int inferred_pages = doc.source_page_count;
+        if (inferred_pages <= 0) {
+            for (const auto& p : doc.pages) {
+                inferred_pages = std::max(inferred_pages, p.source_page);
+            }
+        }
+        OcrProjectSource single;
+        single.id = "s_1";
+        single.entry = "sources/s_1.pdf";
+        single.file_name = doc.source_file_name.empty() ? "source.pdf" : doc.source_file_name;
+        single.media_type = "application/pdf";
+        single.page_count = std::max(1, inferred_pages);
+        doc.sources.push_back(std::move(single));
+    }
+
+    std::set<std::string> used_source_ids;
+    std::set<std::string> used_source_entries;
+    std::map<std::string, int> pages_by_source_id;
+    int next_source_num = 1;
+    int total_source_pages = 0;
+    for (auto& src : doc.sources) {
+        if (src.id.empty() || !used_source_ids.insert(src.id).second) {
+            std::string candidate;
+            do {
+                candidate = "s_" + std::to_string(next_source_num++);
+            } while (!used_source_ids.insert(candidate).second);
+            src.id = std::move(candidate);
+        }
+        if (src.media_type.empty()) {
+            src.media_type = "application/pdf";
+        }
+        if (src.file_name.empty()) {
+            src.file_name = src.id + default_extension_for_media_type(src.media_type);
+        }
+        if (!is_safe_archive_entry(src.entry) || !used_source_entries.insert(src.entry).second) {
+            const std::string ext = default_extension_for_media_type(src.media_type);
+            std::string candidate = "sources/" + src.id + ext;
+            int suffix = 2;
+            while (!used_source_entries.insert(candidate).second) {
+                candidate = "sources/" + src.id + "_" + std::to_string(suffix++) + ext;
+            }
+            src.entry = std::move(candidate);
+        }
+        src.page_count = std::max(1, src.page_count);
+        pages_by_source_id[src.id] = src.page_count;
+        total_source_pages += src.page_count;
+    }
+    if (doc.source_file_name.empty() && !doc.sources.empty()) {
+        doc.source_file_name = doc.sources.front().file_name;
+    }
+    doc.source_page_count = total_source_pages;
+    const std::string default_source_id = doc.sources.front().id;
+
     std::set<std::string> used_page_ids;
     int next_page_num = 1;
     for (auto& page : doc.pages) {
@@ -330,11 +473,12 @@ void normalize_project(OcrProjectDocument& doc) {
             } while (!used_page_ids.insert(candidate).second);
             page.id = std::move(candidate);
         }
-        if (doc.source_page_count > 0) {
-            page.source_page = std::clamp(page.source_page, 1, doc.source_page_count);
-        } else {
-            page.source_page = std::max(1, page.source_page);
+        if (page.source_id.empty() ||
+            pages_by_source_id.find(page.source_id) == pages_by_source_id.end()) {
+            page.source_id = default_source_id;
         }
+        const int max_source_page = pages_by_source_id[page.source_id];
+        page.source_page = std::clamp(page.source_page, 1, std::max(1, max_source_page));
         if (!valid_split_kind(page.split.kind)) {
             page.split.kind = "none";
         }

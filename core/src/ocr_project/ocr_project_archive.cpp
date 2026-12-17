@@ -1,6 +1,6 @@
 // Feature 025 (T045; contracts/project-format.md §1):
-// .fb2ocr archive sniffer, hostile-archive validator, scratch source.pdf extractor, and
-// atomic streaming writer with zero-copy 64 KiB raw pass-through for unchanged source.pdf.
+// Multi-source .fb2ocr archive sniffer, hostile-archive validator, scratch source extractor, and
+// atomic streaming writer with zero-copy 64 KiB raw pass-through for unchanged embedded sources.
 #include <mfbe/archive.hpp>
 #include <mfbe/atomic_file.hpp>
 #include <mfbe/ocr_project.hpp>
@@ -11,11 +11,14 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <zlib.h>
 
 namespace mfbe::ocr_project {
@@ -55,6 +58,15 @@ bool has_unsafe_entry_name(std::string_view name) {
     return false;
 }
 
+bool is_source_entry_path(std::string_view name) {
+    if (name == "source.pdf") {
+        return true;
+    }
+    constexpr std::string_view kPrefix = "sources/";
+    return name.size() > kPrefix.size() && name.substr(0, kPrefix.size()) == kPrefix &&
+           name.back() != '/';
+}
+
 std::string lower_ascii(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -73,7 +85,7 @@ std::uint16_t read_u16(const unsigned char* p) {
 }
 
 // Extracts one STORE or DEFLATE ZIP entry directly to `dst_path` in 64 KiB chunks while checking
-// uncompressed size bounds and CRC-32 (never loading large PDFs into RAM).
+// uncompressed size bounds and CRC-32 (never loading large source files into RAM).
 bool stream_extract_entry_to_file(const fs::path& zip_path, const archive::SourceCdRecord& rec,
                                   const fs::path& dst_path, std::uint64_t max_bytes,
                                   std::string& error_out) {
@@ -229,19 +241,81 @@ bool stream_extract_entry_to_file(const fs::path& zip_path, const archive::Sourc
     return true;
 }
 
-bool has_pdf_header(const fs::path& pdf_path) {
-    std::ifstream in(pdf_path, std::ios::binary);
+bool validate_source_magic(const fs::path& file_path, std::string_view media_type,
+                           std::string& error_out) {
+    std::ifstream in(file_path, std::ios::binary);
     if (!in) {
+        error_out = "cannot read extracted source file";
         return false;
     }
-    std::string head(1024, '\0');
-    in.read(head.data(), static_cast<std::streamsize>(head.size()));
-    const std::streamsize got = in.gcount();
-    if (got < 5) {
+    std::array<unsigned char, 1024> head{};
+    in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
+    const auto got = static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount()));
+    if (got == 0) {
+        error_out = "embedded source file is empty";
         return false;
     }
-    head.resize(static_cast<std::size_t>(got));
-    return head.find("%PDF-") != std::string::npos;
+    const std::string mime = lower_ascii(std::string(media_type));
+    if (mime == "application/pdf") {
+        const std::string_view view(reinterpret_cast<const char*>(head.data()), got);
+        if (view.find("%PDF-") == std::string_view::npos) {
+            error_out = "embedded PDF source does not have a valid %PDF- header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/png") {
+        static constexpr unsigned char kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        if (got < sizeof(kPngSig) || std::memcmp(head.data(), kPngSig, sizeof(kPngSig)) != 0) {
+            error_out = "embedded PNG source does not have a valid PNG header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/jpeg" || mime == "image/jpg") {
+        if (got < 3 || head[0] != 0xFF || head[1] != 0xD8 || head[2] != 0xFF) {
+            error_out = "embedded JPEG source does not have a valid JPEG header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/tiff") {
+        const bool le =
+            got >= 4 && head[0] == 'I' && head[1] == 'I' &&
+            ((head[2] == 0x2A && head[3] == 0x00) || (head[2] == 0x2B && head[3] == 0x00));
+        const bool be =
+            got >= 4 && head[0] == 'M' && head[1] == 'M' &&
+            ((head[2] == 0x00 && head[3] == 0x2A) || (head[2] == 0x00 && head[3] == 0x2B));
+        if (!le && !be) {
+            error_out = "embedded TIFF source does not have a valid TIFF header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/webp") {
+        if (got < 12 || std::memcmp(head.data(), "RIFF", 4) != 0 ||
+            std::memcmp(head.data() + 8, "WEBP", 4) != 0) {
+            error_out = "embedded WebP source does not have a valid RIFF/WEBP header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/bmp") {
+        if (got < 2 || head[0] != 'B' || head[1] != 'M') {
+            error_out = "embedded BMP source does not have a valid BM header";
+            return false;
+        }
+        return true;
+    }
+    if (mime == "image/gif") {
+        if (got < 6 || (std::memcmp(head.data(), "GIF87a", 6) != 0 &&
+                        std::memcmp(head.data(), "GIF89a", 6) != 0)) {
+            error_out = "embedded GIF source does not have a valid GIF header";
+            return false;
+        }
+        return true;
+    }
+    return true;
 }
 
 }  // namespace
@@ -266,7 +340,7 @@ bool is_ocr_project_archive(const fs::path& path) {
         const auto records = archive::read_source_central_directory(
             in, static_cast<std::uint64_t>(sz), platform::utf8_from_path(path));
         bool has_project_xml = false;
-        bool has_source_pdf = false;
+        bool has_source_entry = false;
         for (const auto& r : records) {
             if (has_unsafe_entry_name(r.raw_name)) {
                 return false;
@@ -276,18 +350,18 @@ bool is_ocr_project_archive(const fs::path& path) {
             }
             if (r.raw_name == "project.xml") {
                 has_project_xml = true;
-            } else if (r.raw_name == "source.pdf") {
-                has_source_pdf = true;
+            } else if (is_source_entry_path(r.raw_name)) {
+                has_source_entry = true;
             }
         }
-        return has_project_xml && has_source_pdf;
+        return has_project_xml && has_source_entry;
     } catch (...) {
         return false;
     }
 }
 
 ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
-                                           const fs::path& extracted_pdf_path) {
+                                           const fs::path& extract_dir) {
     ArchiveOpenResult res;
     std::error_code ec;
     if (!fs::is_regular_file(archive_path, ec)) {
@@ -322,10 +396,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
         return res;
     }
 
-    std::set<std::string> seen_names;
-    const archive::SourceCdRecord* xml_rec = nullptr;
-    const archive::SourceCdRecord* pdf_rec = nullptr;
-
+    std::map<std::string, const archive::SourceCdRecord*> by_name;
     for (const auto& rec : records) {
         if (has_unsafe_entry_name(rec.raw_name)) {
             res.error = "archive contains unsafe path traversal entry";
@@ -335,21 +406,18 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
             res.error = "encrypted .fb2ocr archives are not supported";
             return res;
         }
-        if (!seen_names.insert(rec.raw_name).second) {
+        if (!by_name.emplace(rec.raw_name, &rec).second) {
             res.error = "archive contains duplicate entry: " + rec.raw_name;
             return res;
         }
-        if (rec.raw_name == "project.xml") {
-            xml_rec = &rec;
-        } else if (rec.raw_name == "source.pdf") {
-            pdf_rec = &rec;
-        }
     }
 
-    if (xml_rec == nullptr || pdf_rec == nullptr) {
-        res.error = "archive is missing required project.xml or source.pdf";
+    const auto xml_it = by_name.find("project.xml");
+    if (xml_it == by_name.end()) {
+        res.error = "archive is missing required project.xml";
         return res;
     }
+    const archive::SourceCdRecord* xml_rec = xml_it->second;
     if (xml_rec->uncompressed_size > kMaxProjectXmlBytes) {
         res.error = "project.xml exceeds 128 MiB limit";
         return res;
@@ -361,8 +429,8 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
         return res;
     }
 
-    // Extract project.xml into a temporary scratch sibling and parse with hardened libxml2.
-    const fs::path xml_tmp = extracted_pdf_path.parent_path() / "project_read.xml";
+    fs::create_directories(extract_dir, ec);
+    const fs::path xml_tmp = extract_dir / "project_read.xml";
     std::string extract_err;
     if (!stream_extract_entry_to_file(archive_path, *xml_rec, xml_tmp, kMaxProjectXmlBytes,
                                       extract_err)) {
@@ -392,34 +460,87 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
         res.error = parsed.error;
         return res;
     }
-
-    // Stream source.pdf directly to scratch folder and verify %PDF- header.
-    if (!stream_extract_entry_to_file(archive_path, *pdf_rec, extracted_pdf_path, kMaxArchiveBytes,
-                                      extract_err)) {
-        std::error_code rm_ec;
-        fs::remove(extracted_pdf_path, rm_ec);
-        res.error = extract_err;
+    if (parsed.project.sources.empty()) {
+        res.error = "project.xml declares no source files";
         return res;
     }
-    if (!has_pdf_header(extracted_pdf_path)) {
+
+    // Resolve and extract every declared source file, enforcing total archive bounds and validating
+    // magic headers per declared media type.
+    std::vector<fs::path> created_files;
+    auto cleanup_extracted = [&] {
         std::error_code rm_ec;
-        fs::remove(extracted_pdf_path, rm_ec);
-        res.error = "embedded source.pdf does not have a valid %PDF- header";
-        return res;
+        for (const auto& f : created_files) {
+            fs::remove(f, rm_ec);
+        }
+    };
+
+    std::uint64_t total_extracted = xml_rec->uncompressed_size;
+    std::map<std::string, fs::path> extracted_map;
+    for (const auto& src : parsed.project.sources) {
+        if (has_unsafe_entry_name(src.entry) || src.entry == "project.xml" ||
+            src.entry.back() == '/') {
+            cleanup_extracted();
+            res.error = "project.xml declares unsafe source entry: " + src.entry;
+            return res;
+        }
+        const auto rec_it = by_name.find(src.entry);
+        if (rec_it == by_name.end()) {
+            cleanup_extracted();
+            res.error = "archive is missing declared source entry: " + src.entry;
+            return res;
+        }
+        const archive::SourceCdRecord* rec = rec_it->second;
+        if (rec->uncompressed_size > kMaxArchiveBytes ||
+            total_extracted > kMaxArchiveBytes - rec->uncompressed_size) {
+            cleanup_extracted();
+            res.error = "extracted project sources exceed 2 GiB limit";
+            return res;
+        }
+        total_extracted += rec->uncompressed_size;
+
+        const fs::path dst_path = extract_dir / platform::path_from_utf8(src.entry);
+        if (!stream_extract_entry_to_file(archive_path, *rec, dst_path, kMaxArchiveBytes,
+                                          extract_err)) {
+            cleanup_extracted();
+            res.error = extract_err;
+            return res;
+        }
+        created_files.push_back(dst_path);
+
+        std::string magic_err;
+        if (!validate_source_magic(dst_path, src.media_type, magic_err)) {
+            cleanup_extracted();
+            res.error = magic_err;
+            return res;
+        }
+        extracted_map[src.id] = dst_path;
     }
 
     res.ok = true;
     res.project = std::move(parsed.project);
+    res.extracted_sources = std::move(extracted_map);
     return res;
 }
 
-bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocument& project,
-                              const fs::path& source_pdf_disk_path,
+bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocument& input_project,
+                              const std::map<std::string, fs::path>& source_disk_paths,
                               const std::optional<fs::path>& previous_archive_path,
                               std::string& error_out, std::uint64_t& bytes_written_out,
                               const SaveProgressFn& on_progress, const SaveCancelFn& is_cancelled) {
     bytes_written_out = 0;
     const std::string target_label = platform::utf8_from_path(target_path);
+
+    OcrProjectDocument project = input_project;
+    normalize_project(project);
+    // Upgrade legacy top-level `source.pdf` entry names to canonical `sources/s_1.pdf` on save so
+    // every saved archive follows the multi-source `sources/` layout cleanly.
+    for (auto& src : project.sources) {
+        if (src.entry == "source.pdf") {
+            src.entry = "sources/" + src.id + ".pdf";
+        }
+    }
+    normalize_project(project);
 
     // Serialize and self-verify project.xml with hardened libxml2 before touching disk.
     const std::string xml_bytes = serialize_project_xml(project);
@@ -429,10 +550,10 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
         return false;
     }
 
-    // Prefer zero-copy 64 KiB raw pass-through of `source.pdf` from `previous_archive_path` when
-    // available and stored cleanly; otherwise stream `source_pdf_disk_path` as STORE.
+    // Index cleanly stored entries in `previous_archive_path` (if available) for zero-copy 64 KiB
+    // raw pass-through per source file.
     std::ifstream prev_stream;
-    std::optional<archive::SourceCdRecord> raw_pdf_rec;
+    std::map<std::string, archive::SourceCdRecord> prev_stored_records;
     if (previous_archive_path.has_value()) {
         std::error_code ec;
         const auto sz = fs::file_size(*previous_archive_path, ec);
@@ -444,43 +565,91 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
                         prev_stream, static_cast<std::uint64_t>(sz),
                         platform::utf8_from_path(*previous_archive_path));
                     for (const auto& r : recs) {
-                        if (r.raw_name == "source.pdf" && r.method == 0 &&
-                            (r.flags & 0x0001u) == 0) {
-                            raw_pdf_rec = r;
-                            break;
+                        if (r.method == 0 && (r.flags & 0x0001u) == 0 &&
+                            !has_unsafe_entry_name(r.raw_name)) {
+                            prev_stored_records[r.raw_name] = r;
                         }
                     }
                 } catch (...) {
-                    raw_pdf_rec.reset();
+                    prev_stored_records.clear();
                 }
             }
         }
-        if (!raw_pdf_rec.has_value() && prev_stream.is_open()) {
+        if (prev_stored_records.empty() && prev_stream.is_open()) {
             prev_stream.close();
         }
     }
 
+    struct WritePlan {
+        std::string target_entry;
+        const archive::SourceCdRecord* raw_rec = nullptr;
+        fs::path disk_path;
+    };
+    std::vector<WritePlan> plans;
+    plans.reserve(project.sources.size());
+
     std::uint64_t total_bytes = xml_bytes.size();
-    if (raw_pdf_rec.has_value()) {
-        total_bytes += raw_pdf_rec->compressed_size;
-    } else {
-        std::error_code ec;
-        if (!fs::is_regular_file(source_pdf_disk_path, ec)) {
-            error_out = "source PDF is unavailable on disk";
-            return false;
+    bool uses_prev_stream = false;
+
+    for (const auto& src : project.sources) {
+        WritePlan plan;
+        plan.target_entry = src.entry;
+
+        if (const auto it = prev_stored_records.find(src.entry); it != prev_stored_records.end()) {
+            plan.raw_rec = &it->second;
+            total_bytes += it->second.compressed_size;
+            uses_prev_stream = true;
+        } else if (project.sources.size() == 1 && src.media_type == "application/pdf") {
+            if (const auto legacy_it = prev_stored_records.find("source.pdf");
+                legacy_it != prev_stored_records.end()) {
+                plan.raw_rec = &legacy_it->second;
+                total_bytes += legacy_it->second.compressed_size;
+                uses_prev_stream = true;
+            }
         }
-        const auto pdf_sz = fs::file_size(source_pdf_disk_path, ec);
-        if (ec) {
-            error_out = "cannot read source PDF size";
-            return false;
+
+        if (plan.raw_rec == nullptr) {
+            const auto disk_it = source_disk_paths.find(src.id);
+            if (disk_it == source_disk_paths.end()) {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "source file is unavailable on disk: " + src.id;
+                return false;
+            }
+            std::error_code ec;
+            if (!fs::is_regular_file(disk_it->second, ec)) {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "source file is unavailable on disk: " + src.file_name;
+                return false;
+            }
+            const auto file_sz = fs::file_size(disk_it->second, ec);
+            if (ec) {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "cannot read source file size: " + src.file_name;
+                return false;
+            }
+            plan.disk_path = disk_it->second;
+            total_bytes += static_cast<std::uint64_t>(file_sz);
         }
-        total_bytes += static_cast<std::uint64_t>(pdf_sz);
+        plans.push_back(std::move(plan));
+    }
+
+    if (!uses_prev_stream && prev_stream.is_open()) {
+        prev_stream.close();
     }
 
     fs::path temp_path;
     try {
         temp_path = atomic_file::make_sibling_temp_path(target_path);
     } catch (const std::exception& e) {
+        if (prev_stream.is_open()) {
+            prev_stream.close();
+        }
         error_out = e.what();
         return false;
     }
@@ -497,10 +666,15 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
             archive::StreamingZipWriter writer(temp_path, target_label, on_progress, is_cancelled,
                                                total_bytes);
             writer.write_memory_entry("project.xml", /*deflate=*/true, xml_bytes);
-            if (raw_pdf_rec.has_value()) {
-                writer.write_raw_from_source(prev_stream, *raw_pdf_rec);
-            } else {
-                writer.write_disk_file("source.pdf", /*deflate=*/false, source_pdf_disk_path);
+            for (const auto& plan : plans) {
+                if (plan.raw_rec != nullptr) {
+                    const std::string override_name = plan.raw_rec->raw_name == plan.target_entry
+                                                          ? std::string{}
+                                                          : plan.target_entry;
+                    writer.write_raw_from_source(prev_stream, *plan.raw_rec, override_name);
+                } else {
+                    writer.write_disk_file(plan.target_entry, /*deflate=*/false, plan.disk_path);
+                }
             }
             writer.finish();
         }

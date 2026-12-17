@@ -720,9 +720,11 @@ uses Automatic OCR.
   Layout** (prompting to Replace, Skip, or Cancel when areas already exist).
 - **Self-contained `.fb2ocr` projects**: save and reopen projects via *File > Save*, *File > Save
   As…*, *File > Open…*, *File > Open OCR Project…*, Recent files, or OS file associations (for
-  installed MSI, DEB, RPM, AppImage, and DMG builds). Each `.fb2ocr` ZIP embeds the original PDF
-  alongside `project.xml` (areas, language tags, edited texts, transforms, cover selection, and
-  book metadata) so projects remain completely portable even after the source PDF moves.
+  installed MSI, DEB, RPM, AppImage, and DMG builds). Each `.fb2ocr` ZIP embeds its original source
+  files under `sources/` (the source PDF today, and natively structured to hold multiple PDF or
+  TIFF/JPEG/PNG/WebP source files in future versions) alongside `project.xml` (source manifest,
+  per-page source bindings, areas, language tags, edited texts, transforms, cover selection, and
+  book metadata) so projects remain completely portable even after the original files move.
 - **Generate FB2**: click **Generate FB2** (or *OCR > Generate FB2…*), save if dirty, optionally
   toggle *Rejoin end-of-line hyphens* and *Merge paragraphs across pages*, recognize any remaining
   unrecognized areas while preserving edited text, and transition straight into normal FB2 editing
