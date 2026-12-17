@@ -468,15 +468,125 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     await expect(page.getByTestId('ocr-empty-project-dialog')).toHaveCount(0);
     await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr');
 
-    // Draw a Text area over searchable content and extract embedded PDF text directly.
+    // Draw a Text area over searchable content: verify [Recognized | Embedded] switcher + preview + Copy Embedded Text.
     const areaId = await drawArea(page, 'ocr-tb-tool-text', 0.05, 0.05, 0.95, 0.9);
+    await expect(page.getByTestId(`ocr-verify-embedded-bar-${areaId}`)).toBeVisible();
+    const embeddedTab = page.getByTestId(`ocr-verify-tab-embedded-${areaId}`);
+    await embeddedTab.click();
+    const embeddedPreview = page.getByTestId(`ocr-verify-embedded-text-${areaId}`);
+    await expect(embeddedPreview).toBeVisible({ timeout: 15_000 });
+    await expect(embeddedPreview).toHaveAttribute('readonly', '');
+    await expect
+      .poll(async () => (await embeddedPreview.inputValue()).trim().length, { timeout: 15_000 })
+      .toBeGreaterThan(10);
+
+    // Switching back to Recognized before copying must still leave Recognized empty (read-only preview!).
+    await page.getByTestId(`ocr-verify-tab-recognized-${areaId}`).click();
+    const textarea = page.getByTestId(`ocr-verify-textarea-${areaId}`);
+    await expect(textarea).toHaveValue('');
+
+    // Clicking Copy Embedded Text copies the embedded text into the editable Recognized textarea.
     const extractBtn = page.getByTestId(`ocr-verify-extract-${areaId}`);
     await expect(extractBtn).toBeEnabled({ timeout: 10_000 });
     await extractBtn.click();
 
-    const textarea = page.getByTestId(`ocr-verify-textarea-${areaId}`);
     await expect
       .poll(async () => (await textarea.inputValue()).trim().length, { timeout: 15_000 })
       .toBeGreaterThan(10);
+  });
+
+  test('New OCR split button, Mark Entire Page as Image, Cover clearing guard, Recognize All, and Verification spellcheck', async ({
+    core,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await core.openApp(page);
+    await waitForStartupDocument(page);
+
+    // 1. Toolbar New split button offers OCR option with its own icon and does not touch Startup mode.
+    await page.getByTestId('toolbar-file.new-dropdown').click();
+    await expect(page.getByTestId('toolbar-file.new-menu-ocr')).toBeVisible();
+    await page.getByTestId('toolbar-file.new-menu-ocr').click();
+    await expect(page.getByTestId('toolbar-file.new')).toHaveAttribute('data-active-action', 'ocr');
+    await expect(page.getByTestId('toolbar-file.new').locator('img')).toHaveAttribute(
+      'src',
+      /id_file_new_ocr\.png/,
+    );
+
+    // 2. Click the primary New button (now in OCR mode) to open a scan-only PDF directly in Manual OCR:
+    // verify Embedded switcher is hidden when page has no embedded text.
+    await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('scan-en-10p.pdf')] });
+    await page.getByTestId('toolbar-file.new').click();
+    await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
+    await waitForPageImageLoaded(page);
+
+    const p1TextId = await drawArea(page, 'ocr-tb-tool-text', 0.08, 0.08, 0.92, 0.45);
+    await expect(page.getByTestId(`ocr-verify-embedded-bar-${p1TextId}`)).toHaveCount(0);
+
+    // 3. Mark Entire Page as Image confirms before clearing existing areas, then replaces with full-page Image.
+    const firstPageItem = page.locator('[data-testid^="ocr-page-item-"]').first();
+    await firstPageItem.click({ button: 'right' });
+    await page.getByTestId('ocr-page-context-menu-markAsImage').click();
+    await expect(page.getByTestId('ocr-page-image-confirm')).toBeVisible();
+    await page.getByTestId('ocr-page-image-confirm').getByRole('button', { name: 'Yes' }).click();
+    await expect(page.getByTestId('ocr-page-image-confirm')).toHaveCount(0);
+    const areaBoxes = page.locator('[data-testid^="ocr-area-"][data-area-type]');
+    await expect(areaBoxes).toHaveCount(1);
+    await expect(areaBoxes.first()).toHaveAttribute('data-area-type', 'image');
+
+    // 4. Set Page as Cover confirms before clearing the full-page Image area, then sets full-page Cover.
+    await firstPageItem.click({ button: 'right' });
+    await page.getByTestId('ocr-page-context-menu-cover').click();
+    await expect(page.getByTestId('ocr-cover-clear-confirm')).toBeVisible();
+    await page.getByTestId('ocr-cover-clear-confirm').getByRole('button', { name: 'Yes' }).click();
+    await expect(page.getByTestId('ocr-cover-clear-confirm')).toHaveCount(0);
+    await expect(areaBoxes).toHaveCount(0);
+    await expect(page.getByTestId('ocr-page-full-cover-badge')).toBeVisible();
+
+    // 5. Switch to page 2, draw two Text areas over printed lines, and recognize both at once via Verification Recognize All.
+    await page.getByTestId('ocr-tb-next-page').click();
+    const p2Area1 = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.06, 0.94, 0.26);
+    const p2Area2 = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.27, 0.94, 0.62);
+    const recognizeAllBtn = page.getByTestId('ocr-verify-recognize-all');
+    await expect(recognizeAllBtn).toBeEnabled();
+    await recognizeAllBtn.click();
+
+    const p2Ta1 = page.getByTestId(`ocr-verify-textarea-${p2Area1}`);
+    const p2Ta2 = page.getByTestId(`ocr-verify-textarea-${p2Area2}`);
+    await expect
+      .poll(async () => (await p2Ta1.inputValue()).trim().length, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    await expect
+      .poll(async () => (await p2Ta2.inputValue()).trim().length, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    // Once all areas on page 2 are recognized, Recognize All becomes disabled cleanly.
+    await expect(recognizeAllBtn).toBeDisabled();
+
+    // 6. Hunspell spellcheck underlines an unknown word in Recognized Text and supports right-click Ignore all.
+    await p2Ta1.fill('Hello zzzmisspelledword');
+    const spellMark = page
+      .getByTestId(`ocr-verify-backdrop-${p2Area1}`)
+      .locator('[data-spell-error="true"]');
+    await expect(spellMark).toHaveCount(1, { timeout: 10_000 });
+    await expect(spellMark).toHaveAttribute('data-spell-word', 'zzzmisspelledword');
+
+    // Place caret inside the misspelled word and right-click to open the spelling context menu.
+    await p2Ta1.evaluate((el) => {
+      const ta = el as unknown as {
+        focus: () => void;
+        setSelectionRange: (start: number, end: number) => void;
+      };
+      ta.focus();
+      ta.setSelectionRange(10, 10);
+    });
+    await p2Ta1.click({ button: 'right' });
+    await expect(page.getByTestId('ocr-verify-context-menu')).toBeVisible();
+    await expect(page.getByTestId('ocr-verify-context-menu-spelling-ignore-all')).toBeVisible();
+    await expect(page.getByTestId('ocr-verify-context-menu-spelling-add')).toBeVisible();
+    await page.getByTestId('ocr-verify-context-menu-spelling-ignore-all').click();
+    await expect(spellMark).toHaveCount(0, { timeout: 5_000 });
   });
 });

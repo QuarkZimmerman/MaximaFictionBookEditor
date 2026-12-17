@@ -122,7 +122,7 @@ import {
   type ToolCallOutcome,
   type ToolErrorEnvelope,
 } from './catalogue';
-import { OcrAreaTextDraft } from './ocrAreaDraft';
+import { MAX_OCR_SELECTION_EXCERPT_CHARS, OcrAreaTextDraft } from './ocrAreaDraft';
 import {
   appliedLine,
   assertChatRequestPrivate,
@@ -302,6 +302,8 @@ export interface StartRequestOptions {
    * `preparing` step classifies (US5).
    */
   selection?: SelectionSnapshot | null;
+  /** Optional plain-text excerpt selected inside an OCR Verification Pane textarea. */
+  ocrSelectionExcerpt?: string;
 }
 
 /** The request as the popup and the panel follow it live (`store.ai.request`). */
@@ -1351,7 +1353,13 @@ class RequestRun {
       selection: holder,
       context: () =>
         (isOcr && this.ocrDraft && this.context
-          ? { ...this.context, activeArea: this.ocrDraft.activeAreaSummary() }
+          ? {
+              ...this.context,
+              activeArea: this.ocrDraft.activeAreaSummary(),
+              ...(this.ocrDraft.referencedAreaSummaries().length > 0
+                ? { referencedAreas: this.ocrDraft.referencedAreaSummaries() }
+                : {}),
+            }
           : this.context) as unknown as Record<string, unknown>,
       changesInThisRequest: () => session.changesInThisRequest,
       startedAt: this.startedAt,
@@ -1411,6 +1419,13 @@ class RequestRun {
         path: this.caret.path,
         xml: await toXml([this.caret.node]),
       });
+    } else if (
+      isOcr &&
+      options.ocrSelectionExcerpt &&
+      options.ocrSelectionExcerpt.trim().length > 0
+    ) {
+      const snippet = options.ocrSelectionExcerpt.slice(0, MAX_OCR_SELECTION_EXCERPT_CHARS);
+      user = `${options.instruction}\n\nSelected excerpt:\n"""\n${snippet}\n"""`;
     } else {
       user = options.instruction;
     }
@@ -2480,13 +2495,14 @@ class RequestRun {
       if (!docChanged && !ocrChanged) {
         result = await session.commit();
       } else {
+        const focus = this.ocrDraft.focusAfterCommit();
         this.ocrCommitted = {
           beforeProject,
           afterProject,
           beforeModified: this.ocrDraft.beforeModified,
           sessionId: this.ocrDraft.sessionId,
-          pageId: this.ocrDraft.pageId,
-          areaId: this.ocrDraft.areaId,
+          pageId: focus.pageId,
+          areaId: focus.areaId,
           docChanged,
           ocrChanged,
         };

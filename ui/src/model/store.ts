@@ -28,6 +28,8 @@ import type {
 
 export type { EditorMode } from '@/features/package/packageSessionModel';
 export type { ViewId } from '@/rpc/types';
+/** Toolbar New split button mode (kept distinct from `StartupMode` so Startup settings stay unaffected). */
+export type ToolbarNewAction = StartupMode | 'ocr';
 export type ConnectionStatus = RpcConnectionStatus;
 export type InsertMode = 'insert' | 'overwrite';
 export type FileKind = Document['fileKind'];
@@ -256,8 +258,8 @@ export interface AppState {
   ai: AssistantState;
   /** Feature 022 / 025: active editor mode ('fb2', 'package', or 'ocr'). */
   editorMode: EditorMode;
-  /** Feature 022: active icon/action on the toolbar New split button ('fb2' or 'package'). */
-  toolbarNewAction: StartupMode;
+  /** Feature 022 / 025: active icon/action on the toolbar New split button ('fb2', 'package', or 'ocr'). */
+  toolbarNewAction: ToolbarNewAction;
   /** Feature 022: active FBD ZIP package state (non-null iff editorMode === 'package'). */
   packageState: FbdPackageUiState | null;
   /** Feature 025: active Manual OCR editor state (non-null iff editorMode === 'ocr'). */
@@ -799,8 +801,8 @@ export const actions = {
     store.setState({ uiLanguage });
   },
 
-  /** Feature 022: updates the toolbar New split button's active mode ('fb2' | 'package'). */
-  setToolbarNewAction(store: AppStore, toolbarNewAction: StartupMode): void {
+  /** Feature 022 / 025: updates the toolbar New split button's active mode ('fb2' | 'package' | 'ocr'). */
+  setToolbarNewAction(store: AppStore, toolbarNewAction: ToolbarNewAction): void {
     store.setState({ toolbarNewAction });
   },
 

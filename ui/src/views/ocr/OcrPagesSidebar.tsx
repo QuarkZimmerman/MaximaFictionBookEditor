@@ -26,6 +26,7 @@ import {
   analyzePagesWithConflictCheck,
   autoDeskewPages,
   clearAreasForPageIds,
+  markPageAsImage,
   recognizePages,
   resetPagesTransforms,
   rotatePages,
@@ -174,6 +175,12 @@ export function OcrPagesSidebar() {
         run: () => void toggleFullPageCoverCleanup(ctx, menuPage.id),
       });
     }
+    items.push({
+      id: 'markAsImage',
+      label: t('ocrEditor.pages.context.markAsImage'),
+      enabled: !runLocked,
+      run: () => void markPageAsImage(ctx, menuPage.id),
+    });
     const targetPages = pages.filter((p) => targetIds.includes(p.id));
     const analyzablePages = targetPages.filter(
       (p) => !p.ignored && !(cover?.kind === 'page' && cover.pageId === p.id),

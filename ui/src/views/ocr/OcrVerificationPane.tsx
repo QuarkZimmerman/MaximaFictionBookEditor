@@ -4,75 +4,108 @@
  *
  * Lives exclusively inside the lazy `ocr-editor` chunk (`src/views/ocr/`). Lists all `Text` and
  * `Notes` areas of the active page in ascending reading order with numbered headers, status and
- * missing-language-pack badges, single-area Recognize / Extract Embedded Text buttons, editable
- * plain-text textarea fields with synchronized low-confidence (`conf < 75`) highlight
- * backdrops, bi-directional area focus sync with `OcrPageView`, and cross-area/cross-page
- * **Next uncertain word** stepping.
+ * missing-language-pack badges, page-level **Recognize All** (pending & stale non-edited),
+ * single-area Recognize, conditional `[ Recognized | Embedded ]` preview + **Copy Embedded Text**
+ * controls when the page contains a PDF text layer, live Hunspell spellcheck underlines with
+ * right-click suggestions / Ignore all / Add to dictionary, bi-directional area focus sync with
+ * `OcrPageView`, and cross-area/cross-page **Next uncertain word** stepping.
  */
 
-import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
+import { addOcrAiAreaRef, requestOcrAiPrompt } from '@/features/ocr/ocrAiChannel';
 import { activeOcrPage, countOcrUncertainWords } from '@/features/ocr/ocrSessionModel';
 import {
+  applyEmbeddedTextToArea,
+  countPendingRecognitionAreas,
   editAreaRecognitionText,
-  extractEmbeddedText,
   getLastUncertainFocus,
   jumpToNextUncertainWord,
+  previewEmbeddedText,
   recognizeArea,
+  recognizePendingOnPage,
   selectArea,
   subscribeUncertainFocus,
   toggleVerificationDock,
   useInstalledOcrPacks,
   type OcrUncertainFocusTarget,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
-import { isRunLocked, useAppState } from '@/model/store';
-import type { OcrPageArea, OcrUncertainWord } from '@/rpc/types';
+import { MAX_MENU_SUGGESTIONS } from '@/features/spell';
+import type { WordToken } from '@/features/spell/tokenizer';
+import { actions, isRunLocked, useAppState } from '@/model/store';
+import type {
+  OcrAreaRecognition,
+  OcrLogicalPage,
+  OcrPageArea,
+  OcrUncertainWord,
+} from '@/rpc/types';
 
+import {
+  buildVerificationHighlights,
+  findMisspelledTokenAtPointer,
+  useOcrAreaSpellcheck,
+} from './ocrVerificationSpellcheck';
 import './ocrWorkspace.css';
 
 function renderHighlightedText(
   areaId: string,
   text: string,
   uncertainWords: readonly OcrUncertainWord[],
+  misspelledTokens: readonly WordToken[],
 ): ReactNode {
   if (!text) return '\u200B';
-  const sorted = [...uncertainWords]
-    .filter((w) => w.start >= 0 && w.end > w.start && w.start < text.length)
-    .sort((a, b) => a.start - b.start);
-
+  const segments = buildVerificationHighlights(text, uncertainWords, misspelledTokens);
   const nodes: ReactNode[] = [];
-  let cursor = 0;
   let markIdx = 0;
+  let spellIdx = 0;
 
-  for (const word of sorted) {
-    const start = Math.max(cursor, Math.min(text.length, word.start));
-    const end = Math.max(start, Math.min(text.length, word.end));
-    if (end <= start) continue;
-    if (start > cursor) {
-      nodes.push(<Fragment key={`t-${cursor}`}>{text.slice(cursor, start)}</Fragment>);
+  for (const seg of segments) {
+    const slice = text.slice(seg.start, seg.end);
+    if (!seg.uncertain && !seg.misspelled) {
+      nodes.push(<Fragment key={`t-${seg.start}`}>{slice}</Fragment>);
+      continue;
     }
+    const classes: string[] = [];
+    if (seg.uncertain) classes.push('mfbe-ocr-uncertain-mark');
+    if (seg.misspelled) classes.push('mfbe-ocr-spell-error');
+
+    const uncertainTestId = seg.uncertain ? `ocr-uncertain-mark-${areaId}-${markIdx}` : undefined;
+    const spellTestId =
+      !seg.uncertain && seg.misspelled ? `ocr-spell-error-${areaId}-${spellIdx}` : undefined;
+    if (seg.uncertain) markIdx += 1;
+    if (seg.misspelled) spellIdx += 1;
+
     nodes.push(
       <mark
-        key={`m-${markIdx}`}
-        className="mfbe-ocr-uncertain-mark"
-        data-testid={`ocr-uncertain-mark-${areaId}-${markIdx}`}
-        data-start={start}
-        data-end={end}
-        data-conf={word.conf}
+        key={`h-${seg.start}-${seg.end}`}
+        className={classes.join(' ')}
+        data-testid={uncertainTestId ?? spellTestId}
+        data-start={seg.start}
+        data-end={seg.end}
+        data-conf={seg.uncertain?.conf}
+        data-spell-error={seg.misspelled ? 'true' : undefined}
+        data-spell-from={seg.misspelled?.from}
+        data-spell-to={seg.misspelled?.to}
+        data-spell-word={seg.misspelled?.check}
       >
-        {text.slice(start, end)}
+        {slice}
       </mark>,
     );
-    markIdx += 1;
-    cursor = end;
   }
 
-  if (cursor < text.length) {
-    nodes.push(<Fragment key={`t-${cursor}`}>{text.slice(cursor)}</Fragment>);
-  }
   // Trailing zero-width space keeps backdrop line height aligned when text ends with a newline.
   if (text.endsWith('\n')) {
     nodes.push(<Fragment key="eof">{'\u200B'}</Fragment>);
@@ -80,24 +113,64 @@ function renderHighlightedText(
   return nodes;
 }
 
+function embeddedCacheKeyFor(sessionId: string, page: OcrLogicalPage, area: OcrPageArea): string {
+  const r = area.rect;
+  const tr = page.transform;
+  const sp = page.split;
+  return [
+    sessionId,
+    page.id,
+    area.id,
+    r.x.toFixed(4),
+    r.y.toFixed(4),
+    r.w.toFixed(4),
+    r.h.toFixed(4),
+    tr.rotationCw,
+    tr.skewDeg.toFixed(2),
+    tr.crop.left.toFixed(4),
+    tr.crop.top.toFixed(4),
+    tr.crop.right.toFixed(4),
+    tr.crop.bottom.toFixed(4),
+    sp.kind,
+    sp.ratio.toFixed(4),
+  ].join('|');
+}
+
+interface EmbeddedPreviewCache {
+  key: string;
+  available: boolean;
+  recognition: OcrAreaRecognition | null;
+}
+
+interface TextContextMenuState {
+  x: number;
+  y: number;
+  token: WordToken | null;
+  selectionStart: number;
+  selectionEnd: number;
+  textarea: HTMLTextAreaElement;
+}
+
 interface VerificationCardProps {
+  sessionId: string;
+  page: OcrLogicalPage;
   area: OcrPageArea;
-  pageId: string;
-  hasEmbeddedText: boolean;
   isSelected: boolean;
   langMissing: boolean;
   runLocked: boolean;
+  aiEnabled: boolean;
   registerCard: (areaId: string, el: HTMLDivElement | null) => void;
   registerTextarea: (areaId: string, el: HTMLTextAreaElement | null) => void;
 }
 
 function VerificationCard({
+  sessionId,
+  page,
   area,
-  pageId,
-  hasEmbeddedText,
   isSelected,
   langMissing,
   runLocked,
+  aiEnabled,
   registerCard,
   registerTextarea,
 }: VerificationCardProps) {
@@ -106,6 +179,8 @@ function VerificationCard({
   const ctx = useCommandContext();
   const backdropRef = useRef<HTMLDivElement>(null);
 
+  const pageId = page.id;
+  const hasEmbeddedText = page.hasEmbeddedText;
   const text = area.recognition?.text ?? '';
   const uncertainWords = useMemo(
     () => area.recognition?.uncertainWords ?? [],
@@ -118,10 +193,362 @@ function VerificationCard({
         ? t('ocrEditor.area.languageMissing', { code: area.language })
         : area.language;
 
-  const highlighted = useMemo(
-    () => renderHighlightedText(area.id, text, uncertainWords),
-    [area.id, text, uncertainWords],
+  const [viewMode, setViewMode] = useState<'recognized' | 'embedded'>('recognized');
+  const [embeddedCache, setEmbeddedCache] = useState<EmbeddedPreviewCache>({
+    key: '',
+    available: false,
+    recognition: null,
+  });
+  const [contextMenu, setContextMenu] = useState<TextContextMenuState | null>(null);
+  const [menuSuggestions, setMenuSuggestions] = useState<{
+    check: string;
+    langsKey: string;
+    items: string[] | null;
+  } | null>(null);
+
+  const effectiveViewMode: 'recognized' | 'embedded' = hasEmbeddedText ? viewMode : 'recognized';
+  const cacheKey = embeddedCacheKeyFor(sessionId, page, area);
+  const cacheMatches = embeddedCache.key === cacheKey;
+
+  useEffect(() => {
+    if (effectiveViewMode !== 'embedded' || !hasEmbeddedText || cacheMatches) return;
+
+    let cancelled = false;
+    void previewEmbeddedText(ctx, pageId, area.id)
+      .then((res) => {
+        if (cancelled) return;
+        setEmbeddedCache({
+          key: cacheKey,
+          available: res.available && res.recognition !== null,
+          recognition: res.recognition,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setEmbeddedCache({
+          key: cacheKey,
+          available: false,
+          recognition: null,
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [area.id, cacheKey, cacheMatches, ctx, effectiveViewMode, hasEmbeddedText, pageId]);
+
+  const spell = useOcrAreaSpellcheck(
+    services.store,
+    services.rpc,
+    effectiveViewMode === 'recognized' ? text : '',
+    area.language,
+    area.recognition?.detectedLang ?? '',
   );
+  const spellLangsKey = spell.langs.join(',');
+
+  const highlighted = useMemo(
+    () => renderHighlightedText(area.id, text, uncertainWords, spell.misspelledTokens),
+    [area.id, spell.misspelledTokens, text, uncertainWords],
+  );
+
+  const replaceRange = useCallback(
+    (
+      textarea: HTMLTextAreaElement,
+      from: number,
+      to: number,
+      replacement: string,
+      label?: string,
+    ) => {
+      const next = text.slice(0, from) + replacement + text.slice(to);
+      editAreaRecognitionText(ctx, pageId, area.id, next, {
+        coalesce: false,
+        ...(label ? { label } : {}),
+      });
+      const caret = from + replacement.length;
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(caret, caret);
+      });
+    },
+    [area.id, ctx, pageId, text],
+  );
+
+  const handleTextareaContextMenu = useCallback(
+    (event: ReactMouseEvent<HTMLTextAreaElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (runLocked) return;
+      selectArea(services.store, area.id);
+      const ta = event.currentTarget;
+      const token = spell.enabled
+        ? findMisspelledTokenAtPointer(
+            event.clientX,
+            event.clientY,
+            ta,
+            backdropRef.current,
+            spell.misspelledTokens,
+          )
+        : null;
+
+      setContextMenu({
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+        token,
+        selectionStart: ta.selectionStart ?? 0,
+        selectionEnd: ta.selectionEnd ?? 0,
+        textarea: ta,
+      });
+
+      if (token && spell.feature) {
+        const cached = spell.feature.checker.cachedSuggestions(token.check, spell.langs);
+        if (cached) {
+          setMenuSuggestions({ check: token.check, langsKey: spellLangsKey, items: cached });
+        } else {
+          setMenuSuggestions({ check: token.check, langsKey: spellLangsKey, items: null });
+          void spell.feature.checker
+            .suggest(token.check, MAX_MENU_SUGGESTIONS, spell.langs)
+            .then((suggestions) => {
+              setMenuSuggestions((prev) =>
+                prev && prev.check === token.check && prev.langsKey === spellLangsKey
+                  ? { ...prev, items: suggestions }
+                  : prev,
+              );
+            });
+        }
+      } else {
+        setMenuSuggestions(null);
+      }
+    },
+    [
+      area.id,
+      runLocked,
+      services.store,
+      spell.enabled,
+      spell.feature,
+      spell.langs,
+      spell.misspelledTokens,
+      spellLangsKey,
+    ],
+  );
+
+  const contextMenuItems = useMemo<PopupMenuItem[]>(() => {
+    if (!contextMenu) return [];
+    const items: PopupMenuItem[] = [];
+    const { token, selectionStart, selectionEnd, textarea } = contextMenu;
+    const hasSelection = selectionEnd > selectionStart;
+
+    if (token && spell.feature) {
+      const suggestions =
+        menuSuggestions &&
+        menuSuggestions.check === token.check &&
+        menuSuggestions.langsKey === spellLangsKey
+          ? menuSuggestions.items
+          : (spell.feature.checker.cachedSuggestions(token.check, spell.langs) ?? null);
+
+      if (suggestions === null) {
+        items.push({
+          id: 'spelling-loading',
+          label: t('spell.menu.loading'),
+          enabled: false,
+          run: () => undefined,
+        });
+      } else if (suggestions.length === 0) {
+        items.push({
+          id: 'spelling-none',
+          label: t('spell.menu.noSuggestions'),
+          enabled: false,
+          run: () => undefined,
+        });
+      } else {
+        suggestions.slice(0, MAX_MENU_SUGGESTIONS).forEach((suggestion, idx) => {
+          items.push({
+            id: `spelling-${idx}`,
+            label: suggestion,
+            enabled: !runLocked,
+            run: () => replaceRange(textarea, token.from, token.to, suggestion, suggestion),
+          });
+        });
+      }
+
+      const feature = spell.feature;
+      items.push(
+        'separator',
+        {
+          id: 'spelling-ignore-all',
+          label: t('spell.menu.ignoreAll'),
+          enabled: !runLocked,
+          run: () => feature.session.ignoreAll(token.check),
+        },
+        {
+          id: 'spelling-add',
+          label: t('dialog.spelling.addToDictionary'),
+          enabled: !runLocked,
+          run: () => {
+            void feature.checker
+              .addWord(token.check)
+              .then(() =>
+                actions.setStatusMessage(
+                  services.store,
+                  t('spell.status.wordAdded', { word: token.check }),
+                ),
+              )
+              .catch(() => undefined);
+          },
+        },
+        'separator',
+      );
+    }
+
+    items.push(
+      {
+        id: 'cut',
+        label: t('menu.edit.cut').replace(/&/g, ''),
+        enabled: !runLocked && hasSelection,
+        run: () => {
+          const selected = text.slice(selectionStart, selectionEnd);
+          if (selected && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(selected).catch(() => undefined);
+          }
+          replaceRange(textarea, selectionStart, selectionEnd, '');
+        },
+      },
+      {
+        id: 'copy',
+        label: t('menu.edit.copy').replace(/&/g, ''),
+        enabled: hasSelection,
+        run: () => {
+          const selected = text.slice(selectionStart, selectionEnd);
+          if (selected && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(selected).catch(() => undefined);
+          }
+        },
+      },
+      {
+        id: 'paste',
+        label: t('menu.edit.paste').replace(/&/g, ''),
+        enabled: !runLocked,
+        run: () => {
+          if (!navigator.clipboard?.readText) return;
+          void navigator.clipboard
+            .readText()
+            .then((clip) => {
+              if (clip) replaceRange(textarea, selectionStart, selectionEnd, clip);
+            })
+            .catch(() => undefined);
+        },
+      },
+    );
+
+    if (aiEnabled) {
+      const hasRecognition = area.recognition !== null;
+      const ref = { pageId, areaId: area.id };
+      const selectedSnippet = hasSelection ? text.slice(selectionStart, selectionEnd) : '';
+      const aiItems: PopupMenuItem[] = [];
+      if (hasSelection && selectedSnippet.trim().length > 0) {
+        aiItems.push({
+          id: 'askSelection',
+          label: t('ocrEditor.ai.contextMenu.askSelection'),
+          enabled: !runLocked && hasRecognition,
+          run: () =>
+            requestOcrAiPrompt(ctx, services.commands, {
+              target: ref,
+              selectionExcerpt: selectedSnippet,
+            }),
+        });
+      }
+      aiItems.push(
+        {
+          id: 'askArea',
+          label: t('ocrEditor.ai.contextMenu.askArea'),
+          enabled: !runLocked && hasRecognition,
+          run: () => requestOcrAiPrompt(ctx, services.commands, { target: ref }),
+        },
+        {
+          id: 'referenceArea',
+          label: t('ocrEditor.ai.contextMenu.referenceArea'),
+          enabled: !runLocked,
+          run: () => {
+            addOcrAiAreaRef(services.store, ref);
+            if (!services.store.getState().ai.visible) {
+              void services.commands.execute('ai.toggle', ctx);
+            }
+          },
+        },
+        'separator',
+        {
+          id: 'proofreadArea',
+          label: t('ocrEditor.ai.contextMenu.proofreadArea'),
+          enabled: !runLocked && hasRecognition,
+          run: () =>
+            requestOcrAiPrompt(ctx, services.commands, {
+              target: ref,
+              instruction: t('ocrEditor.ai.prompts.proofreadArea', { areaId: area.id }),
+              autoSend: true,
+            }),
+        },
+        {
+          id: 'fixUncertain',
+          label: t('ocrEditor.ai.contextMenu.fixUncertain'),
+          enabled: !runLocked && uncertainWords.length > 0,
+          run: () =>
+            requestOcrAiPrompt(ctx, services.commands, {
+              target: ref,
+              instruction: t('ocrEditor.ai.prompts.fixUncertain', { areaId: area.id }),
+              autoSend: true,
+            }),
+        },
+        {
+          id: 'fixLineBreaks',
+          label: t('ocrEditor.ai.contextMenu.fixLineBreaks'),
+          enabled: !runLocked && hasRecognition,
+          run: () =>
+            requestOcrAiPrompt(ctx, services.commands, {
+              target: ref,
+              instruction: t('ocrEditor.ai.prompts.fixLineBreaks', { areaId: area.id }),
+              autoSend: true,
+            }),
+        },
+      );
+      items.push('separator', {
+        id: 'ai',
+        label: t('ocrEditor.ai.contextMenu.submenu'),
+        enabled: !runLocked,
+        run: () => undefined,
+        items: aiItems,
+      });
+    }
+
+    return items;
+  }, [
+    aiEnabled,
+    area.id,
+    area.recognition,
+    contextMenu,
+    ctx,
+    menuSuggestions,
+    pageId,
+    replaceRange,
+    runLocked,
+    services.commands,
+    services.store,
+    spell.feature,
+    spell.langs,
+    spellLangsKey,
+    t,
+    text,
+    uncertainWords.length,
+  ]);
+
+  const handleCopyEmbedded = async () => {
+    selectArea(services.store, area.id);
+    const preloaded = cacheMatches && embeddedCache.available ? embeddedCache.recognition : null;
+    const copied = await applyEmbeddedTextToArea(ctx, pageId, area.id, preloaded);
+    if (copied) {
+      setViewMode('recognized');
+    }
+  };
+
+  const embeddedUnavailableKnown = cacheMatches && !embeddedCache.available;
+  const embeddedText = cacheMatches ? (embeddedCache.recognition?.text ?? '') : '';
 
   return (
     <div
@@ -181,10 +608,11 @@ function VerificationCard({
             className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
             disabled={runLocked}
             data-testid={`ocr-verify-recognize-${area.id}`}
-            {...tip(t('tip.ocrEditor.recognize'))}
+            {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
             onClick={(event) => {
               event.stopPropagation();
               selectArea(services.store, area.id);
+              setViewMode('recognized');
               void recognizeArea(ctx, pageId, area.id, { reRecognize: area.recognition !== null });
             }}
           >
@@ -194,55 +622,165 @@ function VerificationCard({
                 : 'ocrEditor.verification.recognizeNow',
             )}
           </button>
-          <button
-            type="button"
-            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-            disabled={runLocked || !hasEmbeddedText}
-            data-testid={`ocr-verify-extract-${area.id}`}
-            {...tip(t('ocrEditor.area.context.extractEmbedded'))}
-            onClick={(event) => {
-              event.stopPropagation();
-              selectArea(services.store, area.id);
-              void extractEmbeddedText(ctx, pageId, area.id);
-            }}
-          >
-            {t('ocrEditor.area.context.extractEmbedded')}
-          </button>
+          {aiEnabled ? (
+            <button
+              type="button"
+              className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+              disabled={runLocked || !area.recognition}
+              data-testid={`ocr-verify-ai-${area.id}`}
+              {...tip(
+                area.recognition ? t('tip.ocrEditor.askAiArea') : t('ocrEditor.ai.noActiveArea'),
+              )}
+              onClick={(event) => {
+                event.stopPropagation();
+                selectArea(services.store, area.id);
+                requestOcrAiPrompt(ctx, services.commands, {
+                  target: { pageId, areaId: area.id },
+                });
+              }}
+            >
+              {t('ocrEditor.ai.askButton')}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      <div className="mfbe-ocr-verify-editor-wrap">
+      {hasEmbeddedText ? (
         <div
-          ref={backdropRef}
-          className="mfbe-ocr-verify-backdrop"
-          aria-hidden="true"
-          data-testid={`ocr-verify-backdrop-${area.id}`}
+          className="mfbe-ocr-verify-source-bar"
+          data-testid={`ocr-verify-embedded-bar-${area.id}`}
         >
-          {highlighted}
+          <div
+            className="mfbe-ocr-segmented"
+            role="tablist"
+            aria-label={t('ocrEditor.verification.sourceSwitcherAria')}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveViewMode === 'recognized'}
+              className={`mfbe-ocr-seg-btn${effectiveViewMode === 'recognized' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              data-testid={`ocr-verify-tab-recognized-${area.id}`}
+              {...tip(t('tip.ocrEditor.verificationTabRecognized'))}
+              onClick={(event) => {
+                event.stopPropagation();
+                setViewMode('recognized');
+              }}
+            >
+              {t('ocrEditor.verification.tabRecognized')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveViewMode === 'embedded'}
+              className={`mfbe-ocr-seg-btn${effectiveViewMode === 'embedded' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              data-testid={`ocr-verify-tab-embedded-${area.id}`}
+              {...tip(t('tip.ocrEditor.verificationTabEmbedded'))}
+              onClick={(event) => {
+                event.stopPropagation();
+                setViewMode('embedded');
+              }}
+            >
+              {t('ocrEditor.verification.tabEmbedded')}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+            disabled={runLocked || embeddedUnavailableKnown}
+            data-testid={`ocr-verify-extract-${area.id}`}
+            {...tip(
+              embeddedUnavailableKnown
+                ? t('ocrEditor.verification.embeddedEmpty')
+                : t('tip.ocrEditor.copyEmbeddedText'),
+            )}
+            onClick={(event) => {
+              event.stopPropagation();
+              void handleCopyEmbedded();
+            }}
+          >
+            {t('ocrEditor.verification.copyEmbedded')}
+          </button>
         </div>
-        <textarea
-          ref={(el) => registerTextarea(area.id, el)}
-          className="mfbe-ocr-verify-textarea"
-          rows={Math.max(3, Math.min(10, text.split('\n').length + 1))}
-          disabled={runLocked}
-          value={text}
-          placeholder={
-            area.recognition
-              ? t('ocrEditor.verification.textPlaceholder')
-              : t('ocrEditor.verification.unrecognizedHint')
-          }
-          data-testid={`ocr-verify-textarea-${area.id}`}
-          {...tip(t('tip.ocrEditor.verificationText'))}
-          onFocus={() => selectArea(services.store, area.id)}
-          onScroll={(event) => {
-            if (backdropRef.current) {
-              backdropRef.current.scrollTop = event.currentTarget.scrollTop;
-              backdropRef.current.scrollLeft = event.currentTarget.scrollLeft;
+      ) : null}
+
+      {effectiveViewMode === 'embedded' ? (
+        <div
+          className="mfbe-ocr-verify-embedded-wrap"
+          data-testid={`ocr-verify-embedded-panel-${area.id}`}
+        >
+          {!cacheMatches ? (
+            <p
+              className="mfbe-ocr-verify-embedded-notice"
+              data-testid={`ocr-verify-embedded-loading-${area.id}`}
+            >
+              {t('ocrEditor.verification.embeddedLoading')}
+            </p>
+          ) : !embeddedCache.available ? (
+            <p
+              className="mfbe-ocr-verify-embedded-notice"
+              data-testid={`ocr-verify-embedded-empty-${area.id}`}
+            >
+              {t('ocrEditor.verification.embeddedEmpty')}
+            </p>
+          ) : (
+            <textarea
+              className="mfbe-ocr-verify-textarea mfbe-ocr-verify-textarea-readonly"
+              rows={Math.max(3, Math.min(10, embeddedText.split('\n').length + 1))}
+              readOnly
+              value={embeddedText}
+              data-testid={`ocr-verify-embedded-text-${area.id}`}
+              {...tip(t('tip.ocrEditor.embeddedPreview'))}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="mfbe-ocr-verify-editor-wrap">
+          <div
+            ref={backdropRef}
+            className="mfbe-ocr-verify-backdrop"
+            aria-hidden="true"
+            data-testid={`ocr-verify-backdrop-${area.id}`}
+          >
+            {highlighted}
+          </div>
+          <textarea
+            ref={(el) => registerTextarea(area.id, el)}
+            className="mfbe-ocr-verify-textarea"
+            rows={Math.max(3, Math.min(10, text.split('\n').length + 1))}
+            disabled={runLocked}
+            spellCheck={false}
+            value={text}
+            placeholder={
+              area.recognition
+                ? t('ocrEditor.verification.textPlaceholder')
+                : t('ocrEditor.verification.unrecognizedHint')
             }
-          }}
-          onChange={(event) => editAreaRecognitionText(ctx, pageId, area.id, event.target.value)}
+            data-testid={`ocr-verify-textarea-${area.id}`}
+            {...tip(t('tip.ocrEditor.verificationText'))}
+            onFocus={() => selectArea(services.store, area.id)}
+            onContextMenu={handleTextareaContextMenu}
+            onScroll={(event) => {
+              if (backdropRef.current) {
+                backdropRef.current.scrollTop = event.currentTarget.scrollTop;
+                backdropRef.current.scrollLeft = event.currentTarget.scrollLeft;
+              }
+            }}
+            onChange={(event) => editAreaRecognitionText(ctx, pageId, area.id, event.target.value)}
+          />
+        </div>
+      )}
+
+      {contextMenu ? (
+        <PopupMenu
+          testId="ocr-verify-context-menu"
+          ariaLabel={t('ocrEditor.verification.title')}
+          position={{ x: contextMenu.x, y: contextMenu.y }}
+          onClose={() => setContextMenu(null)}
+          items={contextMenuItems}
         />
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -253,6 +791,10 @@ export function OcrVerificationPane() {
   const ctx = useCommandContext();
   const ocrState = useAppState((s) => s.ocrState, services.store);
   const runLocked = useAppState(isRunLocked, services.store);
+  const aiEnabled = useAppState(
+    (s) => s.settings?.ai?.mode !== undefined && s.settings.ai.mode !== 'disabled',
+    services.store,
+  );
   const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
 
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
@@ -262,6 +804,8 @@ export function OcrVerificationPane() {
   const page = activeOcrPage(ocrState);
   const dock = ocrState?.verificationDock ?? 'hidden';
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
+  const fullCoverPageId =
+    ocrState?.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
 
   const installedCodeSet = useMemo(
     () => new Set(installedPacks.map((pack) => pack.code)),
@@ -274,6 +818,11 @@ export function OcrVerificationPane() {
       .filter((a) => a.type === 'text' || a.type === 'notes')
       .sort((a, b) => a.order - b.order);
   }, [page]);
+
+  const pendingRecognitionCount = useMemo(
+    () => countPendingRecognitionAreas(page, fullCoverPageId),
+    [fullCoverPageId, page],
+  );
 
   const pageUncertainTotal = useMemo(
     () => textualAreas.reduce((sum, a) => sum + (a.recognition?.uncertainWords.length ?? 0), 0),
@@ -357,6 +906,20 @@ export function OcrVerificationPane() {
           <button
             type="button"
             className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+            disabled={runLocked || pendingRecognitionCount === 0}
+            data-testid="ocr-verify-recognize-all"
+            {...tip(
+              pendingRecognitionCount > 0
+                ? t('tip.ocrEditor.recognizeAllPending', { count: pendingRecognitionCount })
+                : `${t('tip.ocrEditor.recognizeAllPendingNone')} ${t('ocrEditor.unavailable.noPendingRecognition')}`,
+            )}
+            onClick={() => void recognizePendingOnPage(ctx, page.id)}
+          >
+            {t('ocrEditor.verification.recognizeAll')}
+          </button>
+          <button
+            type="button"
+            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
             disabled={runLocked || projectUncertainTotal === 0}
             data-testid="ocr-next-uncertain"
             {...tip(
@@ -421,12 +984,13 @@ export function OcrVerificationPane() {
             return (
               <VerificationCard
                 key={area.id}
+                sessionId={ocrState.sessionId}
+                page={page}
                 area={area}
-                pageId={page.id}
-                hasEmbeddedText={page.hasEmbeddedText}
                 isSelected={area.id === selectedAreaId}
                 langMissing={langMissing}
                 runLocked={runLocked}
+                aiEnabled={aiEnabled}
                 registerCard={registerCard}
                 registerTextarea={registerTextarea}
               />

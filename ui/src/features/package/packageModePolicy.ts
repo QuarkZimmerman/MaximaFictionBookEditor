@@ -19,6 +19,8 @@ export const PACKAGE_MODE_ALLOWED_COMMANDS: ReadonlySet<string> = new Set([
   'file.new',
   'file.newPackage',
   'file.open',
+  'file.openOcrProject',
+  'file.importPdfManualOcr',
   'file.save',
   'file.saveAs',
   'file.validate',

@@ -20,6 +20,7 @@ import {
   activeOcrPage,
   createOcrUiState,
   proposedOcrProjectSavePath,
+  pruneOcrAiAreaRefs,
   reconcileOcrActiveTool,
   selectedOcrArea,
   type OcrTool,
@@ -579,6 +580,7 @@ function commitProjectEdit(
         options.selectedAreaId !== undefined ? options.selectedAreaId : prev.selectedAreaId,
       activeTool: reconcileOcrActiveTool(prev.activeTool, nextActivePage),
       renderRevisionByPage: nextRev,
+      aiReferencedAreas: pruneOcrAiAreaRefs(nextProject, prev.aiReferencedAreas),
     };
   });
 
@@ -1091,6 +1093,155 @@ export function addArea(
   return ok ? createdId : null;
 }
 
+/**
+ * Adds a drawn area, prompting to unset full-page Cover first if the page is currently marked
+ * as a full-page cover so full-page covers and areas never coexist.
+ */
+export async function addAreaWithCoverGuard(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't' | 'dialogs'>,
+  pageId: string,
+  type: OcrPageAreaType,
+  rect: NormalizedRect,
+): Promise<string | null> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return null;
+  const isFullCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
+  if (!isFullCover) {
+    return addArea(ctx, pageId, type, rect);
+  }
+  const answer = await ctx.dialogs.showMessage({
+    text: ctx.t('ocrEditor.dialogs.drawOnCoverConfirm'),
+    caption: ctx.t('ocrEditor.pages.context.unsetCover'),
+    icon: 'warning',
+    buttons: 'yesNo',
+    defaultButton: 'no',
+    testId: 'ocr-draw-on-cover-confirm',
+  });
+  if (answer !== 'yes') return null;
+
+  const latest = ctx.store.getState().ocrState;
+  if (!latest) return null;
+  const createdId = nextAreaId(latest.project);
+  const ok = commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const page = project.pages[idx]!;
+      const area = createArea({
+        id: createdId,
+        type,
+        rect,
+        existingAreas: page.areas,
+      });
+      const pages = project.pages.slice();
+      pages[idx] = { ...page, areas: reindexReadingOrder([...page.areas, area]) };
+      const nextCover =
+        project.cover?.kind === 'page' && project.cover.pageId === pageId ? null : project.cover;
+      return { ...project, pages, cover: nextCover };
+    },
+    {
+      label: ctx.t(`ocrEditor.area.types.${type}`),
+      selectedAreaId: createdId,
+      bumpedPages: [pageId],
+    },
+  );
+  if (ok) {
+    await flushAndBumpPages(ctx, [pageId]);
+  }
+  return ok ? createdId : null;
+}
+
+function isAlreadySingleFullPageImage(page: OcrLogicalPage): boolean {
+  if (page.areas.length !== 1) return false;
+  const only = page.areas[0]!;
+  return (
+    only.type === 'image' &&
+    only.rect.x <= 0.001 &&
+    only.rect.y <= 0.001 &&
+    only.rect.w >= 0.999 &&
+    only.rect.h >= 0.999
+  );
+}
+
+/**
+ * Replaces the page's layout with a single full-page `Image` area (`0, 0, 1, 1`).
+ * Confirms first whenever existing areas or a full-page cover would be cleared, and applies
+ * the replacement in one atomic Undo step.
+ */
+export async function markPageAsImage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't' | 'dialogs'>,
+  pageId: string,
+): Promise<string | null> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return null;
+  const page = ocr.project.pages.find((p) => p.id === pageId);
+  if (!page) return null;
+
+  const isFullPageCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
+  if (!isFullPageCover && isAlreadySingleFullPageImage(page)) {
+    if (ocr.activePageId === pageId) {
+      selectArea(ctx.store, page.areas[0]!.id);
+    }
+    return page.areas[0]!.id;
+  }
+
+  if (page.areas.length > 0 || isFullPageCover) {
+    const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
+    const text =
+      page.areas.length > 0
+        ? ctx.t(
+            hasEdited
+              ? 'ocrEditor.dialogs.markPageImageClearEdited'
+              : 'ocrEditor.dialogs.markPageImageClear',
+            { count: page.areas.length },
+          )
+        : ctx.t('ocrEditor.dialogs.markPageImageUnsetCover');
+    const answer = await ctx.dialogs.showMessage({
+      text,
+      caption: ctx.t('ocrEditor.pages.context.markAsImage'),
+      icon: 'warning',
+      buttons: 'yesNo',
+      defaultButton: 'no',
+      testId: 'ocr-page-image-confirm',
+    });
+    if (answer !== 'yes') return null;
+  }
+
+  const latest = ctx.store.getState().ocrState;
+  if (!latest) return null;
+  const createdId = nextAreaId(latest.project);
+  const hadCoverOnPage = latest.project.cover?.pageId === pageId;
+
+  const ok = commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const target = project.pages[idx]!;
+      const area = createArea({
+        id: createdId,
+        type: 'image',
+        rect: { x: 0, y: 0, w: 1, h: 1 },
+        existingAreas: [],
+      });
+      const pages = project.pages.slice();
+      pages[idx] = { ...target, areas: [area] };
+      const nextCover = project.cover?.pageId === pageId ? null : project.cover;
+      return { ...project, pages, cover: nextCover };
+    },
+    {
+      label: ctx.t('ocrEditor.pages.context.markAsImage'),
+      selectedAreaId: latest.activePageId === pageId ? createdId : undefined,
+      bumpedPages: hadCoverOnPage ? [pageId] : [],
+    },
+  );
+  if (ok && hadCoverOnPage) {
+    await flushAndBumpPages(ctx, [pageId]);
+  }
+  return ok ? createdId : null;
+}
+
 export function updateAreaRect(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   pageId: string,
@@ -1338,6 +1489,7 @@ export function editAreaRecognitionText(
   pageId: string,
   areaId: string,
   nextText: string,
+  options?: { coalesce?: boolean; label?: string },
 ): void {
   commitProjectEdit(
     ctx,
@@ -1382,8 +1534,8 @@ export function editAreaRecognitionText(
       return { ...project, pages };
     },
     {
-      label: ctx.t('ocrEditor.verification.title'),
-      coalesceKey: `text:${pageId}:${areaId}`,
+      label: options?.label ?? ctx.t('ocrEditor.verification.title'),
+      ...(options?.coalesce === false ? {} : { coalesceKey: `text:${pageId}:${areaId}` }),
     },
   );
 }
@@ -1439,16 +1591,77 @@ export async function setAreaAsCover(
 }
 
 export async function setPageAsCover(
-  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't' | 'dialogs'>,
   pageId: string,
-): Promise<void> {
-  const page = ctx.store.getState().ocrState?.project.pages.find((p) => p.id === pageId);
-  if (!page) return;
-  await applyCoverTarget(
+): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  const page = ocr?.project.pages.find((p) => p.id === pageId);
+  if (!ocr || !page) return false;
+  if (
+    ocr.project.cover?.kind === 'page' &&
+    ocr.project.cover.pageId === pageId &&
+    page.areas.length === 0
+  ) {
+    return true;
+  }
+
+  if (page.areas.length > 0) {
+    const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t(
+        hasEdited ? 'ocrEditor.dialogs.setCoverClearEdited' : 'ocrEditor.dialogs.setCoverClear',
+        { count: page.areas.length },
+      ),
+      caption: ctx.t('ocrEditor.pages.context.setCover'),
+      icon: 'warning',
+      buttons: 'yesNo',
+      defaultButton: 'no',
+      testId: 'ocr-cover-clear-confirm',
+    });
+    if (answer !== 'yes') return false;
+  }
+
+  const latest = ctx.store.getState().ocrState;
+  if (!latest) return false;
+  const prevCover = latest.project.cover;
+  const affectedPages = new Set<string>([pageId]);
+  if (prevCover?.pageId) affectedPages.add(prevCover.pageId);
+  const bumped = [...affectedPages];
+
+  const nextCover: OcrCoverTarget = {
+    kind: 'page',
+    pageId,
+    areaId: null,
+    applyPageCleanup: false,
+  };
+  const changed = commitProjectEdit(
     ctx,
-    { kind: 'page', pageId, areaId: null, applyPageCleanup: false },
-    ctx.t('ocrEditor.pages.context.setCover'),
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const target = project.pages[idx]!;
+      const sameCover =
+        project.cover?.kind === nextCover.kind &&
+        project.cover?.pageId === nextCover.pageId &&
+        project.cover?.areaId === nextCover.areaId &&
+        project.cover?.applyPageCleanup === nextCover.applyPageCleanup;
+      if (sameCover && target.areas.length === 0) return null;
+      const pages =
+        target.areas.length > 0
+          ? project.pages.map((p, i) => (i === idx ? { ...p, areas: [] } : p))
+          : project.pages;
+      return { ...project, pages, cover: nextCover };
+    },
+    {
+      label: ctx.t('ocrEditor.pages.context.setCover'),
+      selectedAreaId: latest.activePageId === pageId ? null : undefined,
+      bumpedPages: bumped,
+    },
   );
+  if (changed && bumped.length > 0) {
+    await flushAndBumpPages(ctx, bumped);
+  }
+  return changed;
 }
 
 export async function unsetCover(
@@ -1458,7 +1671,7 @@ export async function unsetCover(
 }
 
 export async function toggleCoverForSelection(
-  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't' | 'dialogs'>,
 ): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr || !ocr.activePageId) return;
@@ -2338,15 +2551,40 @@ export async function recognizeArea(
   }
 }
 
+/**
+ * Counts Text/Notes areas on `page` that are either unrecognized or stale without manual user edits
+ * (the exact set recognized by the Verification Pane's "Recognize All" action).
+ */
+export function countPendingRecognitionAreas(
+  page: OcrLogicalPage | null,
+  fullCoverPageId: string | null,
+): number {
+  if (!page || page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) return 0;
+  let count = 0;
+  for (const area of page.areas) {
+    if (area.type !== 'text' && area.type !== 'notes') continue;
+    if (area.recognition === null || (area.recognition.stale && !area.recognition.userEdited)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export async function recognizePendingOnPage(ctx: CommandContext, pageId: string): Promise<number> {
+  return recognizePages(ctx, [pageId], false, { includeStale: true });
+}
+
 export async function recognizePages(
   ctx: CommandContext,
   pageIds: readonly string[],
   overwriteExisting = false,
+  options?: { includeStale?: boolean },
 ): Promise<number> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
   if (!rpc || !ocr || pageIds.length === 0) return 0;
 
+  const includeStale = options?.includeStale === true;
   const targetPageSet = new Set(pageIds);
   const fullCoverId = fullCoverPageIdOf(ocr.project);
   const targets: { pageId: string; areaId: string }[] = [];
@@ -2361,7 +2599,13 @@ export async function recognizePages(
       .filter((a) => a.type === 'text' || a.type === 'notes')
       .sort((a, b) => a.order - b.order);
     for (const area of orderedTextual) {
-      if (!overwriteExisting && area.recognition !== null) continue;
+      if (!overwriteExisting) {
+        if (area.recognition !== null) {
+          if (!(includeStale && area.recognition.stale && !area.recognition.userEdited)) {
+            continue;
+          }
+        }
+      }
       if (area.recognition?.userEdited) hasEditedTarget = true;
       targets.push({ pageId: page.id, areaId: area.id });
       languages.push(area.language);
@@ -2464,6 +2708,73 @@ export async function recognizePages(
   }
 
   return completedCount;
+}
+
+/**
+ * Fetches the PDF's embedded text layer for a single area strictly for read-only inspection
+ * without mutating either the UI store or the core session snapshot.
+ */
+export async function previewEmbeddedText(
+  ctx: Pick<CommandContext, 'store' | 'rpc'>,
+  pageId: string,
+  areaId: string,
+): Promise<{ available: boolean; recognition: OcrAreaRecognition | null }> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return { available: false, recognition: null };
+  const page = ocr.project.pages.find((p) => p.id === pageId);
+  const area = page?.areas.find((a) => a.id === areaId);
+  if (!page || !area || !page.hasEmbeddedText) {
+    return { available: false, recognition: null };
+  }
+  await flushSyncState(ctx);
+  const result = await rpc.runJob('ocrProject.extractEmbeddedText', {
+    sessionId: ocr.sessionId,
+    pageId,
+    areaId,
+    previewOnly: true,
+  });
+  if (!result.available || !result.recognition) {
+    return { available: false, recognition: null };
+  }
+  return { available: true, recognition: result.recognition };
+}
+
+/**
+ * Copies embedded PDF text into the editable recognition buffer for an area (confirming first if
+ * manually edited text would be overwritten), recorded as one atomic Undo step.
+ */
+export async function applyEmbeddedTextToArea(
+  ctx: CommandContext,
+  pageId: string,
+  areaId: string,
+  preloaded?: OcrAreaRecognition | null,
+): Promise<boolean> {
+  if (!preloaded) {
+    return extractEmbeddedText(ctx, pageId, areaId);
+  }
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  const page = ocr.project.pages.find((p) => p.id === pageId);
+  const area = page?.areas.find((a) => a.id === areaId);
+  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (area.recognition?.userEdited) {
+    if (!(await confirmOverwriteEditedText(ctx))) return false;
+  }
+  commitProjectEdit(
+    ctx,
+    (project) => {
+      const idx = project.pages.findIndex((p) => p.id === pageId);
+      if (idx < 0) return null;
+      const p = project.pages[idx]!;
+      const areas = p.areas.map((a) => (a.id === areaId ? { ...a, recognition: preloaded } : a));
+      const pages = project.pages.slice();
+      pages[idx] = { ...p, areas };
+      return { ...project, pages };
+    },
+    { label: ctx.t('ocrEditor.verification.copyEmbedded') },
+  );
+  return true;
 }
 
 export async function extractEmbeddedText(

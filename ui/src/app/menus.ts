@@ -305,6 +305,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       cmd('ocr.resetPageTransforms'),
       sep,
       cmd('ocr.toggleIgnorePage'),
+      cmd('ocr.markPageAsImage'),
       cmd('ocr.toggleCover'),
       sep,
       cmd('ocr.nextUncertainWord'),

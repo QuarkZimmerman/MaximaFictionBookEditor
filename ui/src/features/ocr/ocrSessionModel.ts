@@ -22,6 +22,12 @@ export type OcrZoomMode = 'fitWidth' | 'fitPage' | 'custom';
 
 export type OcrVerificationDock = 'side' | 'bottom' | 'hidden';
 
+/** Explicit reference to a Manual OCR Text/Notes area attached to the AI Assistant composer. */
+export interface OcrAiAreaRef {
+  pageId: string;
+  areaId: string;
+}
+
 /** Active Manual OCR project state held in `AppState.ocrState` while `editorMode === 'ocr'`. */
 export interface OcrEditorUiState {
   sessionId: string;
@@ -40,6 +46,8 @@ export interface OcrEditorUiState {
   renderRevisionByPage: Record<string, number>;
   /** Snapshot of FB2 `store.treeVisible` taken on entering Manual OCR mode, restored on exit. */
   fb2TreeWasVisible: boolean;
+  /** Explicit Text/Notes areas pinned by the user as context chips in the AI Assistant panel. */
+  aiReferencedAreas: OcrAiAreaRef[];
 }
 
 export interface CreateOcrUiStateParams {
@@ -84,7 +92,28 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     verificationDock: 'side',
     renderRevisionByPage,
     fb2TreeWasVisible: params.fb2TreeWasVisible,
+    aiReferencedAreas: [],
   };
+}
+
+/** Drops AI area references whose page/area disappeared or changed away from Text/Notes. */
+export function pruneOcrAiAreaRefs(
+  project: OcrProjectDocument,
+  refs: readonly OcrAiAreaRef[],
+): OcrAiAreaRef[] {
+  if (refs.length === 0) return [];
+  const fullCoverId = project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const kept: OcrAiAreaRef[] = [];
+  for (const ref of refs) {
+    const page = project.pages.find((p) => p.id === ref.pageId);
+    if (!page || page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
+    const area = page.areas.find((a) => a.id === ref.areaId);
+    if (!area || (area.type !== 'text' && area.type !== 'notes')) continue;
+    if (!kept.some((k) => k.pageId === ref.pageId && k.areaId === ref.areaId)) {
+      kept.push(ref);
+    }
+  }
+  return kept;
 }
 
 export function activeOcrPage(state: OcrEditorUiState | null): OcrLogicalPage | null {

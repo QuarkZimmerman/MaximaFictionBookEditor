@@ -182,8 +182,8 @@
     },
     "file.importPdfManualOcr": {
       "label": "PDF File (Ma&nual OCR)...",
-      "tooltip": "PDF File (Manual OCR)...",
-      "description": "PDF File (Manual OCR)..."
+      "tooltip": "New Manual OCR",
+      "description": "Open a PDF in interactive Manual OCR mode to mark areas, recognize text, and build an FB2 book"
     },
     "file.importTxt": {
       "label": "&TXT File...",
@@ -343,147 +343,152 @@
     "ocr.analyzeLayout": {
       "label": "&Auto-Analyze Layout...",
       "tooltip": "Auto-Analyze Layout...",
-      "description": "Automatically detect Text, Image, and optional Ignored header/footer areas."
+      "description": "Automatically detect Text, Image, and optional Ignored header/footer areas. Opens a scope dialog to choose which pages to analyze."
     },
     "ocr.autoDeskew": {
       "label": "Auto-&Deskew Pages...",
       "tooltip": "Auto-Deskew Pages...",
-      "description": "Automatically detect and straighten tilted scan pages."
+      "description": "Automatically detect and straighten tilted scan pages. Opens a scope dialog to run on the current page, selected pages, range, or odd/even pages."
     },
     "ocr.autoRotate": {
       "label": "Auto-R&otate Pages...",
       "tooltip": "Auto-Rotate Pages...",
-      "description": "Rotate the current page 90° clockwise (non-destructive)."
+      "description": "Rotate the current page 90° clockwise (non-destructive; marks existing OCR text on this page stale until re-recognized)."
     },
     "ocr.clearAreas": {
       "label": "&Clear Areas...",
       "tooltip": "Clear Areas...",
-      "description": "Clear areas on the current page, all pages, a range, or odd/even pages."
+      "description": "Remove defined areas across the current page, selected pages, all pages, a range, or odd/even pages. Opens a scope dialog before clearing."
     },
     "ocr.extractEmbeddedText": {
       "label": "E&xtract Embedded Text",
       "tooltip": "Extract Embedded Text",
-      "description": "Run offline OCR on the selected area or across a chosen page scope."
+      "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
     },
     "ocr.generateFb2": {
       "label": "Generate &FB2...",
       "tooltip": "Generate FB2...",
-      "description": "Generate a valid FB2 2.1 book from your areas and switch to FB2 editing mode."
+      "description": "Assemble a valid FB2 2.1 book from all included pages, recognizing any remaining unedited areas and switching into normal FB2 editing mode."
     },
     "ocr.manageTemplates": {
       "label": "Manage / App&ly Templates...",
       "tooltip": "Manage / Apply Templates...",
-      "description": "Save, manage, or apply fire-and-forget area templates across page scopes."
+      "description": "Manage reusable fire-and-forget area templates: save the current page's layout and apply it to all pages, a range, or odd/even pages."
+    },
+    "ocr.markPageAsImage": {
+      "label": "Mark Entire Page as Image",
+      "tooltip": "Mark Entire Page as Image",
+      "description": "Replace this page's layout with a single full-page Image area (asks confirmation if existing areas or full-page Cover would be cleared)."
     },
     "ocr.nextUncertainWord": {
       "label": "Next Uncertain Word",
       "tooltip": "Next Uncertain Word",
-      "description": "Jump to the next low-confidence OCR word across areas and pages."
+      "description": "Jump to the next low-confidence OCR word across all Text and Notes areas and pages, focusing and selecting it in the Recognized Text pane."
     },
     "ocr.reRecognizeArea": {
       "label": "Re-recognize Ar&ea",
       "tooltip": "Re-recognize Area",
-      "description": "Run offline OCR on the selected area or across a chosen page scope."
+      "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
     },
     "ocr.recognizeArea": {
       "label": "&Recognize Area",
       "tooltip": "Recognize Area",
-      "description": "Run offline OCR on the selected area or across a chosen page scope."
+      "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
     },
     "ocr.recognizeScope": {
       "label": "Recognize &Pages...",
       "tooltip": "Recognize Pages...",
-      "description": "Run offline OCR on the selected area or across a chosen page scope."
+      "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
     },
     "ocr.resetPageTransforms": {
       "label": "Reset Page Transforms",
       "tooltip": "Reset Page Transforms",
-      "description": "Configure non-destructive scan cleanup filters (background normalization, despeckle, contrast, invert)."
+      "description": "Reset all non-destructive rotation, deskew, crop, and scan cleanup transforms on the selected page(s) back to defaults."
     },
     "ocr.rotate180": {
       "label": "Rotate 180°",
       "tooltip": "Rotate 180°",
-      "description": "Rotate the current page 90° clockwise (non-destructive)."
+      "description": "Rotate the current page 90° clockwise (non-destructive; marks existing OCR text on this page stale until re-recognized)."
     },
     "ocr.rotateCcw": {
       "label": "Rotate 90° Counter-Clock&wise",
       "tooltip": "Rotate 90° Counter-Clockwise",
-      "description": "Rotate the current page 90° counter-clockwise (non-destructive)."
+      "description": "Rotate the current page 90° counter-clockwise (non-destructive; marks existing OCR text on this page stale until re-recognized)."
     },
     "ocr.rotateCw": {
       "label": "Rotate 90° Cloc&kwise",
       "tooltip": "Rotate 90° Clockwise",
-      "description": "Rotate the current page 90° clockwise (non-destructive)."
+      "description": "Rotate the current page 90° clockwise (non-destructive; marks existing OCR text on this page stale until re-recognized)."
     },
     "ocr.saveTemplate": {
       "label": "Save Page as Te&mplate...",
       "tooltip": "Save Page as Template...",
-      "description": "Save, manage, or apply fire-and-forget area templates across page scopes."
+      "description": "Manage reusable fire-and-forget area templates: save the current page's layout and apply it to all pages, a range, or odd/even pages."
     },
     "ocr.scanCleanup": {
       "label": "Scan Cleanup...",
       "tooltip": "Scan Cleanup...",
-      "description": "Configure non-destructive scan cleanup filters (background normalization, despeckle, contrast, invert)."
+      "description": "Open non-destructive scan cleanup filters (background normalization, despeckle, brightness, contrast, invert) for the current page or a chosen page scope."
     },
     "ocr.splitPage": {
       "label": "Split Page in Two...",
       "tooltip": "Split Page in Two...",
-      "description": "Split double-page spreads into two logical pages."
+      "description": "Split double-page spreads into two logical pages. Opens a scope dialog to choose split direction, automatic gutter detection, and target pages."
     },
     "ocr.toggleCover": {
       "label": "Set / Unset Cover",
       "tooltip": "Set / Unset Cover",
-      "description": "Remove the current book cover designation."
+      "description": "Remove the current book cover assignment without deleting the page or area."
     },
     "ocr.toggleIgnorePage": {
       "label": "Ignore / Unignore Page",
       "tooltip": "Ignore / Unignore Page",
-      "description": "Select this page to display and edit in the Page view. Right-click for Ignore, Cover, and page actions."
+      "description": "Toggle Ignored status for the selected page(s); ignored pages are dimmed and skipped by batch OCR, templates, and FB2 generation."
     },
     "ocr.toggleVerificationPane": {
       "label": "Verification Pane",
       "tooltip": "Verification Pane",
-      "description": "Show the Recognized Text verification pane."
+      "description": "Show the Recognized Text verification pane to read, spellcheck, and edit recognized text for areas on the current page."
     },
     "ocr.toolCutHorizontal": {
       "label": "&Horizontal Cut Tool",
       "tooltip": "Horizontal Cut Tool",
-      "description": "Place an interactive horizontal cut line to split top/bottom or trim top/bottom borders."
+      "description": "Horizontal Cut mode: drag the horizontal guideline on the page, then use the bar below to split top/bottom or trim top/bottom edges."
     },
     "ocr.toolCutVertical": {
       "label": "&Vertical Cut Tool",
       "tooltip": "Vertical Cut Tool",
-      "description": "Place an interactive vertical cut line to split a facing-page spread or trim left/right borders."
+      "description": "Vertical Cut mode: drag the vertical guideline on the page, then use the bar below to split a double-page spread or trim left/right edges."
     },
     "ocr.toolDrawIgnored": {
       "label": "Draw I&gnored Area",
       "tooltip": "Draw Ignored Area",
-      "description": "Draw an Ignored area excluded from recognition and FB2 output."
+      "description": "Draw Ignored mode: drag a rectangle over headers, footers, or stamps to mask them out of OCR and FB2 output."
     },
     "ocr.toolDrawImage": {
       "label": "Draw &Image Area",
       "tooltip": "Draw Image Area",
-      "description": "Draw a rectangular Image area to crop as an FB2 picture."
+      "description": "Draw Image mode: drag a rectangle on the page to crop an illustration into the generated FB2 book."
     },
     "ocr.toolDrawNotes": {
       "label": "Draw &Notes Area",
       "tooltip": "Draw Notes Area",
-      "description": "Draw a rectangular Notes area to recognize into FB2 footnotes."
+      "description": "Draw Notes mode: drag a rectangle on the page to mark footnotes or endnotes for FB2 notes sections."
     },
     "ocr.toolDrawText": {
       "label": "Draw &Text Area",
       "tooltip": "Draw Text Area",
-      "description": "Draw a rectangular Text area to recognize into FB2 body text."
+      "description": "Draw Text mode: drag a rectangle on the page to mark body text for OCR recognition into FB2 paragraphs."
     },
     "ocr.toolSelect": {
       "label": "&Select Area",
       "tooltip": "Select Area",
-      "description": "Select, move, resize, or inspect areas on the page."
+      "description": "Select mode: click an area on the current page to edit its properties, drag to move, or drag corner handles to resize."
     },
     "ocr.unsplitPage": {
       "label": "&Unsplit Page",
       "tooltip": "Unsplit Page",
-      "description": "Split double-page spreads into two logical pages."
+      "description": "Recombine this split page back into its original single logical page (restores the unsplit view without altering the source PDF)."
     },
     "scripts.last": {
       "label": "&Last script",
@@ -878,7 +883,7 @@
     "view.page": {
       "label": "&Page",
       "tooltip": "Page",
-      "description": "The PDF page image with interactive area markup, scan preprocessing tools, and recognized text verification."
+      "description": "Interactive Manual OCR page canvas: draw and adjust Text, Notes, Image, and Ignored areas, preprocess scans, and verify recognized text."
     },
     "view.preview": {
       "label": "Pre&view",
@@ -1114,8 +1119,8 @@
     },
     "file.importPdfManualOcr": {
       "label": "Файл PDF (&ручное OCR)...",
-      "tooltip": "Файл PDF (ручное OCR)...",
-      "description": "Файл PDF (ручное OCR)..."
+      "tooltip": "Новое ручное OCR",
+      "description": "Открыть PDF в интерактивном режиме ручного OCR для разметки областей, распознавания текста и сборки книги FB2"
     },
     "file.importTxt": {
       "label": "Файл &TXT...",
@@ -1275,147 +1280,152 @@
     "ocr.analyzeLayout": {
       "label": "&Автоанализ разметки...",
       "tooltip": "Автоанализ разметки...",
-      "description": "Автоматически определить области текста, изображений и игнорируемых колонтитулов."
+      "description": "Автоматически определить области текста, изображений и колонтитулов. Открывает диалог выбора диапазона страниц для анализа."
     },
     "ocr.autoDeskew": {
       "label": "Авто&матическое выравнивание наклона...",
       "tooltip": "Автоматическое выравнивание наклона...",
-      "description": "Автоматически определить и выровнять наклон отсканированных страниц."
+      "description": "Автоматически определить и выровнять наклон отсканированных страниц. Открывает выбор диапазона (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
     "ocr.autoRotate": {
       "label": "Автоповорот страни&ц...",
       "tooltip": "Автоповорот страниц...",
-      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе)."
+      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе; прежний распознанный текст на странице помечается устаревшим)."
     },
     "ocr.clearAreas": {
       "label": "&Очистить области...",
       "tooltip": "Очистить области...",
-      "description": "Очистить области на текущей, всех, чётных, нечётных страницах или в диапазоне."
+      "description": "Удалить области на текущей, выбранных, всех, чётных, нечётных страницах или в диапазоне. Перед очисткой открывает диалог диапазона."
     },
     "ocr.extractEmbeddedText": {
       "label": "Извлечь встро&енный текст",
       "tooltip": "Извлечь встроенный текст",
-      "description": "Запустить автономное распознавание выбранной области или диапазона страниц."
+      "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
     "ocr.generateFb2": {
       "label": "Создать &FB2...",
       "tooltip": "Создать FB2...",
-      "description": "Сформировать валидную книгу FB2 2.1 из разметки и перейти в обычный режим редактирования FB2."
+      "description": "Собрать валидную книгу FB2 2.1 из всех включённых страниц, распознав оставшиеся нераспознанные области, и перейти в режим редактирования FB2."
     },
     "ocr.manageTemplates": {
       "label": "&Управление шаблонами...",
       "tooltip": "Управление шаблонами...",
-      "description": "Сохранить, изменить или применить шаблоны областей к диапазону страниц."
+      "description": "Управление шаблонами областей: сохраните разметку текущей страницы и примените её ко всем, чётным, нечётным страницам или диапазону."
+    },
+    "ocr.markPageAsImage": {
+      "label": "Отметить всю страницу как изображение",
+      "tooltip": "Отметить всю страницу как изображение",
+      "description": "Заменить разметку страницы одной полностраничной областью изображения (запросит подтверждение, если на странице есть области или полная обложка)."
     },
     "ocr.nextUncertainWord": {
       "label": "Следующее неуверенное слово",
       "tooltip": "Следующее неуверенное слово",
-      "description": "Перейти к следующему неуверенно распознанному слову по областям и страницам."
+      "description": "Перейти к следующему неуверенно распознанному слову по всем областям и страницам, выделив его в панели распознанного текста."
     },
     "ocr.reRecognizeArea": {
       "label": "Повторно распо&знать область",
       "tooltip": "Повторно распознать область",
-      "description": "Запустить автономное распознавание выбранной области или диапазона страниц."
+      "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
     "ocr.recognizeArea": {
       "label": "&Распознать область",
       "tooltip": "Распознать область",
-      "description": "Запустить автономное распознавание выбранной области или диапазона страниц."
+      "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
     "ocr.recognizeScope": {
       "label": "Распознать &страницы...",
       "tooltip": "Распознать страницы...",
-      "description": "Запустить автономное распознавание выбранной области или диапазона страниц."
+      "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
     "ocr.resetPageTransforms": {
       "label": "Сбросить преобразования страницы",
       "tooltip": "Сбросить преобразования страницы",
-      "description": "Настроить неразрушающие фильтры очистки скана (фон, шум, контрастность, инверсия)."
+      "description": "Сбросить все неразрушающие преобразования (поворот, наклон, обрезку и очистку скана) для выбранных страниц."
     },
     "ocr.rotate180": {
       "label": "Повернуть на 180°",
       "tooltip": "Повернуть на 180°",
-      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе)."
+      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе; прежний распознанный текст на странице помечается устаревшим)."
     },
     "ocr.rotateCcw": {
       "label": "Повернуть на 90° против часово&й",
       "tooltip": "Повернуть на 90° против часовой",
-      "description": "Повернуть текущую страницу на 90° против часовой стрелки (неразрушающе)."
+      "description": "Повернуть текущую страницу на 90° против часовой стрелки (неразрушающе; прежний распознанный текст на странице помечается устаревшим)."
     },
     "ocr.rotateCw": {
       "label": "Повернуть на 90° по &часовой",
       "tooltip": "Повернуть на 90° по часовой",
-      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе)."
+      "description": "Повернуть текущую страницу на 90° по часовой стрелке (неразрушающе; прежний распознанный текст на странице помечается устаревшим)."
     },
     "ocr.saveTemplate": {
       "label": "Сохранить страницу как &шаблон...",
       "tooltip": "Сохранить страницу как шаблон...",
-      "description": "Сохранить, изменить или применить шаблоны областей к диапазону страниц."
+      "description": "Управление шаблонами областей: сохраните разметку текущей страницы и примените её ко всем, чётным, нечётным страницам или диапазону."
     },
     "ocr.scanCleanup": {
       "label": "Очистка с&кана...",
       "tooltip": "Очистка скана...",
-      "description": "Настроить неразрушающие фильтры очистки скана (фон, шум, контрастность, инверсия)."
+      "description": "Открыть неразрушающие фильтры очистки скана (выравнивание фона, удаление шума, яркость, контраст, инверсия) для текущей страницы или диапазона."
     },
     "ocr.splitPage": {
       "label": "Разделить страницу попо&лам...",
       "tooltip": "Разделить страницу пополам...",
-      "description": "Разделить двойные развороты на две логические страницы."
+      "description": "Разделить двойные развороты на две логические страницы. Открывает диалог направления разреза, автоопределения сгиба и диапазона страниц."
     },
     "ocr.toggleCover": {
       "label": "Назначить / снять о&бложку",
       "tooltip": "Назначить / снять обложку",
-      "description": "Снять текущее назначение обложки книги."
+      "description": "Снять назначение обложки книги без удаления страницы или области."
     },
     "ocr.toggleIgnorePage": {
       "label": "Игнорировать / включить страницу",
       "tooltip": "Игнорировать / включить страницу",
-      "description": "Выбрать страницу для отображения и разметки. ПКМ — игнорирование, обложка и действия со страницей."
+      "description": "Переключить статус игнорирования для выбранных страниц; игнорируемые страницы затемняются и пропускаются при OCR, шаблонах и создании FB2."
     },
     "ocr.toggleVerificationPane": {
       "label": "Панель распознанного текста",
       "tooltip": "Панель распознанного текста",
-      "description": "Показать панель распознанного текста."
+      "description": "Показать панель распознанного текста для просмотра, проверки орфографии и правки текста областей текущей страницы."
     },
     "ocr.toolCutHorizontal": {
       "label": "Горизонтальн&ый разрез",
       "tooltip": "Горизонтальный разрез",
-      "description": "Разместить горизонтальную линию разреза для деления пополам или обрезки полей сверху и снизу."
+      "description": "Горизонтальный разрез: перетащите горизонтальную линию на странице и используйте панель ниже, чтобы разделить страницу по горизонтали или обрезать верхнее/нижнее поле."
     },
     "ocr.toolCutVertical": {
       "label": "Вертикаль&ный разрез",
       "tooltip": "Вертикальный разрез",
-      "description": "Разместить вертикальную линию разреза для деления разворота или обрезки полей слева и справа."
+      "description": "Вертикальный разрез: перетащите вертикальную линию на странице и используйте панель ниже, чтобы разделить разворот или обрезать боковые поля."
     },
     "ocr.toolDrawIgnored": {
       "label": "И&гнорируемая область",
       "tooltip": "Игнорируемая область",
-      "description": "Нарисовать игнорируемую область, исключаемую из распознавания и FB2."
+      "description": "Режим «Игнор»: протяните прямоугольник поверх колонтитулов, штампов или помех, чтобы исключить их из OCR и FB2."
     },
     "ocr.toolDrawImage": {
       "label": "Область &изображения",
       "tooltip": "Область изображения",
-      "description": "Нарисовать область изображения для вставки картинки в FB2."
+      "description": "Режим «Изображение»: протяните прямоугольник на странице, чтобы вырезать иллюстрацию в итоговую книгу FB2."
     },
     "ocr.toolDrawNotes": {
       "label": "Область &примечаний",
       "tooltip": "Область примечаний",
-      "description": "Нарисовать область примечаний для сносок FB2."
+      "description": "Режим «Примечания»: протяните прямоугольник на странице, чтобы отметить сноски для раздела примечаний FB2."
     },
     "ocr.toolDrawText": {
       "label": "Область &текста",
       "tooltip": "Область текста",
-      "description": "Нарисовать прямоугольную область текста для основного текста FB2."
+      "description": "Режим «Текст»: протяните прямоугольник на странице, чтобы отметить основной текст для распознавания в абзацы FB2."
     },
     "ocr.toolSelect": {
       "label": "&Выбор области",
       "tooltip": "Выбор области",
-      "description": "Выбор, перемещение, изменение размера и настройка областей."
+      "description": "Режим выбора: нажмите на область на текущей странице для настройки свойств, перетащите для перемещения или потяните маркеры для изменения размера."
     },
     "ocr.unsplitPage": {
       "label": "Объе&динить разделённую страницу",
       "tooltip": "Объединить разделённую страницу",
-      "description": "Разделить двойные развороты на две логические страницы."
+      "description": "Объединить разделённую страницу обратно в исходную одиночную логическую страницу без изменения исходного PDF."
     },
     "scripts.last": {
       "label": "&Последний скрипт",
@@ -1810,7 +1820,7 @@
     "view.page": {
       "label": "Ст&раница",
       "tooltip": "Страница",
-      "description": "Изображение страницы PDF с интерактивной разметкой областей, обработкой сканов и проверкой распознанного текста."
+      "description": "Интерактивный холст ручного OCR: рисуйте и настраивайте области текста, примечаний, изображений и исключений, обрабатывайте сканы и проверяйте распознанный текст."
     },
     "view.preview": {
       "label": "Прос&мотр",
@@ -2046,8 +2056,8 @@
     },
     "file.importPdfManualOcr": {
       "label": "Файл PDF (&ручне OCR)...",
-      "tooltip": "Файл PDF (ручне OCR)...",
-      "description": "Файл PDF (ручне OCR)..."
+      "tooltip": "Нове ручне OCR",
+      "description": "Відкрити PDF в інтерактивному режимі ручного OCR для розмітки областей, розпізнавання тексту й збирання книги FB2"
     },
     "file.importTxt": {
       "label": "Файл &TXT...",
@@ -2207,147 +2217,152 @@
     "ocr.analyzeLayout": {
       "label": "&Автоаналіз розмітки...",
       "tooltip": "Автоаналіз розмітки...",
-      "description": "Автоматично визначити області тексту, зображень та ігнорованих колонтитулів."
+      "description": "Автоматично визначити області тексту, зображень і колонтитулів. Відкриває діалог вибору діапазону сторінок для аналізу."
     },
     "ocr.autoDeskew": {
       "label": "Автовирівнювання на&хилу...",
       "tooltip": "Автовирівнювання нахилу...",
-      "description": "Автоматично визначити та вирівняти нахил відсканованих сторінок."
+      "description": "Автоматично визначити та вирівняти нахил відсканованих сторінок. Відкриває вибір діапазону (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
     "ocr.autoRotate": {
       "label": "Авто&матичний поворот сторінок...",
       "tooltip": "Автоматичний поворот сторінок...",
-      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування)."
+      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування; попередній розпізнаний текст на сторінці позначається застарілим)."
     },
     "ocr.clearAreas": {
       "label": "&Очистити області...",
       "tooltip": "Очистити області...",
-      "description": "Очистити області на поточній, усіх, парних, непарних сторінках або в діапазоні."
+      "description": "Видалити області на поточній, вибраних, усіх, парних, непарних сторінках або в діапазоні. Перед очищенням відкриває діалог діапазону."
     },
     "ocr.extractEmbeddedText": {
       "label": "Вит&ягти вбудований текст",
       "tooltip": "Витягти вбудований текст",
-      "description": "Запустити автономне розпізнавання вибраної області або діапазону сторінок."
+      "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
     "ocr.generateFb2": {
       "label": "Створити &FB2...",
       "tooltip": "Створити FB2...",
-      "description": "Сформувати валідну книгу FB2 2.1 із розмітки та перейти у звичайний режим редагування FB2."
+      "description": "Зібрати валідну книгу FB2 2.1 з усіх включених сторінок, розпізнавши решту нерозпізнаних областей, і перейти у режим редагування FB2."
     },
     "ocr.manageTemplates": {
       "label": "&Керування шаблонами...",
       "tooltip": "Керування шаблонами...",
-      "description": "Зберегти, змінити або застосувати шаблони областей до діапазону сторінок."
+      "description": "Керування шаблонами областей: збережіть розмітку поточної сторінки й застосуйте її до всіх, парних, непарних сторінок або діапазону."
+    },
+    "ocr.markPageAsImage": {
+      "label": "Позначити всю сторінку як зображення",
+      "tooltip": "Позначити всю сторінку як зображення",
+      "description": "Замінити розмітку сторінки однією повносторінковою областю зображення (запитає підтвердження, якщо на сторінці є області або повна обкладинка)."
     },
     "ocr.nextUncertainWord": {
       "label": "Наступне невпевнене с&лово",
       "tooltip": "Наступне невпевнене слово",
-      "description": "Перейти до наступного невпевнено розпізнаного слова по областях і сторінках."
+      "description": "Перейти до наступного невпевнено розпізнаного слова по всіх областях і сторінках, виділивши його на панелі розпізнаного тексту."
     },
     "ocr.reRecognizeArea": {
       "label": "П&ерерозпізнати область",
       "tooltip": "Перерозпізнати область",
-      "description": "Запустити автономне розпізнавання вибраної області або діапазону сторінок."
+      "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
     "ocr.recognizeArea": {
       "label": "&Розпізнати область",
       "tooltip": "Розпізнати область",
-      "description": "Запустити автономне розпізнавання вибраної області або діапазону сторінок."
+      "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
     "ocr.recognizeScope": {
       "label": "Розпізнати &сторінки...",
       "tooltip": "Розпізнати сторінки...",
-      "description": "Запустити автономне розпізнавання вибраної області або діапазону сторінок."
+      "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
     "ocr.resetPageTransforms": {
       "label": "Скинути перетворення сторінки",
       "tooltip": "Скинути перетворення сторінки",
-      "description": "Налаштувати неруйнівні фільтри очищення скану (фон, шум, контрастність, інверсія)."
+      "description": "Скинути всі неруйнівні перетворення (поворот, нахил, обрізання та очищення скану) для вибраних сторінок."
     },
     "ocr.rotate180": {
       "label": "Повернути на 180°",
       "tooltip": "Повернути на 180°",
-      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування)."
+      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування; попередній розпізнаний текст на сторінці позначається застарілим)."
     },
     "ocr.rotateCcw": {
       "label": "Поверн&ути на 90° проти годинникової",
       "tooltip": "Повернути на 90° проти годинникової",
-      "description": "Повернути поточну сторінку на 90° проти годинникової стрілки (без руйнування)."
+      "description": "Повернути поточну сторінку на 90° проти годинникової стрілки (без руйнування; попередній розпізнаний текст на сторінці позначається застарілим)."
     },
     "ocr.rotateCw": {
       "label": "Повернути на 90° за го&динниковою",
       "tooltip": "Повернути на 90° за годинниковою",
-      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування)."
+      "description": "Повернути поточну сторінку на 90° за годинниковою стрілкою (без руйнування; попередній розпізнаний текст на сторінці позначається застарілим)."
     },
     "ocr.saveTemplate": {
       "label": "Зберегти сторінку як &шаблон...",
       "tooltip": "Зберегти сторінку як шаблон...",
-      "description": "Зберегти, змінити або застосувати шаблони областей до діапазону сторінок."
+      "description": "Керування шаблонами областей: збережіть розмітку поточної сторінки й застосуйте її до всіх, парних, непарних сторінок або діапазону."
     },
     "ocr.scanCleanup": {
       "label": "Очищення скану...",
       "tooltip": "Очищення скану...",
-      "description": "Налаштувати неруйнівні фільтри очищення скану (фон, шум, контрастність, інверсія)."
+      "description": "Відкрити неруйнівні фільтри очищення скану (вирівнювання фону, видалення шуму, яскравість, контраст, інверсія) для поточної сторінки або діапазону."
     },
     "ocr.splitPage": {
       "label": "Розділити сторінку навпіл...",
       "tooltip": "Розділити сторінку навпіл...",
-      "description": "Розділити подвійні розвороти на дві логічні сторінки."
+      "description": "Розділити подвійні розвороти на дві логічні сторінки. Відкриває діалог напрямку розрізу, автовизначення згину та діапазону сторінок."
     },
     "ocr.toggleCover": {
       "label": "Призначити / зняти о&бкладинку",
       "tooltip": "Призначити / зняти обкладинку",
-      "description": "Зняти поточне призначення обкладинки книги."
+      "description": "Зняти призначення обкладинки книги без видалення сторінки або області."
     },
     "ocr.toggleIgnorePage": {
       "label": "Ігнорувати / повернути сторінку",
       "tooltip": "Ігнорувати / повернути сторінку",
-      "description": "Вибрати сторінку для відображення та розмітки. ПКМ — ігнорування, обкладинка й дії зі сторінкою."
+      "description": "Перемкнути статус ігнорування для вибраних сторінок; ігноровані сторінки затемнюються й пропускаються під час OCR, шаблонів і створення FB2."
     },
     "ocr.toggleVerificationPane": {
       "label": "Панель розпізнаного тексту",
       "tooltip": "Панель розпізнаного тексту",
-      "description": "Показати панель розпізнаного тексту."
+      "description": "Показати панель розпізнаного тексту для перегляду, перевірки орфографії та редагування тексту областей поточної сторінки."
     },
     "ocr.toolCutHorizontal": {
       "label": "&Горизонтальний розріз",
       "tooltip": "Горизонтальний розріз",
-      "description": "Розмістити горизонтальну лінію розрізу для поділу навпіл або обрізання полів зверху й знизу."
+      "description": "Горизонтальний розріз: перетягніть горизонтальну лінію на сторінці й скористайтеся панеллю нижче, щоб розділити сторінку горизонтально або обрізати верхнє/нижнє поле."
     },
     "ocr.toolCutVertical": {
       "label": "Вертикаль&ний розріз",
       "tooltip": "Вертикальний розріз",
-      "description": "Розмістити вертикальну лінію розрізу для поділу розвороту або обрізання полів зліва й справа."
+      "description": "Вертикальний розріз: перетягніть вертикальну лінію на сторінці й скористайтеся панеллю нижче, щоб розділити розворот або обрізати бічні поля."
     },
     "ocr.toolDrawIgnored": {
       "label": "&Ігнорована область",
       "tooltip": "Ігнорована область",
-      "description": "Намалювати ігноровану область, що виключається з розпізнавання та FB2."
+      "description": "Режим «Ігнор»: протягніть прямокутник поверх колонтитулів, штампів або перешкод, щоб виключити їх з OCR та FB2."
     },
     "ocr.toolDrawImage": {
       "label": "Область &зображення",
       "tooltip": "Область зображення",
-      "description": "Намалювати область зображення для вставки картинки у FB2."
+      "description": "Режим «Зображення»: протягніть прямокутник на сторінці, щоб вирізати ілюстрацію до підсумкової книги FB2."
     },
     "ocr.toolDrawNotes": {
       "label": "Область &приміток",
       "tooltip": "Область приміток",
-      "description": "Намалювати область приміток для виносок FB2."
+      "description": "Режим «Примітки»: протягніть прямокутник на сторінці, щоб позначити виноски для розділу приміток FB2."
     },
     "ocr.toolDrawText": {
       "label": "Область &тексту",
       "tooltip": "Область тексту",
-      "description": "Намалювати прямокутну область тексту для основного тексту FB2."
+      "description": "Режим «Текст»: протягніть прямокутник на сторінці, щоб позначити основний текст для розпізнавання в абзаци FB2."
     },
     "ocr.toolSelect": {
       "label": "&Вибір області",
       "tooltip": "Вибір області",
-      "description": "Вибір, переміщення, зміна розміру та налаштування областей."
+      "description": "Режим вибору: клацніть на область на поточній сторінці для налаштування властивостей, перетягніть для переміщення або потягніть маркери для зміни розміру."
     },
     "ocr.unsplitPage": {
       "label": "Об'&єднати розділену сторінку",
       "tooltip": "Об'єднати розділену сторінку",
-      "description": "Розділити подвійні розвороти на дві логічні сторінки."
+      "description": "Об'єднати розділену сторінку назад у вихідну одиночну логічну сторінку без зміни вихідного PDF."
     },
     "scripts.last": {
       "label": "&Останній скрипт",
@@ -2742,7 +2757,7 @@
     "view.page": {
       "label": "П&ерегляд сторінки",
       "tooltip": "Перегляд сторінки",
-      "description": "Зображення сторінки PDF з інтерактивною розміткою областей, обробкою сканів і перевіркою розпізнаного тексту."
+      "description": "Інтерактивне полотно ручного OCR: малюйте й налаштовуйте області тексту, приміток, зображень та винятків, обробляйте скани й перевіряйте розпізнаний текст."
     },
     "view.preview": {
       "label": "Пере&гляд",

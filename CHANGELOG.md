@@ -7,12 +7,12 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### In short
 
-- Interactive Manual OCR Editor mode for scanned and mixed PDF books (Auto vs Manual OCR choice)
-- Four color-coded page areas (Text with Section Title, Notes, Image, Ignored) plus single Cover
-- Docked Verification Pane with low-confidence highlights, Next uncertain word, and edit protection
+- Interactive Manual OCR Editor mode for scanned and mixed PDFs (Auto vs Manual, plus New OCR mode)
+- Four color-coded page areas (Text/Section Title, Notes, Image/Full-page Image, Ignored) + Cover
+- Docked Verification Pane: Hunspell spellcheck, Recognize All, uncertain words, Embedded switcher
 - Non-destructive scan preprocessing: Rotate, Deskew, Split, Manual Cut/Crop, Cleanup, Ignore Page
 - Self-contained .fb2ocr projects, persistent Area Templates Library, and clean FB2 2.1 generation
-- Mode-aware 7-tool AI Assistant proofreading in Manual OCR mode (completely silent when disabled)
+- Mode-aware 8-tool AI Assistant with area chips and quick actions (completely absent when disabled)
 - Automatic new-version check now defaults to checking at every start (configurable in Settings)
 
 ### Added
@@ -23,32 +23,43 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     PDFs — even those with embedded raster illustrations — immediately without prompting, and
     pauses once after Pass 1 when at least one full page needs recognition to offer **Automatic
     OCR** (resuming without repeating Pass 1), **Manual OCR**, or **Cancel**. *File -> Import ->
-    PDF File (Manual OCR)...* opens any PDF (bare or inside a `.zip` archive) directly in Manual
-    OCR mode, while Batch Converter stays strictly unattended.
+    PDF File (Manual OCR)...* and a new **New Manual OCR** option on the toolbar **New** split
+    button (with its own *OCR* icon, without affecting *Settings -> Other -> Startup mode*) open
+    any PDF (bare or inside a `.zip` archive) directly in Manual OCR mode, while Batch Converter
+    stays strictly unattended.
   - Dedicated workspace: left virtualized **PDF Pages** thumbnail list replaces the FB2 document
-    tree (with multi-select, right-click **Ignore Page / Unignore Page** dimmed state, and
-    **Set as Cover**), main tabs show **Page** and filtered **Description** (hiding Body, Source,
-    Styles, Binary objects, and FB2 File info while displaying a live read-only Cover preview),
-    the standard FB2 toolbars are replaced by a workflow-ordered **OCR action bar** (*Page*,
-    *Layout*, *Recognition*, and primary *Generate FB2...*), while the **Page** view separates
-    viewport/zoom controls, a color-coded pointer mode strip (defaulting to drawing Text on blank
-    pages and disabling actions with nothing to act on), and a contextual selected-area inspector /
-    workflow hint bar; FB2 menus and user scripts are disabled, and the top-level **OCR** menu
-    appears exclusively in Manual OCR mode.
+    tree (with multi-select, right-click **Ignore Page / Unignore Page** dimmed state, **Mark
+    Entire Page as Image**, and **Set Page as Cover**), main tabs show **Page** and filtered
+    **Description** (hiding Body, Source, Styles, Binary objects, and FB2 File info while
+    displaying a live read-only Cover preview), the standard FB2 toolbars are replaced by a
+    workflow-ordered **OCR action bar** (*Page*, *Layout*, *Recognition*, and primary *Generate
+    FB2...*), while the **Page** view separates viewport/zoom controls, a color-coded pointer mode
+    strip (defaulting to drawing Text on blank pages and disabling actions with nothing to act on),
+    a contextual selected-area inspector / workflow hint bar, and descriptive tooltips explaining
+    every operation and scope; FB2 menus and user scripts are disabled, and the top-level **OCR**
+    menu appears exclusively in Manual OCR mode.
   - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
     Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
     one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and
     unambiguous same-page `<a type="note">` linking plus safe unlinked fallback), **Image** (clean
-    RGB crop by default with optional per-image Scan Cleanup opt-in), and **Ignored** (excluded
+    RGB crop by default with optional per-image Scan Cleanup opt-in, plus one-click **Mark Entire
+    Page as Image** with confirmation before clearing existing areas), and **Ignored** (excluded
     from output and masked solid white when overlapping Text/Notes regions). Each Text/Notes area
     supports `Auto` or explicit per-area installed OCR language and explicit `1..K` reading order;
-    at most one Image area or full page may be marked as **Cover**.
-  - Single-area and scoped **Recognize (OCR)** (Current / Selected / All / Range / Odd / Even,
-    skipping Ignored pages and full-page Cover) plus **Extract embedded text** on searchable
-    pages; docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`) displaying all
+    at most one Image area or full page may be marked as **Cover** (setting a full-page Cover
+    confirms before clearing existing areas on that page so full-page covers and areas never
+    coexist).
+  - Single-area, page-level **Recognize All** (recognizing all unrecognized and stale non-edited
+    areas on the active page without touching manually edited text), and scoped **Recognize (OCR)**
+    (Current / Selected / All / Range / Odd / Even, skipping Ignored pages and full-page Cover);
+    docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`) displaying all
     Text/Notes areas on the active page in reading order with low-confidence word highlighting,
-    cross-area/cross-page **Next uncertain word** stepping, stale-edit indicators that preserve
-    manual edits, and confirmation before re-recognizing user-edited text.
+    live Hunspell **spell checking** (red wavy underlines and right-click suggestions, *Ignore
+    all*, and *Add to dictionary* honoring per-area language and Settings dictionaries),
+    conditional **`Recognized` / `Embedded`** switcher with read-only embedded PDF preview and
+    **Copy Embedded Text** (shown only on pages with embedded PDF text), cross-area/cross-page
+    **Next uncertain word** stepping, stale-edit indicators that preserve manual edits, and
+    confirmation before re-recognizing user-edited text.
   - **Area Templates Library** stored across projects in `<Config>/ocr-templates.json` (portable
     and installed isolated) via the **Templates Manager** dialog (visual preview, direct bounds
     and property editor, fire-and-forget scoped Apply with Replace/Add, Rename, Delete, Load) and
@@ -74,10 +85,12 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     options, reuses recognized/edited text without re-OCR, assembles valid UTF-8 FB2 2.1 in
     memory, and switches cleanly back to normal FB2 editing mode.
   - **AI Assistant** in Manual OCR mode (when enabled in Settings; completely absent with no
-    toggle or placeholder panel when disabled) exposes strictly 7 tools: 5 Description tools
-    (with coverpage guard) plus `get_ocr_area_text` and `set_ocr_area_text` operating exclusively
-    on the active Text/Notes area's plain text with one-step Undo, Cancel discard, and zero image
-    or PDF exposure.
+    toggle, context menu entries, or placeholder panel when disabled) exposes strictly 8 tools: 5
+    Description tools (with coverpage guard) plus `list_ocr_page_areas`, `get_ocr_area_text`, and
+    `set_ocr_area_text` supporting multi-area plain-text proofreading with one-step atomic Undo,
+    Cancel discard, right-click & inline **Ask AI / Reference in AI** entry points (including
+    selected text excerpts), attachable `+ Area` reference chips, quick-action chips (*Proofread
+    area*, *Proofread page*, *Fill Description*), and zero image or PDF exposure.
 
 ### Changed
 

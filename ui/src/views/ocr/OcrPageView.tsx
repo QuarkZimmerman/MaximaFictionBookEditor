@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
+import { addOcrAiAreaRef, requestOcrAiPrompt } from '@/features/ocr/ocrAiChannel';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
@@ -37,9 +38,11 @@ import {
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
-  addArea,
+  addAreaWithCoverGuard,
+  clearAreasForPageIds,
   cropPagesAtCut,
   extractEmbeddedText,
+  markPageAsImage,
   recognizeArea,
   removeArea,
   reorderArea,
@@ -56,6 +59,7 @@ import {
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
   toggleFullPageCoverCleanup,
+  toggleIgnorePages,
   toggleVerificationDock,
   unsetCover,
   updateAreaRect,
@@ -209,6 +213,10 @@ export function OcrPageView() {
   const ctx = useCommandContext();
   const ocrState = useAppState((s) => s.ocrState, services.store);
   const runLocked = useAppState(isRunLocked, services.store);
+  const aiEnabled = useAppState(
+    (s) => s.settings?.ai?.mode !== undefined && s.settings.ai.mode !== 'disabled',
+    services.store,
+  );
   const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -225,6 +233,10 @@ export function OcrPageView() {
   }>({ cutVertical: 0.5, cutHorizontal: 0.5 });
   const [contextMenu, setContextMenu] = useState<{
     areaId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [canvasContextMenu, setCanvasContextMenu] = useState<{
     x: number;
     y: number;
   } | null>(null);
@@ -491,7 +503,7 @@ export function OcrPageView() {
       setDrag(null);
 
       if (current.kind === 'draw' && current.current) {
-        addArea(ctx, page.id, current.areaType, current.current);
+        void addAreaWithCoverGuard(ctx, page.id, current.areaType, current.current);
       } else if (current.kind === 'move') {
         if (current.moved) {
           updateAreaRect(ctx, page.id, current.areaId, current.preview);
@@ -554,6 +566,7 @@ export function OcrPageView() {
       event.preventDefault();
       event.stopPropagation();
       if (runLocked) return;
+      setCanvasContextMenu(null);
       selectArea(services.store, area.id);
       setContextMenu({
         areaId: area.id,
@@ -562,6 +575,19 @@ export function OcrPageView() {
       });
     },
     [runLocked, services.store],
+  );
+
+  const handleCanvasContextMenu = useCallback(
+    (event: ReactMouseEvent) => {
+      event.preventDefault();
+      if (runLocked || !page) return;
+      setContextMenu(null);
+      setCanvasContextMenu({
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+      });
+    },
+    [page, runLocked],
   );
 
   const menuArea =
@@ -597,8 +623,72 @@ export function OcrPageView() {
           enabled: !runLocked && page.hasEmbeddedText,
           run: () => void extractEmbeddedText(ctx, page.id, menuArea.id),
         },
-        'separator',
       );
+      if (aiEnabled) {
+        const hasRecognition = menuArea.recognition !== null;
+        const hasUncertain = (menuArea.recognition?.uncertainWords.length ?? 0) > 0;
+        const ref = { pageId: page.id, areaId: menuArea.id };
+        items.push({
+          id: 'ai',
+          label: t('ocrEditor.ai.contextMenu.submenu'),
+          enabled: !runLocked,
+          run: () => undefined,
+          items: [
+            {
+              id: 'askArea',
+              label: t('ocrEditor.ai.contextMenu.askArea'),
+              enabled: !runLocked && hasRecognition,
+              run: () => requestOcrAiPrompt(ctx, services.commands, { target: ref }),
+            },
+            {
+              id: 'referenceArea',
+              label: t('ocrEditor.ai.contextMenu.referenceArea'),
+              enabled: !runLocked,
+              run: () => {
+                addOcrAiAreaRef(services.store, ref);
+                if (!services.store.getState().ai.visible) {
+                  void services.commands.execute('ai.toggle', ctx);
+                }
+              },
+            },
+            'separator',
+            {
+              id: 'proofreadArea',
+              label: t('ocrEditor.ai.contextMenu.proofreadArea'),
+              enabled: !runLocked && hasRecognition,
+              run: () =>
+                requestOcrAiPrompt(ctx, services.commands, {
+                  target: ref,
+                  instruction: t('ocrEditor.ai.prompts.proofreadArea', { areaId: menuArea.id }),
+                  autoSend: true,
+                }),
+            },
+            {
+              id: 'fixUncertain',
+              label: t('ocrEditor.ai.contextMenu.fixUncertain'),
+              enabled: !runLocked && hasUncertain,
+              run: () =>
+                requestOcrAiPrompt(ctx, services.commands, {
+                  target: ref,
+                  instruction: t('ocrEditor.ai.prompts.fixUncertain', { areaId: menuArea.id }),
+                  autoSend: true,
+                }),
+            },
+            {
+              id: 'fixLineBreaks',
+              label: t('ocrEditor.ai.contextMenu.fixLineBreaks'),
+              enabled: !runLocked && hasRecognition,
+              run: () =>
+                requestOcrAiPrompt(ctx, services.commands, {
+                  target: ref,
+                  instruction: t('ocrEditor.ai.prompts.fixLineBreaks', { areaId: menuArea.id }),
+                  autoSend: true,
+                }),
+            },
+          ],
+        });
+      }
+      items.push('separator');
     }
 
     items.push({
@@ -707,7 +797,70 @@ export function OcrPageView() {
     });
 
     return items;
-  }, [cover, ctx, installedPacks, menuArea, nonIgnoredCount, page, runLocked, t]);
+  }, [
+    aiEnabled,
+    cover,
+    ctx,
+    installedPacks,
+    menuArea,
+    nonIgnoredCount,
+    page,
+    runLocked,
+    services.commands,
+    services.store,
+    t,
+  ]);
+
+  const canvasContextMenuItems = useMemo<PopupMenuItem[]>(() => {
+    if (!page) return [];
+    const pageIsCover = cover?.kind === 'page' && cover.pageId === page.id;
+    const items: PopupMenuItem[] = [
+      {
+        id: 'markAsImage',
+        label: t('ocrEditor.pages.context.markAsImage'),
+        enabled: !runLocked,
+        run: () => void markPageAsImage(ctx, page.id),
+      },
+      {
+        id: 'cover',
+        label: t(
+          pageIsCover ? 'ocrEditor.pages.context.unsetCover' : 'ocrEditor.pages.context.setCover',
+        ),
+        enabled: !runLocked,
+        run: () => {
+          if (pageIsCover) void unsetCover(ctx);
+          else void setPageAsCover(ctx, page.id);
+        },
+      },
+    ];
+    if (pageIsCover) {
+      items.push({
+        id: 'coverCleanup',
+        label: t('ocrEditor.pages.context.toggleCoverCleanup'),
+        checked: Boolean(cover.applyPageCleanup),
+        enabled: !runLocked,
+        run: () => void toggleFullPageCoverCleanup(ctx, page.id),
+      });
+    }
+    items.push(
+      'separator',
+      {
+        id: 'ignore',
+        label: t(
+          page.ignored ? 'ocrEditor.pages.context.unignore' : 'ocrEditor.pages.context.ignore',
+        ),
+        enabled: !runLocked,
+        run: () => toggleIgnorePages(ctx, [page.id], !page.ignored),
+      },
+      {
+        id: 'clearPageAreas',
+        label: t('ocrEditor.pages.context.clearPageAreas'),
+        enabled: !runLocked && page.areas.length > 0,
+        run: () => void clearAreasForPageIds(ctx, [page.id]),
+      },
+    );
+    return items;
+  }, [cover, ctx, page, runLocked, t]);
 
   if (!ocrState || !page) {
     return (
@@ -980,7 +1133,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked || page.split.kind !== 'none'}
                     data-testid="ocr-cut-split-lr"
-                    {...tip(t('tip.ocrEditor.split'))}
+                    {...tip(t('tip.ocrEditor.cutSplitLr'))}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'verticalLr', cutRatio);
                       setActiveTool(services.store, 'select');
@@ -993,7 +1146,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked || page.split.kind !== 'none'}
                     data-testid="ocr-cut-split-rl"
-                    {...tip(t('tip.ocrEditor.split'))}
+                    {...tip(t('tip.ocrEditor.cutSplitRl'))}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'verticalRl', cutRatio);
                       setActiveTool(services.store, 'select');
@@ -1006,7 +1159,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked}
                     data-testid="ocr-cut-crop-left"
-                    {...tip(t('tip.ocrEditor.toolCutVertical'))}
+                    {...tip(t('tip.ocrEditor.cutCropLeft'))}
                     onClick={() => void cropPagesAtCut(ctx, [page.id], 'left', cutRatio)}
                   >
                     {t('ocrEditor.cutBar.cropLeft')}
@@ -1016,7 +1169,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked}
                     data-testid="ocr-cut-crop-right"
-                    {...tip(t('tip.ocrEditor.toolCutVertical'))}
+                    {...tip(t('tip.ocrEditor.cutCropRight'))}
                     onClick={() => void cropPagesAtCut(ctx, [page.id], 'right', cutRatio)}
                   >
                     {t('ocrEditor.cutBar.cropRight')}
@@ -1029,7 +1182,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked || page.split.kind !== 'none'}
                     data-testid="ocr-cut-split-tb"
-                    {...tip(t('tip.ocrEditor.split'))}
+                    {...tip(t('tip.ocrEditor.cutSplitTb'))}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'horizontal', cutRatio);
                       setActiveTool(services.store, 'select');
@@ -1042,7 +1195,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked}
                     data-testid="ocr-cut-crop-top"
-                    {...tip(t('tip.ocrEditor.toolCutHorizontal'))}
+                    {...tip(t('tip.ocrEditor.cutCropTop'))}
                     onClick={() => void cropPagesAtCut(ctx, [page.id], 'top', cutRatio)}
                   >
                     {t('ocrEditor.cutBar.cropTop')}
@@ -1052,7 +1205,7 @@ export function OcrPageView() {
                     className="mfbe-ocr-tb-btn"
                     disabled={runLocked}
                     data-testid="ocr-cut-crop-bottom"
-                    {...tip(t('tip.ocrEditor.toolCutHorizontal'))}
+                    {...tip(t('tip.ocrEditor.cutCropBottom'))}
                     onClick={() => void cropPagesAtCut(ctx, [page.id], 'bottom', cutRatio)}
                   >
                     {t('ocrEditor.cutBar.cropBottom')}
@@ -1080,7 +1233,7 @@ export function OcrPageView() {
                 type="button"
                 className="mfbe-ocr-tb-btn"
                 data-testid="ocr-cut-cancel"
-                {...tip(t('ocrEditor.cutBar.cancel'))}
+                {...tip(t('tip.ocrEditor.cutCancel'))}
                 onClick={() => setActiveTool(services.store, 'select')}
               >
                 {t('ocrEditor.cutBar.cancel')}
@@ -1235,7 +1388,7 @@ export function OcrPageView() {
                     aria-pressed={selectedArea.applyPageCleanup}
                     data-testid="ocr-tb-area-cleanup"
                     disabled={runLocked}
-                    {...tip(t('ocrEditor.area.context.toggleApplyCleanup'))}
+                    {...tip(t('tip.ocrEditor.applyCleanupImage'))}
                     onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
                   >
                     {t('ocrEditor.toolbar.applyCleanupShort')}
@@ -1284,6 +1437,17 @@ export function OcrPageView() {
               <div className="mfbe-ocr-tb-group">
                 <button
                   type="button"
+                  className="mfbe-ocr-tb-btn"
+                  data-testid="ocr-tb-mark-page-image"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.markPageAsImage'))}
+                  onClick={() => void markPageAsImage(ctx, page.id)}
+                >
+                  <span className="mfbe-ocr-swatch mfbe-ocr-swatch-image" aria-hidden="true" />
+                  <span>{t('ocrEditor.toolbar.markPageAsImage')}</span>
+                </button>
+                <button
+                  type="button"
                   className={`mfbe-ocr-tb-btn${isFullPageCover ? ' mfbe-ocr-tb-btn-active' : ''}`}
                   aria-pressed={isFullPageCover}
                   data-testid="ocr-tb-cover"
@@ -1312,7 +1476,7 @@ export function OcrPageView() {
                     aria-pressed={Boolean(cover?.applyPageCleanup)}
                     data-testid="ocr-tb-area-cleanup"
                     disabled={runLocked}
-                    {...tip(t('ocrEditor.pages.context.toggleCoverCleanup'))}
+                    {...tip(t('tip.ocrEditor.applyCleanupCover'))}
                     onClick={() => void toggleFullPageCoverCleanup(ctx, page.id)}
                   >
                     {t('ocrEditor.toolbar.applyCleanupShort')}
@@ -1349,6 +1513,7 @@ export function OcrPageView() {
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={() => setDrag(null)}
+              onContextMenu={handleCanvasContextMenu}
             >
               <img
                 className="mfbe-ocr-page-image"
@@ -1547,6 +1712,16 @@ export function OcrPageView() {
           position={{ x: contextMenu.x, y: contextMenu.y }}
           onClose={() => setContextMenu(null)}
           items={contextMenuItems}
+        />
+      ) : null}
+
+      {canvasContextMenu && page ? (
+        <PopupMenu
+          testId="ocr-canvas-context-menu"
+          ariaLabel={t('ocrEditor.pages.pageLabel', { num: activePageIndex + 1 })}
+          position={canvasContextMenu}
+          onClose={() => setCanvasContextMenu(null)}
+          items={canvasContextMenuItems}
         />
       ) : null}
     </div>

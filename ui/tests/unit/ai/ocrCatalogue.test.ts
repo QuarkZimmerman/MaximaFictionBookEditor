@@ -330,12 +330,12 @@ function textOutcome(content: string): AiOutcome {
 }
 
 describe('Manual OCR mode AI catalogue (FR-009a, contracts/ai-catalogue.md)', () => {
-  it('exposes strictly the 7 OCR tools and rejects all 21 FB2/body/table/script tools', async () => {
+  it('exposes strictly the 8 OCR tools and rejects all 21 FB2/body/table/script tools', async () => {
     const { catalogue } = await createOcrCatalogueHarness();
 
     const listedNames = catalogue.listed().map((t) => t.name);
     expect(listedNames).toEqual([...OCR_MODE_TOOL_NAMES]);
-    expect(listedNames).toHaveLength(7);
+    expect(listedNames).toHaveLength(8);
 
     const openAiNames = catalogue.tools().map((t) => t.function.name);
     expect(openAiNames).toEqual([...OCR_MODE_TOOL_NAMES]);
@@ -533,6 +533,73 @@ describe('Manual OCR mode AI catalogue (FR-009a, contracts/ai-catalogue.md)', ()
         { start: 15, end: 19, conf: 55 },
       ]),
     ).toEqual([]);
+  });
+
+  it('supports list_ocr_page_areas and multi-area read/write across pages without leaking raw text in list output', async () => {
+    const { catalogue, draft } = await createOcrCatalogueHarness({ selectedAreaId: 'area-text' });
+
+    const listed = await catalogue.call('list_ocr_page_areas', {});
+    expect(listed.isError).toBe(false);
+    expect(listed.result).toMatchObject({
+      pageNumber: 1,
+      totalPages: 2,
+      ignored: false,
+      isFullPageCover: false,
+    });
+    const areas = listed.result.areas as Array<Record<string, unknown>>;
+    expect(areas.map((a) => a.areaId)).toEqual(['area-text', 'area-notes', 'area-unrecognized']);
+    // Metadata only — never raw text or bounding rectangles.
+    expect(JSON.stringify(listed.result)).not.toContain('The quik brown foks');
+    expect(JSON.stringify(listed.result)).not.toContain('1. Footnot text.');
+    expect(JSON.stringify(listed.result)).not.toContain('"rect"');
+
+    // Read an explicit non-selected area by areaId (notes on page 1) and page 2 area.
+    const readNotes = await catalogue.call('get_ocr_area_text', { areaId: 'area-notes' });
+    expect(readNotes.isError).toBe(false);
+    expect(readNotes.result).toMatchObject({
+      areaId: 'area-notes',
+      pageNumber: 1,
+      type: 'notes',
+      text: '1. Footnot text.',
+    });
+
+    const readPage2 = await catalogue.call('get_ocr_area_text', {
+      pageNumber: 2,
+      areaId: 'area-page2',
+    });
+    expect(readPage2.isError).toBe(false);
+    expect(readPage2.result).toMatchObject({
+      areaId: 'area-page2',
+      pageNumber: 2,
+      text: 'SECRET_UNSELECTED_PAGE_TWO_TEXT',
+    });
+
+    // Reject image/ignored targets even when passed by explicit areaId.
+    const badImg = await catalogue.call('get_ocr_area_text', { areaId: 'area-image' });
+    expect(badImg.isError).toBe(true);
+    expect(badImg.error?.code).toBe('noActiveOcrTextArea');
+
+    // Stage edits across two different areas on two pages and verify atomic buildAfterProject.
+    const w1 = await catalogue.call('set_ocr_area_text', {
+      areaId: 'area-notes',
+      text: '1. Footnote text.',
+    });
+    const w2 = await catalogue.call('set_ocr_area_text', {
+      pageNumber: 2,
+      areaId: 'area-page2',
+      text: 'Clean page two text.',
+    });
+    expect(w1.isError).toBe(false);
+    expect(w2.isError).toBe(false);
+    expect(draft.stagedCount).toBe(2);
+
+    const after = draft.buildAfterProject();
+    expect(after?.pages[0]!.areas[1]!.recognition?.text).toBe('1. Footnote text.');
+    expect(after?.pages[1]!.areas[0]!.recognition?.text).toBe('Clean page two text.');
+    // Untouched area on page 1 stays intact.
+    expect(after?.pages[0]!.areas[0]!.recognition?.text).toBe(
+      'The quik brown foks.\n\nSecond paragraph.',
+    );
   });
 });
 
@@ -794,10 +861,11 @@ describe('Manual OCR WorkingContext, systemPrompt & summaries privacy', () => {
     const prompt = systemPrompt(ctx);
     expect(prompt).toContain('Manual OCR mode');
     expect(prompt).toContain('Scan Book.pdf');
+    expect(prompt).toContain('list_ocr_page_areas');
     expect(prompt).toContain('get_ocr_area_text');
     expect(prompt).toContain('set_ocr_area_text');
     expect(prompt).toContain('coverpage');
-    expect(prompt).toContain('no visual access to the scan image');
+    expect(prompt).toContain('no visual access to scan images');
     expect(prompt).toContain(DATA_BOUNDARY_LINE);
     expect(prompt).not.toContain('/home/secret');
     expect(prompt).not.toContain('my-book.fb2ocr');
@@ -816,6 +884,21 @@ describe('Manual OCR WorkingContext, systemPrompt & summaries privacy', () => {
   it('produces localized summaries for OCR tools using page and character counts only', () => {
     const t = i18next.getFixedT('en');
     const doc = fakeDocument();
+
+    expect(
+      callSummary(t, { name: 'list_ocr_page_areas', args: { pageNumber: 2 } }, doc, {
+        ocrPageNumber: 3,
+      }),
+    ).toBe('Listed OCR areas on page 2');
+
+    expect(
+      resultSummary(
+        t,
+        { name: 'list_ocr_page_areas', args: { pageNumber: 2 } },
+        { pageNumber: 2, areas: [{ areaId: 'a1' }, { areaId: 'a2' }] },
+        doc,
+      ),
+    ).toBe('Listed 2 OCR area(s) on page 2');
 
     expect(
       callSummary(t, { name: 'get_ocr_area_text', args: {} }, doc, {

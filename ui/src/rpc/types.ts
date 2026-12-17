@@ -2640,7 +2640,7 @@ export interface RpcMethods {
     result: MaybeJob<{ recognized: number; failed: number; cancelled: boolean }>;
   };
   'ocrProject.extractEmbeddedText': {
-    params: { sessionId: string; pageId: string; areaId: string };
+    params: { sessionId: string; pageId: string; areaId: string; previewOnly?: boolean };
     result: MaybeJob<{ available: boolean; recognition?: OcrAreaRecognition }>;
   };
   'ocrProject.generateFb2': {

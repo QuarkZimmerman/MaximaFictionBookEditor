@@ -684,9 +684,10 @@ demand only when used.
 When importing a scanned or image-heavy PDF via *File > Import > PDF File…* with OCR enabled, the
 editor detects whether any pages require recognition and asks whether to run **Automatic OCR**
 (existing one-shot import) or open **Manual OCR Editor** mode. Searchable text PDFs continue
-importing directly without prompting, and *File > Import > PDF File (Manual OCR)…* opens any PDF
-directly in Manual OCR Editor mode. *Tools > Batch Converter…* remains non-interactive and always
-uses Automatic OCR.
+importing directly without prompting, and *File > Import > PDF File (Manual OCR)…* or selecting
+**New Manual OCR…** from the toolbar **New** split button opens any PDF directly in Manual OCR
+Editor mode (without changing *Settings > Other > Startup mode*). *Tools > Batch Converter…*
+remains non-interactive and always uses Automatic OCR.
 
 - **Focused workspace**: the Document Structure sidebar switches to a virtualized **PDF Pages**
   thumbnail list, the view switcher shows **Page** and **Description** only (*Body*, *Source*, and
@@ -694,19 +695,27 @@ uses Automatic OCR.
   generated, replaced by a live cover preview), a dedicated **OCR** menu and a workflow-ordered OCR
   action bar (*Page*, *Layout*, *Recognition*, and *Generate FB2…*) appear while the **Page** view
   separates viewport/zoom toggles, a color-coded pointer mode strip, and a contextual area
-  inspector, and FB2-only menus and toolbars are disabled.
+  inspector with descriptive tooltips across all controls, and FB2-only menus and toolbars are
+  disabled.
 - **Area zoning and semantics**: draw, drag, resize, delete, and reorder semi-transparent areas on
   each page in four types — **Text** (with an optional **Section Title** flag for starting a new
   FB2 `<section>`), **Notes** (assembled into `<body name="notes">`), **Image** (embedded as
-  JPEG/PNG with optional per-image scan-cleanup opt-in), and **Ignored** (skipped and excluded
-  from recognition). Each Text or Notes area supports `Auto` or any installed OCR language pack,
-  and any single Image area or whole page can be marked as the book **Cover** (updating the
-  Description cover preview live).
-- **Interactive OCR & Verification Pane**: right-click an area or run scoped recognition (*Current
-  page*, *Selected pages*, *All pages*, *Page range*, *Odd pages*, or *Even pages*) with progress
-  and cancellation. Open the dockable **Verification Pane** (side or bottom) to inspect, proofread,
-  or copy embedded PDF text for each Text/Notes area, jump between low-confidence uncertain areas,
-  and keep manually edited text protected during subsequent recognition and FB2 generation.
+  JPEG/PNG with optional per-image scan-cleanup opt-in, plus one-click **Mark Entire Page as
+  Image** from the page context menu or canvas bar), and **Ignored** (skipped and excluded from
+  recognition). Each Text or Notes area supports `Auto` or any installed OCR language pack, and any
+  single Image area or whole page can be marked as the book **Cover** (updating the Description
+  cover preview live; marking a page as full-page Cover confirms and clears existing areas on that
+  page first so full-page covers and areas never coexist).
+- **Interactive OCR & Verification Pane**: right-click an area, click **Recognize All** in the
+  Verification Pane header (recognizing all unrecognized and stale non-edited areas on the active
+  page while preserving manual edits), or run scoped recognition (*Current page*, *Selected pages*,
+  *All pages*, *Page range*, *Odd pages*, or *Even pages*) with progress and cancellation. Open the
+  dockable **Verification Pane** (side or bottom) to inspect and edit text with live Hunspell
+  **spell checking** (red wavy underlines, right-click replacement suggestions, *Ignore all*, and
+  *Add to dictionary*), switch between editable **Recognized** text and read-only **Embedded** PDF
+  text + **Copy Embedded Text** on pages that carry an embedded text layer, jump between
+  low-confidence uncertain words, and keep manually edited text protected during subsequent
+  recognition and FB2 generation.
 - **Templates Library & scoped clearing**: save the active page's layout as a reusable named
   template in the **Templates** manager, edit template areas directly, and apply templates in a
   fire-and-forget step across any page scope (automatically skipping ignored pages and full-page
@@ -730,9 +739,12 @@ uses Automatic OCR.
   unrecognized areas while preserving edited text, and transition straight into normal FB2 editing
   mode with a valid FB2 2.1 document in memory.
 - **AI Assistant in Manual OCR mode**: when an AI provider is enabled, the AI Assistant panel
-  operates in a text-only OCR proofreading mode with seven tools scoped to *Description* metadata
-  and already-recognized Text/Notes areas (never sending PDF bytes or page images). When AI is set
-  to *Disabled*, all AI controls remain completely hidden.
+  operates in a text-only OCR proofreading mode with eight tools scoped to *Description* metadata
+  and already-recognized Text/Notes areas (`list_ocr_page_areas`, `get_ocr_area_text`, and
+  `set_ocr_area_text`, never sending PDF bytes or page images). Right-click any Text/Notes area or
+  recognized text selection to ask or reference it in AI, attach areas via the `+ Area` picker, or
+  run one-click *Proofread area*, *Proofread page*, and *Fill Description* actions with atomic
+  one-step Undo. When AI is set to *Disabled*, all AI controls remain completely hidden.
 
 ## Batch Converter
 

@@ -1184,9 +1184,10 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             auto session = require_session(services, params);
             const std::string page_id = rpc::params::string(params, "pageId");
             const std::string area_id = rpc::params::string(params, "areaId");
+            const bool preview_only = rpc::params::boolean_or(params, "previewOnly", false);
 
-            const std::string job_id =
-                ctx.jobs.start([session, page_id, area_id](rpc::JobControl& control) -> json {
+            const std::string job_id = ctx.jobs.start(
+                [session, page_id, area_id, preview_only](rpc::JobControl& control) -> json {
                     control.check_cancelled();
                     const auto page = session->find_page(page_id);
                     if (!page.has_value()) {
@@ -1223,7 +1224,9 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                         return json{{"available", false}, {"recognition", nullptr}};
                     }
                     const auto rec = recognition_from_worker_reply(reply, "embedded");
-                    session->set_area_recognition(page_id, area_id, rec);
+                    if (!preview_only) {
+                        session->set_area_recognition(page_id, area_id, rec);
+                    }
                     return json{{"available", true}, {"recognition", ocr_project::to_json(rec)}};
                 });
             return json{{"jobId", job_id}};

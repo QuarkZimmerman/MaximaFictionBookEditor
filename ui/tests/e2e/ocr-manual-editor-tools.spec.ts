@@ -431,11 +431,21 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       const originalOcrText = await verifyTextarea.inputValue();
 
       // 5. Open AI Assistant in `'ocr'` mode: verify no-area hint while Image area is selected,
-      // then select the recognized Text area (hint clears) and run 7-tool proofreading + Description edit.
+      // then select the recognized Text area (hint clears), test reference chip + 8-tool proofreading + Description edit.
       await ensureAssistantOn(page);
       await expect(page.getByTestId('ai-panel')).toBeVisible();
+      await expect(page.getByTestId('ai-ocr-context-bar')).toBeVisible();
+      await expect(page.getByTestId('ai-ocr-quick-actions')).toBeVisible();
       await page.getByTestId(`ocr-area-${imgAreaId}`).click({ force: true });
       await expect(page.getByTestId('ai-ocr-mode-hint')).toBeVisible();
+
+      // Clicking "Ask AI" on the Verification card pins an explicit reference chip and clears the hint.
+      await page.getByTestId(`ocr-verify-ai-${textAreaId}`).click();
+      await expect(page.getByTestId(`ai-ocr-ref-chip-${textAreaId}`)).toBeVisible();
+      await expect(page.getByTestId('ai-ocr-mode-hint')).toHaveCount(0);
+      await page.getByTestId(`ai-ocr-ref-remove-${textAreaId}`).click();
+      await expect(page.getByTestId(`ai-ocr-ref-chip-${textAreaId}`)).toHaveCount(0);
+
       await page.getByTestId(`ocr-verify-card-${textAreaId}`).click();
       await expect(page.getByTestId('ai-ocr-mode-hint')).toHaveCount(0);
 
@@ -479,7 +489,7 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.getByTestId('description-book-title')).toHaveValue('AI Proofread Book');
       await page.getByTestId('view-page').click();
 
-      // Verify strictly 7 OCR tools advertised and zero binary/image/PDF data leaked.
+      // Verify strictly 8 OCR tools advertised and zero binary/image/PDF data leaked.
       const requests = await standin.requests();
       const chatReq = requests.find((r) => r.path.endsWith('/chat/completions'));
       expect(chatReq).toBeTruthy();
@@ -494,6 +504,7 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
         'validate',
         'get_schema',
         'set_description',
+        'list_ocr_page_areas',
         'get_ocr_area_text',
         'set_ocr_area_text',
       ]);
@@ -509,13 +520,14 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.getByTestId('description-book-title')).not.toHaveValue('AI Proofread Book');
       await page.getByTestId('view-page').click();
 
-      // 6. When AI is disabled in Settings, AI panel, splitter, DisabledPanel, and menu item vanish completely.
+      // 6. When AI is disabled in Settings, AI panel, splitter, DisabledPanel, card Ask AI buttons, and menu item vanish completely.
       await core.rpc('settings.set', {
         patch: { ai: { mode: 'disabled' } },
       });
       await expect(page.getByTestId('ai-panel')).toHaveCount(0);
       await expect(page.getByTestId('ai-disabled-panel')).toHaveCount(0);
       await expect(page.getByTestId('ai-splitter')).toHaveCount(0);
+      await expect(page.getByTestId(`ocr-verify-ai-${textAreaId}`)).toHaveCount(0);
       await page.getByTestId('menu-view').click();
       await expect(page.getByTestId('menu-view-aiToggle')).toHaveCount(0);
       await page.keyboard.press('Escape');

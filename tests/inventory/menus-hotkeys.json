@@ -226,6 +226,7 @@
         "ocr.resetPageTransforms",
         "---",
         "ocr.toggleIgnorePage",
+        "ocr.markPageAsImage",
         "ocr.toggleCover",
         "---",
         "ocr.nextUncertainWord",

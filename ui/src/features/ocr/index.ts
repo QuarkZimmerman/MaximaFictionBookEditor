@@ -41,6 +41,16 @@ export {
 } from './ocrModePolicy';
 export { ocrRenderUrl, type OcrRenderKind, type OcrRenderUrlOptions } from './ocrPreviewUrls';
 export {
+  addOcrAiAreaRef,
+  clearOcrAiAreaRefs,
+  consumePendingOcrAiPrompt,
+  isOcrAiEnabled,
+  removeOcrAiAreaRef,
+  requestOcrAiPrompt,
+  subscribeOcrAiPrompts,
+  type OcrAiPromptRequest,
+} from './ocrAiChannel';
+export {
   activeOcrPage,
   countOcrUncertainWords,
   createOcrUiState,
@@ -49,10 +59,12 @@ export {
   hasAnyOcrAreas,
   hasRecognizableOcrAreas,
   proposedOcrProjectSavePath,
+  pruneOcrAiAreaRefs,
   reconcileOcrActiveTool,
   selectedOcrArea,
   syncOcrDescriptionDocument,
   type CreateOcrUiStateParams,
+  type OcrAiAreaRef,
   type OcrEditorUiState,
   type OcrTool,
   type OcrVerificationDock,
@@ -219,6 +231,9 @@ export function registerOcrFeature(
       id: 'file.importPdfManualOcr',
       group: 'file',
       labelKey: 'menu.file.importPdfManualOcr',
+      tooltipKey: 'cmd.file.importPdfManualOcr.tooltip',
+      descriptionKey: 'cmd.file.importPdfManualOcr.description',
+      icon: 'id_file_new_ocr',
       enabled: isConnected,
       run: async (ctx) => {
         const rpc = ctx.rpc;
@@ -529,7 +544,7 @@ export function registerOcrFeature(
       id: 'ocr.unsplitPage',
       group: 'tools',
       labelKey: 'menu.ocr.unsplitPage',
-      descriptionKey: 'tip.ocrEditor.split',
+      descriptionKey: 'tip.ocrEditor.unsplitPage',
       visible: inOcrMode,
       enabled: (ctx) => {
         const page = activeOcrPage(ctx.store.getState().ocrState);
@@ -558,7 +573,7 @@ export function registerOcrFeature(
       id: 'ocr.resetPageTransforms',
       group: 'tools',
       labelKey: 'menu.ocr.resetPageTransforms',
-      descriptionKey: 'tip.ocrEditor.cleanup',
+      descriptionKey: 'tip.ocrEditor.resetPageTransforms',
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
@@ -575,7 +590,7 @@ export function registerOcrFeature(
       id: 'ocr.toggleIgnorePage',
       group: 'tools',
       labelKey: 'menu.ocr.toggleIgnorePage',
-      descriptionKey: 'tip.ocrEditor.pageThumbnail',
+      descriptionKey: 'tip.ocrEditor.toggleIgnorePage',
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       checked: (ctx) => Boolean(activeOcrPage(ctx.store.getState().ocrState)?.ignored),
@@ -585,6 +600,20 @@ export function registerOcrFeature(
         const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
         const mod = await loadWorkspace();
         mod.toggleIgnorePages(ctx, targets);
+      },
+    },
+    {
+      id: 'ocr.markPageAsImage',
+      group: 'tools',
+      labelKey: 'menu.ocr.markPageAsImage',
+      descriptionKey: 'tip.ocrEditor.markPageAsImage',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const mod = await loadWorkspace();
+        await mod.markPageAsImage(ctx, ocr.activePageId);
       },
     },
     {

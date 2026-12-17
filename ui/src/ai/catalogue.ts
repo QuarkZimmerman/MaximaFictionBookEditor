@@ -720,13 +720,14 @@ export const PACKAGE_MODE_TOOL_NAMES = [
   'set_description',
 ] as const;
 
-/** The 7 tools exposed in Manual OCR editing mode (feature 025, contracts/ai-catalogue.md §1). */
+/** The 8 tools exposed in Manual OCR editing mode (feature 025, contracts/ai-catalogue.md §1). */
 export const OCR_MODE_TOOL_NAMES = [
   'get_context',
   'get_description',
   'validate',
   'get_schema',
   'set_description',
+  'list_ocr_page_areas',
   'get_ocr_area_text',
   'set_ocr_area_text',
 ] as const;
@@ -4081,12 +4082,78 @@ function registerChangeTools(
 function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
   defineTool(
     server,
+    'list_ocr_page_areas',
+    {
+      title: 'List Text and Notes areas on an OCR page',
+      description:
+        'Lists read-only metadata for all Text and Notes areas on the active OCR page (or the specified 1-based pageNumber) in ascending reading order: areaId, pageNumber, order, type, language, sectionTitle, recognized, userEdited, stale, charCount, and uncertainWordCount. Never returns raw text, images, PDF bytes, or bounding boxes; call get_ocr_area_text to read an area.',
+      inputSchema: z.object({
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('1-based page number to inspect; defaults to the currently active page'),
+      }),
+      outputSchema: z.looseObject({
+        pageNumber: z.number(),
+        totalPages: z.number(),
+        ignored: z.boolean(),
+        isFullPageCover: z.boolean(),
+        areas: z.array(
+          z.looseObject({
+            areaId: z.string(),
+            pageNumber: z.number(),
+            order: z.number(),
+            type: z.enum(['text', 'notes']),
+            language: z.string(),
+            sectionTitle: z.boolean(),
+            recognized: z.boolean(),
+            userEdited: z.boolean(),
+            stale: z.boolean(),
+            charCount: z.number(),
+            uncertainWordCount: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    (args) => {
+      const ocr = ctx.deps.ocrArea;
+      if (!ocr) {
+        throw new ToolError('noActiveOcrTextArea', 'No Manual OCR session is active.');
+      }
+      const outcome = ocr.listPageAreas(args.pageNumber);
+      if (!outcome.ok) {
+        throw new ToolError(outcome.error.code, outcome.error.message, {
+          ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
+          ...(outcome.error.extra ?? {}),
+        });
+      }
+      return outcome.value as unknown as AnyObject;
+    },
+  );
+
+  defineTool(
+    server,
     'get_ocr_area_text',
     {
-      title: 'Read the active OCR area text',
+      title: 'Read an OCR area text',
       description:
-        "Reads strictly the currently selected Text or Notes area's recognized plain UTF-8 text and low-confidence word spans (areaId, pageNumber, type, language, detectedLang, userEdited, stale, text, uncertainWords). Fails with noActiveOcrTextArea if no Text or Notes area is selected, or areaNotRecognized if it has not been recognized yet. Never reads images, PDF bytes, or other areas.",
-      inputSchema: z.object({}),
+        "Reads a Text or Notes area's recognized plain UTF-8 text and low-confidence word spans (areaId, pageNumber, type, language, detectedLang, userEdited, stale, text, uncertainWords). Omit arguments to read the currently selected area, or pass areaId (and optionally 1-based pageNumber) from working context referencedAreas or list_ocr_page_areas. Never reads images, PDF bytes, or geometry boxes.",
+      inputSchema: z.object({
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('optional 1-based page number containing the target area'),
+        areaId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('optional Text or Notes areaId to read; defaults to the selected area'),
+      }),
       outputSchema: z.looseObject({
         areaId: z.string(),
         pageNumber: z.number(),
@@ -4107,14 +4174,18 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
       }),
       annotations: { readOnlyHint: true },
     },
-    () => {
+    (args) => {
       const ocr = ctx.deps.ocrArea;
       if (!ocr) {
         throw new ToolError('noActiveOcrTextArea', 'No Text or Notes area is currently selected.', {
-          hint: 'Select a recognized Text or Notes area on the current page before calling get_ocr_area_text.',
+          hint: 'Select a recognized Text or Notes area or pass areaId from list_ocr_page_areas.',
         });
       }
-      const outcome = ocr.read();
+      const target =
+        args.pageNumber !== undefined || args.areaId !== undefined
+          ? { pageNumber: args.pageNumber, areaId: args.areaId }
+          : undefined;
+      const outcome = ocr.read(target);
       if (!outcome.ok) {
         throw new ToolError(outcome.error.code, outcome.error.message, {
           ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
@@ -4129,15 +4200,26 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
     server,
     'set_ocr_area_text',
     {
-      title: 'Update the active OCR area text',
+      title: 'Update an OCR area text',
       description:
-        'Stages replacement plain UTF-8 text for the currently selected Text or Notes area in the request working copy (preserving paragraph newlines, marking userEdited = true, stale = false, and updating or clearing overlapping uncertainWords). Applied atomically on commit as one undoable step; discarded on Cancel. Refuses if no eligible Text or Notes area is selected (noActiveOcrTextArea) or if text exceeds 512 KiB (tooLarge).',
+        'Stages replacement plain UTF-8 text for the selected Text or Notes area — or the specified areaId / pageNumber — in the request working copy (preserving paragraph newlines, marking userEdited = true, stale = false, and updating or clearing overlapping uncertainWords). All edits across areas commit atomically as one undoable step and are discarded on Cancel.',
       inputSchema: z.object({
         text: z
           .string()
           .describe(
-            'the replacement plain UTF-8 text for the active Text or Notes area; preserve paragraph newlines',
+            'the replacement plain UTF-8 text for the Text or Notes area; preserve paragraph newlines',
           ),
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('optional 1-based page number containing the target area'),
+        areaId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('optional Text or Notes areaId to update; defaults to the selected area'),
       }),
       outputSchema: z.looseObject({
         areaId: z.string(),
@@ -4152,7 +4234,7 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
     },
     (args) =>
       ctx.change(
-        'set_ocr_area_text:activeArea',
+        `set_ocr_area_text:${args.areaId ?? 'activeArea'}`,
         async () => {
           const ocr = ctx.deps.ocrArea;
           if (!ocr) {
@@ -4160,11 +4242,15 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
               'noActiveOcrTextArea',
               'No Text or Notes area is currently selected.',
               {
-                hint: 'Select a Text or Notes area on the current page before calling set_ocr_area_text.',
+                hint: 'Select a Text or Notes area or pass areaId from list_ocr_page_areas.',
               },
             );
           }
-          const outcome = ocr.write(args.text);
+          const target =
+            args.pageNumber !== undefined || args.areaId !== undefined
+              ? { pageNumber: args.pageNumber, areaId: args.areaId }
+              : undefined;
+          const outcome = ocr.write(args.text, target);
           if (!outcome.ok) {
             throw new ToolError(outcome.error.code, outcome.error.message, {
               ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),

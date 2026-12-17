@@ -271,15 +271,19 @@ export function callSummary(
       return t('ai.activity.summary.replaceAll', { text: asString(args.text) });
     case 'set_description':
       return t('ai.activity.summary.setDescription');
-    // Feature 025: Manual OCR area plain-text tools report page/char counts only, never text.
+    // Feature 025: Manual OCR area plain-text tools report page/area/char counts only, never text.
+    case 'list_ocr_page_areas':
+      return t('ocrEditor.ai.listAreasSummary', {
+        page: asNumber(args.pageNumber) ?? options?.ocrPageNumber ?? '—',
+      });
     case 'get_ocr_area_text':
       return t('ocrEditor.ai.readAreaSummary', {
-        page: options?.ocrPageNumber ?? '—',
+        page: asNumber(args.pageNumber) ?? options?.ocrPageNumber ?? '—',
         chars: options?.ocrCharCount ?? 0,
       });
     case 'set_ocr_area_text':
       return t('ocrEditor.ai.writeAreaSummary', {
-        page: options?.ocrPageNumber ?? '—',
+        page: asNumber(args.pageNumber) ?? options?.ocrPageNumber ?? '—',
         chars: asString(args.text).length,
       });
     // US6: the script tools name the script id or the resource URI - never a file's content.
@@ -493,6 +497,12 @@ function ownResultSummary(
       return fields.length === 0
         ? null
         : t('ai.activity.summary.setDescriptionFields', { fields: fields.join(', ') });
+    }
+    case 'list_ocr_page_areas': {
+      const page = asNumber(result.pageNumber);
+      const count = Array.isArray(result.areas) ? result.areas.length : undefined;
+      if (page === undefined || count === undefined) return null;
+      return t('ocrEditor.ai.listAreasCountSummary', { page, count });
     }
     case 'get_ocr_area_text': {
       const page = asNumber(result.pageNumber);
