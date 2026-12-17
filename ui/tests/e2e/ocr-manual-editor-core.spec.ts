@@ -275,8 +275,21 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       // Direct Manual OCR open via File -> Import -> PDF File (Manual OCR)...
       await openPdfInManualOcr(core, page, copiedPdf);
 
+      // Fresh empty page starts in Draw Text mode; Select, Clear, and Recognize stay disabled until an area exists.
+      await expect(page.getByTestId('ocr-viewport-bar')).toBeVisible();
+      await expect(page.getByTestId('ocr-mode-strip')).toBeVisible();
+      await expect(page.getByTestId('ocr-canvas-hint')).toBeVisible();
+      await expect(page.getByTestId('ocr-tb-tool-select')).toBeDisabled();
+      await expect(page.getByTestId('ocr-tb-tool-text')).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByTestId('ocr-tb-clear')).toBeDisabled();
+      await expect(page.getByTestId('ocr-tb-recognize')).toBeDisabled();
+
       // Draw Text (Section Title), Text (body), Notes, Image (Cover), and Ignored areas.
       const titleAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.04, 0.94, 0.24);
+      await expect(page.getByTestId('ocr-tb-area-inspector')).toBeVisible();
+      await expect(page.getByTestId('ocr-tb-tool-select')).toBeEnabled();
+      await expect(page.getByTestId('ocr-tb-clear')).toBeEnabled();
+      await expect(page.getByTestId('ocr-tb-recognize')).toBeEnabled();
       await page.getByTestId('ocr-tb-section-title').click();
       await expect(page.getByTestId(`ocr-area-section-title-${titleAreaId}`)).toBeVisible();
       await page.getByTestId('ocr-tb-area-lang').selectOption('eng');

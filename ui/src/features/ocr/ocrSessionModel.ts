@@ -7,7 +7,7 @@
  */
 
 import type { Document } from '@/model/document';
-import type { OcrLogicalPage, OcrPageArea, OcrProjectDocument } from '@/rpc/types';
+import type { OcrLogicalPage, OcrPageArea, OcrProjectDocument, OcrScanCleanup } from '@/rpc/types';
 
 export type OcrTool =
   | 'select'
@@ -50,8 +50,20 @@ export interface CreateOcrUiStateParams {
   fb2TreeWasVisible: boolean;
 }
 
+export function defaultOcrToolForPage(page: OcrLogicalPage | null): OcrTool {
+  return page && page.areas.length > 0 ? 'select' : 'drawText';
+}
+
+export function reconcileOcrActiveTool(activeTool: OcrTool, page: OcrLogicalPage | null): OcrTool {
+  if (activeTool === 'select' && (!page || page.areas.length === 0)) {
+    return 'drawText';
+  }
+  return activeTool;
+}
+
 export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiState {
-  const firstPageId = params.project.pages[0]?.id ?? '';
+  const firstPage = params.project.pages[0] ?? null;
+  const firstPageId = firstPage?.id ?? '';
   const renderRevisionByPage: Record<string, number> = {};
   for (const page of params.project.pages) {
     renderRevisionByPage[page.id] = 0;
@@ -66,7 +78,7 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     activePageId: firstPageId,
     selectedPageIds: firstPageId ? [firstPageId] : [],
     selectedAreaId: null,
-    activeTool: 'select',
+    activeTool: defaultOcrToolForPage(firstPage),
     zoomMode: 'fitWidth',
     zoomPercent: 100,
     verificationDock: 'side',
@@ -85,6 +97,51 @@ export function selectedOcrArea(state: OcrEditorUiState | null): OcrPageArea | n
   const page = activeOcrPage(state);
   if (!page) return null;
   return page.areas.find((area) => area.id === state.selectedAreaId) ?? null;
+}
+
+export function hasAnyOcrAreas(state: OcrEditorUiState | null): boolean {
+  if (!state) return false;
+  return state.project.pages.some((page) => page.areas.length > 0);
+}
+
+export function hasRecognizableOcrAreas(state: OcrEditorUiState | null): boolean {
+  if (!state) return false;
+  const fullCoverPageId = state.project.cover?.kind === 'page' ? state.project.cover.pageId : null;
+  return state.project.pages.some(
+    (page) =>
+      !page.ignored &&
+      page.id !== fullCoverPageId &&
+      page.areas.some((area) => area.type === 'text' || area.type === 'notes'),
+  );
+}
+
+export function countOcrUncertainWords(state: OcrEditorUiState | null): number {
+  if (!state) return 0;
+  const fullCoverPageId = state.project.cover?.kind === 'page' ? state.project.cover.pageId : null;
+  let total = 0;
+  for (const page of state.project.pages) {
+    if (page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) continue;
+    for (const area of page.areas) {
+      if (area.type !== 'text' && area.type !== 'notes') continue;
+      const words = area.recognition?.uncertainWords;
+      if (!words) continue;
+      for (const word of words) {
+        if (word.end > word.start) total += 1;
+      }
+    }
+  }
+  return total;
+}
+
+export function hasActiveOcrCleanup(cleanup: OcrScanCleanup | undefined | null): boolean {
+  if (!cleanup) return false;
+  return (
+    cleanup.backgroundNorm ||
+    cleanup.despeckle ||
+    cleanup.invert ||
+    cleanup.brightness !== 0 ||
+    cleanup.contrast !== 0
+  );
 }
 
 /**

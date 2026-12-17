@@ -49,7 +49,7 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
       pasteImageFormat: 'jpeg',
       jpegQuality: 90,
       nbspDisplayChar: '\u00B0',
-      versionCheck: 'monthly',
+      versionCheck: 'everyStart',
       switchKeyboardLayout: false,
       keyboardLayoutId: '',
       keyboardLayoutName: '',

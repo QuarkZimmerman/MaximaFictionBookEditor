@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
-import { activeOcrPage } from '@/features/ocr/ocrSessionModel';
+import { activeOcrPage, countOcrUncertainWords } from '@/features/ocr/ocrSessionModel';
 import {
   editAreaRecognitionText,
   extractEmbeddedText,
@@ -279,6 +279,7 @@ export function OcrVerificationPane() {
     () => textualAreas.reduce((sum, a) => sum + (a.recognition?.uncertainWords.length ?? 0), 0),
     [textualAreas],
   );
+  const projectUncertainTotal = useMemo(() => countOcrUncertainWords(ocrState), [ocrState]);
 
   // Sync selection from OcrPageView -> scroll corresponding card into view.
   useEffect(() => {
@@ -356,42 +357,52 @@ export function OcrVerificationPane() {
           <button
             type="button"
             className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-            disabled={runLocked}
+            disabled={runLocked || projectUncertainTotal === 0}
             data-testid="ocr-next-uncertain"
-            {...tip(t('tip.ocrEditor.nextUncertain'))}
+            {...tip(
+              projectUncertainTotal > 0
+                ? t('tip.ocrEditor.nextUncertain')
+                : `${t('tip.ocrEditor.nextUncertain')} ${t('ocrEditor.unavailable.noUncertainWords')}`,
+            )}
             onClick={() => jumpToNextUncertainWord(ctx)}
           >
             {t('ocrEditor.verification.nextUncertain')}
           </button>
-          <button
-            type="button"
-            className={`mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact${dock === 'side' ? ' mfbe-ocr-tb-btn-active' : ''}`}
-            aria-pressed={dock === 'side'}
-            data-testid="ocr-dock-side"
-            {...tip(t('tip.ocrEditor.dockSide'))}
-            onClick={() => toggleVerificationDock(services.store, 'side')}
+          <div
+            className="mfbe-ocr-segmented"
+            role="group"
+            aria-label={t('ocrEditor.verification.title')}
           >
-            {t('ocrEditor.verification.dockSide')}
-          </button>
-          <button
-            type="button"
-            className={`mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact${dock === 'bottom' ? ' mfbe-ocr-tb-btn-active' : ''}`}
-            aria-pressed={dock === 'bottom'}
-            data-testid="ocr-dock-bottom"
-            {...tip(t('tip.ocrEditor.dockBottom'))}
-            onClick={() => toggleVerificationDock(services.store, 'bottom')}
-          >
-            {t('ocrEditor.verification.dockBottom')}
-          </button>
-          <button
-            type="button"
-            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-            data-testid="ocr-dock-hide"
-            {...tip(t('tip.ocrEditor.dockHide'))}
-            onClick={() => toggleVerificationDock(services.store, 'hidden')}
-          >
-            {t('ocrEditor.verification.dockHide')}
-          </button>
+            <button
+              type="button"
+              className={`mfbe-ocr-seg-btn${dock === 'side' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              aria-pressed={dock === 'side'}
+              data-testid="ocr-dock-side"
+              {...tip(t('tip.ocrEditor.dockSide'))}
+              onClick={() => toggleVerificationDock(services.store, 'side')}
+            >
+              {t('ocrEditor.verification.dockSide')}
+            </button>
+            <button
+              type="button"
+              className={`mfbe-ocr-seg-btn${dock === 'bottom' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              aria-pressed={dock === 'bottom'}
+              data-testid="ocr-dock-bottom"
+              {...tip(t('tip.ocrEditor.dockBottom'))}
+              onClick={() => toggleVerificationDock(services.store, 'bottom')}
+            >
+              {t('ocrEditor.verification.dockBottom')}
+            </button>
+            <button
+              type="button"
+              className="mfbe-ocr-seg-btn"
+              data-testid="ocr-dock-hide"
+              {...tip(t('tip.ocrEditor.dockHide'))}
+              onClick={() => toggleVerificationDock(services.store, 'hidden')}
+            >
+              {t('ocrEditor.verification.dockHide')}
+            </button>
+          </div>
         </div>
       </div>
 

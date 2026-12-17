@@ -8,6 +8,7 @@
  * `renderRevisionByPage` for any affected pages and triggering background `syncState`.
  */
 
+import { reconcileOcrActiveTool } from '@/features/ocr/ocrSessionModel';
 import { actions, type AppStore } from '@/model/store';
 import type { UndoCoordinator, ViewHistoryAdapter } from '@/model/undo';
 import type { OcrProjectDocument } from '@/rpc/types';
@@ -175,12 +176,15 @@ export class OcrUndoController {
           nextRev[pageId] = (nextRev[pageId] ?? 0) + 1;
         }
       }
+      const restoredPage =
+        snapshot.project.pages.find((page) => page.id === snapshot.activePageId) ?? null;
       return {
         ...prev,
         project: snapshot.project,
         activePageId: snapshot.activePageId,
         selectedPageIds: [...snapshot.selectedPageIds],
         selectedAreaId: snapshot.selectedAreaId,
+        activeTool: reconcileOcrActiveTool(prev.activeTool, restoredPage),
         modified: snapshot.modified,
         renderRevisionByPage: nextRev,
       };

@@ -84,7 +84,7 @@ const defaultSettings = {
     pasteImageFormat: 'jpeg',
     jpegQuality: 90,
     nbspDisplayChar: '\u00A0',
-    versionCheck: 'monthly',
+    versionCheck: 'everyStart',
     switchKeyboardLayout: false,
     keyboardLayoutId: '',
     keyboardLayoutName: '',

@@ -17,8 +17,14 @@ import {
 } from '@/features/ocr/ocrModePolicy';
 import {
   activeOcrPage,
+  countOcrUncertainWords,
   createOcrUiState,
+  defaultOcrToolForPage,
+  hasActiveOcrCleanup,
+  hasAnyOcrAreas,
+  hasRecognizableOcrAreas,
   proposedOcrProjectSavePath,
+  reconcileOcrActiveTool,
   selectedOcrArea,
   syncOcrDescriptionDocument,
 } from '@/features/ocr/ocrSessionModel';
@@ -656,5 +662,111 @@ describe('ocrSessionModel & store OCR seam', () => {
     expect(store.getState().ocrState).toBeNull();
     expect(store.getState().treeVisible).toBe(false);
     expect(store.getState().activeView).toBe('body');
+  });
+
+  it('defaults activeTool to drawText on blank pages, select on populated pages, and accurately reports area/recognition/uncertain-word availability', () => {
+    const populatedProject = makeOcrProject();
+    const populatedState = createOcrUiState({
+      sessionId: 'ocr_pop',
+      docId: 'doc_1',
+      project: populatedProject,
+      fb2TreeWasVisible: true,
+    });
+    expect(populatedState.activeTool).toBe('select');
+    expect(hasAnyOcrAreas(populatedState)).toBe(true);
+    expect(hasRecognizableOcrAreas(populatedState)).toBe(true);
+    expect(countOcrUncertainWords(populatedState)).toBe(0);
+    expect(reconcileOcrActiveTool('select', populatedProject.pages[0]!)).toBe('select');
+    expect(reconcileOcrActiveTool('select', populatedProject.pages[1]!)).toBe('drawText');
+    expect(reconcileOcrActiveTool('drawImage', populatedProject.pages[1]!)).toBe('drawImage');
+
+    // Fresh empty project: starts in drawText, no areas to clear or recognize.
+    const emptyProject = makeOcrProject({
+      pages: populatedProject.pages.map((p) => ({ ...p, areas: [] })),
+    });
+    const emptyState = createOcrUiState({
+      sessionId: 'ocr_empty',
+      docId: 'doc_2',
+      project: emptyProject,
+      fb2TreeWasVisible: true,
+    });
+    expect(emptyState.activeTool).toBe('drawText');
+    expect(defaultOcrToolForPage(emptyProject.pages[0]!)).toBe('drawText');
+    expect(hasAnyOcrAreas(emptyState)).toBe(false);
+    expect(hasRecognizableOcrAreas(emptyState)).toBe(false);
+
+    // Ignored / full-cover pages with areas still allow Clear, but NOT Recognize or uncertain words.
+    const ignoredTextProject = makeOcrProject({
+      pages: [
+        {
+          ...populatedProject.pages[0]!,
+          ignored: true,
+          areas: [
+            {
+              ...populatedProject.pages[0]!.areas[0]!,
+              recognition: {
+                text: 'hello',
+                source: 'ocr',
+                detectedLang: 'eng',
+                userEdited: false,
+                stale: false,
+                uncertainWords: [{ start: 0, end: 5, conf: 42 }],
+              },
+            },
+          ],
+        },
+        populatedProject.pages[1]!,
+      ],
+    });
+    const ignoredTextState = createOcrUiState({
+      sessionId: 'ocr_ign',
+      docId: 'doc_3',
+      project: ignoredTextProject,
+      fb2TreeWasVisible: true,
+    });
+    expect(hasAnyOcrAreas(ignoredTextState)).toBe(true);
+    expect(hasRecognizableOcrAreas(ignoredTextState)).toBe(false);
+    expect(countOcrUncertainWords(ignoredTextState)).toBe(0);
+
+    // Unignored page with uncertain word counts accurately, and cleanup helper tracks non-default filters.
+    const withUncertainProject = makeOcrProject({
+      pages: [
+        {
+          ...populatedProject.pages[0]!,
+          areas: [
+            {
+              ...populatedProject.pages[0]!.areas[0]!,
+              recognition: {
+                text: 'hello world',
+                source: 'ocr',
+                detectedLang: 'eng',
+                userEdited: false,
+                stale: false,
+                uncertainWords: [
+                  { start: 0, end: 5, conf: 55 },
+                  { start: 6, end: 11, conf: 62 },
+                ],
+              },
+            },
+          ],
+        },
+        populatedProject.pages[1]!,
+      ],
+    });
+    const withUncertainState = createOcrUiState({
+      sessionId: 'ocr_unc',
+      docId: 'doc_4',
+      project: withUncertainProject,
+      fb2TreeWasVisible: true,
+    });
+    expect(countOcrUncertainWords(withUncertainState)).toBe(2);
+
+    expect(hasActiveOcrCleanup(populatedProject.pages[0]!.cleanup)).toBe(false);
+    expect(
+      hasActiveOcrCleanup({ ...populatedProject.pages[0]!.cleanup, backgroundNorm: true }),
+    ).toBe(true);
+    expect(hasActiveOcrCleanup({ ...populatedProject.pages[0]!.cleanup, brightness: 10 })).toBe(
+      true,
+    );
   });
 });

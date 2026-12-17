@@ -357,6 +357,8 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
           timeout: 30_000,
         })
         .toBeGreaterThan(0);
+      await expect(page.getByTestId('ocr-tb-tool-select')).toBeEnabled();
+      await expect(page.getByTestId('ocr-tb-tool-select')).toHaveAttribute('aria-checked', 'true');
       await expect(page.locator('[data-testid^="ocr-area-section-title-"]')).toHaveCount(0);
       const analyzedCount = await page.locator('[data-testid^="ocr-area-"][data-area-id]').count();
 
@@ -389,6 +391,10 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await page.getByTestId('ocr-cleanup-invert').check();
       await expect(page.getByTestId('ocr-cleanup-bg-norm')).toBeChecked();
       await expect(page.getByTestId('ocr-cleanup-invert')).toBeChecked();
+      await expect(page.getByTestId('ocr-tb-cleanup')).toHaveAttribute(
+        'data-cleanup-active',
+        'true',
+      );
       await page.getByTestId('ocr-cleanup-close').click();
 
       const imgAreaId = await drawArea(page, 'ocr-tb-tool-image', 0.72, 0.72, 0.94, 0.92);
@@ -405,6 +411,10 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await page.getByTestId('ocr-tb-cleanup').click();
       await page.getByTestId('ocr-cleanup-reset').click();
       await page.getByTestId('ocr-cleanup-close').click();
+      await expect(page.getByTestId('ocr-tb-cleanup')).toHaveAttribute(
+        'data-cleanup-active',
+        'false',
+      );
 
       // 4. Recognize the first Text area so AI Assistant can read & proofread it.
       const firstTextArea = page

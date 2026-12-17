@@ -20,6 +20,7 @@ import {
   activeOcrPage,
   createOcrUiState,
   proposedOcrProjectSavePath,
+  reconcileOcrActiveTool,
   selectedOcrArea,
   type OcrTool,
   type OcrVerificationDock,
@@ -566,14 +567,17 @@ function commitProjectEdit(
     for (const page of nextProject.pages) {
       if (nextRev[page.id] === undefined) nextRev[page.id] = 0;
     }
+    const nextActivePageId = options.activePageId ?? prev.activePageId;
+    const nextActivePage = nextProject.pages.find((page) => page.id === nextActivePageId) ?? null;
     return {
       ...prev,
       project: nextProject,
       modified: true,
-      activePageId: options.activePageId ?? prev.activePageId,
+      activePageId: nextActivePageId,
       selectedPageIds: options.selectedPageIds ?? prev.selectedPageIds,
       selectedAreaId:
         options.selectedAreaId !== undefined ? options.selectedAreaId : prev.selectedAreaId,
+      activeTool: reconcileOcrActiveTool(prev.activeTool, nextActivePage),
       renderRevisionByPage: nextRev,
     };
   });
@@ -992,11 +996,13 @@ export function selectPage(
     }
 
     const pageChanged = prev.activePageId !== pageId;
+    const targetPage = pages[targetIdx] ?? null;
     return {
       ...prev,
       activePageId: pageId,
       selectedPageIds: nextSelected,
       selectedAreaId: pageChanged ? null : prev.selectedAreaId,
+      activeTool: reconcileOcrActiveTool(prev.activeTool, targetPage),
     };
   });
 }
@@ -1017,9 +1023,10 @@ export function selectArea(store: AppStore, areaId: string | null): void {
 }
 
 export function setActiveTool(store: AppStore, activeTool: OcrTool): void {
-  actions.updateOcrState(store, (prev) =>
-    prev.activeTool === activeTool ? prev : { ...prev, activeTool },
-  );
+  actions.updateOcrState(store, (prev) => {
+    const resolved = reconcileOcrActiveTool(activeTool, activeOcrPage(prev));
+    return prev.activeTool === resolved ? prev : { ...prev, activeTool: resolved };
+  });
 }
 
 export function setZoom(store: AppStore, zoomMode: OcrZoomMode, zoomPercent?: number): void {
@@ -2708,6 +2715,12 @@ async function analyzePagesDirect(
       },
     );
     if (changed) {
+      if (byPage.has(ocr.activePageId)) {
+        const refreshedPage = activeOcrPage(ctx.store.getState().ocrState);
+        if (refreshedPage && refreshedPage.areas.length > 0) {
+          setActiveTool(ctx.store, 'select');
+        }
+      }
       await flushSyncState(ctx);
       if (clearedCoverPage) {
         bumpRenderRevisions(ctx.store, [clearedCoverPage]);

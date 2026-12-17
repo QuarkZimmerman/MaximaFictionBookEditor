@@ -13,6 +13,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Non-destructive scan preprocessing: Rotate, Deskew, Split, Manual Cut/Crop, Cleanup, Ignore Page
 - Self-contained .fb2ocr projects, persistent Area Templates Library, and clean FB2 2.1 generation
 - Mode-aware 7-tool AI Assistant proofreading in Manual OCR mode (completely silent when disabled)
+- Automatic new-version check now defaults to checking at every start (configurable in Settings)
 
 ### Added
 
@@ -28,8 +29,12 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     tree (with multi-select, right-click **Ignore Page / Unignore Page** dimmed state, and
     **Set as Cover**), main tabs show **Page** and filtered **Description** (hiding Body, Source,
     Styles, Binary objects, and FB2 File info while displaying a live read-only Cover preview),
-    the standard FB2 toolbars are replaced by the **OCR toolbar**, FB2 menus and user scripts are
-    disabled, and the top-level **OCR** menu appears exclusively in Manual OCR mode.
+    the standard FB2 toolbars are replaced by a workflow-ordered **OCR action bar** (*Page*,
+    *Layout*, *Recognition*, and primary *Generate FB2...*), while the **Page** view separates
+    viewport/zoom controls, a color-coded pointer mode strip (defaulting to drawing Text on blank
+    pages and disabling actions with nothing to act on), and a contextual selected-area inspector /
+    workflow hint bar; FB2 menus and user scripts are disabled, and the top-level **OCR** menu
+    appears exclusively in Manual OCR mode.
   - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
     Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
     one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and
@@ -71,6 +76,13 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     (with coverpage guard) plus `get_ocr_area_text` and `set_ocr_area_text` operating exclusively
     on the active Text/Notes area's plain text with one-step Undo, Cancel discard, and zero image
     or PDF exposure.
+
+### Changed
+
+- **Version check default**: *Tools -> Settings -> Other -> Version check* now defaults to *at every
+  start* (`everyStart`) for fresh profiles and upgraded settings files without an explicit value
+  (previously *once a month*); users can still switch to *once a day*, *once a week*, *once a
+  month*, or *never* at any time.
 
 ## 0.0.16 - 2026-11-30
 

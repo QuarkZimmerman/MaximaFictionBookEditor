@@ -691,8 +691,10 @@ uses Automatic OCR.
 - **Focused workspace**: the Document Structure sidebar switches to a virtualized **PDF Pages**
   thumbnail list, the view switcher shows **Page** and **Description** only (*Body*, *Source*, and
   *Styles* are hidden; *Binary Objects* stays hidden inside *Description* until an FB2 book is
-  generated, replaced by a live cover preview), a dedicated **OCR** menu and OCR toolbar appear,
-  and FB2-only menus and toolbars are disabled.
+  generated, replaced by a live cover preview), a dedicated **OCR** menu and a workflow-ordered OCR
+  action bar (*Page*, *Layout*, *Recognition*, and *Generate FB2…*) appear while the **Page** view
+  separates viewport/zoom toggles, a color-coded pointer mode strip, and a contextual area
+  inspector, and FB2-only menus and toolbars are disabled.
 - **Area zoning and semantics**: draw, drag, resize, delete, and reorder semi-transparent areas on
   each page in four types — **Text** (with an optional **Section Title** flag for starting a new
   FB2 `<section>`), **Notes** (assembled into `<body name="notes">`), **Image** (embedded as

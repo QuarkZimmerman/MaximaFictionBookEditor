@@ -2,12 +2,12 @@
  * Interactive **Page** view for Manual OCR Editor mode (feature 025, T028 & T034;
  * FR-005, FR-010..FR-014).
  *
- * Lives exclusively inside the lazy `ocr-editor` chunk (`src/views/ocr/`). Renders the active
- * transformed page image with zoom (fit-width, fit-page, 100%, Ctrl+wheel) and pan, interactive
- * rectangular area drawing (`Text`, `Notes`, `Image`, `Ignored`), overlap-cycling selection,
- * drag-move, 8-handle resize, Delete/Backspace removal, semi-transparent color-coded overlays
- * with reading-order / language / Section Title / Cover / recognition status badges, and a full
- * right-click area context menu.
+ * Lives exclusively inside the lazy `ocr-editor` chunk (`src/views/ocr/`). Separates three
+ * distinct canvas-scoped chrome rows above the page image so viewport controls, pointer modes,
+ * and contextual properties never blur into top-bar operations:
+ * 1. **Page Viewport Bar**: page stepping, zoom level, segmented fit switch, and Verification Pane toggle.
+ * 2. **Canvas Mode Strip**: mutually exclusive pointer radio strip (`Select`, color-coded `Text`/`Notes`/`Image`/`Ignored`, `Cut V`/`Cut H`).
+ * 3. **Contextual Bar**: Cut actions when cutting, live Selected Area Inspector when an area is selected, or a calm next-step hint + page cover toggle otherwise.
  */
 
 import {
@@ -27,7 +27,7 @@ import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
-import { activeOcrPage, type OcrTool } from '@/features/ocr/ocrSessionModel';
+import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
   areasAtPoint,
   hitTestAreas,
@@ -49,18 +49,34 @@ import {
   setAreaAsCover,
   setAreaLanguage,
   setAreaType,
+  setPageAsCover,
   setZoom,
   splitPage,
+  stepPage,
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
+  toggleFullPageCoverCleanup,
   toggleVerificationDock,
   unsetCover,
   updateAreaRect,
   useInstalledOcrPacks,
+  zoomBy,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
 import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
 
+import {
+  OcrIconChevronLeft,
+  OcrIconChevronRight,
+  OcrIconClear,
+  OcrIconCutHorizontal,
+  OcrIconCutVertical,
+  OcrIconInfo,
+  OcrIconPanelRight,
+  OcrIconPointer,
+  OcrIconRecognize,
+  OcrIconStar,
+} from './OcrToolbarIcons';
 import { OcrVerificationPane } from './OcrVerificationPane';
 import './ocrWorkspace.css';
 
@@ -69,6 +85,66 @@ const DEFAULT_PAGE_HEIGHT = 900;
 const DRAG_THRESHOLD_PX = 3;
 const RESIZE_HANDLES: readonly ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignored'];
+
+interface ModeToolDef {
+  tool: OcrTool;
+  testId: string;
+  labelKey: string;
+  tipKey: string;
+  swatch?: OcrPageAreaType;
+}
+
+const AREA_MODE_TOOLS: readonly ModeToolDef[] = [
+  {
+    tool: 'select',
+    testId: 'ocr-tb-tool-select',
+    labelKey: 'ocrEditor.toolbar.select',
+    tipKey: 'tip.ocrEditor.toolSelect',
+  },
+  {
+    tool: 'drawText',
+    testId: 'ocr-tb-tool-text',
+    labelKey: 'ocrEditor.toolbar.text',
+    tipKey: 'tip.ocrEditor.toolDrawText',
+    swatch: 'text',
+  },
+  {
+    tool: 'drawNotes',
+    testId: 'ocr-tb-tool-notes',
+    labelKey: 'ocrEditor.toolbar.notes',
+    tipKey: 'tip.ocrEditor.toolDrawNotes',
+    swatch: 'notes',
+  },
+  {
+    tool: 'drawImage',
+    testId: 'ocr-tb-tool-image',
+    labelKey: 'ocrEditor.toolbar.image',
+    tipKey: 'tip.ocrEditor.toolDrawImage',
+    swatch: 'image',
+  },
+  {
+    tool: 'drawIgnored',
+    testId: 'ocr-tb-tool-ignored',
+    labelKey: 'ocrEditor.toolbar.ignored',
+    tipKey: 'tip.ocrEditor.toolDrawIgnored',
+    swatch: 'ignored',
+  },
+];
+
+const CUT_MODE_TOOLS: readonly ModeToolDef[] = [
+  {
+    tool: 'cutVertical',
+    testId: 'ocr-tb-tool-cut-v',
+    labelKey: 'ocrEditor.toolbar.cutV',
+    tipKey: 'tip.ocrEditor.toolCutVertical',
+  },
+  {
+    tool: 'cutHorizontal',
+    testId: 'ocr-tb-tool-cut-h',
+    labelKey: 'ocrEditor.toolbar.cutH',
+    tipKey: 'tip.ocrEditor.toolCutHorizontal',
+  },
+];
 
 function drawToolAreaType(tool: OcrTool): OcrPageAreaType | null {
   switch (tool) {
@@ -154,6 +230,7 @@ export function OcrPageView() {
   } | null>(null);
 
   const page = activeOcrPage(ocrState);
+  const selectedArea = selectedOcrArea(ocrState);
   const pages = ocrState?.project.pages ?? [];
   const activePageIndex = page
     ? Math.max(
@@ -162,7 +239,7 @@ export function OcrPageView() {
       )
     : 0;
   const cover = ocrState?.project.cover ?? null;
-  const activeTool = ocrState?.activeTool ?? 'select';
+  const activeTool = ocrState?.activeTool ?? 'drawText';
   const zoomMode = ocrState?.zoomMode ?? 'fitWidth';
   const zoomPercent = ocrState?.zoomPercent ?? 100;
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
@@ -452,8 +529,14 @@ export function OcrPageView() {
         if (drag) {
           setDrag(null);
           event.preventDefault();
-        } else if (activeTool !== 'select') {
+        } else if (activeTool !== 'select' && page.areas.length > 0) {
           setActiveTool(services.store, 'select');
+          event.preventDefault();
+        } else if (isCutTool) {
+          setActiveTool(services.store, 'drawText');
+          event.preventDefault();
+        } else if (selectedAreaId) {
+          selectArea(services.store, null);
           event.preventDefault();
         }
         return;
@@ -463,7 +546,7 @@ export function OcrPageView() {
         removeArea(ctx, page.id, selectedAreaId);
       }
     },
-    [activeTool, ctx, drag, page, runLocked, selectedAreaId, services.store],
+    [activeTool, ctx, drag, isCutTool, page, runLocked, selectedAreaId, services.store],
   );
 
   const handleAreaContextMenu = useCallback(
@@ -645,6 +728,31 @@ export function OcrPageView() {
   });
   const isFullPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
+  const hasPageAreas = page.areas.length > 0;
+  const isPaneOpen = verificationDock !== 'hidden';
+
+  const selectedIsTextual = selectedArea?.type === 'text' || selectedArea?.type === 'notes';
+  const selectedIsImage = selectedArea?.type === 'image';
+  const selectedIsAreaCover = Boolean(
+    selectedIsImage &&
+    selectedArea &&
+    cover?.kind === 'area' &&
+    cover.pageId === page.id &&
+    cover.areaId === selectedArea.id,
+  );
+  const selectedLangMissing = Boolean(
+    selectedIsTextual &&
+    selectedArea &&
+    selectedArea.language !== '' &&
+    selectedArea.language !== 'auto' &&
+    !installedPacks.some((pack) => pack.code === selectedArea.language),
+  );
+
+  const hintKey = !hasPageAreas
+    ? 'ocrEditor.hint.emptyPage'
+    : activeTool === 'select'
+      ? 'ocrEditor.hint.selectArea'
+      : 'ocrEditor.hint.drawMore';
 
   return (
     <div
@@ -657,16 +765,198 @@ export function OcrPageView() {
     >
       <div className={`mfbe-ocr-workspace-split mfbe-ocr-workspace-split-${verificationDock}`}>
         <div className="mfbe-ocr-page-pane">
-          {page.ignored ? (
-            <div
-              className="mfbe-ocr-ignored-banner"
-              role="status"
-              data-testid="ocr-page-ignored-banner"
-            >
-              {t('ocrEditor.status.ignoredNotice')}
+          {/* Row 1: Page Viewport Bar — Navigation, Zoom/Fit & Panel Visibility ONLY */}
+          <div
+            className="mfbe-ocr-viewport-bar"
+            role="toolbar"
+            aria-label={t('ocrEditor.toolbar.viewportBarAria')}
+            data-testid="ocr-viewport-bar"
+          >
+            <div className="mfbe-ocr-vp-cluster">
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                data-testid="ocr-tb-prev-page"
+                disabled={runLocked || activePageIndex <= 0}
+                {...tip(t('tip.ocrEditor.prevPage'))}
+                onClick={() => stepPage(services.store, -1)}
+              >
+                <OcrIconChevronLeft />
+                <span>{t('ocrEditor.toolbar.prevPage')}</span>
+              </button>
+              <span className="mfbe-ocr-tb-readout" data-testid="ocr-tb-page-of">
+                {t('ocrEditor.toolbar.pageOf', {
+                  current: pages.length > 0 ? activePageIndex + 1 : 0,
+                  total: pages.length,
+                })}
+              </span>
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                data-testid="ocr-tb-next-page"
+                disabled={runLocked || activePageIndex >= pages.length - 1}
+                {...tip(t('tip.ocrEditor.nextPage'))}
+                onClick={() => stepPage(services.store, 1)}
+              >
+                <span>{t('ocrEditor.toolbar.nextPage')}</span>
+                <OcrIconChevronRight />
+              </button>
             </div>
-          ) : null}
 
+            <div className="mfbe-ocr-vp-cluster">
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                data-testid="ocr-tb-zoom-out"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.zoomOut'))}
+                onClick={() => zoomBy(services.store, -15)}
+              >
+                {t('ocrEditor.toolbar.zoomOut')}
+              </button>
+              <span className="mfbe-ocr-tb-readout" data-testid="ocr-tb-zoom-percent">
+                {`${Math.round(effectiveScale * 100)}%`}
+              </span>
+              <button
+                type="button"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                data-testid="ocr-tb-zoom-in"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.zoomIn'))}
+                onClick={() => zoomBy(services.store, 15)}
+              >
+                {t('ocrEditor.toolbar.zoomIn')}
+              </button>
+
+              <div
+                className="mfbe-ocr-segmented"
+                role="group"
+                aria-label={t('ocrEditor.toolbar.zoomFitGroupAria')}
+              >
+                <button
+                  type="button"
+                  className={`mfbe-ocr-seg-btn${zoomMode === 'fitWidth' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+                  aria-pressed={zoomMode === 'fitWidth'}
+                  data-testid="ocr-tb-fit-width"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.fitWidth'))}
+                  onClick={() => setZoom(services.store, 'fitWidth')}
+                >
+                  {t('ocrEditor.toolbar.fitWidth')}
+                </button>
+                <button
+                  type="button"
+                  className={`mfbe-ocr-seg-btn${zoomMode === 'fitPage' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+                  aria-pressed={zoomMode === 'fitPage'}
+                  data-testid="ocr-tb-fit-page"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.fitPage'))}
+                  onClick={() => setZoom(services.store, 'fitPage')}
+                >
+                  {t('ocrEditor.toolbar.fitPage')}
+                </button>
+                <button
+                  type="button"
+                  className={`mfbe-ocr-seg-btn${zoomMode === 'custom' && zoomPercent === 100 ? ' mfbe-ocr-seg-btn-active' : ''}`}
+                  aria-pressed={zoomMode === 'custom' && zoomPercent === 100}
+                  data-testid="ocr-tb-actual-size"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.actualSize'))}
+                  onClick={() => setZoom(services.store, 'custom', 100)}
+                >
+                  {t('ocrEditor.toolbar.actualSize')}
+                </button>
+              </div>
+            </div>
+
+            <div className="mfbe-ocr-vp-cluster mfbe-ocr-vp-cluster-right">
+              <button
+                type="button"
+                className={`mfbe-ocr-pane-toggle${isPaneOpen ? ' mfbe-ocr-pane-toggle-on' : ''}`}
+                aria-pressed={isPaneOpen}
+                data-testid="ocr-tb-verification-pane"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.togglePane'))}
+                onClick={() => toggleVerificationDock(services.store)}
+              >
+                <OcrIconPanelRight />
+                <span>{t('ocrEditor.verification.title')}</span>
+                <span className="mfbe-ocr-toggle-dot" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Canvas Pointer Mode Strip — Mutually Exclusive Tools ONLY */}
+          <div className="mfbe-ocr-mode-strip" data-testid="ocr-mode-strip">
+            <span className="mfbe-ocr-mode-label">{t('ocrEditor.toolbar.toolLabel')}</span>
+            <div
+              className="mfbe-ocr-mode-radiogroup"
+              role="radiogroup"
+              aria-label={t('ocrEditor.toolbar.toolGroupAria')}
+            >
+              <div className="mfbe-ocr-segmented">
+                {AREA_MODE_TOOLS.map((btn) => {
+                  const active = activeTool === btn.tool;
+                  const selectUnavailable = btn.tool === 'select' && !hasPageAreas;
+                  const disabled = runLocked || selectUnavailable;
+                  const toolTip = selectUnavailable
+                    ? `${t(btn.tipKey)} ${t('ocrEditor.unavailable.noAreasToSelect')}`
+                    : t(btn.tipKey);
+                  return (
+                    <button
+                      key={btn.tool}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`mfbe-ocr-seg-btn mfbe-ocr-mode-btn${active ? ' mfbe-ocr-seg-btn-active' : ''}`}
+                      data-testid={btn.testId}
+                      disabled={disabled}
+                      {...tip(toolTip)}
+                      onClick={() => setActiveTool(services.store, btn.tool)}
+                    >
+                      {btn.tool === 'select' ? (
+                        <OcrIconPointer />
+                      ) : btn.swatch ? (
+                        <span
+                          className={`mfbe-ocr-swatch mfbe-ocr-swatch-${btn.swatch}`}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span>{t(btn.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mfbe-ocr-segmented">
+                {CUT_MODE_TOOLS.map((btn) => {
+                  const active = activeTool === btn.tool;
+                  return (
+                    <button
+                      key={btn.tool}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`mfbe-ocr-seg-btn mfbe-ocr-mode-btn${active ? ' mfbe-ocr-seg-btn-active' : ''}`}
+                      data-testid={btn.testId}
+                      disabled={runLocked}
+                      {...tip(t(btn.tipKey))}
+                      onClick={() => setActiveTool(services.store, btn.tool)}
+                    >
+                      {btn.tool === 'cutVertical' ? (
+                        <OcrIconCutVertical />
+                      ) : (
+                        <OcrIconCutHorizontal />
+                      )}
+                      <span>{t(btn.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 3: Contextual Bar — Exactly ONE state: Cut actions | Selected Area Inspector | Workflow Hint + Page Cover */}
           {isCutTool ? (
             <div
               className="mfbe-ocr-cut-action-bar"
@@ -796,19 +1086,249 @@ export function OcrPageView() {
                 {t('ocrEditor.cutBar.cancel')}
               </button>
             </div>
-          ) : null}
+          ) : selectedArea ? (
+            <div
+              className={`mfbe-ocr-inspector-bar mfbe-ocr-inspector-${selectedArea.type}`}
+              role="toolbar"
+              aria-label={t('ocrEditor.toolbar.inspectorAria')}
+              data-testid="ocr-tb-area-inspector"
+            >
+              <span
+                className={`mfbe-ocr-inspector-chip mfbe-ocr-inspector-chip-${selectedArea.type}`}
+              >
+                {selectedArea.type === 'ignored'
+                  ? t('ocrEditor.area.types.ignored')
+                  : t('ocrEditor.toolbar.areaBadgeOrder', {
+                      order: selectedArea.order,
+                      type: t(`ocrEditor.area.types.${selectedArea.type}`),
+                    })}
+              </span>
 
-          {verificationDock === 'hidden' ? (
-            <div className="mfbe-ocr-show-pane-bar">
+              <label className="mfbe-ocr-tb-field">
+                <span className="mfbe-ocr-tb-label">{t('ocrEditor.toolbar.areaTypeLabel')}</span>
+                <select
+                  className="mfbe-ocr-tb-select"
+                  data-testid="ocr-tb-area-type"
+                  disabled={runLocked}
+                  value={selectedArea.type}
+                  {...tip(t('tip.ocrEditor.areaType'))}
+                  onChange={(event) =>
+                    setAreaType(
+                      ctx,
+                      page.id,
+                      selectedArea.id,
+                      event.target.value as OcrPageAreaType,
+                    )
+                  }
+                >
+                  <option value="text">{t('ocrEditor.area.types.text')}</option>
+                  <option value="notes">{t('ocrEditor.area.types.notes')}</option>
+                  <option value="image">{t('ocrEditor.area.types.image')}</option>
+                  <option value="ignored">{t('ocrEditor.area.types.ignored')}</option>
+                </select>
+              </label>
+
+              {selectedIsTextual ? (
+                <label className="mfbe-ocr-tb-field">
+                  <span className="mfbe-ocr-tb-label">{t('ocrEditor.toolbar.languageLabel')}</span>
+                  <select
+                    className="mfbe-ocr-tb-select"
+                    data-testid="ocr-tb-area-lang"
+                    disabled={runLocked}
+                    value={selectedArea.language || 'auto'}
+                    {...tip(t('tip.ocrEditor.areaLanguage'))}
+                    onChange={(event) =>
+                      setAreaLanguage(ctx, page.id, selectedArea.id, event.target.value)
+                    }
+                  >
+                    <option value="auto">{t('ocrEditor.area.languageAuto')}</option>
+                    {installedPacks.map((pack) => {
+                      const name = t(`ocr.languages.${pack.code}`, {
+                        defaultValue: pack.code.toUpperCase(),
+                      });
+                      return (
+                        <option key={pack.code} value={pack.code}>
+                          {`${name} (${pack.code})`}
+                        </option>
+                      );
+                    })}
+                    {selectedLangMissing ? (
+                      <option value={selectedArea.language}>
+                        {t('ocrEditor.area.languageMissing', { code: selectedArea.language })}
+                      </option>
+                    ) : null}
+                  </select>
+                </label>
+              ) : null}
+
+              {selectedArea.type === 'text' ? (
+                <button
+                  type="button"
+                  className={`mfbe-ocr-tb-btn${selectedArea.sectionTitle ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                  aria-pressed={selectedArea.sectionTitle}
+                  data-testid="ocr-tb-section-title"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.sectionTitle'))}
+                  onClick={() => toggleAreaSectionTitle(ctx, page.id, selectedArea.id)}
+                >
+                  {t('ocrEditor.toolbar.sectionTitle')}
+                </button>
+              ) : null}
+
+              {selectedArea.type !== 'ignored' ? (
+                <div className="mfbe-ocr-tb-group">
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                    data-testid="ocr-tb-order-up"
+                    disabled={runLocked || selectedArea.order <= 1}
+                    {...tip(t('tip.ocrEditor.orderUp'))}
+                    onClick={() => reorderArea(ctx, page.id, selectedArea.id, 'up')}
+                  >
+                    {t('ocrEditor.toolbar.orderUp')}
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                    data-testid="ocr-tb-order-down"
+                    disabled={runLocked || selectedArea.order >= nonIgnoredCount}
+                    {...tip(t('tip.ocrEditor.orderDown'))}
+                    onClick={() => reorderArea(ctx, page.id, selectedArea.id, 'down')}
+                  >
+                    {t('ocrEditor.toolbar.orderDown')}
+                  </button>
+                </div>
+              ) : null}
+
+              {selectedIsImage ? (
+                <>
+                  <button
+                    type="button"
+                    className={`mfbe-ocr-tb-btn${selectedIsAreaCover ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                    aria-pressed={selectedIsAreaCover}
+                    data-testid="ocr-tb-cover"
+                    disabled={runLocked}
+                    {...tip(
+                      t(
+                        selectedIsAreaCover
+                          ? 'tip.ocrEditor.unsetCover'
+                          : 'tip.ocrEditor.setAreaCover',
+                      ),
+                    )}
+                    onClick={() => {
+                      if (selectedIsAreaCover) void unsetCover(ctx);
+                      else void setAreaAsCover(ctx, page.id, selectedArea.id);
+                    }}
+                  >
+                    <OcrIconStar />
+                    <span>
+                      {t(
+                        selectedIsAreaCover
+                          ? 'ocrEditor.toolbar.unsetCover'
+                          : 'ocrEditor.toolbar.setAreaCover',
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mfbe-ocr-tb-btn${selectedArea.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                    aria-pressed={selectedArea.applyPageCleanup}
+                    data-testid="ocr-tb-area-cleanup"
+                    disabled={runLocked}
+                    {...tip(t('ocrEditor.area.context.toggleApplyCleanup'))}
+                    onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
+                  >
+                    {t('ocrEditor.toolbar.applyCleanupShort')}
+                  </button>
+                </>
+              ) : null}
+
+              {selectedIsTextual ? (
+                <button
+                  type="button"
+                  className="mfbe-ocr-tb-btn"
+                  data-testid="ocr-tb-area-recognize"
+                  disabled={runLocked}
+                  {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
+                  onClick={() =>
+                    void recognizeArea(ctx, page.id, selectedArea.id, {
+                      reRecognize: selectedArea.recognition !== null,
+                    })
+                  }
+                >
+                  <OcrIconRecognize />
+                  <span>{t('ocrEditor.verification.recognizeNow')}</span>
+                </button>
+              ) : null}
+
+              <div className="mfbe-ocr-inspector-spacer" />
+
               <button
                 type="button"
-                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-                data-testid="ocr-show-verification-pane"
-                {...tip(t('tip.ocrEditor.showPane'))}
-                onClick={() => toggleVerificationDock(services.store, 'side')}
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-danger"
+                data-testid="ocr-tb-area-delete"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.deleteArea'))}
+                onClick={() => removeArea(ctx, page.id, selectedArea.id)}
               >
-                {t('ocrEditor.verification.showPane')}
+                <OcrIconClear />
+                <span>{t('ocrEditor.toolbar.deleteArea')}</span>
               </button>
+            </div>
+          ) : (
+            <div className="mfbe-ocr-hint-bar" data-testid="ocr-canvas-hint">
+              <div className="mfbe-ocr-hint-text">
+                <OcrIconInfo className="mfbe-ocr-hint-icon" />
+                <span>{t(hintKey)}</span>
+              </div>
+              <div className="mfbe-ocr-tb-group">
+                <button
+                  type="button"
+                  className={`mfbe-ocr-tb-btn${isFullPageCover ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                  aria-pressed={isFullPageCover}
+                  data-testid="ocr-tb-cover"
+                  disabled={runLocked}
+                  {...tip(
+                    t(isFullPageCover ? 'tip.ocrEditor.unsetCover' : 'tip.ocrEditor.setPageCover'),
+                  )}
+                  onClick={() => {
+                    if (isFullPageCover) void unsetCover(ctx);
+                    else void setPageAsCover(ctx, page.id);
+                  }}
+                >
+                  <OcrIconStar />
+                  <span>
+                    {t(
+                      isFullPageCover
+                        ? 'ocrEditor.toolbar.unsetCover'
+                        : 'ocrEditor.toolbar.setPageCover',
+                    )}
+                  </span>
+                </button>
+                {isFullPageCover ? (
+                  <button
+                    type="button"
+                    className={`mfbe-ocr-tb-btn${cover?.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                    aria-pressed={Boolean(cover?.applyPageCleanup)}
+                    data-testid="ocr-tb-area-cleanup"
+                    disabled={runLocked}
+                    {...tip(t('ocrEditor.pages.context.toggleCoverCleanup'))}
+                    onClick={() => void toggleFullPageCoverCleanup(ctx, page.id)}
+                  >
+                    {t('ocrEditor.toolbar.applyCleanupShort')}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {page.ignored ? (
+            <div
+              className="mfbe-ocr-ignored-banner"
+              role="status"
+              data-testid="ocr-page-ignored-banner"
+            >
+              {t('ocrEditor.status.ignoredNotice')}
             </div>
           ) : null}
 

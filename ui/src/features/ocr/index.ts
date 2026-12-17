@@ -21,7 +21,14 @@ import { pdfImportReason } from '@/features/pdf/importCommand';
 import type { AppStore } from '@/model/store';
 import type { ArchiveChoice, PdfImportEntry } from '@/rpc/types';
 
-import { activeOcrPage, selectedOcrArea, type OcrTool } from './ocrSessionModel';
+import {
+  activeOcrPage,
+  countOcrUncertainWords,
+  hasAnyOcrAreas,
+  hasRecognizableOcrAreas,
+  selectedOcrArea,
+  type OcrTool,
+} from './ocrSessionModel';
 
 export {
   OCR_MODE_ALLOWED_COMMANDS,
@@ -35,8 +42,14 @@ export {
 export { ocrRenderUrl, type OcrRenderKind, type OcrRenderUrlOptions } from './ocrPreviewUrls';
 export {
   activeOcrPage,
+  countOcrUncertainWords,
   createOcrUiState,
+  defaultOcrToolForPage,
+  hasActiveOcrCleanup,
+  hasAnyOcrAreas,
+  hasRecognizableOcrAreas,
   proposedOcrProjectSavePath,
+  reconcileOcrActiveTool,
   selectedOcrArea,
   syncOcrDescriptionDocument,
   type CreateOcrUiStateParams,
@@ -96,7 +109,7 @@ export const OcrFileBridge: OcrFileBridgeApi = {
   },
   async confirmDiscard(ctx) {
     const state = ctx.store.getState();
-    if (state.editorMode !== 'ocr' || !state.ocrState?.modified) return true;
+    if (state.editorMode !== 'ocr' || (!state.ocrState?.modified && !state.modified)) return true;
     const mod = await loadWorkspace();
     return mod.confirmDiscardOcrProject(ctx);
   },
@@ -141,14 +154,21 @@ async function chooseArchivePdf(
   return showArchiveBookChooser(ctx.dialogs, choice, baseName(path));
 }
 
-function toolCommand(id: string, tool: OcrTool, labelKey: string, descriptionKey: string): Command {
+function toolCommand(
+  id: string,
+  tool: OcrTool,
+  labelKey: string,
+  descriptionKey: string,
+  overrides: Pick<Command, 'enabled' | 'unavailableReason'> = {},
+): Command {
   return {
     id,
     group: 'tools',
     labelKey,
     descriptionKey,
     visible: inOcrMode,
-    enabled: hasActiveOcrPage,
+    enabled: overrides.enabled ?? hasActiveOcrPage,
+    ...(overrides.unavailableReason ? { unavailableReason: overrides.unavailableReason } : {}),
     checked: (ctx) => ctx.store.getState().ocrState?.activeTool === tool,
     run: async (ctx) => {
       const mod = await loadWorkspace();
@@ -250,7 +270,11 @@ export function registerOcrFeature(
     },
 
     // Area & cut tools
-    toolCommand('ocr.toolSelect', 'select', 'menu.ocr.toolSelect', 'tip.ocrEditor.toolSelect'),
+    toolCommand('ocr.toolSelect', 'select', 'menu.ocr.toolSelect', 'tip.ocrEditor.toolSelect', {
+      enabled: (ctx) =>
+        inOcrMode(ctx) && (activeOcrPage(ctx.store.getState().ocrState)?.areas.length ?? 0) > 0,
+      unavailableReason: (ctx) => ctx.t('ocrEditor.unavailable.noAreasToSelect'),
+    }),
     toolCommand(
       'ocr.toolDrawText',
       'drawText',
@@ -368,7 +392,8 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.recognizeScope',
       descriptionKey: 'tip.ocrEditor.recognize',
       visible: inOcrMode,
-      enabled: hasOcrPages,
+      enabled: (ctx) => inOcrMode(ctx) && hasRecognizableOcrAreas(ctx.store.getState().ocrState),
+      unavailableReason: (ctx) => ctx.t('ocrEditor.unavailable.noRecognizableAreas'),
       run: async (ctx) => {
         const mod = await loadWorkspace();
         await mod.runRecognizeScopeCommand(ctx);
@@ -386,6 +411,7 @@ export function registerOcrFeature(
         const page = activeOcrPage(ctx.store.getState().ocrState);
         return inOcrMode(ctx) && (page?.areas.length ?? 0) > 0;
       },
+      unavailableReason: (ctx) => ctx.t('ocrEditor.unavailable.noPageAreasForTemplate'),
       run: async (ctx) => {
         const mod = await loadWorkspace();
         await mod.runSaveTemplateCommand(ctx);
@@ -409,7 +435,8 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.clearAreas',
       descriptionKey: 'tip.ocrEditor.clear',
       visible: inOcrMode,
-      enabled: hasOcrPages,
+      enabled: (ctx) => inOcrMode(ctx) && hasAnyOcrAreas(ctx.store.getState().ocrState),
+      unavailableReason: (ctx) => ctx.t('ocrEditor.unavailable.noAreasToClear'),
       run: async (ctx) => {
         const mod = await loadWorkspace();
         await mod.runClearAreasCommand(ctx);
@@ -591,7 +618,8 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.nextUncertainWord',
       descriptionKey: 'tip.ocrEditor.nextUncertain',
       visible: inOcrMode,
-      enabled: hasOcrPages,
+      enabled: (ctx) => inOcrMode(ctx) && countOcrUncertainWords(ctx.store.getState().ocrState) > 0,
+      unavailableReason: (ctx) => ctx.t('ocrEditor.unavailable.noUncertainWords'),
       run: async (ctx) => {
         const mod = await loadWorkspace();
         mod.jumpToNextUncertainWord(ctx);

@@ -54,7 +54,7 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
     CHECK(d["other"]["pasteImageFormat"] == "jpeg");
     CHECK(d["other"]["jpegQuality"] == 90);
     CHECK(d["other"]["nbspDisplayChar"] == "\u00A0");    // no marker, as in the original
-    CHECK(d["other"]["versionCheck"] == "monthly");      // feature 003
+    CHECK(d["other"]["versionCheck"] == "everyStart");   // default: check at every start
     CHECK(d["other"]["switchKeyboardLayout"] == false);  // feature 004
     CHECK(d["other"]["keyboardLayoutId"] == "");
     CHECK(d["other"]["keyboardLayoutName"] == "");
@@ -609,7 +609,7 @@ TEST_CASE("settings: a 0.0.2 settings file keeps every value; the new keys take 
     }
     CHECK(s["view"]["sourceTagCompletion"] == true);
     CHECK(s["other"]["dictionariesFolder"] == "");
-    CHECK(s["other"]["versionCheck"] == "monthly");
+    CHECK(s["other"]["versionCheck"] == "everyStart");
     CHECK_FALSE(s["session"].contains("lastVersionCheck"));
     CHECK(s["other"]["switchKeyboardLayout"] == false);  // feature 004
     CHECK(s["other"]["keyboardLayoutId"] == "");
