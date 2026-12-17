@@ -122,6 +122,14 @@ std::string make_fake_webp() {
     return bytes;
 }
 
+OcrLogicalPage make_page(std::string id, std::string source_id, int source_page) {
+    OcrLogicalPage page;
+    page.id = std::move(id);
+    page.source_id = std::move(source_id);
+    page.source_page = source_page;
+    return page;
+}
+
 }  // namespace
 
 TEST_CASE(".fb2ocr XML serialization and hardened parsing round-trips cleanly",
@@ -254,11 +262,11 @@ TEST_CASE(".fb2ocr multi-file container supports folders of TIFF, JPEG, PNG, Web
         {"s_4", "sources/s_4.pdf", "004_appendix.pdf", "application/pdf", 1},
     };
     proj.pages = {
-        OcrLogicalPage{"lp_1", "s_1", 1},
-        OcrLogicalPage{"lp_2", "s_1", 2},
-        OcrLogicalPage{"lp_3", "s_2", 1},
-        OcrLogicalPage{"lp_4", "s_3", 1},
-        OcrLogicalPage{"lp_5", "s_4", 1},
+        make_page("lp_1", "s_1", 1),
+        make_page("lp_2", "s_1", 2),
+        make_page("lp_3", "s_2", 1),
+        make_page("lp_4", "s_3", 1),
+        make_page("lp_5", "s_4", 1),
     };
 
     // JSON round-trip preserves all sources and per-page sourceId bindings.
@@ -290,7 +298,7 @@ TEST_CASE(".fb2ocr multi-file container supports folders of TIFF, JPEG, PNG, Web
     std::filesystem::remove(p_pdf);
 
     proj.sources.push_back({"s_5", "sources/s_5.webp", "005_cover.webp", "image/webp", 1});
-    proj.pages.push_back(OcrLogicalPage{"lp_6", "s_5", 1});
+    proj.pages.push_back(make_page("lp_6", "s_5", 1));
     disk_paths["s_5"] = p_webp;
     REQUIRE(save_ocr_project_archive(proj_path, proj, disk_paths, proj_path, err, written));
 
@@ -387,7 +395,7 @@ TEST_CASE(".fb2ocr archive opener rejects hostile/corrupt archives",
         OcrProjectDocument img_proj;
         img_proj.sources = {{"s_1", "sources/s_1.jpg", "page1.jpg", "image/jpeg", 1},
                             {"s_2", "sources/s_2.png", "page2.png", "image/png", 1}};
-        img_proj.pages = {OcrLogicalPage{"lp_1", "s_1", 1}, OcrLogicalPage{"lp_2", "s_2", 1}};
+        img_proj.pages = {make_page("lp_1", "s_1", 1), make_page("lp_2", "s_2", 1)};
 
         const std::filesystem::path bad_magic = tmp.path() / "badimg.fb2ocr";
         {
