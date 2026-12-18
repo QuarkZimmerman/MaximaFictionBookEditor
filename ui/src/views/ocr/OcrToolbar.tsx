@@ -41,6 +41,8 @@ export function OcrToolbar() {
   const services = useAppServices();
   const ctx = useCommandContext();
   const ocrState = useAppState((s) => s.ocrState, services.store);
+  // Subscribe to document-level `modified` so Description edits also refresh the Save button state.
+  useAppState((s) => s.modified, services.store);
   const runLocked = useAppState(isRunLocked, services.store);
 
   if (!ocrState) return null;

@@ -291,14 +291,24 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       // Direct Manual OCR open via File -> Import -> PDF File (Manual OCR)...
       await openPdfInManualOcr(core, page, copiedPdf);
 
-      // Fresh empty page starts in Draw Text mode; Select, Clear, and Recognize stay disabled until an area exists.
+      // Fresh empty page starts in Fit Page view + Draw Text mode; Save is enabled (unsaved new project);
+      // Select, Clear, and Recognize stay disabled until an area exists.
       await expect(page.getByTestId('ocr-viewport-bar')).toBeVisible();
+      await expect(page.getByTestId('ocr-tb-fit-page')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('ocr-tb-save')).toBeEnabled();
       await expect(page.getByTestId('ocr-mode-strip')).toBeVisible();
       await expect(page.getByTestId('ocr-canvas-hint')).toBeVisible();
       await expect(page.getByTestId('ocr-tb-tool-select')).toBeDisabled();
       await expect(page.getByTestId('ocr-tb-tool-text')).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByTestId('ocr-tb-clear')).toBeDisabled();
       await expect(page.getByTestId('ocr-tb-recognize')).toBeDisabled();
+
+      // Draw a temporary area, select it, delete it with the keyboard Del key, and verify removal.
+      const tempAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.1, 0.1, 0.4, 0.25);
+      await page.getByTestId('ocr-tb-tool-select').click();
+      await page.getByTestId(`ocr-area-${tempAreaId}`).click({ force: true });
+      await page.keyboard.press('Delete');
+      await expect(page.getByTestId(`ocr-area-${tempAreaId}`)).toHaveCount(0);
 
       // Draw Text (Section Title), Text (body), Notes, Image (Cover), and Ignored areas.
       const titleAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.04, 0.94, 0.24);
@@ -367,11 +377,18 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(notesTextarea).toHaveValue('Footnote verified in Manual OCR mode.');
       await expect(page.getByTestId(`ocr-verify-edited-${notesAreaId}`)).toBeVisible();
 
-      // Save self-contained `.fb2ocr` project.
+      // Save self-contained `.fb2ocr` project -> Save button disables once clean.
       await core.enqueueDialog('dialog.saveFile', { path: projectPath });
       await page.getByTestId('ocr-tb-save').click();
       await expect.poll(() => existsSync(projectPath), { timeout: 30_000 }).toBe(true);
       await expect(page).toHaveTitle(/^manual-book\.fb2ocr - /, { timeout: 10_000 });
+      await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
+
+      // Switching zoom mode after save does NOT dirty the project (Save stays disabled),
+      // yet is remembered externally so reopening restores Fit Width without touching `.fb2ocr`.
+      await page.getByTestId('ocr-tb-fit-width').click();
+      await expect(page.getByTestId('ocr-tb-fit-width')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
 
       // Delete the original source PDF on disk to prove `.fb2ocr` is 100% self-contained!
       unlinkSync(copiedPdf);
@@ -384,7 +401,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
         timeout: 15_000,
       });
 
-      // Reopen `.fb2ocr` via standard *File -> Open* (`doc.open` `ocrProjectDetected` redirect).
+      // Reopen `.fb2ocr` via standard *File -> Open* (`doc.open` `ocrProjectDetected` redirect):
+      // restores remembered Fit Width view and keeps Save disabled while clean.
       await core.enqueueDialog('dialog.openFile', { paths: [projectPath] });
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-open').click();
@@ -392,6 +410,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
         timeout: 30_000,
       });
       await waitForPageImageLoaded(page);
+      await expect(page.getByTestId('ocr-tb-fit-width')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
       await expect(page.getByTestId(`ocr-area-${titleAreaId}`)).toBeVisible();
       await expect(page.getByTestId(`ocr-area-cover-badge-${imageAreaId}`)).toBeVisible();
       await expect(page.getByTestId(`ocr-verify-textarea-${titleAreaId}`)).toHaveValue(

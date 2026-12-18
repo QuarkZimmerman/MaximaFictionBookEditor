@@ -184,6 +184,14 @@ describe('Settings -> OCR page and validation (T040)', () => {
     expect(dpiFixed).toBeChecked();
     expect(dpiValue).not.toBeDisabled();
 
+    // Default page view selector defaults to Fit Page and switches cleanly
+    const defaultViewSelect = screen.getByTestId('settings-ocr-default-page-view');
+    expect(defaultViewSelect).toHaveValue('fitPage');
+    await user.selectOptions(defaultViewSelect, 'fitWidth');
+    expect(defaultViewSelect).toHaveValue('fitWidth');
+    await user.selectOptions(defaultViewSelect, 'actualSize');
+    expect(defaultViewSelect).toHaveValue('actualSize');
+
     // Validation rejects out-of-range DPI (< 100 or > 600) only when mode is 'fixed'
     const lowDpiDraft = defaultSettings({
       ocr: {

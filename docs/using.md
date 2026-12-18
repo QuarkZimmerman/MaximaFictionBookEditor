@@ -744,16 +744,21 @@ remains non-interactive and always uses Automatic OCR.
   altering source artwork unless opted in, or run offline **Auto-Analyze Layout** (defaulting to
   *All pages* with session-sticky scope and prompting to Replace, Skip, or Cancel when areas already
   exist).
-- **Self-contained `.fb2ocr` projects & import resolution**: save and reopen projects via *File >
-  Save*, *File > Save As…*, *File > Open…*, *File > Open OCR Project…*, Recent files, or OS file
-  associations (for installed MSI, DEB, RPM, AppImage, and DMG builds). Each `.fb2ocr` ZIP stores
-  every page as an immutable, uncompressed (`STORE`) lossless PNG (`pages/<uuid>.png`) with fast
-  64 KiB raw pass-through on re-save, optional deflated embedded text layers
-  (`pages/<uuid>.text.json`), and `project.xml` (ordered UUID page spine, areas, language tags,
-  edited texts, transforms, cover selection, and book metadata). *Tools > Settings > OCR* lets you
-  choose the **Manual OCR page import resolution**: **Current** (default — preserves each scanned
-  PDF page's native image DPI, defaulting to 300 DPI for vector pages, and never resamples inserted
-  images) or a **Fixed DPI** (`100–600` DPI).
+- **Self-contained `.fb2ocr` projects, import resolution & remembered view**: save and reopen
+  projects via *File > Save*, *File > Save As…*, *File > Open…*, *File > Open OCR Project…*,
+  Recent files, or OS file associations (for installed MSI, DEB, RPM, AppImage, and DMG builds).
+  Each `.fb2ocr` ZIP stores every page as an immutable, uncompressed (`STORE`) lossless PNG
+  (`pages/<uuid>.png`) with fast 64 KiB raw pass-through on re-save, optional deflated embedded
+  text layers (`pages/<uuid>.text.json`), and `project.xml` (ordered UUID page spine, areas,
+  language tags, edited texts, transforms, cover selection, and book metadata). Reopening a saved
+  `.fb2ocr` project restores your last viewed page, zoom/fit mode, and Verification Pane dock
+  automatically from `<Config>/ocr-project-views.json` without modifying or dirtying the project
+  file (respecting *Settings > Other > Restore last reading position*), and the **Save** button
+  stays disabled while a saved project has no unsaved edits. *Tools > Settings > OCR* configures
+  both the **Manual OCR import resolution** (**Current** default — preserving native scan DPI from
+  PDFs, 300 DPI fallback for vector pages, and keeping inserted image pixels untouched — or **Fixed
+  DPI** `100–600`) and the **Default page view** for new PDFs (**Fit Page** by default, **Fit
+  Width**, or **100%**).
 - **Generate FB2**: click **Generate FB2** (or *OCR > Generate FB2…*), save if dirty, optionally
   toggle *Rejoin end-of-line hyphens* and *Merge paragraphs across pages*, recognize any remaining
   unrecognized areas while preserving edited text, and transition straight into normal FB2 editing

@@ -264,8 +264,8 @@
       "drawMore": "Drag on the page to draw another area, or switch to Select to adjust existing areas."
     },
     "cutBar": {
-      "verticalPrompt": "Vertical cut at {{percent}}%",
-      "horizontalPrompt": "Horizontal cut at {{percent}}%",
+      "verticalPrompt": "Vertical cut at {{percent}}% — click Split or Trim to apply:",
+      "horizontalPrompt": "Horizontal cut at {{percent}}% — click Split or Trim to apply:",
       "splitLr": "Split (L -> R)",
       "splitRl": "Split (R -> L)",
       "splitTb": "Split (Top -> Bottom)",
@@ -274,7 +274,7 @@
       "cropTop": "Trim Top",
       "cropBottom": "Trim Bottom",
       "applyScope": "Apply to Scope...",
-      "cancel": "Done"
+      "cancel": "Cancel"
     },
     "verification": {
       "title": "Recognized Text",
@@ -509,7 +509,7 @@
       "recognizeSelectedArea": "Run offline OCR on this single Text or Notes area now (prompts before overwriting manually edited text).",
       "recognizeAllPending": "Run offline OCR on all {{count}} unrecognized or stale non-edited Text/Notes area(s) on this page, preserving manually edited areas.",
       "recognizeAllPendingNone": "Run offline OCR on all unrecognized or stale non-edited Text/Notes areas on this page.",
-      "deleteArea": "Delete the selected area from the current page (can be undone with Edit -> Undo).",
+      "deleteArea": "Delete the selected area from the current page (Del key; can be undone with Edit -> Undo).",
       "cleanupActive": "Non-destructive scan cleanup filters are active on this page. Click to adjust filters or apply them to more pages.",
       "applyCleanupImage": "Apply this page's scan cleanup filters when cropping this Image area into FB2 (off by default to preserve original illustrations).",
       "applyCleanupCover": "Apply this page's scan cleanup filters when rendering this full-page Cover into FB2 (off by default to preserve original cover artwork).",
@@ -520,7 +520,7 @@
       "cutCropRight": "Non-destructively trim off the right margin past the vertical guideline on the current page.",
       "cutCropTop": "Non-destructively trim off the top margin above the horizontal guideline on the current page.",
       "cutCropBottom": "Non-destructively trim off the bottom margin below the horizontal guideline on the current page.",
-      "cutCancel": "Exit Cut mode and return to area selection or drawing.",
+      "cutCancel": "Cancel Cut mode without splitting or trimming the page and return to area selection or drawing.",
       "choiceAutomatic": "Import this PDF directly into a new FB2 book using automatic full-page OCR without opening the manual layout editor.",
       "choiceManual": "Open this PDF in Manual OCR Editor mode to draw/adjust areas, clean up scans, verify text, and control FB2 structure.",
       "scopeOption": "Choose which pages this operation runs on (current page, selected thumbnails, all pages, or a custom range).",

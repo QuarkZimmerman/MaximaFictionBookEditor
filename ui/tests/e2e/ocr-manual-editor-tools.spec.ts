@@ -294,12 +294,16 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.getByTestId('ocr-straighten-input')).toHaveValue('2.5');
 
       // Manual Vertical Cut on Page 1 (which HAS 2 areas): Split buttons are disabled to disallow
-      // splitting over existing areas.
+      // splitting over existing areas, and the exit button is clearly labeled "Cancel".
       await page.getByTestId('ocr-tb-tool-cut-v').click();
       await expect(page.getByTestId('ocr-cut-guideline')).toBeVisible();
       await expect(page.getByTestId('ocr-cut-action-bar')).toBeVisible();
+      await expect(page.getByTestId('ocr-cut-cancel')).toHaveText('Cancel');
       await expect(page.getByTestId('ocr-cut-split-lr')).toBeDisabled();
       await expect(page.getByTestId('ocr-cut-split-rl')).toBeDisabled();
+      await page.getByTestId('ocr-cut-cancel').click();
+      await expect(page.getByTestId('ocr-cut-action-bar')).toHaveCount(0);
+      await expect(page.getByTestId('ocr-pages-count')).toContainText('10');
 
       // Switch to Page 4 (which has 0 areas) -> physical Split L->R increases page count 10 -> 11
       // with two brand-new UUID pages, and single-step Undo restores 10 pages.
@@ -397,6 +401,36 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
         await page.getByTestId('menu-edit').click();
         await page.getByTestId('menu-edit-undo').click();
         await expect(page.getByTestId('ocr-pages-count')).toContainText('12');
+
+        // Save project, navigate to Page 5 without dirtying (Save stays disabled), close and reopen ->
+        // restores Page 5 automatically while Save stays disabled.
+        const multiProjectPath = path.join(spineWork, 'multi-page-view.fb2ocr');
+        await core.enqueueDialog('dialog.saveFile', { path: multiProjectPath });
+        await page.getByTestId('ocr-tb-save').click();
+        await expect.poll(() => existsSync(multiProjectPath), { timeout: 30_000 }).toBe(true);
+        await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
+
+        const id5Now = await pageIdOf(5);
+        await pageRow(5).click();
+        await expect(page.getByTestId('ocr-tb-page-of')).toHaveText('5 / 12');
+        await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
+
+        await page.getByTestId('menu-file').click();
+        await page.getByTestId('menu-file-new').click();
+        await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
+          timeout: 15_000,
+        });
+
+        await core.enqueueDialog('dialog.openFile', { paths: [multiProjectPath] });
+        await page.getByTestId('menu-file').click();
+        await page.getByTestId('menu-file-openOcrProject').click();
+        await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+          timeout: 30_000,
+        });
+        await waitForPageImageLoaded(page);
+        await expect(page.getByTestId('ocr-page-canvas')).toHaveAttribute('data-page-id', id5Now);
+        await expect(page.getByTestId('ocr-tb-page-of')).toHaveText('5 / 12');
+        await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
       } finally {
         rmSync(spineWork, { recursive: true, force: true });
       }

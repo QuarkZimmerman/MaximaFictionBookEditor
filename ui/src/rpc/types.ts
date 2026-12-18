@@ -491,6 +491,7 @@ export interface Settings {
     enabledLanguages: string[];
     importDpiMode?: 'current' | 'fixed';
     importDpi?: number;
+    defaultPageView?: OcrDefaultPageView;
   };
   /** Feature 025 (data-model.md §2.2): persistent Generate FB2 cross-page assembly defaults. */
   ocrEditor?: {
@@ -2606,11 +2607,21 @@ export interface RpcMethods {
     result: { ok: true };
   };
   'ocrProject.save': {
-    params: { sessionId: string; path: string; project: OcrProjectDocument; document?: Document };
+    params: {
+      sessionId: string;
+      path: string;
+      project: OcrProjectDocument;
+      document?: Document;
+      viewState?: OcrProjectViewState;
+    };
     result: MaybeJob<{ path: string; bytes: number }>;
   };
+  'ocrProject.saveViewState': {
+    params: { sessionId: string; viewState: OcrProjectViewState };
+    result: { ok: true; saved: boolean };
+  };
   'ocrProject.close': {
-    params: { sessionId: string };
+    params: { sessionId: string; viewState?: OcrProjectViewState };
     result: { ok: true };
   };
   'ocrProject.autoRotate': {
@@ -2889,8 +2900,19 @@ export interface OcrProjectCreateFromPdfOpened {
 export type OcrProjectCreateFromPdfResult =
   OcrProjectCreateFromPdfOpened | OcrProjectPasswordPrompt;
 
+export type OcrDefaultPageView = 'fitPage' | 'fitWidth' | 'actualSize';
+
+export interface OcrProjectViewState {
+  pageId: string;
+  pageIndex: number;
+  zoomMode: 'fitPage' | 'fitWidth' | 'custom';
+  zoomPercent: number;
+  verificationDock: 'side' | 'bottom' | 'hidden';
+}
+
 export interface OcrProjectOpenOpened extends OcrProjectCreateFromPdfOpened {
   projectPath: string;
+  viewState?: OcrProjectViewState | null;
 }
 
 export type OcrProjectOpenResult = OcrProjectOpenOpened | OcrProjectPasswordPrompt;

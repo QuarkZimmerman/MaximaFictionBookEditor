@@ -41,11 +41,10 @@ TEST_CASE("ocr & imports settings: defaults and schemaVersion 1 compatibility",
 TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or invalid pack codes",
           "[settings][ocr][020]") {
     REQUIRE_NOTHROW(validate_patch(json{{"imports", {{"pdf", {{"useOcr", false}}}}}}));
-    REQUIRE_NOTHROW(validate_patch(
-        json{{"ocr",
-              {{"folder", "/tmp/my-ocr"},
-               {"autoDetect", false},
-               {"enabledLanguages", {"eng", "rus", "deu", "ukr"}}}}}));
+    REQUIRE_NOTHROW(validate_patch(json{{"ocr",
+                                         {{"folder", "/tmp/my-ocr"},
+                                          {"autoDetect", false},
+                                          {"enabledLanguages", {"eng", "rus", "deu", "ukr"}}}}}));
 
     // Empty enabledLanguages must be rejected with field "ocr.enabledLanguages"
     try {
@@ -64,10 +63,10 @@ TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or inval
                     SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetect", 1}}}}), SettingsError);
 
-    REQUIRE_NOTHROW(validate_patch(
-        json{{"ocr", {{"importDpiMode", "fixed"}, {"importDpi", 400}}}}));
-    REQUIRE_NOTHROW(validate_patch(
-        json{{"ocr", {{"importDpiMode", "current"}, {"importDpi", 100}}}}));
+    REQUIRE_NOTHROW(
+        validate_patch(json{{"ocr", {{"importDpiMode", "fixed"}, {"importDpi", 400}}}}));
+    REQUIRE_NOTHROW(
+        validate_patch(json{{"ocr", {{"importDpiMode", "current"}, {"importDpi", 100}}}}));
     REQUIRE_NOTHROW(validate_patch(json{{"ocr", {{"importDpi", 600}}}}));
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpiMode", "auto"}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 99}}}}), SettingsError);
@@ -86,14 +85,12 @@ TEST_CASE("ocr & imports settings: settings.set applies live without restartRequ
     test::WsClient ws;
     REQUIRE(ws.open(server->port(), "/rpc?token=" + server->token()) == 101);
 
-    const json res = ws.call(
-        "settings.set",
-        json{{"patch",
-              {{"imports", {{"pdf", {{"useOcr", false}}}}},
-               {"ocr",
-                {{"folder", (tmp / "custom-ocr").string()},
-                 {"autoDetect", false},
-                 {"enabledLanguages", {"eng", "deu"}}}}}}});
+    const json res = ws.call("settings.set", json{{"patch",
+                                                   {{"imports", {{"pdf", {{"useOcr", false}}}}},
+                                                    {"ocr",
+                                                     {{"folder", (tmp / "custom-ocr").string()},
+                                                      {"autoDetect", false},
+                                                      {"enabledLanguages", {"eng", "deu"}}}}}}});
     REQUIRE(res.contains("result"));
     CHECK(res["result"]["restartRequired"] == false);
     CHECK(res["result"]["settings"]["imports"]["pdf"]["useOcr"] == false);
@@ -101,11 +98,22 @@ TEST_CASE("ocr & imports settings: settings.set applies live without restartRequ
     CHECK(res["result"]["settings"]["ocr"]["enabledLanguages"] == json::array({"eng", "deu"}));
 
     // Empty enabledLanguages fails via RPC with settingsInvalid (1040)
-    const json bad = ws.call(
-        "settings.set", json{{"patch", {{"ocr", {{"enabledLanguages", json::array()}}}}}});
+    const json bad =
+        ws.call("settings.set", json{{"patch", {{"ocr", {{"enabledLanguages", json::array()}}}}}});
     REQUIRE(bad.contains("error"));
     CHECK(bad["error"]["code"] == 1040);
     CHECK(bad["error"]["data"]["field"] == "ocr.enabledLanguages");
+
+    // ocr.defaultPageView defaults to fitPage and accepts fitWidth / actualSize, rejecting others.
+    CHECK(res["result"]["settings"]["ocr"]["defaultPageView"] == "fitPage");
+    const json view_ok =
+        ws.call("settings.set", json{{"patch", {{"ocr", {{"defaultPageView", "fitWidth"}}}}}});
+    REQUIRE(view_ok.contains("result"));
+    CHECK(view_ok["result"]["settings"]["ocr"]["defaultPageView"] == "fitWidth");
+    const json view_bad =
+        ws.call("settings.set", json{{"patch", {{"ocr", {{"defaultPageView", "bogus"}}}}}});
+    REQUIRE(view_bad.contains("error"));
+    CHECK(view_bad["error"]["code"] == 1040);
 
     // ocr.report reflects updated customFolder immediately (missing because not created yet)
     const json rep = ws.call("ocr.report")["result"];

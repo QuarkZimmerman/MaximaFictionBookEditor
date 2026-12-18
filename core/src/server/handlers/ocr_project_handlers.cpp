@@ -729,10 +729,14 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             ocr_project::normalize_project(project);
 
             const std::string abs_path = absolute_utf8(archive_path);
+            std::optional<ocr_project::OcrProjectViewState> remembered_view;
             auto [doc_id, synthetic_doc] = on_loop_thread(
                 services,
                 [&]() {
                     services.recent.touch(abs_path);
+                    if (services.settings.get_bool("other.restorePosition", true)) {
+                        remembered_view = services.ocr_project_views.get(abs_path);
+                    }
                     return create_synthetic_ocr_document_on_loop(
                         services, project.description_xml, std::nullopt, project.source_file_name,
                         std::nullopt);
@@ -745,12 +749,15 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 owner_client);
             services.ocr_projects.add(session);
 
-            return json{{"opened", true},
-                        {"sessionId", session_id},
-                        {"docId", doc_id},
-                        {"projectPath", abs_path},
-                        {"document", model::to_json(synthetic_doc)},
-                        {"project", ocr_project::to_json(project)}};
+            return json{
+                {"opened", true},
+                {"sessionId", session_id},
+                {"docId", doc_id},
+                {"projectPath", abs_path},
+                {"document", model::to_json(synthetic_doc)},
+                {"project", ocr_project::to_json(project)},
+                {"viewState", remembered_view.has_value() ? ocr_project::to_json(*remembered_view)
+                                                          : json(nullptr)}};
         });
         return json{{"jobId", job_id}};
     });
@@ -800,8 +807,14 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             }
         }
 
-        const std::string job_id = ctx.jobs.start(
-            [&services, session, target_utf8, override_project](rpc::JobControl& control) -> json {
+        std::optional<ocr_project::OcrProjectViewState> save_view_state;
+        if (params.contains("viewState") && params["viewState"].is_object()) {
+            save_view_state = ocr_project::ocr_project_view_state_from_json(params["viewState"]);
+        }
+
+        const std::string job_id =
+            ctx.jobs.start([&services, session, target_utf8, override_project,
+                            save_view_state](rpc::JobControl& control) -> json {
                 if (override_project.has_value()) {
                     session->update_project(*override_project);
                 }
@@ -835,8 +848,12 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 const std::string abs_path = absolute_utf8(target_path);
                 on_loop_thread(
                     services,
-                    [&services, abs_path]() -> int {
+                    [&services, abs_path, save_view_state]() -> int {
                         services.recent.touch(abs_path);
+                        if (save_view_state.has_value() &&
+                            services.settings.get_bool("other.restorePosition", true)) {
+                            services.ocr_project_views.set(abs_path, *save_view_state);
+                        }
                         return 0;
                     },
                     &control);
@@ -846,10 +863,43 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
     });
 
     // -------------------------------------------------------------------------
+    // ocrProject.saveViewState (sync; records last page/zoom outside .fb2ocr)
+    // -------------------------------------------------------------------------
+    router.add_method(
+        "ocrProject.saveViewState", [&services](const json& params, rpc::RpcContext&) {
+            auto session = require_session(services, params);
+            const auto proj_path = session->project_path();
+            if (!proj_path.has_value() || proj_path->empty() ||
+                !services.settings.get_bool("other.restorePosition", true)) {
+                return json{{"ok", true}, {"saved", false}};
+            }
+            const auto vs = params.contains("viewState")
+                                ? ocr_project::ocr_project_view_state_from_json(params["viewState"])
+                                : std::nullopt;
+            if (!vs.has_value()) {
+                return json{{"ok", true}, {"saved", false}};
+            }
+            services.ocr_project_views.set(absolute_utf8(*proj_path), *vs);
+            return json{{"ok", true}, {"saved", true}};
+        });
+
+    // -------------------------------------------------------------------------
     // ocrProject.close (sync)
     // -------------------------------------------------------------------------
     router.add_method("ocrProject.close", [&services](const json& params, rpc::RpcContext&) {
         const std::string sid = rpc::params::string(params, "sessionId");
+        if (auto session = services.ocr_projects.find(sid);
+            session && services.settings.get_bool("other.restorePosition", true) &&
+            params.contains("viewState") && params["viewState"].is_object()) {
+            if (const auto proj_path = session->project_path();
+                proj_path.has_value() && !proj_path->empty()) {
+                if (const auto vs =
+                        ocr_project::ocr_project_view_state_from_json(params["viewState"]);
+                    vs.has_value()) {
+                    services.ocr_project_views.set(absolute_utf8(*proj_path), *vs);
+                }
+            }
+        }
         const std::string doc_id = services.ocr_projects.close(sid);
         if (!doc_id.empty()) {
             services.documents.close(doc_id);

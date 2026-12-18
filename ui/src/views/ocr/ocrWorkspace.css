@@ -318,6 +318,38 @@
   color: var(--mfbe-color-danger);
 }
 
+.mfbe-ocr-tb-btn-cut-apply {
+  background: var(--mfbe-color-accent-soft);
+  border-color: var(--mfbe-color-accent);
+  color: var(--mfbe-color-fg);
+  font-weight: 600;
+}
+
+.mfbe-ocr-tb-btn-cut-apply:hover:not(:disabled) {
+  background: var(--mfbe-color-accent-soft);
+  border-color: var(--mfbe-color-accent);
+  filter: brightness(1.06);
+}
+
+.mfbe-ocr-tb-btn-ghost {
+  background: transparent;
+  border-color: var(--mfbe-color-border);
+  box-shadow: none;
+  color: var(--mfbe-color-fg-muted);
+}
+
+.mfbe-ocr-tb-btn-ghost:hover:not(:disabled) {
+  color: var(--mfbe-color-fg);
+}
+
+.mfbe-ocr-cut-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--mfbe-color-border-strong);
+}
+
 .mfbe-ocr-tb-btn:disabled {
   opacity: 0.42;
   cursor: default;
@@ -386,15 +418,18 @@
   margin-left: auto;
 }
 
-/* Recessed pill-track switch for mutually exclusive view/pointer modes (distinct from bordered push buttons and flat underline tabs) */
+/* Recessed capsule track for mutually exclusive view/pointer mode switches: visually distinct
+   from rectangular bordered push-buttons and the solid-accent primary Generate FB2 button, with
+   full foreground contrast on enabled options in both light and dark themes. */
 .mfbe-ocr-segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--mfbe-color-border);
-  border-radius: 6px;
-  background: var(--mfbe-color-chrome-bg-2);
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 999px;
+  background: var(--mfbe-color-chrome-bg);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 .mfbe-ocr-seg-btn {
@@ -402,12 +437,12 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 21px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
-  color: var(--mfbe-color-fg-muted);
+  color: var(--mfbe-color-fg);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -415,7 +450,7 @@
 
 .mfbe-ocr-seg-btn:hover:not(:disabled):not(.mfbe-ocr-seg-btn-active) {
   background: var(--mfbe-color-button-hover);
-  color: var(--mfbe-color-fg);
+  border-color: var(--mfbe-color-border);
 }
 
 .mfbe-ocr-seg-btn:focus-visible {
@@ -424,19 +459,23 @@
 }
 
 .mfbe-ocr-seg-btn-active {
-  background: var(--mfbe-color-accent);
-  color: var(--mfbe-color-on-accent);
+  background: var(--mfbe-color-bg);
+  color: var(--mfbe-color-fg);
+  border-color: var(--mfbe-color-accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    inset 0 -2px 0 var(--mfbe-color-accent);
 }
 
 .mfbe-ocr-seg-btn-active:hover:not(:disabled) {
-  background: var(--mfbe-color-accent);
-  filter: brightness(1.06);
+  background: var(--mfbe-color-bg);
+  border-color: var(--mfbe-color-accent);
 }
 
 .mfbe-ocr-seg-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.36;
+  color: var(--mfbe-color-fg-muted);
   cursor: default;
 }
 
@@ -552,7 +591,7 @@
 }
 
 .mfbe-ocr-seg-btn-active .mfbe-ocr-swatch {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px var(--mfbe-color-border-strong);
 }
 
 /* Contextual bar: Selected Area Inspector */

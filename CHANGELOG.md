@@ -92,11 +92,15 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     with 64 KiB raw pass-through on re-save + optional `pages/<uuid>.text.json` DEFLATE embedded
     text sidecars) openable via *File -> Open OCR Project...*, *File -> Open*, Recent Files,
     drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI, Linux
-    `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing).
-  - **Manual OCR import DPI setting** (*Tools -> Settings -> OCR -> Manual OCR page import
-    resolution*): defaults to **Current** (preserving native scan DPI from PDFs, falling back to
-    300 DPI for vector pages, and keeping inserted images at native pixel dimensions without
-    resampling) or configurable **Fixed DPI** (`100–600` DPI).
+    `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing). Reopening
+    a saved `.fb2ocr` project restores the last viewed page, zoom/fit mode, and Verification Pane
+    dock via `<Config>/ocr-project-views.json` without modifying or dirtying the project file, and
+    **Save** disables cleanly whenever a saved project has no unsaved changes.
+  - **Manual OCR import & view settings** (*Tools -> Settings -> OCR*): configures **Manual OCR
+    page import resolution** — **Current** (default, preserving native scan DPI from PDFs, falling
+    back to 300 DPI for vector pages, and keeping inserted images at native pixel dimensions without
+    resampling) or **Fixed DPI** (`100–600` DPI) — and **Default page view** for new PDFs (**Fit
+    Page** by default, **Fit Width**, or **100%**).
   - **Generate FB2** prompts to save unsaved `.fb2ocr` edits, guards empty zero-area projects
     (offering *Auto-analyze & recognize all pages*), shows a compact summary dialog with
     persistent cross-page *Rejoin hyphenated words* and *Merge split paragraphs across pages*

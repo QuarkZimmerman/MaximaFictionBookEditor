@@ -699,7 +699,43 @@ describe('ocrSessionModel & store OCR seam', () => {
     });
     expect(uiState.activePageId).toBe('lp_1');
     expect(uiState.selectedPageIds).toEqual(['lp_1']);
+    expect(uiState.zoomMode).toBe('fitPage');
     expect(activeOcrPage(uiState)?.id).toBe('lp_1');
+
+    // defaultPageView setting applies when opening a new PDF without remembered state
+    const widthState = createOcrUiState({
+      sessionId: 'ocr_2',
+      docId: 'doc_8',
+      project,
+      fb2TreeWasVisible: true,
+      defaultPageView: 'fitWidth',
+    });
+    expect(widthState.zoomMode).toBe('fitWidth');
+
+    // restoredViewState restores remembered page & zoom mode on reopening a saved project
+    const twoPageProj: OcrProjectDocument = {
+      ...project,
+      pages: [project.pages[0]!, { ...project.pages[0]!, id: 'lp_2', areas: [] }],
+    };
+    const restoredState = createOcrUiState({
+      sessionId: 'ocr_3',
+      docId: 'doc_9',
+      project: twoPageProj,
+      projectPath: '/books/saved.fb2ocr',
+      fb2TreeWasVisible: true,
+      defaultPageView: 'fitPage',
+      restoredViewState: {
+        pageId: 'lp_2',
+        pageIndex: 1,
+        zoomMode: 'custom',
+        zoomPercent: 140,
+        verificationDock: 'bottom',
+      },
+    });
+    expect(restoredState.activePageId).toBe('lp_2');
+    expect(restoredState.zoomMode).toBe('custom');
+    expect(restoredState.zoomPercent).toBe(140);
+    expect(restoredState.verificationDock).toBe('bottom');
     expect(selectedOcrArea(uiState)).toBeNull();
     expect(selectedOcrArea({ ...uiState, selectedAreaId: 'a_1' })?.id).toBe('a_1');
     expect(proposedOcrProjectSavePath(uiState)).toBe('Dune.fb2ocr');

@@ -173,6 +173,7 @@ const std::vector<Field>& schema() {
         field("ocr.enabledLanguages", Kind::ocr_language_list),
         enumeration("ocr.importDpiMode", {"current", "fixed"}),
         integer("ocr.importDpi", 100, 600),
+        enumeration("ocr.defaultPageView", {"fitPage", "fitWidth", "actualSize"}),
         // Feature 025 (data-model.md §2.2): Manual OCR Generate FB2 cross-page assembly defaults.
         field("ocrEditor.rejoinHyphens", Kind::boolean),
         field("ocrEditor.mergeParagraphs", Kind::boolean),
@@ -798,7 +799,8 @@ json defaults() {
           {"autoDetect", true},
           {"enabledLanguages", json::array({"eng", "rus"})},
           {"importDpiMode", "current"},
-          {"importDpi", 300}}},
+          {"importDpi", 300},
+          {"defaultPageView", "fitPage"}}},
         {"ocrEditor", {{"rejoinHyphens", true}, {"mergeParagraphs", true}}},
         {"maximaLibrary",
          {{"enabled", false},

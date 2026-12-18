@@ -23,6 +23,7 @@ import {
   pruneOcrAiAreaRefs,
   reconcileOcrActiveTool,
   selectedOcrArea,
+  snapshotOcrViewState,
   type OcrTool,
   type OcrVerificationDock,
   type OcrZoomMode,
@@ -46,6 +47,7 @@ import {
   type OcrProjectCreateFromPdfResult,
   type OcrProjectDocument,
   type OcrProjectOpenResult,
+  type OcrProjectViewState,
   type OcrScanCleanup,
 } from '@/rpc/types';
 import {
@@ -589,14 +591,62 @@ function commitProjectEdit(
 /* Mode entry, open, save, unsaved prompt & exit                            */
 /* ------------------------------------------------------------------------ */
 
+interface OcrViewStateChannel {
+  rpc: RpcClient | null;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const viewStateChannelByStore = new WeakMap<AppStore, OcrViewStateChannel>();
+
+function resetViewStateChannel(store: AppStore, rpc: RpcClient | null = null): void {
+  const existing = viewStateChannelByStore.get(store);
+  if (existing?.timer) {
+    clearTimeout(existing.timer);
+  }
+  if (rpc) {
+    viewStateChannelByStore.set(store, { rpc, timer: null });
+  } else {
+    viewStateChannelByStore.delete(store);
+  }
+}
+
+/**
+ * Debounces saving the active page / zoom / dock outside `.fb2ocr` (`ocr-project-views.json`) so
+ * navigating or changing zoom on a saved project never dirties the project file.
+ */
+function scheduleViewStateSave(store: AppStore): void {
+  const ch = viewStateChannelByStore.get(store);
+  if (!ch?.rpc) return;
+  const ocr = store.getState().ocrState;
+  if (!ocr || !ocr.projectPath) return;
+  if (ch.timer) clearTimeout(ch.timer);
+  ch.timer = setTimeout(() => {
+    ch.timer = null;
+    const latest = store.getState().ocrState;
+    if (!latest || !latest.projectPath || !ch.rpc) return;
+    void ch.rpc
+      .call('ocrProject.saveViewState', {
+        sessionId: latest.sessionId,
+        viewState: snapshotOcrViewState(latest),
+      })
+      .catch(() => undefined);
+  }, 250);
+}
+
 async function closePriorSessionBeforeOcrEntry(ctx: CommandContext): Promise<void> {
   closeActiveCleanupPopover(ctx.store);
   resetUncertainFocus(ctx.store);
   const state = ctx.store.getState();
   if (state.editorMode === 'ocr' && state.ocrState) {
-    const oldSession = state.ocrState.sessionId;
+    const oldOcr = state.ocrState;
     resetSyncChannel(ctx.store);
-    await ctx.rpc?.call('ocrProject.close', { sessionId: oldSession }).catch(() => undefined);
+    resetViewStateChannel(ctx.store);
+    await ctx.rpc
+      ?.call('ocrProject.close', {
+        sessionId: oldOcr.sessionId,
+        ...(oldOcr.projectPath ? { viewState: snapshotOcrViewState(oldOcr) } : {}),
+      })
+      .catch(() => undefined);
     resetSourceSession(ctx.store);
     ctx.undo.clear();
     return;
@@ -629,6 +679,7 @@ async function enterOcrSession(
         : never
       : never;
     project: OcrProjectDocument;
+    viewState?: OcrProjectViewState | null;
   },
   projectPath: string | null,
   fb2TreeWasVisible: boolean,
@@ -643,6 +694,8 @@ async function enterOcrSession(
     project: opened.project,
     projectPath,
     fb2TreeWasVisible,
+    defaultPageView: ctx.store.getState().settings?.ocr?.defaultPageView,
+    restoredViewState: projectPath ? (opened.viewState ?? null) : null,
   });
 
   ctx.store.setState({
@@ -661,8 +714,10 @@ async function enterOcrSession(
   });
   const loaded = loadedDocument(opened.document);
   actions.setDocument(ctx.store, loaded);
+  actions.setModified(ctx.store, false);
 
   resetSyncChannel(ctx.store, opened.sessionId, opened.project, loaded);
+  resetViewStateChannel(ctx.store, ctx.rpc);
   const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
   undoCtrl.clear();
   wireUndoReplay(ctx);
@@ -873,6 +928,7 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
         path: targetPath,
         project: latest.project,
         ...(latestDoc ? { document: latestDoc } : {}),
+        viewState: snapshotOcrViewState(latest),
       },
       {
         onStart: (id) => {
@@ -940,8 +996,14 @@ export async function closeOcrToFb2(ctx: CommandContext): Promise<void> {
   resetUncertainFocus(ctx.store);
   const ocr = ctx.store.getState().ocrState;
   resetSyncChannel(ctx.store);
+  resetViewStateChannel(ctx.store);
   if (ocr && ctx.rpc) {
-    await ctx.rpc.call('ocrProject.close', { sessionId: ocr.sessionId }).catch(() => undefined);
+    await ctx.rpc
+      .call('ocrProject.close', {
+        sessionId: ocr.sessionId,
+        ...(ocr.projectPath ? { viewState: snapshotOcrViewState(ocr) } : {}),
+      })
+      .catch(() => undefined);
   }
   resetSourceSession(ctx.store);
   ctx.undo.clear();
@@ -998,6 +1060,7 @@ export function selectPage(
       activeTool: reconcileOcrActiveTool(prev.activeTool, targetPage),
     };
   });
+  scheduleViewStateSave(store);
 }
 
 export function stepPage(store: AppStore, delta: -1 | 1): void {
@@ -1031,6 +1094,7 @@ export function setZoom(store: AppStore, zoomMode: OcrZoomMode, zoomPercent?: nu
     if (prev.zoomMode === zoomMode && prev.zoomPercent === nextPercent) return prev;
     return { ...prev, zoomMode, zoomPercent: nextPercent };
   });
+  scheduleViewStateSave(store);
 }
 
 export function zoomBy(store: AppStore, deltaPercent: number): void {
@@ -1045,6 +1109,7 @@ export function toggleVerificationDock(store: AppStore, dock?: OcrVerificationDo
       dock ?? (prev.verificationDock === 'hidden' ? 'side' : 'hidden');
     return prev.verificationDock === nextDock ? prev : { ...prev, verificationDock: nextDock };
   });
+  scheduleViewStateSave(store);
 }
 
 /* ------------------------------------------------------------------------ */

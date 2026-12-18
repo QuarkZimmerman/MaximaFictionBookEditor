@@ -110,10 +110,12 @@ export function OcrPagesSidebar() {
     if (viewH <= 0) return;
     if (top < el.scrollTop) {
       el.scrollTop = top;
+      setScrollTop(top);
     } else if (bottom > el.scrollTop + viewH) {
       el.scrollTop = bottom - viewH;
+      setScrollTop(bottom - viewH);
     }
-  }, [activeIndex, pages.length]);
+  }, [activeIndex, pages.length, viewportHeight]);
 
   const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : PAGE_ROW_HEIGHT * 8;
   const startIndex = Math.max(0, Math.floor(scrollTop / PAGE_ROW_HEIGHT) - OVERSCAN_ROWS);

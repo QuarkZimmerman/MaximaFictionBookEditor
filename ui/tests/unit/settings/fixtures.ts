@@ -63,6 +63,7 @@ export function defaultSettings(overrides: Partial<Settings> = {}): Settings {
       enabledLanguages: ['eng', 'rus'],
       importDpiMode: 'current',
       importDpi: 300,
+      defaultPageView: 'fitPage',
     },
     session: {
       windowGeometry: null,

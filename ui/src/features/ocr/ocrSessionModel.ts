@@ -7,7 +7,14 @@
  */
 
 import type { Document } from '@/model/document';
-import type { OcrLogicalPage, OcrPageArea, OcrProjectDocument, OcrScanCleanup } from '@/rpc/types';
+import type {
+  OcrDefaultPageView,
+  OcrLogicalPage,
+  OcrPageArea,
+  OcrProjectDocument,
+  OcrProjectViewState,
+  OcrScanCleanup,
+} from '@/rpc/types';
 
 export type OcrTool =
   | 'select'
@@ -56,6 +63,8 @@ export interface CreateOcrUiStateParams {
   project: OcrProjectDocument;
   projectPath?: string | null;
   fb2TreeWasVisible: boolean;
+  defaultPageView?: OcrDefaultPageView;
+  restoredViewState?: OcrProjectViewState | null;
 }
 
 export function defaultOcrToolForPage(page: OcrLogicalPage | null): OcrTool {
@@ -69,11 +78,38 @@ export function reconcileOcrActiveTool(activeTool: OcrTool, page: OcrLogicalPage
   return activeTool;
 }
 
+function zoomFromDefaultPageView(view?: OcrDefaultPageView): {
+  zoomMode: OcrZoomMode;
+  zoomPercent: number;
+} {
+  if (view === 'fitWidth') return { zoomMode: 'fitWidth', zoomPercent: 100 };
+  if (view === 'actualSize') return { zoomMode: 'custom', zoomPercent: 100 };
+  return { zoomMode: 'fitPage', zoomPercent: 100 };
+}
+
 export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiState {
-  const firstPage = params.project.pages[0] ?? null;
-  const firstPageId = firstPage?.id ?? '';
+  const pages = params.project.pages;
+  const restored = params.restoredViewState ?? null;
+  let initialPage: OcrLogicalPage | null = pages[0] ?? null;
+  if (restored && pages.length > 0) {
+    const byId = restored.pageId ? pages.find((p) => p.id === restored.pageId) : undefined;
+    if (byId) {
+      initialPage = byId;
+    } else {
+      const clampedIdx = Math.max(0, Math.min(pages.length - 1, restored.pageIndex));
+      initialPage = pages[clampedIdx] ?? pages[0] ?? null;
+    }
+  }
+  const initialPageId = initialPage?.id ?? '';
+  const defaultZoom = zoomFromDefaultPageView(params.defaultPageView);
+  const zoomMode: OcrZoomMode = restored?.zoomMode ?? defaultZoom.zoomMode;
+  const zoomPercent = restored
+    ? Math.max(10, Math.min(400, Math.round(restored.zoomPercent)))
+    : defaultZoom.zoomPercent;
+  const verificationDock: OcrVerificationDock = restored?.verificationDock ?? 'side';
+
   const renderRevisionByPage: Record<string, number> = {};
-  for (const page of params.project.pages) {
+  for (const page of pages) {
     renderRevisionByPage[page.id] = 0;
   }
   return {
@@ -83,16 +119,27 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     sourceFileName: params.project.sourceFileName,
     modified: false,
     project: params.project,
-    activePageId: firstPageId,
-    selectedPageIds: firstPageId ? [firstPageId] : [],
+    activePageId: initialPageId,
+    selectedPageIds: initialPageId ? [initialPageId] : [],
     selectedAreaId: null,
-    activeTool: defaultOcrToolForPage(firstPage),
-    zoomMode: 'fitWidth',
-    zoomPercent: 100,
-    verificationDock: 'side',
+    activeTool: defaultOcrToolForPage(initialPage),
+    zoomMode,
+    zoomPercent,
+    verificationDock,
     renderRevisionByPage,
     fb2TreeWasVisible: params.fb2TreeWasVisible,
     aiReferencedAreas: [],
+  };
+}
+
+export function snapshotOcrViewState(state: OcrEditorUiState): OcrProjectViewState {
+  const idx = state.project.pages.findIndex((p) => p.id === state.activePageId);
+  return {
+    pageId: state.activePageId,
+    pageIndex: idx >= 0 ? idx : 0,
+    zoomMode: state.zoomMode,
+    zoomPercent: state.zoomPercent,
+    verificationDock: state.verificationDock,
   };
 }
 

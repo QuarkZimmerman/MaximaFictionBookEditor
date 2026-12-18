@@ -97,6 +97,7 @@ const defaultSettings = {
     enabledLanguages: ['eng', 'rus'],
     importDpiMode: 'current',
     importDpi: 300,
+    defaultPageView: 'fitPage',
   },
   session: {
     windowGeometry: null,

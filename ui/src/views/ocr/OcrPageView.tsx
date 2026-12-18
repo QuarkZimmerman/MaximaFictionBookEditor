@@ -16,7 +16,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
@@ -220,6 +219,7 @@ export function OcrPageView() {
   );
   const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
 
+  const panelRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -253,7 +253,7 @@ export function OcrPageView() {
     : 0;
   const cover = ocrState?.project.cover ?? null;
   const activeTool = ocrState?.activeTool ?? 'drawText';
-  const zoomMode = ocrState?.zoomMode ?? 'fitWidth';
+  const zoomMode = ocrState?.zoomMode ?? 'fitPage';
   const zoomPercent = ocrState?.zoomPercent ?? 100;
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
   const verificationDock = ocrState?.verificationDock ?? 'side';
@@ -353,6 +353,10 @@ export function OcrPageView() {
         return;
       }
       if (event.button !== 0) return;
+
+      // Move keyboard focus onto the Page panel because `preventDefault()` below suppresses
+      // default focus transfer, ensuring Delete / Escape reach the canvas immediately.
+      panelRef.current?.focus({ preventScroll: true });
 
       const drawType = drawToolAreaType(activeTool);
       const pt = toNormalized(event.clientX, event.clientY);
@@ -527,26 +531,33 @@ export function OcrPageView() {
     [ctx, drag, page, services.store],
   );
 
-  const handleKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  // Window-level Delete / Escape handler while Page view is active so pressing Del deletes the
+  // selected area even if focus remained on a toolbar button or inspector control after selection.
+  useEffect(() => {
+    const onWindowKeyDown = (event: KeyboardEvent) => {
       if (runLocked || !page) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target;
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
-      ) {
-        return;
+      if (target instanceof HTMLElement) {
+        if (
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"], [role="menu"], [data-testid="ocr-pages-sidebar"]')
+        ) {
+          return;
+        }
       }
       if (event.key === 'Escape') {
         if (drag) {
           setDrag(null);
           event.preventDefault();
+        } else if (isCutTool) {
+          setActiveTool(services.store, page.areas.length > 0 ? 'select' : 'drawText');
+          event.preventDefault();
         } else if (activeTool !== 'select' && page.areas.length > 0) {
           setActiveTool(services.store, 'select');
-          event.preventDefault();
-        } else if (isCutTool) {
-          setActiveTool(services.store, 'drawText');
           event.preventDefault();
         } else if (selectedAreaId) {
           selectArea(services.store, null);
@@ -558,9 +569,10 @@ export function OcrPageView() {
         event.preventDefault();
         removeArea(ctx, page.id, selectedAreaId);
       }
-    },
-    [activeTool, ctx, drag, isCutTool, page, runLocked, selectedAreaId, services.store],
-  );
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [activeTool, ctx, drag, isCutTool, page, runLocked, selectedAreaId, services.store]);
 
   const handleAreaContextMenu = useCallback(
     (event: ReactMouseEvent, area: OcrPageArea) => {
@@ -932,12 +944,12 @@ export function OcrPageView() {
 
   return (
     <div
+      ref={panelRef}
       className="mfbe-view mfbe-ocr-page-view"
       id="panel-page"
       role="tabpanel"
       tabIndex={-1}
       data-testid="panel-page"
-      onKeyDown={handleKeyDown}
     >
       <div className={`mfbe-ocr-workspace-split mfbe-ocr-workspace-split-${verificationDock}`}>
         <div className="mfbe-ocr-page-pane">
@@ -1137,7 +1149,7 @@ export function OcrPageView() {
                 <>
                   <button
                     type="button"
-                    className="mfbe-ocr-tb-btn"
+                    className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-cut-apply"
                     disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-lr"
                     {...tip(
@@ -1146,15 +1158,16 @@ export function OcrPageView() {
                         : t('tip.ocrEditor.cutSplitLr'),
                     )}
                     onClick={() => {
-                      void splitPage(ctx, page.id, 'verticalLr', cutRatio);
-                      setActiveTool(services.store, 'drawText');
+                      void splitPage(ctx, page.id, 'verticalLr', cutRatio).then((ok) => {
+                        if (ok) setActiveTool(services.store, 'drawText');
+                      });
                     }}
                   >
                     {t('ocrEditor.cutBar.splitLr')}
                   </button>
                   <button
                     type="button"
-                    className="mfbe-ocr-tb-btn"
+                    className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-cut-apply"
                     disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-rl"
                     {...tip(
@@ -1163,8 +1176,9 @@ export function OcrPageView() {
                         : t('tip.ocrEditor.cutSplitRl'),
                     )}
                     onClick={() => {
-                      void splitPage(ctx, page.id, 'verticalRl', cutRatio);
-                      setActiveTool(services.store, 'drawText');
+                      void splitPage(ctx, page.id, 'verticalRl', cutRatio).then((ok) => {
+                        if (ok) setActiveTool(services.store, 'drawText');
+                      });
                     }}
                   >
                     {t('ocrEditor.cutBar.splitRl')}
@@ -1194,7 +1208,7 @@ export function OcrPageView() {
                 <>
                   <button
                     type="button"
-                    className="mfbe-ocr-tb-btn"
+                    className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-cut-apply"
                     disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-tb"
                     {...tip(
@@ -1203,8 +1217,9 @@ export function OcrPageView() {
                         : t('tip.ocrEditor.cutSplitTb'),
                     )}
                     onClick={() => {
-                      void splitPage(ctx, page.id, 'horizontal', cutRatio);
-                      setActiveTool(services.store, 'drawText');
+                      void splitPage(ctx, page.id, 'horizontal', cutRatio).then((ok) => {
+                        if (ok) setActiveTool(services.store, 'drawText');
+                      });
                     }}
                   >
                     {t('ocrEditor.cutBar.splitTb')}
@@ -1248,12 +1263,13 @@ export function OcrPageView() {
               >
                 {t('ocrEditor.cutBar.applyScope')}
               </button>
+              <span className="mfbe-ocr-cut-sep" aria-hidden="true" />
               <button
                 type="button"
-                className="mfbe-ocr-tb-btn"
+                className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-ghost"
                 data-testid="ocr-cut-cancel"
                 {...tip(t('tip.ocrEditor.cutCancel'))}
-                onClick={() => setActiveTool(services.store, 'select')}
+                onClick={() => setActiveTool(services.store, hasPageAreas ? 'select' : 'drawText')}
               >
                 {t('ocrEditor.cutBar.cancel')}
               </button>

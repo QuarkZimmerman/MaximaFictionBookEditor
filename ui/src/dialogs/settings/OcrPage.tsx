@@ -13,7 +13,12 @@ import type { CommandContext } from '@/app/commands';
 import { tip } from '@/app/tooltips';
 import { ExternalLink } from '@/dialogs/ExternalLink';
 import { RpcError } from '@/rpc/client';
-import { RpcErrorCode, type OcrCatalogReport, type Settings } from '@/rpc/types';
+import {
+  RpcErrorCode,
+  type OcrCatalogReport,
+  type OcrDefaultPageView,
+  type Settings,
+} from '@/rpc/types';
 
 import { CheckField, GroupBox } from './controls';
 import { OCR_IMPORT_DPI_RANGE, parseIntegerField } from './model';
@@ -51,6 +56,7 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
   const enabledLanguages = draft.ocr?.enabledLanguages ?? ['eng', 'rus'];
   const importDpiMode = draft.ocr?.importDpiMode ?? 'current';
   const importDpi = draft.ocr?.importDpi ?? 300;
+  const defaultPageView: OcrDefaultPageView = draft.ocr?.defaultPageView ?? 'fitPage';
   const [dpiText, setDpiText] = useState(String(importDpi));
   const [prevImportDpi, setPrevImportDpi] = useState(importDpi);
   if (importDpi !== prevImportDpi) {
@@ -252,6 +258,25 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
           <span className="mfbe-settings-unit">{t('ocr.settings.importDpiUnit')}</span>
         </div>
         <div className="mfbe-settings-note">{t('ocr.settings.importDpiHint')}</div>
+        <div className="mfbe-settings-row">
+          <label className="mfbe-settings-label" htmlFor="settings-ocr-default-page-view">
+            {t('ocr.settings.defaultPageViewLabel')}
+          </label>
+          <select
+            id="settings-ocr-default-page-view"
+            className="mfbe-settings-select"
+            value={defaultPageView}
+            onChange={(event) =>
+              onChange({ defaultPageView: event.target.value as OcrDefaultPageView })
+            }
+            data-testid="settings-ocr-default-page-view"
+            {...tip(t('tip.settings.ocr.defaultPageView'))}
+          >
+            <option value="fitPage">{t('ocr.settings.defaultPageViewFitPage')}</option>
+            <option value="fitWidth">{t('ocr.settings.defaultPageViewFitWidth')}</option>
+            <option value="actualSize">{t('ocr.settings.defaultPageViewActualSize')}</option>
+          </select>
+        </div>
       </GroupBox>
 
       <GroupBox title={t('ocr.settings.recognitionGroup')}>

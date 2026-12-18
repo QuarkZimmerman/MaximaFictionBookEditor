@@ -136,14 +136,34 @@ TEST_CASE("ocrProject RPC lifecycle, HTTP render auth, doc.open detection, and g
     REQUIRE(rec.contains("result"));
     CHECK_FALSE(rec["result"]["recognition"]["text"].get<std::string>().empty());
 
-    // 4. Save as .fb2ocr, close, verify doc.open returns ocrProjectDetected, then reopen.
+    // 4. Save as .fb2ocr, close, verify doc.open returns ocrProjectDetected, then reopen and verify
+    // external viewState (last viewed page & zoom mode) is remembered without dirtying the file.
     const fs::path saved_path = out_dir.path() / "saved_scan.fb2ocr";
     const json saved =
-        fx.run_job("ocrProject.save",
-                   {{"sessionId", session_id}, {"path", platform::utf8_from_path(saved_path)}});
+        fx.run_job("ocrProject.save", {{"sessionId", session_id},
+                                       {"path", platform::utf8_from_path(saved_path)},
+                                       {"viewState",
+                                        {{"pageId", page1_id},
+                                         {"pageIndex", 0},
+                                         {"zoomMode", "fitPage"},
+                                         {"zoomPercent", 100},
+                                         {"verificationDock", "side"}}}});
     REQUIRE(saved.contains("result"));
     CHECK(saved["result"].value("bytes", 0ULL) > 1000ULL);
     REQUIRE(fs::is_regular_file(saved_path));
+
+    // Navigating/zooming after save persists externally via saveViewState without touching .fb2ocr.
+    const auto saved_size_before = fs::file_size(saved_path);
+    const json vs_res = fx.call("ocrProject.saveViewState", {{"sessionId", session_id},
+                                                             {"viewState",
+                                                              {{"pageId", page1_id},
+                                                               {"pageIndex", 0},
+                                                               {"zoomMode", "fitWidth"},
+                                                               {"zoomPercent", 125},
+                                                               {"verificationDock", "bottom"}}}});
+    REQUIRE(vs_res.contains("result"));
+    CHECK(vs_res["result"].value("saved", false));
+    CHECK(fs::file_size(saved_path) == saved_size_before);
 
     const json closed = fx.call("ocrProject.close", {{"sessionId", session_id}});
     REQUIRE(closed.contains("result"));
@@ -156,6 +176,11 @@ TEST_CASE("ocrProject RPC lifecycle, HTTP render auth, doc.open detection, and g
         fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(saved_path)}});
     REQUIRE(reopened.contains("result"));
     REQUIRE(reopened["result"].value("opened", false));
+    REQUIRE(reopened["result"]["viewState"].is_object());
+    CHECK(reopened["result"]["viewState"].value("pageId", "") == page1_id);
+    CHECK(reopened["result"]["viewState"].value("zoomMode", "") == "fitWidth");
+    CHECK(reopened["result"]["viewState"].value("zoomPercent", 0) == 125);
+    CHECK(reopened["result"]["viewState"].value("verificationDock", "") == "bottom");
     const std::string sid2 = reopened["result"].value("sessionId", "");
     REQUIRE_FALSE(sid2.empty());
     CHECK_FALSE(reopened["result"]["project"]["pages"][0]["areas"][0]["recognition"]["text"]
