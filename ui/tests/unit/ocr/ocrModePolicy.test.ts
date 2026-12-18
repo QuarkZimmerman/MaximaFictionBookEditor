@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppProvider } from '@/app/AppContext';
 import { confirmDiscardChanges, createCommandRegistry, type CommandContext } from '@/app/commands';
 import { MenuBar } from '@/app/MenuBar';
-import type { MenuSpec } from '@/app/menus';
+import { MAIN_MENU, isFb2OnlyMenuVisible, type MenuSpec } from '@/app/menus';
 import { createAppServices } from '@/app/services';
 import {
   OCR_MODE_VIEWS,
@@ -511,6 +511,7 @@ describe('MenuBar + MenuSpec.visible integration', () => {
     {
       id: 'scripts',
       labelKey: 'menu.scripts.caption',
+      visible: isFb2OnlyMenuVisible,
       dynamic: 'scripts',
       items: [{ kind: 'placeholder', id: 'none', labelKey: 'menu.scripts.none' }],
     },
@@ -590,7 +591,7 @@ describe('MenuBar + MenuSpec.visible integration', () => {
     expect(screen.queryByTestId('menu-ocr-popup')).toBeNull();
   });
 
-  it('navigates strictly across visibleMenus with ArrowRight/ArrowLeft and disables script group submenus in OCR mode', async () => {
+  it('hides all-disabled top-level menus in OCR and Package modes and navigates visibleMenus with ArrowRight', async () => {
     const { store, user } = await renderMenuBar('fb2');
 
     // In FB2 mode visibleMenus is [file, scripts, help] — ArrowRight from file jumps straight to scripts
@@ -598,22 +599,92 @@ describe('MenuBar + MenuSpec.visible integration', () => {
     expect(screen.getByTestId('menu-file-popup')).toBeInTheDocument();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByTestId('menu-scripts-popup')).toBeInTheDocument();
-    // Script submenu is enabled in FB2 mode
     expect(
       within(screen.getByTestId('menu-scripts-popup')).getByTestId('menu-scripts-group1'),
     ).not.toHaveAttribute('aria-disabled');
 
-    // Switch to OCR mode: ArrowRight from file lands on ocr, and script submenus are disabled
+    // Switch to OCR mode: Scripts (all items disabled in OCR) is hidden, so ArrowRight goes file -> ocr -> help
     await user.keyboard('{Escape}');
     act(() => store.setState({ editorMode: 'ocr' }));
+    expect(screen.queryByTestId('menu-scripts')).toBeNull();
     await user.click(screen.getByTestId('menu-file'));
     await user.keyboard('{ArrowRight}');
     expect(screen.getByTestId('menu-ocr-popup')).toBeInTheDocument();
     await user.keyboard('{ArrowRight}');
-    expect(screen.getByTestId('menu-scripts-popup')).toBeInTheDocument();
-    expect(
-      within(screen.getByTestId('menu-scripts-popup')).getByTestId('menu-scripts-group1'),
-    ).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('menu-help-popup')).toBeInTheDocument();
+
+    // Switch to Package mode: both OCR and all-disabled Scripts are hidden
+    await user.keyboard('{Escape}');
+    act(() => store.setState({ editorMode: 'package' }));
+    expect(screen.queryByTestId('menu-ocr')).toBeNull();
+    expect(screen.queryByTestId('menu-scripts')).toBeNull();
+
+    // Verify MAIN_MENU hides Add, Style, Scripts in OCR and Package modes while keeping Edit & Tools
+    for (const mode of ['ocr', 'package'] as const) {
+      act(() => store.setState({ editorMode: mode }));
+      const ctx = {
+        store,
+        rpc: null,
+        dialogs: {} as never,
+        undo: {} as never,
+        hotkeys: {} as never,
+        t: ((k: string) => k) as never,
+        version: '0.0.17',
+      };
+      const visibleIds = MAIN_MENU.filter((m) => !m.visible || m.visible(ctx)).map((m) => m.id);
+      expect(visibleIds).not.toContain('add');
+      expect(visibleIds).not.toContain('style');
+      expect(visibleIds).not.toContain('scripts');
+      expect(visibleIds).toContain('edit');
+      expect(visibleIds).toContain('tools');
+    }
+  });
+
+  it('renders radio bullet (●) with role=menuitemradio for built-in view.* commands and checkmark (✓) for toggles', async () => {
+    await initI18n({ language: 'en' });
+    await changeLanguage('en');
+    const store = createAppStore();
+    store.setState({ activeView: 'body', treeVisible: true });
+    const services = createAppServices({ store, platform: 'linux' });
+    const viewMenus: readonly MenuSpec[] = [
+      {
+        id: 'view',
+        labelKey: 'menu.view.caption',
+        items: [
+          { kind: 'command', commandId: 'view.body' },
+          { kind: 'command', commandId: 'view.source' },
+          { kind: 'separator' },
+          { kind: 'command', commandId: 'view.tree' },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    render(
+      createElement(AppProvider, {
+        services,
+        children: createElement(MenuBar, { menus: viewMenus }),
+      }),
+    );
+    await user.click(screen.getByTestId('menu-view'));
+    const popup = screen.getByTestId('menu-view-popup');
+    const bodyItem = within(popup).getByTestId('menu-view-body');
+    const sourceItem = within(popup).getByTestId('menu-view-source');
+    const treeItem = within(popup).getByTestId('menu-view-tree');
+
+    expect(bodyItem).toHaveAttribute('role', 'menuitemradio');
+    expect(bodyItem).toHaveAttribute('aria-checked', 'true');
+    const radioDot = bodyItem.querySelector('.mfbe-menu-radio-dot');
+    expect(radioDot).not.toBeNull();
+    expect(radioDot).toHaveAttribute('data-check-style', 'radio');
+    expect(bodyItem.querySelector('.mfbe-menu-check')).not.toHaveTextContent('✓');
+
+    expect(sourceItem).toHaveAttribute('role', 'menuitemradio');
+    expect(sourceItem).toHaveAttribute('aria-checked', 'false');
+    expect(sourceItem.querySelector('.mfbe-menu-check')).toBeEmptyDOMElement();
+
+    expect(treeItem).toHaveAttribute('role', 'menuitemcheckbox');
+    expect(treeItem).toHaveAttribute('aria-checked', 'true');
+    expect(treeItem.querySelector('.mfbe-menu-check')).toHaveTextContent('✓');
   });
 });
 

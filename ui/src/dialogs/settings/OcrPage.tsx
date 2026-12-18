@@ -16,6 +16,7 @@ import { RpcError } from '@/rpc/client';
 import { RpcErrorCode, type OcrCatalogReport, type Settings } from '@/rpc/types';
 
 import { CheckField, GroupBox } from './controls';
+import { OCR_IMPORT_DPI_RANGE, parseIntegerField } from './model';
 
 export const OCR_DOWNLOAD_URL = 'https://tesseract-ocr.github.io/tessdoc/Data-Files.html';
 
@@ -48,6 +49,16 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
   const folder = draft.ocr?.folder ?? '';
   const autoDetect = draft.ocr?.autoDetect ?? true;
   const enabledLanguages = draft.ocr?.enabledLanguages ?? ['eng', 'rus'];
+  const importDpiMode = draft.ocr?.importDpiMode ?? 'current';
+  const importDpi = draft.ocr?.importDpi ?? 300;
+  const [dpiText, setDpiText] = useState(String(importDpi));
+  const [prevImportDpi, setPrevImportDpi] = useState(importDpi);
+  if (importDpi !== prevImportDpi) {
+    setPrevImportDpi(importDpi);
+    if (!Number.isNaN(importDpi)) {
+      setDpiText(String(importDpi));
+    }
+  }
 
   const [custom, setCustom] = useState(folder !== '');
   const useDefault = !custom && folder === '';
@@ -192,6 +203,55 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
             {t('ocr.settings.downloadLink')}
           </ExternalLink>
         </div>
+      </GroupBox>
+
+      <GroupBox title={t('ocr.settings.importDpiGroup')}>
+        <div className="mfbe-settings-row">
+          <label className="mfbe-check-field" htmlFor="settings-ocr-dpi-current">
+            <input
+              id="settings-ocr-dpi-current"
+              type="radio"
+              name="settings-ocr-dpi-mode"
+              checked={importDpiMode !== 'fixed'}
+              onChange={() => onChange({ importDpiMode: 'current' })}
+              data-testid="settings-ocr-dpi-current"
+              {...tip(t('tip.settings.ocr.importDpiCurrent'))}
+            />
+            <span>{t('ocr.settings.importDpiCurrent')}</span>
+          </label>
+          <label className="mfbe-check-field" htmlFor="settings-ocr-dpi-fixed">
+            <input
+              id="settings-ocr-dpi-fixed"
+              type="radio"
+              name="settings-ocr-dpi-mode"
+              checked={importDpiMode === 'fixed'}
+              onChange={() => onChange({ importDpiMode: 'fixed' })}
+              data-testid="settings-ocr-dpi-fixed"
+              {...tip(t('tip.settings.ocr.importDpiFixed'))}
+            />
+            <span>{t('ocr.settings.importDpiFixed')}</span>
+          </label>
+          <input
+            id="settings-ocr-dpi-value"
+            className="mfbe-inputdialog-input mfbe-settings-number"
+            type="number"
+            min={OCR_IMPORT_DPI_RANGE.min}
+            max={OCR_IMPORT_DPI_RANGE.max}
+            step={10}
+            value={dpiText}
+            disabled={importDpiMode !== 'fixed'}
+            aria-label={t('ocr.settings.importDpiFixed')}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setDpiText(raw);
+              onChange({ importDpi: parseIntegerField(raw) });
+            }}
+            data-testid="settings-ocr-dpi-value"
+            {...tip(t('tip.settings.ocr.importDpiValue'))}
+          />
+          <span className="mfbe-settings-unit">{t('ocr.settings.importDpiUnit')}</span>
+        </div>
+        <div className="mfbe-settings-note">{t('ocr.settings.importDpiHint')}</div>
       </GroupBox>
 
       <GroupBox title={t('ocr.settings.recognitionGroup')}>

@@ -47,6 +47,8 @@ export interface OcrScopeDialogOptions {
   activePageNumber: number;
   selectedPageCount: number;
   defaultKind?: OcrPageScopeKind;
+  defaultFromPage?: number;
+  defaultToPage?: number;
   checkboxes?: readonly OcrScopeCheckboxSpec[];
   radioGroup?: OcrScopeRadioGroupSpec;
   testId?: string;
@@ -69,6 +71,8 @@ export function OcrScopeDialog({
   activePageNumber,
   selectedPageCount,
   defaultKind,
+  defaultFromPage,
+  defaultToPage,
   checkboxes = [],
   radioGroup,
   testId = 'ocr-scope-dialog',
@@ -87,8 +91,14 @@ export function OcrScopeDialog({
         : 'current';
 
   const [kind, setKind] = useState<OcrPageScopeKind>(initialKind);
-  const [fromText, setFromText] = useState('1');
-  const [toText, setToText] = useState(String(safeTotal));
+  const [fromText, setFromText] = useState(() =>
+    String(defaultFromPage !== undefined ? Math.max(1, Math.min(safeTotal, defaultFromPage)) : 1),
+  );
+  const [toText, setToText] = useState(() =>
+    String(
+      defaultToPage !== undefined ? Math.max(1, Math.min(safeTotal, defaultToPage)) : safeTotal,
+    ),
+  );
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const cb of checkboxes) init[cb.id] = cb.defaultChecked;

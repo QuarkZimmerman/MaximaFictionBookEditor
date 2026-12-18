@@ -178,15 +178,31 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     await expect(page.getByTestId('ocr-toolbar')).toBeVisible();
     await expect(page.getByTestId('menu-ocr')).toBeVisible();
 
-    // Only Page and Description views exist in the switcher; Body/Source/Styles & FB2 bars are hidden.
+    // Only Page and Description views exist in the switcher, with Recognized Text toggle on the right;
+    // Body/Source/Styles & FB2 bars are hidden.
     await expect(page.getByTestId('view-page')).toBeVisible();
     await expect(page.getByTestId('view-description')).toBeVisible();
+    await expect(
+      page.getByTestId('view-switcher').getByTestId('ocr-tb-verification-pane'),
+    ).toBeVisible();
     await expect(page.getByTestId('view-body')).toHaveCount(0);
     await expect(page.getByTestId('view-source')).toHaveCount(0);
     await expect(page.getByTestId('view-styles')).toHaveCount(0);
     await expect(page.getByTestId('toolbar-scripts')).toHaveCount(0);
     await expect(page.getByTestId('linksbar')).toHaveCount(0);
     await expect(page.getByTestId('tablebar')).toHaveCount(0);
+
+    // Completely inapplicable top-level menus are hidden in Manual OCR mode; Tools remains visible.
+    await expect(page.getByTestId('menu-add')).toHaveCount(0);
+    await expect(page.getByTestId('menu-style')).toHaveCount(0);
+    await expect(page.getByTestId('menu-scripts')).toHaveCount(0);
+
+    // View menu uses radio dot (●) for active view choice and checkmark (✓) for panel toggles.
+    await page.getByTestId('menu-view').click();
+    await expect(page.getByTestId('menu-view-page')).toHaveAttribute('role', 'menuitemradio');
+    await expect(page.getByTestId('menu-view-page')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('menu-view-tree')).toHaveAttribute('role', 'menuitemcheckbox');
+    await page.keyboard.press('Escape');
 
     // FB2-only menus & tools are disabled in Manual OCR mode.
     await page.getByTestId('menu-tools').click();

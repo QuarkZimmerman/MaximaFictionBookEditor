@@ -80,6 +80,9 @@ public:
         const ocr_project::OcrPageTransform& transform, const ocr_project::NormalizedRect& rect,
         const std::vector<ocr_project::NormalizedRect>& ignored_masks);
 
+    // Best-effort FB2 ISO language code detection from already-extracted UTF-8 text.
+    std::string guess_text_language(const std::string& text) const;
+
 private:
     static constexpr std::size_t kMaxCachedApis = 4;
 

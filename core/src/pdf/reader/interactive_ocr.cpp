@@ -917,31 +917,33 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
     }
     out.text = std::move(assembled);
 
-    // Best-effort language tag from embedded text script & installed language profiles.
-    const std::string script = dominant_text_script(out.text);
-    if (!script.empty()) {
-        std::vector<std::string> script_packs;
-        for (const auto& lang : options_.languages) {
-            if (ocr::language_info_for_code(lang).script == script) {
-                script_packs.push_back(lang);
-            }
-        }
-        if (script_packs.empty()) {
-            if (script == "latin") {
-                script_packs = {"eng", "deu", "fra", "spa", "ita", "por", "pol"};
-            } else if (script == "cyrillic") {
-                script_packs = {"rus", "ukr", "bel", "bul"};
-            }
-        }
-        if (!script_packs.empty()) {
-            const std::string best = detect_same_script_pack(out.text, script_packs);
-            if (!best.empty()) {
-                out.detected_lang = ocr::language_info_for_code(best).fb2_lang;
-            }
+    out.detected_lang = guess_text_language(out.text);
+    return out;
+}
+
+std::string InteractiveOcrEngine::guess_text_language(const std::string& text) const {
+    const std::string script = dominant_text_script(text);
+    if (script.empty()) {
+        return {};
+    }
+    std::vector<std::string> script_packs;
+    for (const auto& lang : options_.languages) {
+        if (ocr::language_info_for_code(lang).script == script) {
+            script_packs.push_back(lang);
         }
     }
-
-    return out;
+    if (script_packs.empty()) {
+        if (script == "latin") {
+            script_packs = {"eng", "deu", "fra", "spa", "ita", "por", "pol"};
+        } else if (script == "cyrillic") {
+            script_packs = {"rus", "ukr", "bel", "bul"};
+        }
+    }
+    if (script_packs.empty()) {
+        return {};
+    }
+    const std::string best = detect_same_script_pack(text, script_packs);
+    return best.empty() ? std::string{} : ocr::language_info_for_code(best).fb2_lang;
 }
 
 }  // namespace mfbe::pdf_reader

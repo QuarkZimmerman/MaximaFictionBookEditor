@@ -17,7 +17,10 @@
 
 namespace mfbe::ocr_project {
 
-inline constexpr int kProjectSchemaVersion = 1;
+inline constexpr int kProjectSchemaVersion = 2;
+
+// Generates an order-independent lowercase RFC 4122 UUID v4 for page IDs and image assets.
+std::string generate_page_uuid();
 
 struct NormalizedRect {
     double x = 0.0;
@@ -88,15 +91,36 @@ struct OcrProjectSource {
     int page_count = 1;                          // physical pages/frames inside this source (>= 1)
 };
 
+struct OcrEmbeddedWord {
+    double x = 0.0;  // normalized [0..1] in upright raw PNG page space
+    double y = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+    int block = 0;
+    int para = 0;
+    int line = 0;
+    std::string text;
+    bool space_after = true;
+};
+
+struct OcrPageEmbeddedText {
+    std::vector<OcrEmbeddedWord> words;
+};
+
 struct OcrLogicalPage {
-    std::string id;
-    std::string source_id;  // OcrProjectSource::id (defaults to first source)
-    int source_page = 1;    // 1-based physical page/frame within the referenced source
-    OcrPageSplit split{};
+    std::string id;           // order-independent UUID v4
+    std::string image_entry;  // ZIP path, e.g. "pages/<uuid>.png"
+    std::string text_entry;   // optional ZIP path, e.g. "pages/<uuid>.text.json"
+    int width_px = 0;         // pixel width of the page PNG
+    int height_px = 0;        // pixel height of the page PNG
+    int dpi = 300;            // nominal resolution in DPI
+    std::string source_id;    // legacy optional metadata
+    int source_page = 1;      // legacy optional metadata
+    OcrPageSplit split{};     // always "none" in schema v2 (splits create independent pages)
     OcrPageTransform transform{};
     OcrScanCleanup cleanup{};
     bool ignored = false;
-    bool has_embedded_text = false;  // runtime-computed from PDF, not serialized
+    bool has_embedded_text = false;
     std::vector<OcrPageArea> areas;
 };
 
@@ -127,6 +151,28 @@ OcrPageArea area_from_json(const nlohmann::json& j);
 nlohmann::json to_json(const OcrLogicalPage& page);
 OcrLogicalPage page_from_json(const nlohmann::json& j);
 
+// Per-page embedded text sidecar (`pages/<uuid>.text.json`) persistence, physical split remapping,
+// and region extraction honoring non-destructive rotation/skew/crop and ignored masks.
+nlohmann::json to_json(const OcrPageEmbeddedText& embedded);
+OcrPageEmbeddedText embedded_text_from_json(const nlohmann::json& j);
+bool save_page_embedded_text(const std::filesystem::path& path, const OcrPageEmbeddedText& embedded,
+                             std::string& error_out);
+bool load_page_embedded_text(const std::filesystem::path& path, OcrPageEmbeddedText& out,
+                             std::string& error_out);
+
+struct SplitEmbeddedTextResult {
+    OcrPageEmbeddedText first;
+    OcrPageEmbeddedText second;
+};
+SplitEmbeddedTextResult split_embedded_text(const OcrPageEmbeddedText& src,
+                                            const OcrPageTransform& transform,
+                                            std::string_view axis, double ratio);
+
+std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
+                                           const OcrPageTransform& transform,
+                                           const NormalizedRect& rect,
+                                           const std::vector<NormalizedRect>& ignored_masks);
+
 // Sanitizes / clamps numeric ranges and invariants on a project document in place.
 void normalize_project(OcrProjectDocument& doc);
 
@@ -146,30 +192,33 @@ struct ArchiveOpenResult {
     bool ok = false;
     bool unsupported_version = false;
     OcrProjectDocument project;
-    // Maps each declared OcrProjectSource::id to its extracted file path inside `extract_dir`.
-    std::map<std::string, std::filesystem::path> extracted_sources;
+    // Maps each page.id -> extracted PNG path (`<extract_dir>/pages/<uuid>.png`).
+    std::map<std::string, std::filesystem::path> extracted_pages;
+    // Maps page.id -> extracted embedded text JSON (`<extract_dir>/pages/<uuid>.text.json`).
+    std::map<std::string, std::filesystem::path> extracted_texts;
     std::string error;
 };
 
-// True if `path` is a valid .fb2ocr archive (has project.xml + at least one embedded source under
-// `sources/` or legacy `source.pdf`, and no .fb2/.fbd entries).
+// True if `path` is a valid .fb2ocr archive (has project.xml + at least one `pages/*.png` entry or
+// legacy embedded source entry, and no .fb2/.fbd entries).
 bool is_ocr_project_archive(const std::filesystem::path& path);
 
-// Validates ZIP/XML limits, parses project.xml, and extracts every declared source file into
-// `extract_dir` (validating file magic headers per media type and enforcing CRC/size/ratio bounds).
+// Validates ZIP/XML limits, parses project.xml, and extracts every page PNG (verifying PNG magic
+// and CRC/size bounds) and optional `.text.json` sidecar into `extract_dir`.
 ArchiveOpenResult open_ocr_project_archive(const std::filesystem::path& archive_path,
                                            const std::filesystem::path& extract_dir);
 
 using SaveProgressFn = std::function<void(std::uint64_t done_bytes, std::uint64_t total_bytes)>;
 using SaveCancelFn = std::function<bool()>;
 
-// Atomically writes a self-contained .fb2ocr archive (deflated project.xml + stored source files
-// declared in `project.sources`). For each source, prefers zero-copy 64 KiB raw pass-through from
-// `previous_archive_path` when an unmodified stored entry exists; otherwise streams from
-// `source_disk_paths` (keyed by OcrProjectSource::id).
+// Atomically writes a self-contained schema v2 .fb2ocr archive (deflated project.xml + STORE page
+// PNGs + deflated `.text.json` sidecars for pages currently in `project.pages`). For each PNG,
+// prefers zero-copy 64 KiB raw pass-through from `previous_archive_path` when an identical STORE
+// entry already exists (safe because page image_entry UUIDs are immutable once created); otherwise
+// streams from `assets_root / entry`.
 bool save_ocr_project_archive(const std::filesystem::path& target_path,
                               const OcrProjectDocument& project,
-                              const std::map<std::string, std::filesystem::path>& source_disk_paths,
+                              const std::filesystem::path& assets_root,
                               const std::optional<std::filesystem::path>& previous_archive_path,
                               std::string& error_out, std::uint64_t& bytes_written_out,
                               const SaveProgressFn& on_progress = {},

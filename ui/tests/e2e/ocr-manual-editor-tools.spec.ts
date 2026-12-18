@@ -18,7 +18,7 @@
  *   `< 2 s`, and page-jump render `< 1 s` (SC-002).
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +103,12 @@ async function waitForPageImageLoaded(page: Page): Promise<void> {
     .toBe(true);
 }
 
-async function openPdfInManualOcr(core: CoreHandle, page: Page, filePath: string): Promise<void> {
+async function openPdfInManualOcr(
+  core: CoreHandle,
+  page: Page,
+  filePath: string,
+  timeoutMs = 30_000,
+): Promise<void> {
   await core.enqueueDialog('dialog.openFile', { paths: [filePath] });
   await page.getByTestId('menu-file').click({ timeout: 15_000 });
   await page.getByTestId('menu-file-import').hover({ timeout: 15_000 });
@@ -119,7 +124,7 @@ async function openPdfInManualOcr(core: CoreHandle, page: Page, filePath: string
   }
 
   await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
-    timeout: 30_000,
+    timeout: timeoutMs,
   });
   await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
   await waitForPageImageLoaded(page);
@@ -288,18 +293,30 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await page.getByTestId('ocr-straighten-input').blur();
       await expect(page.getByTestId('ocr-straighten-input')).toHaveValue('2.5');
 
-      // Manual Vertical Cut -> Split L->R increases logical page count 10 -> 11, Unsplit restores 10.
+      // Manual Vertical Cut on Page 1 (which HAS 2 areas): Split buttons are disabled to disallow
+      // splitting over existing areas.
       await page.getByTestId('ocr-tb-tool-cut-v').click();
       await expect(page.getByTestId('ocr-cut-guideline')).toBeVisible();
       await expect(page.getByTestId('ocr-cut-action-bar')).toBeVisible();
+      await expect(page.getByTestId('ocr-cut-split-lr')).toBeDisabled();
+      await expect(page.getByTestId('ocr-cut-split-rl')).toBeDisabled();
+
+      // Switch to Page 4 (which has 0 areas) -> physical Split L->R increases page count 10 -> 11
+      // with two brand-new UUID pages, and single-step Undo restores 10 pages.
+      await pageRow(4).click();
+      await page.getByTestId('ocr-tb-tool-cut-v').click();
+      await expect(page.getByTestId('ocr-cut-split-lr')).toBeEnabled();
       await page.getByTestId('ocr-cut-split-lr').click();
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('11');
+      await expect(page.getByTestId('ocr-pages-count')).toContainText('11', { timeout: 15_000 });
+      expect(await pageIdOf(4)).not.toBe(id4);
 
-      await pageRow(1).click({ button: 'right' });
-      await page.getByTestId('ocr-page-context-menu-unsplit').click();
+      await page.getByTestId('menu-edit').click();
+      await page.getByTestId('menu-edit-undo').click();
       await expect(page.getByTestId('ocr-pages-count')).toContainText('10');
+      expect(await pageIdOf(4)).toBe(id4);
 
-      // Manual Horizontal Cut -> Crop Top, then Reset Page Transforms clears rotation/skew/crop.
+      // Return to Page 1: Manual Horizontal Cut -> Crop Top, then Reset Page Transforms clears rotation/skew/crop.
+      await pageRow(1).click();
       await page.getByTestId('ocr-tb-tool-cut-h').click();
       await expect(page.getByTestId('ocr-cut-guideline')).toHaveAttribute(
         'data-orientation',
@@ -318,6 +335,71 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await page.getByTestId('ocr-page-context-menu-ignore').click();
       await expect(pageRow(2)).toHaveAttribute('data-ignored', 'false');
       await expect(page.getByTestId(`ocr-page-ignored-badge-${id2}`)).toHaveCount(0);
+
+      // 6. Page spine operations: Reorder (Move After Page), Extract to PNG, Insert PNG & PDF (with
+      // page-count confirmation), Replace Page Image (with area-clear confirmation), and Delete + Undo.
+      const spineWork = mkdtempSync(path.join(tmpdir(), 'mfbe-e2e-ocr-spine-'));
+      try {
+        // Reorder Page 1 -> Move After Page 3, then Undo back.
+        await pageRow(1).click({ button: 'right' });
+        await page.getByTestId('ocr-page-context-menu-reorderSubmenu').hover();
+        await page.getByTestId('ocr-page-context-menu-reorderSubmenu-moveAfterPage').click();
+        await expect(page.getByTestId('ocr-move-page-number-dialog')).toBeVisible();
+        await page.getByTestId('ocr-move-page-number-dialog-input').fill('3');
+        await page.getByTestId('ocr-move-page-number-dialog-button-ok').click();
+        expect(await pageIdOf(3)).toBe(id1);
+        await page.getByTestId('menu-edit').click();
+        await page.getByTestId('menu-edit-undo').click();
+        expect(await pageIdOf(1)).toBe(id1);
+
+        // Extract Page 1 to standalone PNG file.
+        const extractedPng = path.join(spineWork, 'extracted-p1.png');
+        await core.enqueueDialog('dialog.saveFile', { path: extractedPng });
+        await pageRow(1).click({ button: 'right' });
+        await page.getByTestId('ocr-page-context-menu-extractPage').click();
+        await expect.poll(() => existsSync(extractedPng), { timeout: 15_000 }).toBe(true);
+        const pngHead = readFileSync(extractedPng).subarray(0, 8);
+        expect(pngHead.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(
+          true,
+        );
+
+        // Insert a 2-page PDF after Page 1 -> must show confirmation warning citing "2" pages!
+        const twoPagePdf = path.join(spineWork, 'insert-two.pdf');
+        writeSyntheticMultiPagePdf(twoPagePdf, 2);
+        await core.enqueueDialog('dialog.openFile', { paths: [twoPagePdf] });
+        await pageRow(1).click({ button: 'right' });
+        await page.getByTestId('ocr-page-context-menu-insertSubmenu').hover();
+        await page.getByTestId('ocr-page-context-menu-insertSubmenu-insertAfter').click();
+        await expect(page.getByTestId('ocr-confirm-insert-pdf')).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId('ocr-confirm-insert-pdf')).toContainText('2');
+        await page.getByTestId('ocr-confirm-insert-pdf-button-yes').click();
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('12', { timeout: 20_000 });
+
+        // Replace Page 1 image (which has 2 areas) -> confirms whether to clear areas -> click Yes.
+        await core.enqueueDialog('dialog.openFile', { paths: [extractedPng] });
+        await pageRow(1).click({ button: 'right' });
+        await page.getByTestId('ocr-page-context-menu-replacePage').click();
+        await expect(page.getByTestId('ocr-confirm-replace-page')).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId('ocr-confirm-replace-page-button-yes').click();
+        await expect(page.getByTestId(`ocr-page-areas-badge-${id1}`)).toHaveCount(0, {
+          timeout: 15_000,
+        });
+
+        // Delete Page 2 -> confirmation cites page number -> Yes deletes -> Undo restores!
+        await pageRow(2).click();
+        await pageRow(2).click({ button: 'right' });
+        await page.getByTestId('ocr-page-context-menu-deletePages').click();
+        await expect(page.getByTestId('ocr-confirm-delete-pages')).toBeVisible();
+        await expect(page.getByTestId('ocr-confirm-delete-pages')).toContainText('2');
+        await page.getByTestId('ocr-confirm-delete-pages-button-yes').click();
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('11');
+
+        await page.getByTestId('menu-edit').click();
+        await page.getByTestId('menu-edit-undo').click();
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('12');
+      } finally {
+        rmSync(spineWork, { recursive: true, force: true });
+      }
     } finally {
       await cleanupAllTemplates(core);
     }
@@ -346,9 +428,10 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await waitForStartupDocument(page);
       await openPdfInManualOcr(core, page, ocrPdf('scan-bilingual-ru-en.pdf'));
 
-      // 1. Offline Auto-Analyze Layout on an empty page detects areas and NEVER sets Section Title.
+      // 1. Offline Auto-Analyze Layout defaults to All pages (session-sticky!) and NEVER sets Section Title.
       await page.getByTestId('ocr-tb-analyze').click();
       await expect(page.getByTestId('ocr-scope-dialog')).toBeVisible();
+      await expect(page.getByTestId('ocr-scope-all')).toBeChecked();
       await page.getByTestId('ocr-scope-current').check();
       await page.getByTestId('ocr-scope-apply').click();
 
@@ -362,9 +445,9 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.locator('[data-testid^="ocr-area-section-title-"]')).toHaveCount(0);
       const analyzedCount = await page.locator('[data-testid^="ocr-area-"][data-area-id]').count();
 
-      // 2. Re-running Auto-Analyze when areas already exist shows Conflict Dialog (Replace default).
+      // 2. Re-running Auto-Analyze remembers the session-sticky 'current' choice and shows Conflict Dialog (Replace default).
       await page.getByTestId('ocr-tb-analyze').click();
-      await page.getByTestId('ocr-scope-current').check();
+      await expect(page.getByTestId('ocr-scope-current')).toBeChecked();
       await page.getByTestId('ocr-scope-apply').click();
       await expect(page.getByTestId('ocr-analyze-conflict-dialog')).toBeVisible();
       await expect(page.getByTestId('ocr-analyze-conflict-replace')).toBeChecked();
@@ -556,7 +639,7 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
 
       await core.openApp(page);
       await waitForStartupDocument(page);
-      await openPdfInManualOcr(core, page, pdf200Path);
+      await openPdfInManualOcr(core, page, pdf200Path, 90_000);
 
       await expect(page.getByTestId('ocr-pages-count')).toContainText('200');
 

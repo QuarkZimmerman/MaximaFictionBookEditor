@@ -73,8 +73,20 @@ void decode_png_rows(std::string_view bytes,
                      const std::function<void(int width, int height)>& start,
                      const std::function<void(const std::uint8_t* rgba)>& row);
 
+struct DecodedPageBitmap {
+    Bitmap bitmap;
+    int dpi = 0;  // 0 when source format carries no valid DPI metadata
+};
+
+// Decodes one or more pages (multi-page TIFF yields one entry per directory; PNG/JPEG/WebP/BMP
+// yield one entry) with source DPI extracted from PNG pHYs, JPEG JFIF density, or TIFF tags.
+std::vector<DecodedPageBitmap> decode_all_pages(std::string_view bytes, int max_pages = 5000);
+
 std::string encode_jpeg(const Bitmap& bitmap, int quality);
 std::string encode_png(const Bitmap& bitmap);
+// Encodes an opaque lossless PNG for Manual OCR pages (auto-selecting 8-bit grayscale when all
+// pixels have R==G==B, else 24-bit RGB; compositing any alpha over white) with optional pHYs DPI.
+std::string encode_ocr_page_png(const Bitmap& bitmap, int dpi = 0);
 
 enum class Format { jpeg, png };
 const char* to_string(Format format);                             // "jpeg" | "png"

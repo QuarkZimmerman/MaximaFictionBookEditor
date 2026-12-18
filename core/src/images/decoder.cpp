@@ -3,6 +3,7 @@
 #include <mfbe/images.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <csetjmp>
 #include <cstdarg>
 #include <cstdio>
@@ -101,6 +102,7 @@ struct JpegState {
     std::vector<std::uint8_t> cmyk_row;
     int min_width = 0;
     int min_height = 0;
+    int dpi = 0;
 };
 
 // Runs between setjmp and jpeg_destroy; libjpeg errors longjmp out of here.
@@ -110,6 +112,18 @@ void jpeg_decode_body(JpegState& st, std::string_view bytes) {
                  static_cast<unsigned long>(bytes.size()));
     if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
         throw DecodeError("corrupt", "JPEG: no image header");
+    }
+    if (cinfo.density_unit == 1) {
+        const int d = static_cast<int>(std::max(cinfo.X_density, cinfo.Y_density));
+        if (d >= 50 && d <= 2400) {
+            st.dpi = d;
+        }
+    } else if (cinfo.density_unit == 2) {
+        const int d = static_cast<int>(
+            std::lround(static_cast<double>(std::max(cinfo.X_density, cinfo.Y_density)) * 2.54));
+        if (d >= 50 && d <= 2400) {
+            st.dpi = d;
+        }
     }
     check_dimensions(cinfo.image_width, cinfo.image_height);
     // DCT scaling for previews: the largest reduction keeping both axes >= the minimum.
@@ -179,7 +193,7 @@ static MFBE_SETJMP_FRAME bool jpeg_run(JpegState* st, std::string_view bytes) {
 #pragma warning(pop)
 #endif
 
-Bitmap decode_jpeg(std::string_view bytes, int min_width, int min_height) {
+Bitmap decode_jpeg(std::string_view bytes, int min_width, int min_height, int* dpi_out = nullptr) {
     auto st = std::make_unique<JpegState>();
     st->min_width = min_width;
     st->min_height = min_height;
@@ -196,6 +210,9 @@ Bitmap decode_jpeg(std::string_view bytes, int min_width, int min_height) {
     jpeg_destroy_decompress(&st->cinfo);
     if (!ok) {
         throw DecodeError("corrupt", std::string("JPEG: ") + st->err.message);
+    }
+    if (dpi_out != nullptr) {
+        *dpi_out = st->dpi;
     }
     return std::move(st->bitmap);
 }
@@ -214,6 +231,7 @@ struct PngState {
     std::vector<std::uint8_t> row;
     const std::function<void(int, int)>* start = nullptr;
     const std::function<void(const std::uint8_t*)>* emit = nullptr;
+    int dpi = 0;
 };
 
 void png_read_from_memory(png_structp png, png_bytep out, png_size_t length) {
@@ -240,6 +258,16 @@ std::pair<png_uint_32, png_uint_32> png_setup(PngState& st, png_structp png, png
     png_set_read_fn(png, &st, png_read_from_memory);
     png_set_user_limits(png, kMaxDimension, kMaxDimension);
     png_read_info(png, info);
+    png_uint_32 res_x = 0, res_y = 0;
+    int unit_type = 0;
+    if (png_get_pHYs(png, info, &res_x, &res_y, &unit_type) != 0 &&
+        unit_type == PNG_RESOLUTION_METER) {
+        const int d =
+            static_cast<int>(std::lround(static_cast<double>(std::max(res_x, res_y)) * 0.0254));
+        if (d >= 50 && d <= 2400) {
+            st.dpi = d;
+        }
+    }
     const png_uint_32 width = png_get_image_width(png, info);
     const png_uint_32 height = png_get_image_height(png, info);
     const int color_type = png_get_color_type(png, info);
@@ -324,7 +352,7 @@ static MFBE_SETJMP_FRAME bool png_run(PngState* st, png_structp png, png_infop i
 #pragma warning(pop)
 #endif
 
-Bitmap decode_png(std::string_view bytes) {
+Bitmap decode_png(std::string_view bytes, int* dpi_out = nullptr) {
     auto st = std::make_unique<PngState>();
     st->data = bytes;
     png_structp png =
@@ -347,6 +375,9 @@ Bitmap decode_png(std::string_view bytes) {
     png_destroy_read_struct(&png, &info, nullptr);
     if (!ok) {
         throw DecodeError("corrupt", "PNG: " + st->error);
+    }
+    if (dpi_out != nullptr) {
+        *dpi_out = st->dpi;
     }
     return std::move(st->bitmap);
 }
@@ -583,7 +614,34 @@ void silence_libtiff() {
     });
 }
 
-Bitmap decode_tiff(std::string_view bytes) {
+int extract_tiff_dpi(TIFF* tiff) {
+    float xres = 0.0f;
+    float yres = 0.0f;
+    std::uint16_t unit = RESUNIT_INCH;
+    const bool has_x = TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &xres) == 1;
+    const bool has_y = TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &yres) == 1;
+    TIFFGetField(tiff, TIFFTAG_RESOLUTIONUNIT, &unit);
+    if (!has_x && !has_y) {
+        return 0;
+    }
+    const double raw =
+        std::max(has_x ? static_cast<double>(xres) : 0.0, has_y ? static_cast<double>(yres) : 0.0);
+    if (!std::isfinite(raw) || raw <= 0.0) {
+        return 0;
+    }
+    double dpi = 0.0;
+    if (unit == RESUNIT_INCH) {
+        dpi = raw;
+    } else if (unit == RESUNIT_CENTIMETER) {
+        dpi = raw * 2.54;
+    } else {
+        return 0;
+    }
+    const int rounded = static_cast<int>(std::lround(dpi));
+    return (rounded >= 50 && rounded <= 2400) ? rounded : 0;
+}
+
+std::vector<DecodedPageBitmap> decode_tiff_pages(std::string_view bytes, int max_pages) {
     silence_libtiff();
     TiffReader reader{bytes, 0};
     TIFF* tiff = TIFFClientOpen("memory", "rm", &reader, tiff_read, tiff_write, tiff_seek,
@@ -595,28 +653,39 @@ Bitmap decode_tiff(std::string_view bytes) {
         TIFF* t;
         ~Closer() { TIFFClose(t); }
     } closer{tiff};
-    std::uint32_t width = 0, height = 0;
-    if (TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width) != 1 ||
-        TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &height) != 1) {
-        throw DecodeError("corrupt", "TIFF: missing dimensions");
-    }
-    check_dimensions(width, height);
-    Bitmap bitmap = make_bitmap(static_cast<int>(width), static_cast<int>(height), "image/tiff");
-    // Packed ABGR words (R in the low byte): RGBA byte order in memory on little-endian hosts.
-    std::vector<std::uint32_t> raster(bitmap.pixel_count());
-    if (TIFFReadRGBAImageOriented(tiff, width, height, raster.data(), ORIENTATION_TOPLEFT, 1) !=
-        1) {
-        throw DecodeError("corrupt", "TIFF: decode failed");
-    }
-    for (std::size_t i = 0; i < raster.size(); ++i) {
-        const std::uint32_t p = raster[i];
-        bitmap.rgba[i * 4] = static_cast<std::uint8_t>(TIFFGetR(p));
-        bitmap.rgba[i * 4 + 1] = static_cast<std::uint8_t>(TIFFGetG(p));
-        bitmap.rgba[i * 4 + 2] = static_cast<std::uint8_t>(TIFFGetB(p));
-        bitmap.rgba[i * 4 + 3] = static_cast<std::uint8_t>(TIFFGetA(p));
-    }
-    bitmap.update_alpha_flag();
-    return bitmap;
+
+    std::vector<DecodedPageBitmap> pages;
+    const int limit = std::max(1, max_pages);
+    do {
+        std::uint32_t width = 0, height = 0;
+        if (TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width) != 1 ||
+            TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &height) != 1) {
+            throw DecodeError("corrupt", "TIFF: missing dimensions");
+        }
+        check_dimensions(width, height);
+        Bitmap bitmap =
+            make_bitmap(static_cast<int>(width), static_cast<int>(height), "image/tiff");
+        std::vector<std::uint32_t> raster(bitmap.pixel_count());
+        if (TIFFReadRGBAImageOriented(tiff, width, height, raster.data(), ORIENTATION_TOPLEFT, 1) !=
+            1) {
+            throw DecodeError("corrupt", "TIFF: decode failed");
+        }
+        for (std::size_t i = 0; i < raster.size(); ++i) {
+            const std::uint32_t p = raster[i];
+            bitmap.rgba[i * 4] = static_cast<std::uint8_t>(TIFFGetR(p));
+            bitmap.rgba[i * 4 + 1] = static_cast<std::uint8_t>(TIFFGetG(p));
+            bitmap.rgba[i * 4 + 2] = static_cast<std::uint8_t>(TIFFGetB(p));
+            bitmap.rgba[i * 4 + 3] = static_cast<std::uint8_t>(TIFFGetA(p));
+        }
+        bitmap.update_alpha_flag();
+        pages.push_back(DecodedPageBitmap{std::move(bitmap), extract_tiff_dpi(tiff)});
+    } while (static_cast<int>(pages.size()) < limit && TIFFReadDirectory(tiff) == 1);
+    return pages;
+}
+
+Bitmap decode_tiff(std::string_view bytes) {
+    auto pages = decode_tiff_pages(bytes, 1);
+    return std::move(pages.front().bitmap);
 }
 
 Bitmap decode_impl(std::string_view bytes, int min_width, int min_height) {
@@ -687,6 +756,28 @@ void decode_png_rows(std::string_view bytes,
                      const std::function<void(int width, int height)>& start,
                      const std::function<void(const std::uint8_t* rgba)>& row) {
     decode_png_rows_impl(bytes, start, row);
+}
+
+std::vector<DecodedPageBitmap> decode_all_pages(std::string_view bytes, int max_pages) {
+    const Probe header = probe(bytes);
+    const std::string& type = header.contentType;
+    if (header.width && header.height) {
+        check_dimensions(*header.width, *header.height);
+    }
+    if (type == "image/tiff") {
+        return decode_tiff_pages(bytes, max_pages);
+    }
+    int dpi = 0;
+    if (type == "image/png") {
+        Bitmap bmp = decode_png(bytes, &dpi);
+        return {DecodedPageBitmap{std::move(bmp), dpi}};
+    }
+    if (type == "image/jpeg") {
+        Bitmap bmp = decode_jpeg(bytes, 0, 0, &dpi);
+        return {DecodedPageBitmap{std::move(bmp), dpi}};
+    }
+    Bitmap bmp = decode_impl(bytes, 0, 0);
+    return {DecodedPageBitmap{std::move(bmp), 0}};
 }
 
 }  // namespace mfbe::images

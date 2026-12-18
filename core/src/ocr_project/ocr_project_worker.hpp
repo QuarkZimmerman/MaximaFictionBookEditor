@@ -5,11 +5,14 @@
 
 #include "pdf/import/reader_process.hpp"
 
+#include <mfbe/ocr_project.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -44,8 +47,47 @@ struct WorkerStartResult {
     std::string error;
 };
 
+struct PdfInspectResult {
+    bool ok = false;
+    bool needs_password = false;
+    bool wrong_password = false;
+    bool owner_password = false;
+    int pages = 0;
+    InteractivePdfMetadata metadata;
+    std::string error;
+};
+
+struct PdfImportPagesResult {
+    bool ok = false;
+    bool needs_password = false;
+    bool wrong_password = false;
+    bool owner_password = false;
+    bool cancelled = false;
+    InteractivePdfMetadata metadata;
+    std::vector<OcrLogicalPage> pages;
+    std::string error;
+};
+
+// Fast non-rasterizing inspection of a PDF's page count and metadata (`--inspect-pdf`).
+PdfInspectResult inspect_pdf_pages(const std::filesystem::path& pdf_path,
+                                   const std::optional<std::string>& password = std::nullopt);
+
+// Rasterizes every page of `pdf_path` into lossless `<scratch_dir>/pages/<uuid>.png` + optional
+// `<scratch_dir>/pages/<uuid>.text.json` sidecars via `mfbe-pdf-reader --import-ocr-pages`.
+// `requested_dpi == 0` uses Current (native scan image DPI / 300 DPI for vector pages); `100..600`
+// forces a fixed render DPI.
+PdfImportPagesResult import_pdf_to_ocr_pages(
+    const std::filesystem::path& pdf_path, const std::filesystem::path& scratch_dir,
+    const std::filesystem::path& fonts_dir, int requested_dpi,
+    const std::optional<std::string>& password = std::nullopt,
+    const std::function<void(int done, int total)>& on_progress = {},
+    const std::function<bool()>& is_cancelled = {});
+
 class OcrInteractiveWorker {
 public:
+    // When `pdf_path` is empty, spawns `--interactive-pages` operating directly on
+    // `<scratch_dir>/pages/*.png`. When `pdf_path` is non-empty, spawns legacy `--interactive --pdf
+    // <pdf_path>`.
     OcrInteractiveWorker(std::filesystem::path pdf_path, std::filesystem::path scratch_dir,
                          std::filesystem::path fonts_dir, pdf_import::ReaderOcrOptions ocr_options,
                          int jpeg_quality = 88);

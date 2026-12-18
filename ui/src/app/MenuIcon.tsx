@@ -14,16 +14,26 @@ import type { MenuIcon } from './menus';
 export function MenuItemSlot({
   checked,
   checkable,
+  checkStyle = 'checkbox',
   icon,
 }: {
   checked: boolean;
-  /** A checkable item shows its check mark (or nothing) and never an icon. */
+  /** A checkable item shows its check mark or radio dot (or nothing) and never an icon. */
   checkable: boolean;
+  checkStyle?: 'checkbox' | 'radio';
   icon?: MenuIcon;
 }) {
   let content = null;
-  if (checked) content = '✓';
-  else if (!checkable && icon) content = <MenuIconImage key={icon.url} url={icon.url} />;
+  if (checked) {
+    content =
+      checkStyle === 'radio' ? (
+        <span className="mfbe-menu-radio-dot" data-check-style="radio" />
+      ) : (
+        '✓'
+      );
+  } else if (!checkable && icon) {
+    content = <MenuIconImage key={icon.url} url={icon.url} />;
+  }
   return (
     <span className="mfbe-menu-check" aria-hidden="true">
       {content}

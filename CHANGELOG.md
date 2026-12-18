@@ -8,12 +8,13 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 ### In short
 
 - Interactive Manual OCR Editor mode for scanned and mixed PDFs (Auto vs Manual, plus New OCR mode)
+- Lossless PNG .fb2ocr projects: insert images/PDFs, drag-reorder, replace, extract, copy, delete
 - Four color-coded page areas (Text/Section Title, Notes, Image/Full-page Image, Ignored) + Cover
 - Docked Verification Pane: Hunspell spellcheck, Recognize All, uncertain words, Embedded switcher
-- Non-destructive scan preprocessing: Rotate, Deskew, Split, Manual Cut/Crop, Cleanup, Ignore Page
-- Self-contained .fb2ocr projects, persistent Area Templates Library, and clean FB2 2.1 generation
-- Mode-aware 8-tool AI Assistant with area chips and quick actions (completely absent when disabled)
-- Automatic new-version check now defaults to checking at every start (configurable in Settings)
+- Scan preprocessing: Rotate, Deskew, physical Split (with area guard), Cut/Crop, Cleanup, Ignore
+- Reusable Area Templates Library, OCR Import DPI settings, and clean FB2 2.1 book generation
+- Mode-aware 8-tool AI Assistant with area chips and quick actions (hidden when AI is disabled)
+- UI polish: radio menu bullets, hiding empty menus in OCR/Package mode, startup version check
 
 ### Added
 
@@ -28,16 +29,27 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     any PDF (bare or inside a `.zip` archive) directly in Manual OCR mode, while Batch Converter
     stays strictly unattended.
   - Dedicated workspace: left virtualized **PDF Pages** thumbnail list replaces the FB2 document
-    tree (with multi-select, right-click **Ignore Page / Unignore Page** dimmed state, **Mark
-    Entire Page as Image**, and **Set Page as Cover**), main tabs show **Page** and filtered
-    **Description** (hiding Body, Source, Styles, Binary objects, and FB2 File info while
-    displaying a live read-only Cover preview), the standard FB2 toolbars are replaced by a
-    workflow-ordered **OCR action bar** (*Page*, *Layout*, *Recognition*, and primary *Generate
-    FB2...*), while the **Page** view separates viewport/zoom controls, a color-coded pointer mode
-    strip (defaulting to drawing Text on blank pages and disabling actions with nothing to act on),
-    a contextual selected-area inspector / workflow hint bar, and descriptive tooltips explaining
-    every operation and scope; FB2 menus and user scripts are disabled, and the top-level **OCR**
-    menu appears exclusively in Manual OCR mode.
+    tree (with multi-select, drag-and-drop reorder, right-click **Ignore Page / Unignore Page**
+    dimmed state, **Mark Entire Page as Image**, and **Set Page as Cover**), main tabs show
+    **Page** and filtered **Description** (hiding Body, Source, Styles, Binary objects, and FB2
+    File info while displaying a live read-only Cover preview, with the **Recognized Text** pane
+    toggle pinned on the right side of the view switcher bar), the standard FB2 toolbars are
+    replaced by a workflow-ordered **OCR action bar** (*Page*, *Layout*, *Recognition*, and
+    primary *Generate FB2...*), while the **Page** view separates recessed pill-track mode switches
+    (defaulting to drawing Text on blank pages and disabling actions with nothing to act on),
+    tactile push-button actions, flat underline content tabs, a contextual selected-area inspector
+    / workflow hint bar, and descriptive tooltips explaining every operation and scope; the
+    top-level **OCR** menu appears exclusively in Manual OCR mode.
+  - **Page spine & clipboard management** backed by immutable UUID-addressed lossless PNG pages:
+    drag-and-drop single or multi-selected pages in **PDF Pages** with a confirmation dialog citing
+    moved page numbers, right-click **Reorder** (*Move Up/Down*, *Move to First/Last*, *Move
+    Before/After Page...*), **Insert Pages Before/After...** accepting PNG, JPEG, single- or
+    multi-page TIFF, WebP, BMP, and PDF files (displaying a confirmation prompt citing the exact
+    PDF page count before rasterizing; GIF is unsupported), **Replace Page Image...** (offering to
+    clear or keep existing areas with stale markers), **Extract Page to PNG...**, **Delete
+    Page(s)...** (confirming page numbers and any edited text counts, always keeping at least one
+    page, with single-step Undo), plus system clipboard actions (**Copy Page to Clipboard**,
+    **Insert Page from Clipboard**, and **Copy Area as Image** on any area type).
   - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
     Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
     one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and
@@ -52,33 +64,39 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   - Single-area, page-level **Recognize All** (recognizing all unrecognized and stale non-edited
     areas on the active page without touching manually edited text), and scoped **Recognize (OCR)**
     (Current / Selected / All / Range / Odd / Even, skipping Ignored pages and full-page Cover);
-    docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`) displaying all
-    Text/Notes areas on the active page in reading order with low-confidence word highlighting,
-    live Hunspell **spell checking** (red wavy underlines and right-click suggestions, *Ignore
-    all*, and *Add to dictionary* honoring per-area language and Settings dictionaries),
-    conditional **`Recognized` / `Embedded`** switcher with read-only embedded PDF preview and
-    **Copy Embedded Text** (shown only on pages with embedded PDF text), cross-area/cross-page
-    **Next uncertain word** stepping, stale-edit indicators that preserve manual edits, and
-    confirmation before re-recognizing user-edited text.
+    docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`, with compact icon-only
+    dock/close controls in the header and a dedicated action strip below) displaying all Text/Notes
+    areas on the active page in reading order with low-confidence word highlighting, live Hunspell
+    **spell checking** (red wavy underlines and right-click suggestions, *Ignore all*, and *Add to
+    dictionary* honoring per-area language and Settings dictionaries), conditional **`Recognized` /
+    `Embedded`** underline tabs with read-only embedded PDF preview and **Copy Embedded Text**
+    (shown only on pages with embedded PDF text), cross-area/cross-page **Next uncertain word**
+    stepping, stale-edit indicators that preserve manual edits, and confirmation before
+    re-recognizing user-edited text.
   - **Area Templates Library** stored across projects in `<Config>/ocr-templates.json` (portable
     and installed isolated) via the **Templates Manager** dialog (visual preview, direct bounds
     and property editor, fire-and-forget scoped Apply with Replace/Add, Rename, Delete, Load) and
     scoped **Clear Areas** with edited-text confirmation and single-step Undo.
-  - Non-destructive scan preprocessing across Current / Selected / All / Range / Odd / Even
-    (never modifying `source.pdf`): **Rotate** (90° CW/CCW, 180°, Auto-rotate OSD), **Deskew**
-    (Auto-deskew + Manual Straighten `-15°..+15°`), **Split Page in Two** (Vertical L->R / R->L
-    or Horizontal Top->Bottom with auto-gutter detection or interactive **Manual Vertical Cut** /
-    **Manual Horizontal Cut** guidelines to split or crop margins, plus **Unsplit**), **Reset Page
-    Transforms**, offline **Auto-Analyze Layout** (with optional Ignored header/footer detection
-    and Replace/Skip/Cancel conflict dialog), and non-destructive **Scan Cleanup** filters
-    (Background normalization, Despeckle, Brightness, Contrast, Invert).
-  - Self-contained **`.fb2ocr`** ZIP64 project format (`project.xml` DEFLATE + multi-source
-    `sources/` STORE entries written atomically with 64 KiB raw pass-through via shared
-    `StreamingZipWriter` — storing `sources/s_1.pdf` today while natively supporting multiple
-    embedded PDF/TIFF/JPEG/PNG/WebP source files with per-page source bindings for future
-    image-folder workflows), openable via *File -> Open OCR Project...*, *File -> Open*, Recent
-    Files, drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI,
-    Linux `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing).
+  - Scan preprocessing across Current / Selected / All / Range / Odd / Even: **Rotate** (90°
+    CW/CCW, 180°, Auto-rotate OSD), **Deskew** (Auto-deskew + Manual Straighten `-15°..+15°`),
+    physical **Split Page in Two** (Vertical L->R / R->L or Horizontal Top->Bottom with
+    auto-gutter detection or interactive **Manual Vertical Cut** / **Manual Horizontal Cut**
+    guidelines splitting the page PNG and embedded PDF text layer into two independent UUID pages
+    or cropping margins non-destructively; refuses pages with existing areas so area coordinates
+    never lose sync, with single-step Undo), **Reset Page Transforms**, offline **Auto-Analyze
+    Layout** (defaulting to *All pages* with session-sticky non-persistent scope, optional Ignored
+    header/footer detection, and Replace/Skip/Cancel conflict dialog), and non-destructive **Scan
+    Cleanup** filters (Background normalization, Despeckle, Brightness, Contrast, Invert).
+  - Self-contained **`.fb2ocr`** ZIP64 project format (schema v2: `project.xml` DEFLATE +
+    immutable `pages/<uuid>.png` lossless grayscale/RGB PNGs written uncompressed via ZIP `STORE`
+    with 64 KiB raw pass-through on re-save + optional `pages/<uuid>.text.json` DEFLATE embedded
+    text sidecars) openable via *File -> Open OCR Project...*, *File -> Open*, Recent Files,
+    drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI, Linux
+    `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing).
+  - **Manual OCR import DPI setting** (*Tools -> Settings -> OCR -> Manual OCR page import
+    resolution*): defaults to **Current** (preserving native scan DPI from PDFs, falling back to
+    300 DPI for vector pages, and keeping inserted images at native pixel dimensions without
+    resampling) or configurable **Fixed DPI** (`100–600` DPI).
   - **Generate FB2** prompts to save unsaved `.fb2ocr` edits, guards empty zero-area projects
     (offering *Auto-analyze & recognize all pages*), shows a compact summary dialog with
     persistent cross-page *Rejoin hyphenated words* and *Merge split paragraphs across pages*
@@ -94,6 +112,11 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### Changed
 
+- **Menu bar clarity & radio indicators**: completely inapplicable top-level menus (*Add*, *Style*,
+  *Scripts*) are now hidden in Manual OCR and Package modes (while *Tools* remains visible for
+  Settings and Batch Converter), and mutually exclusive view and tool menu commands (*View ->
+  Description / Body / Source / Styles / Page* and OCR tool choices) now display a radio dot (`●`)
+  distinct from independent toggle checkmarks (`✓`).
 - **Version check default**: *Tools -> Settings -> Other -> Version check* now defaults to *at every
   start* (`everyStart`) for fresh profiles and upgraded settings files without an explicit value
   (previously *once a month*); users can still switch to *once a day*, *once a week*, *once a

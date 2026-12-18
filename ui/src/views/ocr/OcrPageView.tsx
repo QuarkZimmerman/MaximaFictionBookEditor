@@ -40,8 +40,11 @@ import {
 import {
   addAreaWithCoverGuard,
   clearAreasForPageIds,
+  copyAreaImageToClipboard,
+  copyPageToClipboard,
   cropPagesAtCut,
   extractEmbeddedText,
+  extractPageToPng,
   markPageAsImage,
   recognizeArea,
   removeArea,
@@ -60,7 +63,6 @@ import {
   toggleAreaSectionTitle,
   toggleFullPageCoverCleanup,
   toggleIgnorePages,
-  toggleVerificationDock,
   unsetCover,
   updateAreaRect,
   useInstalledOcrPacks,
@@ -76,7 +78,6 @@ import {
   OcrIconCutHorizontal,
   OcrIconCutVertical,
   OcrIconInfo,
-  OcrIconPanelRight,
   OcrIconPointer,
   OcrIconRecognize,
   OcrIconStar,
@@ -292,15 +293,15 @@ export function OcrPageView() {
     const natW = Math.max(1, naturalSize.width);
     const natH = Math.max(1, naturalSize.height);
     if (zoomMode === 'fitWidth' && viewportSize.width > 48) {
-      return Math.max(0.25, Math.min(4, (viewportSize.width - 36) / natW));
+      return Math.max(0.05, Math.min(4, (viewportSize.width - 36) / natW));
     }
     if (zoomMode === 'fitPage' && viewportSize.width > 48 && viewportSize.height > 48) {
       return Math.max(
-        0.25,
+        0.05,
         Math.min(4, Math.min((viewportSize.width - 36) / natW, (viewportSize.height - 36) / natH)),
       );
     }
-    return Math.max(0.25, Math.min(4, zoomPercent / 100));
+    return Math.max(0.1, Math.min(4, zoomPercent / 100));
   }, [
     naturalSize.height,
     naturalSize.width,
@@ -789,12 +790,22 @@ export function OcrPageView() {
       );
     }
 
-    items.push('separator', {
-      id: 'delete',
-      label: t('ocrEditor.area.context.delete'),
-      enabled: !runLocked,
-      run: () => removeArea(ctx, page.id, menuArea.id),
-    });
+    items.push(
+      'separator',
+      {
+        id: 'copyAreaImage',
+        label: t('ocrEditor.area.context.copyAreaImage'),
+        enabled: !runLocked,
+        run: () => void copyAreaImageToClipboard(ctx, page.id, menuArea.id),
+      },
+      'separator',
+      {
+        id: 'delete',
+        label: t('ocrEditor.area.context.delete'),
+        enabled: !runLocked,
+        run: () => removeArea(ctx, page.id, menuArea.id),
+      },
+    );
 
     return items;
   }, [
@@ -845,6 +856,19 @@ export function OcrPageView() {
     items.push(
       'separator',
       {
+        id: 'copyPage',
+        label: t('ocrEditor.pages.context.copyPage'),
+        enabled: !runLocked,
+        run: () => void copyPageToClipboard(ctx, page.id),
+      },
+      {
+        id: 'extractPage',
+        label: t('ocrEditor.pages.context.extractPage'),
+        enabled: !runLocked,
+        run: () => void extractPageToPng(ctx, page.id),
+      },
+      'separator',
+      {
         id: 'ignore',
         label: t(
           page.ignored ? 'ocrEditor.pages.context.unignore' : 'ocrEditor.pages.context.ignore',
@@ -882,7 +906,6 @@ export function OcrPageView() {
   const isFullPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
   const hasPageAreas = page.areas.length > 0;
-  const isPaneOpen = verificationDock !== 'hidden';
 
   const selectedIsTextual = selectedArea?.type === 'text' || selectedArea?.type === 'notes';
   const selectedIsImage = selectedArea?.type === 'image';
@@ -1021,22 +1044,6 @@ export function OcrPageView() {
                 </button>
               </div>
             </div>
-
-            <div className="mfbe-ocr-vp-cluster mfbe-ocr-vp-cluster-right">
-              <button
-                type="button"
-                className={`mfbe-ocr-pane-toggle${isPaneOpen ? ' mfbe-ocr-pane-toggle-on' : ''}`}
-                aria-pressed={isPaneOpen}
-                data-testid="ocr-tb-verification-pane"
-                disabled={runLocked}
-                {...tip(t('tip.ocrEditor.togglePane'))}
-                onClick={() => toggleVerificationDock(services.store)}
-              >
-                <OcrIconPanelRight />
-                <span>{t('ocrEditor.verification.title')}</span>
-                <span className="mfbe-ocr-toggle-dot" aria-hidden="true" />
-              </button>
-            </div>
           </div>
 
           {/* Row 2: Canvas Pointer Mode Strip — Mutually Exclusive Tools ONLY */}
@@ -1131,12 +1138,16 @@ export function OcrPageView() {
                   <button
                     type="button"
                     className="mfbe-ocr-tb-btn"
-                    disabled={runLocked || page.split.kind !== 'none'}
+                    disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-lr"
-                    {...tip(t('tip.ocrEditor.cutSplitLr'))}
+                    {...tip(
+                      hasPageAreas
+                        ? t('ocrEditor.unavailable.clearAreasBeforeSplit')
+                        : t('tip.ocrEditor.cutSplitLr'),
+                    )}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'verticalLr', cutRatio);
-                      setActiveTool(services.store, 'select');
+                      setActiveTool(services.store, 'drawText');
                     }}
                   >
                     {t('ocrEditor.cutBar.splitLr')}
@@ -1144,12 +1155,16 @@ export function OcrPageView() {
                   <button
                     type="button"
                     className="mfbe-ocr-tb-btn"
-                    disabled={runLocked || page.split.kind !== 'none'}
+                    disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-rl"
-                    {...tip(t('tip.ocrEditor.cutSplitRl'))}
+                    {...tip(
+                      hasPageAreas
+                        ? t('ocrEditor.unavailable.clearAreasBeforeSplit')
+                        : t('tip.ocrEditor.cutSplitRl'),
+                    )}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'verticalRl', cutRatio);
-                      setActiveTool(services.store, 'select');
+                      setActiveTool(services.store, 'drawText');
                     }}
                   >
                     {t('ocrEditor.cutBar.splitRl')}
@@ -1180,12 +1195,16 @@ export function OcrPageView() {
                   <button
                     type="button"
                     className="mfbe-ocr-tb-btn"
-                    disabled={runLocked || page.split.kind !== 'none'}
+                    disabled={runLocked || hasPageAreas}
                     data-testid="ocr-cut-split-tb"
-                    {...tip(t('tip.ocrEditor.cutSplitTb'))}
+                    {...tip(
+                      hasPageAreas
+                        ? t('ocrEditor.unavailable.clearAreasBeforeSplit')
+                        : t('tip.ocrEditor.cutSplitTb'),
+                    )}
                     onClick={() => {
                       void splitPage(ctx, page.id, 'horizontal', cutRatio);
-                      setActiveTool(services.store, 'select');
+                      setActiveTool(services.store, 'drawText');
                     }}
                   >
                     {t('ocrEditor.cutBar.splitTb')}
@@ -1638,7 +1657,7 @@ export function OcrPageView() {
                         ) : null}
                       </div>
 
-                      {isSelected && !runLocked
+                      {isSelected && activeTool === 'select' && !runLocked
                         ? RESIZE_HANDLES.map((handle) => (
                             <div
                               key={handle}

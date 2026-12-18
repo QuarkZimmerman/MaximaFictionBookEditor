@@ -119,6 +119,8 @@ export interface Command {
   visible?: (ctx: CommandContext) => boolean;
   /** Present for toggles; drives menu checkmarks and pressed toolbar buttons. */
   checked?: (ctx: CommandContext) => boolean;
+  /** Visual indicator when `checked` is true: independent `checkbox` (✓) or exclusive `radio` (●). */
+  checkStyle?: 'checkbox' | 'radio';
   /**
    * Policy while the run lock is held (`store.runLock` - a script run or an AI request, the
    * quiet lock of feature 003 FR-011 and feature 005 FR-022): `blocked` (the default) disables
@@ -1269,6 +1271,7 @@ function viewCommand(view: ViewId, icon: string): Command {
     ...cmdKeys(`view.${view}`, `menu.view.${view}`),
     icon,
     checked: (ctx) => ctx.store.getState().activeView === view,
+    checkStyle: 'radio',
     // Source-only documents (malformed XML) stay in the Source view until repaired (FR-021).
     enabled: (ctx) => view === 'source' || !ctx.store.getState().sourceOnly,
     run(ctx) {

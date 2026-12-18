@@ -43,11 +43,19 @@ namespace mfbe::pdf_import {
 namespace {
 
 std::vector<std::string> arguments(const ReaderOptions& o) {
-    std::vector<std::string> args{platform::utf8_from_path(o.reader), "--pdf",
-                                  platform::utf8_from_path(o.pdf),    "--out",
-                                  platform::utf8_from_path(o.folder), "--max-memory",
-                                  std::to_string(o.max_memory_mb),    "--quality",
-                                  std::to_string(o.quality)};
+    std::vector<std::string> args{platform::utf8_from_path(o.reader)};
+    if (!o.pdf.empty()) {
+        args.push_back("--pdf");
+        args.push_back(platform::utf8_from_path(o.pdf));
+    }
+    if (!o.folder.empty()) {
+        args.push_back("--out");
+        args.push_back(platform::utf8_from_path(o.folder));
+    }
+    args.push_back("--max-memory");
+    args.push_back(std::to_string(o.max_memory_mb));
+    args.push_back("--quality");
+    args.push_back(std::to_string(o.quality));
     if (!o.fonts.empty()) {
         args.push_back("--fonts");
         args.push_back(platform::utf8_from_path(o.fonts));

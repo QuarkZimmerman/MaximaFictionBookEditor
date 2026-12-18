@@ -590,26 +590,10 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
       }
       await page.keyboard.press('Escape');
 
-      await page.getByTestId('menu-add').click();
-      for (const id of ['body', 'image', 'table', 'binary']) {
-        await expect(page.getByTestId(`menu-add-${id}`)).toHaveAttribute('aria-disabled', 'true');
-      }
-      await page.keyboard.press('Escape');
-
-      await page.getByTestId('menu-style').click();
-      for (const id of ['normal', 'link', 'namedStyle']) {
-        await expect(page.getByTestId(`menu-style-${id}`)).toHaveAttribute('aria-disabled', 'true');
-      }
-      await page.keyboard.press('Escape');
-
-      await page.getByTestId('menu-scripts').click();
-      const scriptItems = page.getByTestId('menu-scripts-popup').locator('[role="menuitem"]');
-      const scriptCount = await scriptItems.count();
-      expect(scriptCount).toBeGreaterThan(0);
-      for (let i = 0; i < scriptCount; i++) {
-        await expect(scriptItems.nth(i)).toHaveAttribute('aria-disabled', 'true');
-      }
-      await page.keyboard.press('Escape');
+      // Completely inapplicable top-level menus (all items disabled in Package mode) are hidden.
+      await expect(page.getByTestId('menu-add')).toHaveCount(0);
+      await expect(page.getByTestId('menu-style')).toHaveCount(0);
+      await expect(page.getByTestId('menu-scripts')).toHaveCount(0);
 
       // Tools: Words & Spellcheck disabled; Settings & Batch Converter enabled and openable; Help -> About works.
       await page.getByTestId('menu-tools').click();

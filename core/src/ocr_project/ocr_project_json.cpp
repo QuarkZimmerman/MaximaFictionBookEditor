@@ -266,6 +266,11 @@ json to_json(const OcrLogicalPage& page) {
     }
     return json{
         {"id", page.id},
+        {"imageEntry", page.image_entry},
+        {"textEntry", page.text_entry},
+        {"widthPx", page.width_px},
+        {"heightPx", page.height_px},
+        {"dpi", page.dpi},
         {"sourceId", page.source_id},
         {"sourcePage", page.source_page},
         {"split", {{"kind", page.split.kind}, {"ratio", page.split.ratio}}},
@@ -295,6 +300,11 @@ OcrLogicalPage page_from_json(const json& j) {
         return p;
     }
     p.id = j.value("id", std::string{});
+    p.image_entry = j.value("imageEntry", std::string{});
+    p.text_entry = j.value("textEntry", std::string{});
+    p.width_px = std::max(0, j.value("widthPx", 0));
+    p.height_px = std::max(0, j.value("heightPx", 0));
+    p.dpi = j.value("dpi", 300);
     p.source_id = j.value("sourceId", std::string{});
     p.source_page = std::max(1, j.value("sourcePage", 1));
     if (j.contains("split") && j["split"].is_object()) {
@@ -407,92 +417,149 @@ void normalize_project(OcrProjectDocument& doc) {
         doc.source_page_count = 0;
     }
 
-    // Ensure at least one source exists (synthesizing the default single PDF source for legacy
-    // callers that only populated source_file_name / source_page_count).
-    if (doc.sources.empty()) {
-        int inferred_pages = doc.source_page_count;
-        if (inferred_pages <= 0) {
-            for (const auto& p : doc.pages) {
-                inferred_pages = std::max(inferred_pages, p.source_page);
-            }
-        }
-        OcrProjectSource single;
-        single.id = "s_1";
-        single.entry = "sources/s_1.pdf";
-        single.file_name = doc.source_file_name.empty() ? "source.pdf" : doc.source_file_name;
-        single.media_type = "application/pdf";
-        single.page_count = std::max(1, inferred_pages);
-        doc.sources.push_back(std::move(single));
-    }
+    if (doc.schema_version >= 2) {
+        // Schema v2 is page-backed: <pages> is the spine and each page owns an immutable PNG asset
+        // (`pages/<uuid>.png`) plus an optional embedded text sidecar (`pages/<uuid>.text.json`).
+        doc.sources.clear();
+        doc.source_page_count = static_cast<int>(doc.pages.size());
 
-    std::set<std::string> used_source_ids;
-    std::set<std::string> used_source_entries;
-    std::map<std::string, int> pages_by_source_id;
-    int next_source_num = 1;
-    int total_source_pages = 0;
-    for (auto& src : doc.sources) {
-        if (src.id.empty() || !used_source_ids.insert(src.id).second) {
-            std::string candidate;
-            do {
-                candidate = "s_" + std::to_string(next_source_num++);
-            } while (!used_source_ids.insert(candidate).second);
-            src.id = std::move(candidate);
-        }
-        if (src.media_type.empty()) {
-            src.media_type = "application/pdf";
-        }
-        if (src.file_name.empty()) {
-            src.file_name = src.id + default_extension_for_media_type(src.media_type);
-        }
-        if (!is_safe_archive_entry(src.entry) || !used_source_entries.insert(src.entry).second) {
-            const std::string ext = default_extension_for_media_type(src.media_type);
-            std::string candidate = "sources/" + src.id + ext;
-            int suffix = 2;
-            while (!used_source_entries.insert(candidate).second) {
-                candidate = "sources/" + src.id + "_" + std::to_string(suffix++) + ext;
+        std::set<std::string> used_page_ids;
+        std::set<std::string> used_image_entries;
+        std::set<std::string> used_text_entries;
+        for (auto& page : doc.pages) {
+            if (page.id.empty() || !used_page_ids.insert(page.id).second) {
+                std::string candidate;
+                do {
+                    candidate = generate_page_uuid();
+                } while (!used_page_ids.insert(candidate).second);
+                page.id = std::move(candidate);
             }
-            src.entry = std::move(candidate);
-        }
-        src.page_count = std::max(1, src.page_count);
-        pages_by_source_id[src.id] = src.page_count;
-        total_source_pages += src.page_count;
-    }
-    if (doc.source_file_name.empty() && !doc.sources.empty()) {
-        doc.source_file_name = doc.sources.front().file_name;
-    }
-    doc.source_page_count = total_source_pages;
-    const std::string default_source_id = doc.sources.front().id;
-
-    std::set<std::string> used_page_ids;
-    int next_page_num = 1;
-    for (auto& page : doc.pages) {
-        if (page.id.empty() || !used_page_ids.insert(page.id).second) {
-            std::string candidate;
-            do {
-                candidate = "lp_" + std::to_string(next_page_num++);
-            } while (!used_page_ids.insert(candidate).second);
-            page.id = std::move(candidate);
-        }
-        if (page.source_id.empty() ||
-            pages_by_source_id.find(page.source_id) == pages_by_source_id.end()) {
-            page.source_id = default_source_id;
-        }
-        const int max_source_page = pages_by_source_id[page.source_id];
-        page.source_page = std::clamp(page.source_page, 1, std::max(1, max_source_page));
-        if (!valid_split_kind(page.split.kind)) {
+            if (!is_safe_archive_entry(page.image_entry) ||
+                page.image_entry.rfind("pages/", 0) != 0 ||
+                !used_image_entries.insert(page.image_entry).second) {
+                std::string candidate = "pages/" + page.id + ".png";
+                while (!used_image_entries.insert(candidate).second) {
+                    candidate = "pages/" + generate_page_uuid() + ".png";
+                }
+                page.image_entry = std::move(candidate);
+            }
+            if (!page.text_entry.empty()) {
+                page.has_embedded_text = true;
+            }
+            if (page.has_embedded_text) {
+                if (!is_safe_archive_entry(page.text_entry) ||
+                    page.text_entry.rfind("pages/", 0) != 0 ||
+                    !used_text_entries.insert(page.text_entry).second) {
+                    std::string candidate = "pages/" + page.id + ".text.json";
+                    while (!used_text_entries.insert(candidate).second) {
+                        candidate = "pages/" + generate_page_uuid() + ".text.json";
+                    }
+                    page.text_entry = std::move(candidate);
+                }
+            } else {
+                page.text_entry.clear();
+            }
+            page.width_px = std::max(0, page.width_px);
+            page.height_px = std::max(0, page.height_px);
+            page.dpi = page.dpi <= 0 ? 300 : std::clamp(page.dpi, 50, 2400);
             page.split.kind = "none";
-        }
-        if (page.split.kind == "none") {
             page.split.ratio = 0.5;
-        } else {
-            page.split.ratio = clamp_finite(page.split.ratio, 0.15, 0.85, 0.5);
+            page.transform.rotation_cw = normalize_rotation_cw(page.transform.rotation_cw);
+            page.transform.skew_deg = clamp_finite(page.transform.skew_deg, -15.0, 15.0, 0.0);
+            page.transform.crop = normalize_crop(page.transform.crop);
+            page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
+            page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
         }
-        page.transform.rotation_cw = normalize_rotation_cw(page.transform.rotation_cw);
-        page.transform.skew_deg = clamp_finite(page.transform.skew_deg, -15.0, 15.0, 0.0);
-        page.transform.crop = normalize_crop(page.transform.crop);
-        page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
-        page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
+    } else {
+        // Legacy v1 normalization (kept for parsing v1 project.xml cleanly).
+        if (doc.sources.empty()) {
+            int inferred_pages = doc.source_page_count;
+            if (inferred_pages <= 0) {
+                for (const auto& p : doc.pages) {
+                    inferred_pages = std::max(inferred_pages, p.source_page);
+                }
+            }
+            OcrProjectSource single;
+            single.id = "s_1";
+            single.entry = "sources/s_1.pdf";
+            single.file_name = doc.source_file_name.empty() ? "source.pdf" : doc.source_file_name;
+            single.media_type = "application/pdf";
+            single.page_count = std::max(1, inferred_pages);
+            doc.sources.push_back(std::move(single));
+        }
 
+        std::set<std::string> used_source_ids;
+        std::set<std::string> used_source_entries;
+        std::map<std::string, int> pages_by_source_id;
+        int next_source_num = 1;
+        int total_source_pages = 0;
+        for (auto& src : doc.sources) {
+            if (src.id.empty() || !used_source_ids.insert(src.id).second) {
+                std::string candidate;
+                do {
+                    candidate = "s_" + std::to_string(next_source_num++);
+                } while (!used_source_ids.insert(candidate).second);
+                src.id = std::move(candidate);
+            }
+            if (src.media_type.empty()) {
+                src.media_type = "application/pdf";
+            }
+            if (src.file_name.empty()) {
+                src.file_name = src.id + default_extension_for_media_type(src.media_type);
+            }
+            if (!is_safe_archive_entry(src.entry) ||
+                !used_source_entries.insert(src.entry).second) {
+                const std::string ext = default_extension_for_media_type(src.media_type);
+                std::string candidate = "sources/" + src.id + ext;
+                int suffix = 2;
+                while (!used_source_entries.insert(candidate).second) {
+                    candidate = "sources/" + src.id + "_" + std::to_string(suffix++) + ext;
+                }
+                src.entry = std::move(candidate);
+            }
+            src.page_count = std::max(1, src.page_count);
+            pages_by_source_id[src.id] = src.page_count;
+            total_source_pages += src.page_count;
+        }
+        if (doc.source_file_name.empty() && !doc.sources.empty()) {
+            doc.source_file_name = doc.sources.front().file_name;
+        }
+        doc.source_page_count = total_source_pages;
+        const std::string default_source_id = doc.sources.front().id;
+
+        std::set<std::string> used_page_ids;
+        int next_page_num = 1;
+        for (auto& page : doc.pages) {
+            if (page.id.empty() || !used_page_ids.insert(page.id).second) {
+                std::string candidate;
+                do {
+                    candidate = "lp_" + std::to_string(next_page_num++);
+                } while (!used_page_ids.insert(candidate).second);
+                page.id = std::move(candidate);
+            }
+            if (page.source_id.empty() ||
+                pages_by_source_id.find(page.source_id) == pages_by_source_id.end()) {
+                page.source_id = default_source_id;
+            }
+            const int max_source_page = pages_by_source_id[page.source_id];
+            page.source_page = std::clamp(page.source_page, 1, std::max(1, max_source_page));
+            if (!valid_split_kind(page.split.kind)) {
+                page.split.kind = "none";
+            }
+            if (page.split.kind == "none") {
+                page.split.ratio = 0.5;
+            } else {
+                page.split.ratio = clamp_finite(page.split.ratio, 0.15, 0.85, 0.5);
+            }
+            page.transform.rotation_cw = normalize_rotation_cw(page.transform.rotation_cw);
+            page.transform.skew_deg = clamp_finite(page.transform.skew_deg, -15.0, 15.0, 0.0);
+            page.transform.crop = normalize_crop(page.transform.crop);
+            page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
+            page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
+        }
+    }
+
+    for (auto& page : doc.pages) {
         // Enforce area type invariants and contiguous 1..K reading order for non-ignored areas.
         std::set<std::string> used_area_ids;
         int next_area_num = 1;

@@ -5,6 +5,7 @@
 #include "mfbe/utf8_paths.hpp"
 #include "mfbe/version.hpp"
 #include "pdf/reader/interactive_mode.hpp"
+#include "pdf/reader/interactive_pages_mode.hpp"
 #include "pdf/reader/ocr.hpp"
 #include "pdf/reader/ocr_layout.hpp"
 #include "pdf/reader/reader.hpp"
@@ -141,6 +142,10 @@ int main(int argc, char** argv) {
     int render_cover = 0;
     int dpi = 0;
     bool interactive = false;
+    bool interactive_pages = false;
+    bool import_ocr_pages = false;
+    bool inspect_pdf = false;
+    bool has_password_stdin = false;
     bool stop_before_ocr = false;
     mfbe::pdf_reader::OcrOptions ocr_opts;
     for (int i = 1; i < argc; ++i) {
@@ -150,6 +155,22 @@ int main(int argc, char** argv) {
         }
         if (std::strcmp(argv[i], "--interactive") == 0) {
             interactive = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--interactive-pages") == 0) {
+            interactive_pages = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--import-ocr-pages") == 0) {
+            import_ocr_pages = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--inspect-pdf") == 0) {
+            inspect_pdf = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--password-stdin") == 0) {
+            has_password_stdin = true;
             continue;
         }
         if (std::strcmp(argv[i], "--stop-before-ocr") == 0) {
@@ -199,7 +220,20 @@ int main(int argc, char** argv) {
             ++i;
         }
     }
-    if (pdf.empty() || out.empty()) {
+    if (interactive_pages) {
+        if (out.empty()) {
+            return usage();
+        }
+        mfbe::pdf_reader::Options options;
+        options.out = mfbe::platform::path_from_utf8(out);
+        options.quality = quality;
+        return mfbe::pdf_reader::run_interactive_pages_mode(options, ocr_opts);
+    }
+    if (inspect_pdf) {
+        if (pdf.empty()) {
+            return usage();
+        }
+    } else if (pdf.empty() || out.empty()) {
         return usage();
     }
 #ifdef MFBE_TEST_HOOKS
@@ -265,6 +299,12 @@ int main(int argc, char** argv) {
         options.fonts = mfbe::platform::path_from_utf8(fonts);
     }
     std::optional<GooString> user;
+    if (inspect_pdf && has_password_stdin) {
+        std::string pw_line;
+        if (std::getline(std::cin, pw_line) && !pw_line.empty()) {
+            user = GooString(pw_line);
+        }
+    }
     std::unique_ptr<PDFDoc> doc;
     for (int attempt = 0;; ++attempt) {
         doc = std::make_unique<PDFDoc>(std::make_unique<GooString>(pdf), user, user);
@@ -278,6 +318,11 @@ int main(int argc, char** argv) {
         if (render_cover > 0) {
             // Automatic package cover generation is non-interactive; never block on stdin.
             mfbe::pdf_reader::emit(R"({"event":"failed","reason":"encrypted"})");
+            return 1;
+        }
+        if (inspect_pdf) {
+            mfbe::pdf_reader::emit(has_password_stdin ? R"({"event":"wrong-password"})"
+                                                      : R"({"event":"needs-password"})");
             return 1;
         }
         mfbe::pdf_reader::emit(attempt == 0 ? R"({"event":"needs-password"})"
@@ -309,6 +354,10 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (!doc->okToCopy()) {
+        if (inspect_pdf) {
+            mfbe::pdf_reader::emit(R"({"event":"owner-password"})");
+            return 1;
+        }
         mfbe::pdf_reader::emit(R"({"event":"owner-password"})");
         std::string line;
         if (!std::getline(std::cin, line) || line.empty()) {
@@ -334,6 +383,12 @@ int main(int argc, char** argv) {
         mfbe::pdf_reader::emit("{\"event\":\"failed\",\"reason\":\"tooManyPages\",\"pages\":" +
                                std::to_string(pages) + "}");
         return 1;
+    }
+    if (inspect_pdf) {
+        return mfbe::pdf_reader::run_inspect_pdf_mode(*doc);
+    }
+    if (import_ocr_pages) {
+        return mfbe::pdf_reader::run_import_ocr_pages_mode(*doc, options, dpi);
     }
     if (interactive) {
         return mfbe::pdf_reader::run_interactive_mode(*doc, options, ocr_opts);

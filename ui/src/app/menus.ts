@@ -50,6 +50,14 @@ const sep: MenuItemSpec = { kind: 'separator' };
 const cmd = (commandId: string): MenuItemSpec => ({ kind: 'command', commandId });
 
 /**
+ * Top-level FB2-only menus (`Add`, `Style`, `Scripts`) whose commands are always inapplicable
+ * in Manual OCR and Package modes are hidden completely outside FB2 mode.
+ */
+export function isFb2OnlyMenuVisible(ctx: CommandContext): boolean {
+  return ctx.store.getState().editorMode === 'fb2';
+}
+
+/**
  * *Table structure* (feature 006, FR-039; data-model §9.1, §9.2): the 24 table commands in the
  * eight groups of FR-039, separators between them - rows, columns, merge and split, header
  * cells, repair, whole tables, move and duplicate, paragraphs. The one list of the Edit menu's
@@ -212,6 +220,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'add',
     labelKey: 'menu.add.caption',
+    visible: isFb2OnlyMenuVisible,
     items: [
       cmd('insert.body'),
       cmd('insert.title'),
@@ -232,6 +241,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'style',
     labelKey: 'menu.style.caption',
+    visible: isFb2OnlyMenuVisible,
     items: [
       cmd('style.normal'),
       cmd('style.textAuthor'),
@@ -268,6 +278,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'scripts',
     labelKey: 'menu.scripts.caption',
+    visible: isFb2OnlyMenuVisible,
     dynamic: 'scripts',
     items: [{ kind: 'placeholder', id: 'none', labelKey: 'menu.scripts.none' }],
   },
@@ -300,9 +311,16 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       cmd('ocr.autoRotate'),
       cmd('ocr.autoDeskew'),
       cmd('ocr.splitPage'),
-      cmd('ocr.unsplitPage'),
       cmd('ocr.scanCleanup'),
       cmd('ocr.resetPageTransforms'),
+      sep,
+      cmd('ocr.insertPagesBefore'),
+      cmd('ocr.insertPagesAfter'),
+      cmd('ocr.insertPageClipboard'),
+      cmd('ocr.replacePageImage'),
+      cmd('ocr.extractPagePng'),
+      cmd('ocr.copyPageImage'),
+      cmd('ocr.deletePages'),
       sep,
       cmd('ocr.toggleIgnorePage'),
       cmd('ocr.markPageAsImage'),

@@ -33,7 +33,230 @@ std::string reader_end_name(pdf_import::ReaderEnd end) {
     return "unknown";
 }
 
+InteractivePdfMetadata parse_pdf_metadata(const json& ev) {
+    InteractivePdfMetadata meta;
+    if (ev.contains("metadata") && ev["metadata"].is_object()) {
+        const auto& m = ev["metadata"];
+        meta.title = m.value("title", std::string{});
+        meta.author = m.value("author", std::string{});
+        meta.subject = m.value("subject", std::string{});
+        meta.keywords = m.value("keywords", std::string{});
+        meta.lang = m.value("lang", std::string{});
+    }
+    return meta;
+}
+
 }  // namespace
+
+PdfInspectResult inspect_pdf_pages(const std::filesystem::path& pdf_path,
+                                   const std::optional<std::string>& password) {
+    PdfInspectResult out;
+    const auto reader_bin = pdf_import::find_reader();
+    if (reader_bin.empty()) {
+        out.error = "mfbe-pdf-reader executable not found";
+        return out;
+    }
+
+    pdf_import::ReaderOptions opts;
+    opts.reader = reader_bin;
+    opts.pdf = pdf_path;
+    opts.max_memory_mb = 512;
+    opts.silence_timeout = std::chrono::seconds(30);
+    opts.extra_args = {"--inspect-pdf"};
+    if (password.has_value() && !password->empty()) {
+        opts.extra_args.push_back("--password-stdin");
+    }
+
+    std::string start_err;
+    auto proc = pdf_import::ReaderProcess::start(opts, start_err);
+    if (!proc) {
+        out.error = start_err.empty() ? "failed to start PDF inspector" : start_err;
+        return out;
+    }
+    if (password.has_value() && !password->empty()) {
+        proc->send_line(*password);
+    }
+
+    std::string line;
+    while (proc->next_event(line, std::chrono::seconds(30))) {
+        const json ev = json::parse(line, nullptr, false);
+        if (!ev.is_object()) {
+            continue;
+        }
+        const std::string event = ev.value("event", std::string{});
+        if (event == "needs-password") {
+            out.needs_password = true;
+            break;
+        }
+        if (event == "wrong-password") {
+            out.needs_password = true;
+            out.wrong_password = true;
+            break;
+        }
+        if (event == "owner-password") {
+            out.needs_password = true;
+            out.owner_password = true;
+            break;
+        }
+        if (event == "failed") {
+            out.error = ev.value("reason", std::string("damaged"));
+            break;
+        }
+        if (event == "inspected") {
+            out.ok = true;
+            out.pages = ev.value("pages", 0);
+            out.metadata = parse_pdf_metadata(ev);
+            break;
+        }
+    }
+    proc->kill();
+    if (!out.ok && !out.needs_password && out.error.empty()) {
+        out.error = "PDF inspection ended (" + reader_end_name(proc->end()) + ")";
+    }
+    return out;
+}
+
+PdfImportPagesResult import_pdf_to_ocr_pages(
+    const std::filesystem::path& pdf_path, const std::filesystem::path& scratch_dir,
+    const std::filesystem::path& fonts_dir, int requested_dpi,
+    const std::optional<std::string>& password,
+    const std::function<void(int done, int total)>& on_progress,
+    const std::function<bool()>& is_cancelled) {
+    PdfImportPagesResult out;
+    const auto reader_bin = pdf_import::find_reader();
+    if (reader_bin.empty()) {
+        out.error = "mfbe-pdf-reader executable not found";
+        return out;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(scratch_dir / "pages", ec);
+
+    pdf_import::ReaderOptions opts;
+    opts.reader = reader_bin;
+    opts.pdf = pdf_path;
+    opts.folder = scratch_dir;
+    opts.fonts = fonts_dir;
+    opts.max_memory_mb = 1536;
+    opts.silence_timeout = std::chrono::seconds(90);
+    opts.extra_args = {
+        "--import-ocr-pages", "--dpi",
+        std::to_string(requested_dpi == 0 ? 0 : std::clamp(requested_dpi, 100, 600))};
+
+    std::string start_err;
+    auto proc = pdf_import::ReaderProcess::start(opts, start_err);
+    if (!proc) {
+        out.error = start_err.empty() ? "failed to start PDF page importer" : start_err;
+        return out;
+    }
+
+    bool sent_user_pw = false;
+    bool sent_owner_pw = false;
+    int total_pages = 0;
+    std::string line;
+
+    for (;;) {
+        if (is_cancelled && is_cancelled()) {
+            out.cancelled = true;
+            proc->kill();
+            return out;
+        }
+        if (!proc->next_event(line, std::chrono::seconds(90))) {
+            if (is_cancelled && is_cancelled()) {
+                out.cancelled = true;
+                proc->kill();
+                return out;
+            }
+            out.error = "PDF import exited unexpectedly (" + reader_end_name(proc->end()) + ")";
+            proc->kill();
+            return out;
+        }
+        const json ev = json::parse(line, nullptr, false);
+        if (!ev.is_object()) {
+            continue;
+        }
+        const std::string event = ev.value("event", std::string{});
+        if (event == "needs-password") {
+            if (password.has_value() && !password->empty() && !sent_user_pw) {
+                sent_user_pw = true;
+                proc->send_line(*password);
+                continue;
+            }
+            out.needs_password = true;
+            proc->send_line("");
+            proc->kill();
+            return out;
+        }
+        if (event == "wrong-password") {
+            out.needs_password = true;
+            out.wrong_password = true;
+            proc->send_line("");
+            proc->kill();
+            return out;
+        }
+        if (event == "owner-password") {
+            if (password.has_value() && !password->empty() && !sent_owner_pw) {
+                sent_owner_pw = true;
+                proc->send_line(*password);
+                continue;
+            }
+            out.needs_password = true;
+            out.owner_password = true;
+            proc->send_line("");
+            proc->kill();
+            return out;
+        }
+        if (event == "failed") {
+            const std::string reason = ev.value("reason", std::string("damaged"));
+            if (reason == "copyForbidden" && sent_owner_pw) {
+                out.needs_password = true;
+                out.owner_password = true;
+                out.wrong_password = true;
+            } else {
+                out.error = ev.value("detail", reason);
+            }
+            proc->kill();
+            return out;
+        }
+        if (event == "opened") {
+            total_pages = ev.value("pages", 0);
+            out.metadata = parse_pdf_metadata(ev);
+            if (total_pages > 0) {
+                out.pages.reserve(static_cast<std::size_t>(total_pages));
+                if (on_progress) {
+                    on_progress(0, total_pages);
+                }
+            }
+            continue;
+        }
+        if (event == "page") {
+            OcrLogicalPage lp;
+            lp.id = ev.value("id", std::string{});
+            lp.image_entry = ev.value("imageEntry", std::string{});
+            lp.text_entry = ev.value("textEntry", std::string{});
+            lp.width_px = std::max(0, ev.value("width", 0));
+            lp.height_px = std::max(0, ev.value("height", 0));
+            lp.dpi = std::clamp(ev.value("dpi", 300), 50, 2400);
+            lp.has_embedded_text = ev.value("hasEmbeddedText", false);
+            lp.source_page = ev.value("n", static_cast<int>(out.pages.size()) + 1);
+            out.pages.push_back(std::move(lp));
+            const int n = ev.value("n", static_cast<int>(out.pages.size()));
+            const int tot = ev.value("total", total_pages);
+            if (on_progress && tot > 0) {
+                on_progress(n, tot);
+            }
+            continue;
+        }
+        if (event == "done") {
+            out.ok = !out.pages.empty();
+            if (!out.ok) {
+                out.error = "PDF produced no pages";
+            }
+            proc->kill();
+            return out;
+        }
+    }
+}
 
 OcrInteractiveWorker::OcrInteractiveWorker(std::filesystem::path pdf_path,
                                            std::filesystem::path scratch_dir,
@@ -86,7 +309,7 @@ WorkerStartResult OcrInteractiveWorker::start_locked(const std::optional<std::st
     opts.silence_timeout = std::chrono::seconds(45);
     opts.ocr = ocr_options_;
     opts.ocr.enabled = true;
-    opts.extra_args = {"--interactive"};
+    opts.extra_args = {pdf_path_.empty() ? "--interactive-pages" : "--interactive"};
 
     std::string start_err;
     proc_ = pdf_import::ReaderProcess::start(opts, start_err);

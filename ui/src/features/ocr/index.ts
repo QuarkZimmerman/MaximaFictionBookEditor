@@ -182,6 +182,7 @@ function toolCommand(
     enabled: overrides.enabled ?? hasActiveOcrPage,
     ...(overrides.unavailableReason ? { unavailableReason: overrides.unavailableReason } : {}),
     checked: (ctx) => ctx.store.getState().ocrState?.activeTool === tool,
+    checkStyle: 'radio',
     run: async (ctx) => {
       const mod = await loadWorkspace();
       mod.setActiveTool(ctx.store, tool);
@@ -279,6 +280,7 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: inOcrMode,
       checked: (ctx) => ctx.store.getState().activeView === 'page',
+      checkStyle: 'radio',
       run: (ctx) => {
         switchView(ctx, 'page');
       },
@@ -541,20 +543,107 @@ export function registerOcrFeature(
       },
     },
     {
-      id: 'ocr.unsplitPage',
+      id: 'ocr.insertPagesBefore',
       group: 'tools',
-      labelKey: 'menu.ocr.unsplitPage',
-      descriptionKey: 'tip.ocrEditor.unsplitPage',
+      labelKey: 'menu.ocr.insertPagesBefore',
+      descriptionKey: 'tip.ocrEditor.insertPagesBefore',
       visible: inOcrMode,
-      enabled: (ctx) => {
-        const page = activeOcrPage(ctx.store.getState().ocrState);
-        return inOcrMode(ctx) && Boolean(page && page.split.kind !== 'none');
-      },
+      enabled: hasActiveOcrPage,
       run: async (ctx) => {
         const pageId = ctx.store.getState().ocrState?.activePageId;
         if (!pageId) return;
         const mod = await loadWorkspace();
-        await mod.unsplitPage(ctx, pageId);
+        await mod.insertPagesFromFiles(ctx, pageId, 'before');
+      },
+    },
+    {
+      id: 'ocr.insertPagesAfter',
+      group: 'tools',
+      labelKey: 'menu.ocr.insertPagesAfter',
+      descriptionKey: 'tip.ocrEditor.insertPagesAfter',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const pageId = ctx.store.getState().ocrState?.activePageId;
+        if (!pageId) return;
+        const mod = await loadWorkspace();
+        await mod.insertPagesFromFiles(ctx, pageId, 'after');
+      },
+    },
+    {
+      id: 'ocr.insertPageClipboard',
+      group: 'tools',
+      labelKey: 'menu.ocr.insertPageClipboard',
+      descriptionKey: 'tip.ocrEditor.insertPageClipboard',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const pageId = ctx.store.getState().ocrState?.activePageId;
+        if (!pageId) return;
+        const mod = await loadWorkspace();
+        await mod.insertPageFromClipboard(ctx, pageId, 'after');
+      },
+    },
+    {
+      id: 'ocr.replacePageImage',
+      group: 'tools',
+      labelKey: 'menu.ocr.replacePageImage',
+      descriptionKey: 'tip.ocrEditor.replacePageImage',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const pageId = ctx.store.getState().ocrState?.activePageId;
+        if (!pageId) return;
+        const mod = await loadWorkspace();
+        await mod.replacePageImage(ctx, pageId);
+      },
+    },
+    {
+      id: 'ocr.extractPagePng',
+      group: 'tools',
+      labelKey: 'menu.ocr.extractPagePng',
+      descriptionKey: 'tip.ocrEditor.extractPagePng',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const pageId = ctx.store.getState().ocrState?.activePageId;
+        if (!pageId) return;
+        const mod = await loadWorkspace();
+        await mod.extractPageToPng(ctx, pageId);
+      },
+    },
+    {
+      id: 'ocr.copyPageImage',
+      group: 'tools',
+      labelKey: 'menu.ocr.copyPageImage',
+      descriptionKey: 'tip.ocrEditor.copyPageImage',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      run: async (ctx) => {
+        const pageId = ctx.store.getState().ocrState?.activePageId;
+        if (!pageId) return;
+        const mod = await loadWorkspace();
+        await mod.copyPageToClipboard(ctx, pageId);
+      },
+    },
+    {
+      id: 'ocr.deletePages',
+      group: 'tools',
+      labelKey: 'menu.ocr.deletePages',
+      descriptionKey: 'tip.ocrEditor.deletePages',
+      visible: inOcrMode,
+      enabled: (ctx) => {
+        const ocr = ctx.store.getState().ocrState;
+        if (!inOcrMode(ctx) || !ocr || ocr.project.pages.length <= 1) return false;
+        const targetCount = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds.length : 1;
+        return ocr.project.pages.length - targetCount >= 1;
+      },
+      run: async (ctx) => {
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const targets = ocr.selectedPageIds.length > 0 ? ocr.selectedPageIds : [ocr.activePageId];
+        const mod = await loadWorkspace();
+        await mod.deletePages(ctx, targets);
       },
     },
     {

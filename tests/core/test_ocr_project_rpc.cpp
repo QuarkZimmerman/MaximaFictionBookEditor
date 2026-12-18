@@ -8,12 +8,15 @@
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
 
+#include <mfbe/base64.hpp>
 #include <mfbe/core_server.hpp>
+#include <mfbe/images.hpp>
 #include <mfbe/utf8_paths.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -266,4 +269,221 @@ TEST_CASE("Manual OCR project session tears down its worker when the owning WebS
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     CHECK(render_status == 404);
+}
+
+TEST_CASE(
+    "ocrProject schema v2 spine RPCs: inspectPdf, DPI, split, insert, replace, export, HTTP PNG",
+    "[ocr][rpc][025]") {
+    OcrRpcFixture fx;
+    test::TempDir io_dir{"mfbe-ocr-spine"};
+
+    const fs::path text_pdf = ocr_fixture("clean-ocr-layer.pdf");
+    REQUIRE(fs::is_regular_file(text_pdf));
+
+    // 1. inspectPdf reports page count without opening a session.
+    const json inspected =
+        fx.run_job("ocrProject.inspectPdf", {{"path", platform::utf8_from_path(text_pdf)}});
+    REQUIRE(inspected.contains("result"));
+    CHECK(inspected["result"].value("ok", false));
+    CHECK(inspected["result"].value("pages", 0) >= 1);
+
+    // 2. Fixed DPI setting controls rasterization resolution (150 DPI < 300 DPI).
+    REQUIRE(fx.call("settings.set",
+                    {{"patch", {{"ocr", {{"importDpiMode", "fixed"}, {"importDpi", 150}}}}}})
+                .contains("result"));
+    const json created_150 =
+        fx.run_job("ocrProject.createFromPdf", {{"path", platform::utf8_from_path(text_pdf)}});
+    REQUIRE(created_150.contains("result"));
+    REQUIRE(created_150["result"].value("opened", false));
+    const int w150 = created_150["result"]["project"]["pages"][0].value("widthPx", 0);
+    const std::string sid_150 = created_150["result"].value("sessionId", "");
+    REQUIRE(w150 > 0);
+    fx.call("ocrProject.close", {{"sessionId", sid_150}});
+
+    REQUIRE(fx.call("settings.set",
+                    {{"patch", {{"ocr", {{"importDpiMode", "fixed"}, {"importDpi", 300}}}}}})
+                .contains("result"));
+    const json created =
+        fx.run_job("ocrProject.createFromPdf", {{"path", platform::utf8_from_path(text_pdf)}});
+    REQUIRE(created.contains("result"));
+    REQUIRE(created["result"].value("opened", false));
+    const std::string sid = created["result"].value("sessionId", "");
+    json project = created["result"]["project"];
+    const int w300 = project["pages"][0].value("widthPx", 0);
+    CHECK(w300 > w150);
+    const std::string orig_page_id = project["pages"][0]["id"].get<std::string>();
+    const bool had_embedded = project["pages"][0].value("hasEmbeddedText", false);
+    CHECK(had_embedded);
+
+    // 3. Physical split creates two brand-new UUID pages and preserves embedded text across halves.
+    const json split_res = fx.run_job(
+        "ocrProject.splitPages",
+        {{"sessionId", sid},
+         {"splits",
+          json::array({{{"pageId", orig_page_id}, {"axis", "vertical"}, {"ratio", 0.5}}})}});
+    REQUIRE(split_res.contains("result"));
+    CHECK(split_res["result"].value("splitCount", 0) == 1);
+    REQUIRE(split_res["result"]["replacedPages"].size() == 1);
+    const std::string left_id =
+        split_res["result"]["replacedPages"][0]["newPageIds"][0].get<std::string>();
+    const std::string right_id =
+        split_res["result"]["replacedPages"][0]["newPageIds"][1].get<std::string>();
+    CHECK(left_id != orig_page_id);
+    CHECK(right_id != orig_page_id);
+    CHECK(left_id != right_id);
+
+    project = split_res["result"]["project"];
+    REQUIRE(project["pages"].size() >= 2);
+    CHECK(project["pages"][0]["id"] == left_id);
+    CHECK(project["pages"][1]["id"] == right_id);
+    const int left_w = project["pages"][0].value("widthPx", 0);
+    const int right_w = project["pages"][1].value("widthPx", 0);
+    CHECK(left_w + right_w == w300);
+
+    // Add a full-page area on left_id and verify extractEmbeddedText works on the split half,
+    // and that splitPages refuses to split a page that has existing areas.
+    project["pages"][0]["areas"] =
+        json::array({{{"id", "a_split"},
+                      {"type", "text"},
+                      {"rect", {{"x", 0.0}, {"y", 0.0}, {"w", 1.0}, {"h", 1.0}}},
+                      {"order", 1},
+                      {"language", "auto"},
+                      {"sectionTitle", false},
+                      {"applyPageCleanup", false},
+                      {"recognition",
+                       {{"text", "Prior text"},
+                        {"source", "ocr"},
+                        {"language", "eng"},
+                        {"stale", false},
+                        {"userEdited", false},
+                        {"uncertainWords", json::array()}}}}});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
+                .contains("result"));
+
+    const json split_blocked = fx.run_job(
+        "ocrProject.splitPages",
+        {{"sessionId", sid},
+         {"splits", json::array({{{"pageId", left_id}, {"axis", "horizontal"}, {"ratio", 0.5}}})}});
+    REQUIRE(split_blocked.contains("result"));
+    CHECK(split_blocked["result"].value("splitCount", -1) == 0);
+
+    if (project["pages"][0].value("hasEmbeddedText", false)) {
+        const json emb =
+            fx.run_job("ocrProject.extractEmbeddedText",
+                       {{"sessionId", sid}, {"pageId", left_id}, {"areaId", "a_split"}});
+        REQUIRE(emb.contains("result"));
+        CHECK_FALSE(emb["result"]["recognition"]["text"].get<std::string>().empty());
+    }
+
+    // 4. HTTP lossless PNG endpoints: kind=page-png and kind=area-png.
+    const std::string png_magic("\x89PNG\r\n\x1a\n", 8);
+    const auto page_png =
+        test::http_get(fx.server->port(), "/ocr-project/" + sid + "/render?pageId=" + left_id +
+                                              "&kind=page-png&rev=1&token=" + fx.server->token());
+    CHECK(page_png.status == 200);
+    CHECK(page_png.body.size() > 64);
+    CHECK(page_png.body.substr(0, 8) == png_magic);
+
+    const auto area_png = test::http_get(
+        fx.server->port(), "/ocr-project/" + sid + "/render?pageId=" + left_id +
+                               "&kind=area-png&areaId=a_split&rev=1&token=" + fx.server->token());
+    CHECK(area_png.status == 200);
+    CHECK(area_png.body.size() > 64);
+    CHECK(area_png.body.substr(0, 8) == png_magic);
+
+    // 5. Write a test PNG and GIF to disk, verify insertFiles accepts PNG + PDF and rejects GIF.
+    images::Bitmap bmp;
+    bmp.width = 48;
+    bmp.height = 32;
+    bmp.rgba.assign(static_cast<std::size_t>(bmp.width) * static_cast<std::size_t>(bmp.height) * 4U,
+                    220);
+    const std::string encoded_png = images::encode_ocr_page_png(bmp, 200);
+    REQUIRE_FALSE(encoded_png.empty());
+    const fs::path sample_png = io_dir.path() / "sample.png";
+    {
+        std::ofstream out(sample_png, std::ios::binary);
+        out.write(encoded_png.data(), static_cast<std::streamsize>(encoded_png.size()));
+    }
+    const fs::path sample_gif = io_dir.path() / "sample.gif";
+    {
+        std::ofstream out(sample_gif, std::ios::binary);
+        out.write(
+            "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00"
+            "\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;",
+            43);
+    }
+
+    const std::size_t count_before_insert = project["pages"].size();
+    const json ins_ok = fx.run_job("ocrProject.insertFiles",
+                                   {{"sessionId", sid},
+                                    {"paths", json::array({platform::utf8_from_path(sample_png)})},
+                                    {"insertIndex", 1}});
+    REQUIRE(ins_ok.contains("result"));
+    CHECK(ins_ok["result"].value("inserted", false));
+    CHECK(ins_ok["result"]["insertedPages"].size() == 1);
+    CHECK(ins_ok["result"]["project"]["pages"].size() == count_before_insert + 1);
+    CHECK(ins_ok["result"]["project"]["pages"][1].value("widthPx", 0) == 48);
+    CHECK(ins_ok["result"]["project"]["pages"][1].value("heightPx", 0) == 32);
+
+    const json ins_gif = fx.run_job("ocrProject.insertFiles",
+                                    {{"sessionId", sid},
+                                     {"paths", json::array({platform::utf8_from_path(sample_gif)})},
+                                     {"insertIndex", 0}});
+    CHECK(ins_gif.contains("error"));
+
+    // 6. insertImageBytes (clipboard paste).
+    const std::string png_b64 = base64::encode(encoded_png);
+    const json ins_clip =
+        fx.run_job("ocrProject.insertImageBytes",
+                   {{"sessionId", sid}, {"base64Png", png_b64}, {"insertIndex", 0}});
+    REQUIRE(ins_clip.contains("result"));
+    CHECK(ins_clip["result"].value("inserted", false));
+    CHECK(ins_clip["result"]["project"]["pages"].size() == count_before_insert + 2);
+
+    // 7. replacePageImage: keep areas (marks stale) vs clear areas, and mints new imageEntry UUID.
+    const std::string old_img_entry = project["pages"][0].value("imageEntry", "");
+    const json rep_keep =
+        fx.run_job("ocrProject.replacePageImage", {{"sessionId", sid},
+                                                   {"pageId", left_id},
+                                                   {"path", platform::utf8_from_path(sample_png)},
+                                                   {"clearAreas", false}});
+    REQUIRE(rep_keep.contains("result"));
+    const auto find_page = [](const json& proj, const std::string& pid) -> json {
+        for (const auto& p : proj["pages"]) {
+            if (p.value("id", "") == pid) {
+                return p;
+            }
+        }
+        return json::object();
+    };
+    const json kept_page = find_page(rep_keep["result"]["project"], left_id);
+    REQUIRE(kept_page["areas"].size() == 1);
+    CHECK(kept_page["areas"][0]["recognition"].value("stale", false));
+    CHECK(kept_page.value("imageEntry", "") != old_img_entry);
+
+    const json rep_clear =
+        fx.run_job("ocrProject.replacePageImage", {{"sessionId", sid},
+                                                   {"pageId", left_id},
+                                                   {"path", platform::utf8_from_path(sample_png)},
+                                                   {"clearAreas", true}});
+    REQUIRE(rep_clear.contains("result"));
+    const json cleared_page = find_page(rep_clear["result"]["project"], left_id);
+    CHECK(cleared_page["areas"].empty());
+
+    // 8. exportPagePng writes a valid PNG file on disk.
+    const fs::path exported_png = io_dir.path() / "exported_page.png";
+    const json exp = fx.run_job("ocrProject.exportPagePng",
+                                {{"sessionId", sid},
+                                 {"pageId", left_id},
+                                 {"targetPath", platform::utf8_from_path(exported_png)},
+                                 {"applyTransforms", true},
+                                 {"applyCleanup", false}});
+    REQUIRE(exp.contains("result"));
+    REQUIRE(fs::is_regular_file(exported_png));
+    std::ifstream exp_in(exported_png, std::ios::binary);
+    std::string exp_hdr(8, '\0');
+    exp_in.read(exp_hdr.data(), 8);
+    CHECK(exp_hdr == png_magic);
+
+    fx.call("ocrProject.close", {{"sessionId", sid}});
 }

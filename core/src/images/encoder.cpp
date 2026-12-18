@@ -4,6 +4,7 @@
 #include <mfbe/images.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
@@ -85,7 +86,9 @@ struct PngEncodeState {
     std::string out;
     std::string error;
     std::vector<png_bytep> rows;
-    std::vector<std::uint8_t> rgb;
+    std::vector<std::uint8_t> packed;
+    int dpi = 0;
+    bool opaque_ocr_page = false;
 };
 
 void png_on_error(png_structp png, png_const_charp message) {
@@ -100,28 +103,88 @@ void png_on_warning(png_structp, png_const_charp) {}
 
 void png_encode_body(PngEncodeState& st, png_structp png, png_infop info, const Bitmap& bitmap) {
     png_set_write_fn(png, &st.out, png_write_to_string, png_flush);
-    const int color_type = bitmap.has_alpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB;
+    const std::size_t width = static_cast<std::size_t>(bitmap.width);
+    const std::size_t height = static_cast<std::size_t>(bitmap.height);
+    const std::size_t pixels = width * height;
+
+    bool write_gray = false;
+    if (st.opaque_ocr_page) {
+        write_gray = true;
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const std::uint8_t* p = &bitmap.rgba[i * 4];
+            std::uint8_t r = p[0], g = p[1], b = p[2];
+            const std::uint8_t a = p[3];
+            if (a < 255) {
+                r = static_cast<std::uint8_t>((r * a + 255 * (255 - a) + 127) / 255);
+                g = static_cast<std::uint8_t>((g * a + 255 * (255 - a) + 127) / 255);
+                b = static_cast<std::uint8_t>((b * a + 255 * (255 - a) + 127) / 255);
+            }
+            if (r != g || g != b) {
+                write_gray = false;
+                break;
+            }
+        }
+    }
+
+    const int color_type = st.opaque_ocr_page
+                               ? (write_gray ? PNG_COLOR_TYPE_GRAY : PNG_COLOR_TYPE_RGB)
+                               : (bitmap.has_alpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB);
     png_set_IHDR(png, info, static_cast<png_uint_32>(bitmap.width),
                  static_cast<png_uint_32>(bitmap.height), 8, color_type, PNG_INTERLACE_NONE,
                  PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-    png_set_compression_level(png, 6);
+    if (st.dpi > 0) {
+        const auto ppm =
+            static_cast<png_uint_32>(std::lround(static_cast<double>(st.dpi) / 0.0254));
+        png_set_pHYs(png, info, ppm, ppm, PNG_RESOLUTION_METER);
+    }
+    if (st.opaque_ocr_page) {
+        // Fast lossless PNG encoding for high-DPI OCR scan pages: level 2 + SUB filter avoids
+        // trying all 5 PNG filters per scanline, cutting multi-hundred-page PDF import latency
+        // substantially with minimal file-size overhead.
+        png_set_compression_level(png, 2);
+        png_set_filter(png, 0, PNG_FILTER_SUB);
+    } else {
+        png_set_compression_level(png, 6);
+    }
     png_write_info(png, info);
-    const std::size_t width = static_cast<std::size_t>(bitmap.width);
-    const std::size_t height = static_cast<std::size_t>(bitmap.height);
+
     st.rows.resize(height);
-    if (bitmap.has_alpha) {
+    if (st.opaque_ocr_page && write_gray) {
+        st.packed.resize(pixels);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const std::uint8_t* p = &bitmap.rgba[i * 4];
+            const std::uint8_t a = p[3];
+            st.packed[i] =
+                a == 255 ? p[0]
+                         : static_cast<std::uint8_t>((p[0] * a + 255 * (255 - a) + 127) / 255);
+        }
+        for (std::size_t y = 0; y < height; ++y) {
+            st.rows[y] = st.packed.data() + y * width;
+        }
+    } else if (!st.opaque_ocr_page && bitmap.has_alpha) {
         for (std::size_t y = 0; y < height; ++y) {
             st.rows[y] = const_cast<png_bytep>(bitmap.rgba.data() + y * width * 4);
         }
     } else {
-        st.rgb.resize(width * height * 3);
-        for (std::size_t i = 0; i < width * height; ++i) {
-            st.rgb[i * 3] = bitmap.rgba[i * 4];
-            st.rgb[i * 3 + 1] = bitmap.rgba[i * 4 + 1];
-            st.rgb[i * 3 + 2] = bitmap.rgba[i * 4 + 2];
+        st.packed.resize(pixels * 3);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const std::uint8_t* p = &bitmap.rgba[i * 4];
+            const std::uint8_t a = st.opaque_ocr_page ? p[3] : 255;
+            if (a == 255) {
+                st.packed[i * 3] = p[0];
+                st.packed[i * 3 + 1] = p[1];
+                st.packed[i * 3 + 2] = p[2];
+            } else {
+                st.packed[i * 3] =
+                    static_cast<std::uint8_t>((p[0] * a + 255 * (255 - a) + 127) / 255);
+                st.packed[i * 3 + 1] =
+                    static_cast<std::uint8_t>((p[1] * a + 255 * (255 - a) + 127) / 255);
+                st.packed[i * 3 + 2] =
+                    static_cast<std::uint8_t>((p[2] * a + 255 * (255 - a) + 127) / 255);
+            }
         }
         for (std::size_t y = 0; y < height; ++y) {
-            st.rows[y] = st.rgb.data() + y * width * 3;
+            st.rows[y] = st.packed.data() + y * width * 3;
         }
     }
     png_write_image(png, st.rows.data());
@@ -197,11 +260,15 @@ static MFBE_SETJMP_FRAME bool png_encode_run(PngEncodeState* st, png_structp png
 #pragma warning(pop)
 #endif
 
-std::string encode_png(const Bitmap& bitmap) {
+namespace {
+
+std::string encode_png_impl(const Bitmap& bitmap, int dpi, bool opaque_ocr_page) {
     if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.rgba.size() < bitmap.pixel_count() * 4) {
         throw DecodeError("corrupt", "cannot encode an empty bitmap");
     }
     auto st = std::make_unique<PngEncodeState>();
+    st->dpi = dpi;
+    st->opaque_ocr_page = opaque_ocr_page;
     png_structp png =
         png_create_write_struct(PNG_LIBPNG_VER_STRING, st.get(), png_on_error, png_on_warning);
     if (png == nullptr) {
@@ -224,6 +291,16 @@ std::string encode_png(const Bitmap& bitmap) {
         throw DecodeError("corrupt", "PNG encode: " + st->error);
     }
     return std::move(st->out);
+}
+
+}  // namespace
+
+std::string encode_png(const Bitmap& bitmap) {
+    return encode_png_impl(bitmap, 0, false);
+}
+
+std::string encode_ocr_page_png(const Bitmap& bitmap, int dpi) {
+    return encode_png_impl(bitmap, dpi, true);
 }
 
 }  // namespace mfbe::images

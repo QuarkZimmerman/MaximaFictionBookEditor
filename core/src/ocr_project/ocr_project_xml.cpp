@@ -20,7 +20,7 @@
 namespace mfbe::ocr_project {
 namespace {
 
-constexpr const char* kProjectNs = "urn:mfbe:ocr-project:1";
+constexpr const char* kProjectNs = "urn:mfbe:ocr-project:2";
 
 // Strips ASCII control chars disallowed by XML 1.0 (preserving \t, \n, \r).
 std::string sanitize_xml10(std::string_view s) {
@@ -169,27 +169,19 @@ std::string node_text_content(xmlNodePtr node) {
 
 std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
     OcrProjectDocument doc = input_doc;
+    doc.schema_version = kProjectSchemaVersion;
     normalize_project(doc);
 
     std::string out;
     out.reserve(4096 + doc.pages.size() * 512);
     out += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     out += "<fb2ocr-project version=\"" + std::to_string(doc.schema_version) + "\" xmlns=\"" +
-           kProjectNs + "\">\n";
-    out += "  <sources";
-    if (!doc.source_file_name.empty() &&
-        (doc.sources.size() != 1 || doc.source_file_name != doc.sources.front().file_name)) {
-        out += " name=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) + "\"";
+           kProjectNs + "\"";
+    if (!doc.source_file_name.empty()) {
+        out +=
+            " source-name=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) + "\"";
     }
     out += ">\n";
-    for (const auto& src : doc.sources) {
-        out += "    <source id=\"" + xml::escape_attribute(sanitize_xml10(src.id)) + "\" entry=\"" +
-               xml::escape_attribute(sanitize_xml10(src.entry)) + "\" filename=\"" +
-               xml::escape_attribute(sanitize_xml10(src.file_name)) + "\" media-type=\"" +
-               xml::escape_attribute(sanitize_xml10(src.media_type)) + "\" pages=\"" +
-               std::to_string(src.page_count) + "\"/>\n";
-    }
-    out += "  </sources>\n";
 
     if (doc.cover.has_value()) {
         out += "  <cover kind=\"" + xml::escape_attribute(doc.cover->kind) + "\" page-id=\"" +
@@ -207,12 +199,19 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
 
     out += "  <pages>\n";
     for (const auto& page : doc.pages) {
-        out += "    <page id=\"" + xml::escape_attribute(page.id) + "\" source-id=\"" +
-               xml::escape_attribute(sanitize_xml10(page.source_id)) + "\" source-page=\"" +
-               std::to_string(page.source_page) + "\" ignored=\"" + bool_str(page.ignored) +
+        out += "    <page id=\"" + xml::escape_attribute(page.id) + "\" image=\"" +
+               xml::escape_attribute(sanitize_xml10(page.image_entry)) + "\"";
+        if (page.has_embedded_text && !page.text_entry.empty()) {
+            out += " text=\"" + xml::escape_attribute(sanitize_xml10(page.text_entry)) + "\"";
+        }
+        if (page.width_px > 0) {
+            out += " width=\"" + std::to_string(page.width_px) + "\"";
+        }
+        if (page.height_px > 0) {
+            out += " height=\"" + std::to_string(page.height_px) + "\"";
+        }
+        out += " dpi=\"" + std::to_string(page.dpi) + "\" ignored=\"" + bool_str(page.ignored) +
                "\">\n";
-        out += "      <split kind=\"" + xml::escape_attribute(page.split.kind) + "\" ratio=\"" +
-               fmt_double(page.split.ratio) + "\"/>\n";
         out += "      <transform rotation-cw=\"" + std::to_string(page.transform.rotation_cw) +
                "\" skew-deg=\"" + fmt_double(page.transform.skew_deg) + "\" crop-left=\"" +
                fmt_double(page.transform.crop.left) + "\" crop-top=\"" +
@@ -320,6 +319,9 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
 
     OcrProjectDocument doc;
     doc.schema_version = version;
+    if (auto src_name = get_attr(root, "source-name"); src_name && !src_name->empty()) {
+        doc.source_file_name = *src_name;
+    }
 
     for (xmlNodePtr child = root->children; child != nullptr; child = child->next) {
         if (child->type != XML_ELEMENT_NODE) {
@@ -380,6 +382,22 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                 }
                 OcrLogicalPage page;
                 page.id = get_attr_str(pnode, "id");
+                page.image_entry = get_attr_str(pnode, "image");
+                if (!page.image_entry.empty() && !is_safe_xml_source_entry(page.image_entry)) {
+                    res.error = "project.xml contains unsafe page image entry path";
+                    return res;
+                }
+                page.text_entry = get_attr_str(pnode, "text");
+                if (!page.text_entry.empty()) {
+                    if (!is_safe_xml_source_entry(page.text_entry)) {
+                        res.error = "project.xml contains unsafe page text entry path";
+                        return res;
+                    }
+                    page.has_embedded_text = true;
+                }
+                page.width_px = std::max(0, get_attr_int(pnode, "width", 0));
+                page.height_px = std::max(0, get_attr_int(pnode, "height", 0));
+                page.dpi = get_attr_int(pnode, "dpi", 300);
                 page.source_id = get_attr_str(pnode, "source-id");
                 page.source_page = get_attr_int(pnode, "source-page", 1);
                 page.ignored = get_attr_bool(pnode, "ignored", false);

@@ -1,9 +1,10 @@
-// Feature 025 (T042): Catch2 tests for multi-source .fb2ocr XML serialization, hardened libxml2
-// parsing, atomic streaming save with zero-copy raw pass-through across one or many embedded files
-// (PDF, TIFF, JPEG, PNG, WebP), legacy single-source.pdf compatibility, hostile archive rejection,
-// and is_ocr_project_archive sniffing.
+// Feature 025 (schema v2): Catch2 tests for UUID page-backed `.fb2ocr` XML serialization,
+// hardened libxml2 parsing, lossless STORE PNG + DEFLATE `.text.json` archive save/reopen with
+// zero-copy raw pass-through, embedded text geometric split/extract, hostile archive rejection,
+// and `is_ocr_project_archive` sniffing.
 #include "test_support.hpp"
 
+#include <mfbe/archive.hpp>
 #include <mfbe/atomic_file.hpp>
 #include <mfbe/ocr_project.hpp>
 #include <mfbe/streaming_zip_writer.hpp>
@@ -12,7 +13,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <string>
 
 using namespace mfbe;
@@ -20,13 +20,18 @@ using namespace mfbe::ocr_project;
 
 namespace {
 
+std::string make_fake_png(char fill = 'P', std::size_t payload_len = 4096) {
+    std::string bytes;
+    const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    bytes.append(reinterpret_cast<const char*>(sig), sizeof(sig));
+    bytes.append(payload_len, fill);
+    return bytes;
+}
+
 OcrProjectDocument sample_project() {
     OcrProjectDocument doc;
-    doc.schema_version = 1;
+    doc.schema_version = kProjectSchemaVersion;
     doc.source_file_name = "Dune Scan.pdf";
-    doc.source_page_count = 2;
-    doc.sources.push_back(
-        OcrProjectSource{"s_1", "sources/s_1.pdf", "Dune Scan.pdf", "application/pdf", 2});
     doc.description_xml =
         "<description><title-info><genre>sf</genre><author><last-name>Herbert</last-name></author>"
         "<book-title>Dune</book-title><lang>en</lang></title-info>"
@@ -34,9 +39,11 @@ OcrProjectDocument sample_project() {
         "<id>dune-1</id><version>1.0</version></document-info></description>";
 
     OcrLogicalPage p1;
-    p1.id = "lp_1";
-    p1.source_id = "s_1";
-    p1.source_page = 1;
+    p1.id = "11111111-1111-4111-8111-111111111111";
+    p1.image_entry = "pages/" + p1.id + ".png";
+    p1.width_px = 1200;
+    p1.height_px = 1800;
+    p1.dpi = 300;
     p1.transform.rotation_cw = 90;
     p1.transform.skew_deg = -1.25;
     p1.transform.crop = {0.02, 0.03, 0.04, 0.05};
@@ -52,10 +59,13 @@ OcrProjectDocument sample_project() {
     p1.areas.push_back(a1);
 
     OcrLogicalPage p2;
-    p2.id = "lp_2";
-    p2.source_id = "s_1";
-    p2.source_page = 2;
-    p2.split = {"verticalLeft", 0.51};
+    p2.id = "22222222-2222-4222-8222-222222222222";
+    p2.image_entry = "pages/" + p2.id + ".png";
+    p2.text_entry = "pages/" + p2.id + ".text.json";
+    p2.has_embedded_text = true;
+    p2.width_px = 1400;
+    p2.height_px = 2000;
+    p2.dpi = 400;
     p2.ignored = true;
 
     OcrPageArea a2;
@@ -84,84 +94,45 @@ OcrProjectDocument sample_project() {
     p2.areas.push_back(a3);
 
     doc.pages = {p1, p2};
-    doc.cover = OcrCoverTarget{"area", "lp_1", "a_1", true};
+    doc.cover = OcrCoverTarget{"area", p1.id, "a_1", true};
     return doc;
-}
-
-std::string make_fake_tiff() {
-    std::string bytes;
-    bytes.push_back('I');
-    bytes.push_back('I');
-    bytes.push_back(0x2A);
-    bytes.push_back(0x00);
-    bytes.append(4096, 'T');
-    return bytes;
-}
-
-std::string make_fake_jpeg() {
-    std::string bytes;
-    bytes.push_back(static_cast<char>(0xFF));
-    bytes.push_back(static_cast<char>(0xD8));
-    bytes.push_back(static_cast<char>(0xFF));
-    bytes.push_back(static_cast<char>(0xE0));
-    bytes.append(4096, 'J');
-    return bytes;
-}
-
-std::string make_fake_png() {
-    std::string bytes;
-    const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    bytes.append(reinterpret_cast<const char*>(sig), sizeof(sig));
-    bytes.append(4096, 'P');
-    return bytes;
-}
-
-std::string make_fake_webp() {
-    std::string bytes("RIFF\x20\x00\x00\x00WEBP", 12);
-    bytes.append(2048, 'W');
-    return bytes;
-}
-
-OcrLogicalPage make_page(std::string id, std::string source_id, int source_page) {
-    OcrLogicalPage page;
-    page.id = std::move(id);
-    page.source_id = std::move(source_id);
-    page.source_page = source_page;
-    return page;
 }
 
 }  // namespace
 
-TEST_CASE(".fb2ocr XML serialization and hardened parsing round-trips cleanly",
+TEST_CASE(".fb2ocr schema v2 XML serialization and hardened parsing round-trips cleanly",
           "[ocr][archive][025]") {
     const OcrProjectDocument orig = sample_project();
     const std::string xml = serialize_project_xml(orig);
-    CHECK(xml.find("<sources>") != std::string::npos);
-    CHECK(xml.find("entry=\"sources/s_1.pdf\"") != std::string::npos);
-    CHECK(xml.find("media-type=\"application/pdf\"") != std::string::npos);
+    CHECK(xml.find("version=\"2\"") != std::string::npos);
+    CHECK(xml.find("image=\"pages/11111111-1111-4111-8111-111111111111.png\"") !=
+          std::string::npos);
+    CHECK(xml.find("text=\"pages/22222222-2222-4222-8222-222222222222.text.json\"") !=
+          std::string::npos);
 
     const XmlParseResult parsed = parse_project_xml(xml);
     REQUIRE(parsed.ok);
     CHECK_FALSE(parsed.unsupported_version);
-    CHECK(parsed.project.schema_version == 1);
+    CHECK(parsed.project.schema_version == 2);
     CHECK(parsed.project.source_file_name == orig.source_file_name);
     CHECK(parsed.project.source_page_count == 2);
-    REQUIRE(parsed.project.sources.size() == 1);
-    CHECK(parsed.project.sources[0].id == "s_1");
-    CHECK(parsed.project.sources[0].entry == "sources/s_1.pdf");
-    CHECK(parsed.project.sources[0].media_type == "application/pdf");
-    CHECK(parsed.project.sources[0].page_count == 2);
     CHECK(parsed.project.description_xml == orig.description_xml);
     REQUIRE(parsed.project.cover.has_value());
     CHECK(parsed.project.cover->kind == "area");
-    CHECK(parsed.project.cover->page_id == "lp_1");
+    CHECK(parsed.project.cover->page_id == orig.pages[0].id);
     CHECK(parsed.project.cover->area_id == "a_1");
     REQUIRE(parsed.project.pages.size() == 2);
-    CHECK(parsed.project.pages[0].source_id == "s_1");
+    CHECK(parsed.project.pages[0].image_entry == orig.pages[0].image_entry);
+    CHECK(parsed.project.pages[0].width_px == 1200);
+    CHECK(parsed.project.pages[0].height_px == 1800);
+    CHECK(parsed.project.pages[0].dpi == 300);
+    CHECK_FALSE(parsed.project.pages[0].has_embedded_text);
     CHECK(parsed.project.pages[0].transform.rotation_cw == 90);
     CHECK(parsed.project.pages[0].cleanup.background_norm);
     CHECK(parsed.project.pages[1].ignored);
-    CHECK(parsed.project.pages[1].split.kind == "verticalLeft");
+    CHECK(parsed.project.pages[1].has_embedded_text);
+    CHECK(parsed.project.pages[1].text_entry == orig.pages[1].text_entry);
+    CHECK(parsed.project.pages[1].dpi == 400);
     REQUIRE(parsed.project.pages[1].areas.size() == 2);
     REQUIRE(parsed.project.pages[1].areas[0].recognition.has_value());
     CHECK(parsed.project.pages[1].areas[0].recognition->text ==
@@ -171,196 +142,148 @@ TEST_CASE(".fb2ocr XML serialization and hardened parsing round-trips cleanly",
     CHECK(parsed.project.pages[1].areas[0].recognition->uncertain_words[0].conf == 62);
 }
 
-TEST_CASE(".fb2ocr XML rejects future major versions, unsafe source paths, and XXE payloads",
+TEST_CASE(".fb2ocr XML rejects future versions, unsafe page paths, and XXE payloads",
           "[ocr][archive][security][025]") {
     const std::string future_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        "<fb2ocr-project version=\"2\" xmlns=\"urn:mfbe:ocr-project:1\"/>";
+        "<fb2ocr-project version=\"99\" xmlns=\"urn:mfbe:ocr-project:2\"/>";
     const auto future = parse_project_xml(future_xml);
     CHECK_FALSE(future.ok);
     CHECK(future.unsupported_version);
 
     const std::string unsafe_entry_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        "<fb2ocr-project version=\"1\" xmlns=\"urn:mfbe:ocr-project:1\">"
-        "  <sources><source id=\"s_1\" entry=\"../evil.png\" filename=\"evil.png\" "
-        "media-type=\"image/png\" pages=\"1\"/></sources>"
+        "<fb2ocr-project version=\"2\" xmlns=\"urn:mfbe:ocr-project:2\">"
+        "  <pages><page id=\"p1\" image=\"../evil.png\" ignored=\"false\"><areas/></page></pages>"
         "</fb2ocr-project>";
     CHECK_FALSE(parse_project_xml(unsafe_entry_xml).ok);
 
     const std::string xxe_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
         "<!DOCTYPE foo [<!ENTITY ext SYSTEM \"file:///etc/passwd\">]>"
-        "<fb2ocr-project version=\"1\" xmlns=\"urn:mfbe:ocr-project:1\">"
-        "<source filename=\"&ext;\" pages=\"1\"/>"
-        "</fb2ocr-project>";
+        "<fb2ocr-project version=\"2\" xmlns=\"urn:mfbe:ocr-project:2\" source-name=\"&ext;\"/>";
     const auto xxe = parse_project_xml(xxe_xml);
-    // Hardened libxml2 (XML_PARSE_NO_XXE) refuses external entity expansion outright or leaves it
-    // unexpanded; it must NEVER leak /etc/passwd contents.
     if (xxe.ok) {
         CHECK(xxe.project.source_file_name.find("root:") == std::string::npos);
     }
 }
 
-TEST_CASE(".fb2ocr archive save, in-place pass-through re-save, reopen, and sniffing",
-          "[ocr][archive][025]") {
+TEST_CASE(
+    ".fb2ocr schema v2 stores PNGs uncompressed (STORE), deflates metadata, and passes "
+    "unchanged PNGs through on reorder & re-save",
+    "[ocr][archive][025]") {
     test::TempDir tmp;
-    const std::filesystem::path src_pdf = tmp.path() / "orig.pdf";
-    std::string pdf_bytes = "%PDF-1.7\n" + std::string(120 * 1024, 'P') + "\n%%EOF\n";
-    atomic_file::write_atomic(src_pdf, pdf_bytes);
+    const std::filesystem::path assets_dir = tmp.path() / "assets";
+    std::filesystem::create_directories(assets_dir / "pages");
+
+    OcrProjectDocument proj = sample_project();
+    const std::string png1 = make_fake_png('A', 64 * 1024);
+    const std::string png2 = make_fake_png('B', 64 * 1024);
+    atomic_file::write_atomic(assets_dir / proj.pages[0].image_entry, png1);
+    atomic_file::write_atomic(assets_dir / proj.pages[1].image_entry, png2);
+
+    OcrPageEmbeddedText emb;
+    emb.words.push_back(OcrEmbeddedWord{0.1, 0.1, 0.2, 0.04, 0, 0, 0, "Hello", true});
+    emb.words.push_back(OcrEmbeddedWord{0.35, 0.1, 0.2, 0.04, 0, 0, 0, "world", false});
+    std::string txt_err;
+    REQUIRE(save_page_embedded_text(assets_dir / proj.pages[1].text_entry, emb, txt_err));
 
     const std::filesystem::path proj_path = tmp.path() / "book.fb2ocr";
-    OcrProjectDocument proj = sample_project();
     std::string err;
     std::uint64_t written = 0;
-
-    const std::map<std::string, std::filesystem::path> disk_paths{{"s_1", src_pdf}};
-    REQUIRE(save_ocr_project_archive(proj_path, proj, disk_paths, std::nullopt, err, written));
-    CHECK(written > pdf_bytes.size());
+    REQUIRE(save_ocr_project_archive(proj_path, proj, assets_dir, std::nullopt, err, written));
     CHECK(is_ocr_project_archive(proj_path));
 
-    // Delete original external PDF and re-save in place using raw pass-through from proj_path!
-    std::filesystem::remove(src_pdf);
-    proj.pages[0].ignored = true;
-    REQUIRE(save_ocr_project_archive(proj_path, proj, disk_paths, proj_path, err, written));
-
-    const std::filesystem::path extract_dir = tmp.path() / "scratch";
-    const auto reopened = open_ocr_project_archive(proj_path, extract_dir);
-    REQUIRE(reopened.ok);
-    CHECK(reopened.project.pages[0].ignored);
-    REQUIRE(reopened.extracted_sources.count("s_1") == 1);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_1")) == pdf_bytes);
-}
-
-TEST_CASE(".fb2ocr multi-file container supports folders of TIFF, JPEG, PNG, WebP, and PDF sources",
-          "[ocr][archive][025]") {
-    test::TempDir tmp;
-    const std::string tiff_bytes = make_fake_tiff();
-    const std::string jpeg_bytes = make_fake_jpeg();
-    const std::string png_bytes = make_fake_png();
-    const std::string pdf_bytes = "%PDF-1.5\n" + std::string(8192, 'D') + "\n%%EOF\n";
-    const std::string webp_bytes = make_fake_webp();
-
-    const std::filesystem::path p_tif = tmp.path() / "001_spread.tif";
-    const std::filesystem::path p_jpg = tmp.path() / "002_photo.jpg";
-    const std::filesystem::path p_png = tmp.path() / "003_plate.png";
-    const std::filesystem::path p_pdf = tmp.path() / "004_appendix.pdf";
-    const std::filesystem::path p_webp = tmp.path() / "005_cover.webp";
-    atomic_file::write_atomic(p_tif, tiff_bytes);
-    atomic_file::write_atomic(p_jpg, jpeg_bytes);
-    atomic_file::write_atomic(p_png, png_bytes);
-    atomic_file::write_atomic(p_pdf, pdf_bytes);
-    atomic_file::write_atomic(p_webp, webp_bytes);
-
-    OcrProjectDocument proj;
-    proj.schema_version = 1;
-    proj.source_file_name = "Scanned Folio";
-    proj.sources = {
-        {"s_1", "sources/s_1.tif", "001_spread.tif", "image/tiff", 2},
-        {"s_2", "sources/s_2.jpg", "002_photo.jpg", "image/jpeg", 1},
-        {"s_3", "sources/s_3.png", "003_plate.png", "image/png", 1},
-        {"s_4", "sources/s_4.pdf", "004_appendix.pdf", "application/pdf", 1},
-    };
-    proj.pages = {
-        make_page("lp_1", "s_1", 1),
-        make_page("lp_2", "s_1", 2),
-        make_page("lp_3", "s_2", 1),
-        make_page("lp_4", "s_3", 1),
-        make_page("lp_5", "s_4", 1),
-    };
-
-    // JSON round-trip preserves all sources and per-page sourceId bindings.
-    const OcrProjectDocument from_json = project_from_json(to_json(proj));
-    CHECK(from_json.source_file_name == "Scanned Folio");
-    CHECK(from_json.source_page_count == 5);
-    REQUIRE(from_json.sources.size() == 4);
-    CHECK(from_json.sources[0].media_type == "image/tiff");
-    CHECK(from_json.pages[1].source_id == "s_1");
-    CHECK(from_json.pages[1].source_page == 2);
-    CHECK(from_json.pages[2].source_id == "s_2");
-    CHECK(from_json.pages[3].source_id == "s_3");
-    CHECK(from_json.pages[4].source_id == "s_4");
-
-    // Save 4-file .fb2ocr archive, delete all external originals, then re-save in place adding a
-    // 5th source (WebP) so the first 4 use zero-copy raw pass-through while the 5th streams from
-    // disk.
-    const std::filesystem::path proj_path = tmp.path() / "folio.fb2ocr";
-    std::string err;
-    std::uint64_t written = 0;
-    std::map<std::string, std::filesystem::path> disk_paths{
-        {"s_1", p_tif}, {"s_2", p_jpg}, {"s_3", p_png}, {"s_4", p_pdf}};
-    REQUIRE(save_ocr_project_archive(proj_path, proj, disk_paths, std::nullopt, err, written));
-    CHECK(is_ocr_project_archive(proj_path));
-
-    std::filesystem::remove(p_tif);
-    std::filesystem::remove(p_jpg);
-    std::filesystem::remove(p_png);
-    std::filesystem::remove(p_pdf);
-
-    proj.sources.push_back({"s_5", "sources/s_5.webp", "005_cover.webp", "image/webp", 1});
-    proj.pages.push_back(make_page("lp_6", "s_5", 1));
-    disk_paths["s_5"] = p_webp;
-    REQUIRE(save_ocr_project_archive(proj_path, proj, disk_paths, proj_path, err, written));
-
-    const std::filesystem::path extract_dir = tmp.path() / "multi_scratch";
-    const auto reopened = open_ocr_project_archive(proj_path, extract_dir);
-    REQUIRE(reopened.ok);
-    CHECK(reopened.project.source_file_name == "Scanned Folio");
-    CHECK(reopened.project.source_page_count == 6);
-    REQUIRE(reopened.project.sources.size() == 5);
-    REQUIRE(reopened.extracted_sources.size() == 5);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_1")) == tiff_bytes);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_2")) == jpeg_bytes);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_3")) == png_bytes);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_4")) == pdf_bytes);
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_5")) == webp_bytes);
-    CHECK(reopened.project.pages[5].source_id == "s_5");
-}
-
-TEST_CASE(".fb2ocr opens legacy single-source.pdf archives and upgrades cleanly on save",
-          "[ocr][archive][025]") {
-    test::TempDir tmp;
-    const std::string pdf_bytes = "%PDF-1.4\nLegacyPayload\n%%EOF\n";
-    const std::string legacy_xml =
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-        "<fb2ocr-project version=\"1\" xmlns=\"urn:mfbe:ocr-project:1\">\n"
-        "  <source filename=\"Legacy.pdf\" pages=\"1\"/>\n"
-        "  <pages>\n"
-        "    <page id=\"lp_1\" source-page=\"1\" ignored=\"false\"><areas/></page>\n"
-        "  </pages>\n"
-        "</fb2ocr-project>\n";
-
-    const std::filesystem::path legacy_path = tmp.path() / "legacy.fb2ocr";
+    // Verify ZIP central directory compression methods: PNGs MUST be STORE (0), XML/JSON DEFLATE
+    // (8).
     {
-        archive::StreamingZipWriter w(legacy_path, "legacy.fb2ocr");
-        w.write_memory_entry("project.xml", true, legacy_xml);
-        w.write_memory_entry("source.pdf", false, pdf_bytes);
-        w.finish();
+        std::ifstream in(proj_path, std::ios::binary);
+        const auto sz = std::filesystem::file_size(proj_path);
+        const auto recs = archive::read_source_central_directory(
+            in, static_cast<std::uint64_t>(sz), platform::utf8_from_path(proj_path));
+        bool saw_xml = false, saw_png1 = false, saw_png2 = false, saw_txt2 = false;
+        for (const auto& r : recs) {
+            if (r.raw_name == "project.xml") {
+                saw_xml = true;
+                CHECK(r.method == 8);
+            } else if (r.raw_name == proj.pages[0].image_entry) {
+                saw_png1 = true;
+                CHECK(r.method == 0);
+            } else if (r.raw_name == proj.pages[1].image_entry) {
+                saw_png2 = true;
+                CHECK(r.method == 0);
+            } else if (r.raw_name == proj.pages[1].text_entry) {
+                saw_txt2 = true;
+                CHECK(r.method == 8);
+            }
+        }
+        CHECK(saw_xml);
+        CHECK(saw_png1);
+        CHECK(saw_png2);
+        CHECK(saw_txt2);
     }
 
-    CHECK(is_ocr_project_archive(legacy_path));
-    const std::filesystem::path extract_dir = tmp.path() / "legacy_scratch";
-    const auto opened = open_ocr_project_archive(legacy_path, extract_dir);
-    REQUIRE(opened.ok);
-    REQUIRE(opened.project.sources.size() == 1);
-    CHECK(opened.project.sources[0].id == "s_1");
-    CHECK(opened.project.sources[0].entry == "source.pdf");
-    CHECK(opened.project.pages[0].source_id == "s_1");
-    CHECK(atomic_file::read_file(opened.extracted_sources.at("s_1")) == pdf_bytes);
+    // Remove the scratch PNGs, reorder spine pages (swap p1 & p2), and re-save in place using
+    // zero-copy 64 KiB raw pass-through from proj_path!
+    std::filesystem::remove(assets_dir / proj.pages[0].image_entry);
+    std::filesystem::remove(assets_dir / proj.pages[1].image_entry);
+    std::swap(proj.pages[0], proj.pages[1]);
+    REQUIRE(save_ocr_project_archive(proj_path, proj, assets_dir, proj_path, err, written));
 
-    // Re-saving upgrades to canonical `sources/s_1.pdf` using raw pass-through without needing disk
-    // copy.
-    std::string err;
-    std::uint64_t written = 0;
-    REQUIRE(save_ocr_project_archive(legacy_path, opened.project, {}, legacy_path, err, written));
-    const auto reopened = open_ocr_project_archive(legacy_path, tmp.path() / "upgraded_scratch");
+    const std::filesystem::path extract_dir = tmp.path() / "reopened_scratch";
+    const auto reopened = open_ocr_project_archive(proj_path, extract_dir);
     REQUIRE(reopened.ok);
-    REQUIRE(reopened.project.sources.size() == 1);
-    CHECK(reopened.project.sources[0].entry == "sources/s_1.pdf");
-    CHECK(atomic_file::read_file(reopened.extracted_sources.at("s_1")) == pdf_bytes);
+    REQUIRE(reopened.project.pages.size() == 2);
+    // Reordered spine carries every page's UUID, PNG, embedded text sidecar, and areas together.
+    CHECK(reopened.project.pages[0].id == "22222222-2222-4222-8222-222222222222");
+    CHECK(reopened.project.pages[0].has_embedded_text);
+    CHECK(reopened.project.pages[1].id == "11111111-1111-4111-8111-111111111111");
+    CHECK(atomic_file::read_file(reopened.extracted_pages.at(reopened.project.pages[0].id)) ==
+          png2);
+    CHECK(atomic_file::read_file(reopened.extracted_pages.at(reopened.project.pages[1].id)) ==
+          png1);
+    OcrPageEmbeddedText loaded_emb;
+    REQUIRE(load_page_embedded_text(reopened.extracted_texts.at(reopened.project.pages[0].id),
+                                    loaded_emb, txt_err));
+    REQUIRE(loaded_emb.words.size() == 2);
+    CHECK(loaded_emb.words[0].text == "Hello");
+    CHECK(loaded_emb.words[1].text == "world");
 }
 
-TEST_CASE(".fb2ocr archive opener rejects hostile/corrupt archives",
+TEST_CASE("Embedded text sidecar transforms, splits physically, and extracts cleanly per rect",
+          "[ocr][embedded_text][025]") {
+    OcrPageEmbeddedText page;
+    // Left half words (x ~ 0.1..0.4) and right half words (x ~ 0.6..0.9).
+    page.words.push_back(OcrEmbeddedWord{0.10, 0.20, 0.12, 0.03, 0, 0, 0, "Left", true});
+    page.words.push_back(OcrEmbeddedWord{0.25, 0.20, 0.12, 0.03, 0, 0, 0, "side-", false});
+    page.words.push_back(OcrEmbeddedWord{0.10, 0.25, 0.12, 0.03, 0, 0, 1, "word", false});
+    page.words.push_back(OcrEmbeddedWord{0.60, 0.20, 0.15, 0.03, 0, 0, 0, "Right", true});
+    page.words.push_back(OcrEmbeddedWord{0.78, 0.20, 0.12, 0.03, 0, 0, 0, "page", false});
+    page.words.push_back(OcrEmbeddedWord{0.60, 0.40, 0.15, 0.03, 0, 1, 2, "Footer", false});
+
+    const auto split = split_embedded_text(page, OcrPageTransform{}, "vertical", 0.5);
+    REQUIRE(split.first.words.size() == 3);
+    REQUIRE(split.second.words.size() == 3);
+    // Coordinates in first half scaled by 1 / 0.5 = 2x.
+    CHECK(split.first.words[0].x >= 0.19);
+    CHECK(split.first.words[0].x <= 0.21);
+    // Coordinates in second half shifted by -0.5 and scaled by 2x -> 0.60 maps to 0.20.
+    CHECK(split.second.words[0].x >= 0.19);
+    CHECK(split.second.words[0].x <= 0.21);
+
+    // Hyphenated line wrap rejoins cleanly in left half.
+    const std::string left_text = extract_embedded_text_for_rect(
+        split.first, OcrPageTransform{}, NormalizedRect{0.0, 0.0, 1.0, 1.0}, {});
+    CHECK(left_text == "Left sideword");
+
+    // Ignored mask suppresses "Footer" in right half while keeping "Right page".
+    const std::string right_text = extract_embedded_text_for_rect(
+        split.second, OcrPageTransform{}, NormalizedRect{0.0, 0.0, 1.0, 1.0},
+        {NormalizedRect{0.0, 0.35, 1.0, 0.20}});
+    CHECK(right_text == "Right page");
+}
+
+TEST_CASE(".fb2ocr archive opener rejects hostile/corrupt and outdated v1 archives",
           "[ocr][archive][security][025]") {
     test::TempDir tmp;
     const std::filesystem::path extract_dir = tmp.path() / "bad_scratch";
@@ -371,50 +294,45 @@ TEST_CASE(".fb2ocr archive opener rejects hostile/corrupt archives",
             archive::StreamingZipWriter w(bad, "traversal.fb2ocr");
             w.write_memory_entry("../evil.txt", true, "bad");
             w.write_memory_entry("project.xml", true, serialize_project_xml(sample_project()));
-            w.write_memory_entry("sources/s_1.pdf", false, "%PDF-1.4\n%%EOF\n");
+            w.write_memory_entry("pages/11111111-1111-4111-8111-111111111111.png", false,
+                                 make_fake_png());
             w.finish();
         }
         CHECK_FALSE(is_ocr_project_archive(bad));
-        const auto res = open_ocr_project_archive(bad, extract_dir);
-        CHECK_FALSE(res.ok);
+        CHECK_FALSE(open_ocr_project_archive(bad, extract_dir / "t").ok);
     }
 
-    SECTION("non-PDF source header rejected") {
-        const std::filesystem::path bad = tmp.path() / "notpdf.fb2ocr";
+    SECTION("non-PNG page header rejected") {
+        OcrProjectDocument p = sample_project();
+        p.pages.resize(1);
+        const std::filesystem::path bad = tmp.path() / "notpng.fb2ocr";
         {
-            archive::StreamingZipWriter w(bad, "notpdf.fb2ocr");
-            w.write_memory_entry("project.xml", true, serialize_project_xml(sample_project()));
-            w.write_memory_entry("sources/s_1.pdf", false, "NOT_A_PDF_FILE_AT_ALL");
+            archive::StreamingZipWriter w(bad, "notpng.fb2ocr");
+            w.write_memory_entry("project.xml", true, serialize_project_xml(p));
+            w.write_memory_entry(p.pages[0].image_entry, false, "NOT_A_PNG_AT_ALL");
             w.finish();
         }
-        const auto res = open_ocr_project_archive(bad, extract_dir);
-        CHECK_FALSE(res.ok);
+        CHECK_FALSE(open_ocr_project_archive(bad, extract_dir / "np").ok);
     }
 
-    SECTION("invalid image magic header and missing declared source entry rejected") {
-        OcrProjectDocument img_proj;
-        img_proj.sources = {{"s_1", "sources/s_1.jpg", "page1.jpg", "image/jpeg", 1},
-                            {"s_2", "sources/s_2.png", "page2.png", "image/png", 1}};
-        img_proj.pages = {make_page("lp_1", "s_1", 1), make_page("lp_2", "s_2", 1)};
-
-        const std::filesystem::path bad_magic = tmp.path() / "badimg.fb2ocr";
+    SECTION("outdated pre-release v1 archive reports unsupported_version") {
+        const std::string legacy_xml =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            "<fb2ocr-project version=\"1\" xmlns=\"urn:mfbe:ocr-project:1\">\n"
+            "  <source filename=\"Legacy.pdf\" pages=\"1\"/>\n"
+            "  <pages><page id=\"lp_1\" source-page=\"1\" "
+            "ignored=\"false\"><areas/></page></pages>\n"
+            "</fb2ocr-project>\n";
+        const std::filesystem::path legacy = tmp.path() / "legacy_v1.fb2ocr";
         {
-            archive::StreamingZipWriter w(bad_magic, "badimg.fb2ocr");
-            w.write_memory_entry("project.xml", true, serialize_project_xml(img_proj));
-            w.write_memory_entry("sources/s_1.jpg", false, "NOT_A_JPEG");
-            w.write_memory_entry("sources/s_2.png", false, make_fake_png());
+            archive::StreamingZipWriter w(legacy, "legacy_v1.fb2ocr");
+            w.write_memory_entry("project.xml", true, legacy_xml);
+            w.write_memory_entry("source.pdf", false, "%PDF-1.4\n%%EOF\n");
             w.finish();
         }
-        CHECK_FALSE(open_ocr_project_archive(bad_magic, extract_dir / "m1").ok);
-
-        const std::filesystem::path missing_src = tmp.path() / "missing.fb2ocr";
-        {
-            archive::StreamingZipWriter w(missing_src, "missing.fb2ocr");
-            w.write_memory_entry("project.xml", true, serialize_project_xml(img_proj));
-            w.write_memory_entry("sources/s_1.jpg", false, make_fake_jpeg());
-            w.finish();
-        }
-        CHECK_FALSE(open_ocr_project_archive(missing_src, extract_dir / "m2").ok);
+        const auto res = open_ocr_project_archive(legacy, extract_dir / "v1");
+        CHECK_FALSE(res.ok);
+        CHECK(res.unsupported_version);
     }
 
     SECTION("ZIP with .fb2 entry is not misidentified as .fb2ocr") {
@@ -423,7 +341,7 @@ TEST_CASE(".fb2ocr archive opener rejects hostile/corrupt archives",
             archive::StreamingZipWriter w(fb2_zip, "book.fb2.zip");
             w.write_memory_entry("book.fb2", true, "<FictionBook/>");
             w.write_memory_entry("project.xml", true, "<x/>");
-            w.write_memory_entry("sources/s_1.pdf", false, "%PDF-1.4");
+            w.write_memory_entry("pages/p1.png", false, make_fake_png());
             w.finish();
         }
         CHECK_FALSE(is_ocr_project_archive(fb2_zip));

@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
@@ -22,12 +23,22 @@ import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
+import { computeRelativeMoveSlot } from '@/features/ocr/workspace/ocrPageSpine';
 import {
   analyzePagesWithConflictCheck,
   autoDeskewPages,
   clearAreasForPageIds,
+  copyPageToClipboard,
+  deletePages,
+  extractPageToPng,
+  insertPageFromClipboard,
+  insertPagesFromFiles,
   markPageAsImage,
+  movePagesRelative,
+  movePagesRelativeToPageNumber,
   recognizePages,
+  reorderPages,
+  replacePageImage,
   resetPagesTransforms,
   rotatePages,
   selectPage,
@@ -35,7 +46,6 @@ import {
   splitPage,
   toggleFullPageCoverCleanup,
   toggleIgnorePages,
-  unsplitPage,
   unsetCover,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
@@ -60,6 +70,8 @@ export function OcrPagesSidebar() {
     x: number;
     y: number;
   } | null>(null);
+  const [draggingIds, setDraggingIds] = useState<string[] | null>(null);
+  const [dropSlot, setDropSlot] = useState<number | null>(null);
 
   const pages = useMemo(() => ocrState?.project.pages ?? [], [ocrState]);
   const activePageId = ocrState?.activePageId ?? '';
@@ -114,6 +126,19 @@ export function OcrPagesSidebar() {
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (runLocked || pages.length === 0) return;
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        const targetIds =
+          selectedSet.size > 0
+            ? pages.filter((p) => selectedSet.has(p.id)).map((p) => p.id)
+            : activePageId
+              ? [activePageId]
+              : [];
+        if (targetIds.length > 0 && pages.length - targetIds.length >= 1) {
+          event.preventDefault();
+          void deletePages(ctx, targetIds);
+        }
+        return;
+      }
       let nextIdx: number | null = null;
       if (event.key === 'ArrowDown') {
         nextIdx = Math.min(pages.length - 1, activeIndex + 1);
@@ -131,8 +156,82 @@ export function OcrPagesSidebar() {
         selectPage(services.store, target.id, { range: event.shiftKey });
       }
     },
-    [activeIndex, pages, runLocked, services.store],
+    [activeIndex, activePageId, ctx, pages, runLocked, selectedSet, services.store],
   );
+
+  const handleDragStart = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, pageId: string) => {
+      if (runLocked || pages.length <= 1) {
+        event.preventDefault();
+        return;
+      }
+      const dragIds = selectedSet.has(pageId)
+        ? pages.filter((p) => selectedSet.has(p.id)).map((p) => p.id)
+        : [pageId];
+      if (!selectedSet.has(pageId)) {
+        selectPage(services.store, pageId);
+      }
+      setDraggingIds(dragIds);
+      event.dataTransfer.effectAllowed = 'move';
+      try {
+        event.dataTransfer.setData('application/x-mfbe-ocr-pages', JSON.stringify(dragIds));
+        event.dataTransfer.setData('text/plain', dragIds.join(','));
+      } catch {
+        // Synthetic DragEvent in unit/headless tests may omit dataTransfer storage.
+      }
+    },
+    [pages, runLocked, selectedSet, services.store],
+  );
+
+  const handleDragOverRow = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, rowIndex: number) => {
+      if (
+        runLocked ||
+        (!draggingIds && !event.dataTransfer.types.includes('application/x-mfbe-ocr-pages'))
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const rect = event.currentTarget.getBoundingClientRect();
+      const before = event.clientY < rect.top + rect.height / 2;
+      setDropSlot(before ? rowIndex : rowIndex + 1);
+    },
+    [draggingIds, runLocked],
+  );
+
+  const handleDropRow = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, rowIndex: number) => {
+      event.preventDefault();
+      const rect = event.currentTarget.getBoundingClientRect();
+      const before = event.clientY < rect.top + rect.height / 2;
+      const slot = before ? rowIndex : rowIndex + 1;
+      let ids = draggingIds;
+      if (!ids || ids.length === 0) {
+        try {
+          const raw = event.dataTransfer.getData('application/x-mfbe-ocr-pages');
+          if (raw) {
+            const parsed = JSON.parse(raw) as unknown;
+            if (Array.isArray(parsed))
+              ids = parsed.filter((x): x is string => typeof x === 'string');
+          }
+        } catch {
+          ids = null;
+        }
+      }
+      setDraggingIds(null);
+      setDropSlot(null);
+      if (ids && ids.length > 0 && !runLocked) {
+        void reorderPages(ctx, ids, slot, { confirm: true });
+      }
+    },
+    [ctx, draggingIds, runLocked],
+  );
+
+  const handleDragEnd = useCallback(() => {
+    setDraggingIds(null);
+    setDropSlot(null);
+  }, []);
 
   const handleRowClick = useCallback(
     (event: ReactMouseEvent, pageId: string) => {
@@ -148,12 +247,122 @@ export function OcrPagesSidebar() {
   const menuPage = contextMenu ? (pages.find((p) => p.id === contextMenu.pageId) ?? null) : null;
   const menuItems = useMemo<PopupMenuItem[]>(() => {
     if (!menuPage || !ocrState) return [];
-    const targetIds = selectedSet.has(menuPage.id) ? [...selectedSet] : [menuPage.id];
+    const targetIds = selectedSet.has(menuPage.id)
+      ? pages.filter((p) => selectedSet.has(p.id)).map((p) => p.id)
+      : [menuPage.id];
     const allIgnored = targetIds.every((id) => pages.find((p) => p.id === id)?.ignored === true);
     const isFullCover = cover?.kind === 'page' && cover.pageId === menuPage.id;
-    const isSplit = menuPage.split.kind !== 'none';
+    const pageHasAreas = menuPage.areas.length > 0;
+    const canDelete = pages.length - targetIds.length >= 1;
+    const canMoveUp = computeRelativeMoveSlot(pages, targetIds, 'up') !== null;
+    const canMoveDown = computeRelativeMoveSlot(pages, targetIds, 'down') !== null;
+    const canMoveFirst = computeRelativeMoveSlot(pages, targetIds, 'first') !== null;
+    const canMoveLast = computeRelativeMoveSlot(pages, targetIds, 'last') !== null;
 
     const items: PopupMenuItem[] = [
+      {
+        id: 'insertSubmenu',
+        label: t('ocrEditor.pages.context.insertSubmenu'),
+        enabled: !runLocked,
+        run: () => undefined,
+        items: [
+          {
+            id: 'insertBefore',
+            label: t('ocrEditor.pages.context.insertBefore'),
+            enabled: !runLocked,
+            run: () => void insertPagesFromFiles(ctx, menuPage.id, 'before'),
+          },
+          {
+            id: 'insertAfter',
+            label: t('ocrEditor.pages.context.insertAfter'),
+            enabled: !runLocked,
+            run: () => void insertPagesFromFiles(ctx, menuPage.id, 'after'),
+          },
+          'separator',
+          {
+            id: 'pasteBefore',
+            label: t('ocrEditor.pages.context.pasteBefore'),
+            enabled: !runLocked,
+            run: () => void insertPageFromClipboard(ctx, menuPage.id, 'before'),
+          },
+          {
+            id: 'pasteAfter',
+            label: t('ocrEditor.pages.context.pasteAfter'),
+            enabled: !runLocked,
+            run: () => void insertPageFromClipboard(ctx, menuPage.id, 'after'),
+          },
+        ],
+      },
+      {
+        id: 'replacePage',
+        label: t('ocrEditor.pages.context.replacePage'),
+        enabled: !runLocked,
+        run: () => void replacePageImage(ctx, menuPage.id),
+      },
+      {
+        id: 'extractPage',
+        label: t('ocrEditor.pages.context.extractPage'),
+        enabled: !runLocked,
+        run: () => void extractPageToPng(ctx, menuPage.id),
+      },
+      {
+        id: 'copyPage',
+        label: t('ocrEditor.pages.context.copyPage'),
+        enabled: !runLocked,
+        run: () => void copyPageToClipboard(ctx, menuPage.id),
+      },
+      {
+        id: 'reorderSubmenu',
+        label: t('ocrEditor.pages.context.reorderSubmenu'),
+        enabled: !runLocked && pages.length > 1,
+        run: () => undefined,
+        items: [
+          {
+            id: 'moveUp',
+            label: t('ocrEditor.pages.context.moveUp'),
+            enabled: !runLocked && canMoveUp,
+            run: () => void movePagesRelative(ctx, targetIds, 'up'),
+          },
+          {
+            id: 'moveDown',
+            label: t('ocrEditor.pages.context.moveDown'),
+            enabled: !runLocked && canMoveDown,
+            run: () => void movePagesRelative(ctx, targetIds, 'down'),
+          },
+          {
+            id: 'moveFirst',
+            label: t('ocrEditor.pages.context.moveFirst'),
+            enabled: !runLocked && canMoveFirst,
+            run: () => void movePagesRelative(ctx, targetIds, 'first'),
+          },
+          {
+            id: 'moveLast',
+            label: t('ocrEditor.pages.context.moveLast'),
+            enabled: !runLocked && canMoveLast,
+            run: () => void movePagesRelative(ctx, targetIds, 'last'),
+          },
+          'separator',
+          {
+            id: 'moveBeforePage',
+            label: t('ocrEditor.pages.context.moveBeforePage'),
+            enabled: !runLocked && pages.length > 1,
+            run: () => void movePagesRelativeToPageNumber(ctx, targetIds, 'before'),
+          },
+          {
+            id: 'moveAfterPage',
+            label: t('ocrEditor.pages.context.moveAfterPage'),
+            enabled: !runLocked && pages.length > 1,
+            run: () => void movePagesRelativeToPageNumber(ctx, targetIds, 'after'),
+          },
+        ],
+      },
+      {
+        id: 'deletePages',
+        label: t('ocrEditor.pages.context.deletePages'),
+        enabled: !runLocked && canDelete,
+        run: () => void deletePages(ctx, targetIds),
+      },
+      'separator',
       {
         id: 'cover',
         label: t(
@@ -228,37 +437,24 @@ export function OcrPagesSidebar() {
         enabled: !runLocked,
         run: () => void autoDeskewPages(ctx, targetIds),
       },
-    );
-    if (!isSplit) {
-      items.push(
-        {
-          id: 'splitVerticalLr',
-          label: t('ocrEditor.pages.context.splitVerticalLr'),
-          enabled: !runLocked,
-          run: () => void splitPage(ctx, menuPage.id, 'verticalLr'),
-        },
-        {
-          id: 'splitVerticalRl',
-          label: t('ocrEditor.pages.context.splitVerticalRl'),
-          enabled: !runLocked,
-          run: () => void splitPage(ctx, menuPage.id, 'verticalRl'),
-        },
-        {
-          id: 'splitHorizontal',
-          label: t('ocrEditor.pages.context.splitHorizontal'),
-          enabled: !runLocked,
-          run: () => void splitPage(ctx, menuPage.id, 'horizontal'),
-        },
-      );
-    } else {
-      items.push({
-        id: 'unsplit',
-        label: t('ocrEditor.pages.context.unsplit'),
-        enabled: !runLocked,
-        run: () => void unsplitPage(ctx, menuPage.id),
-      });
-    }
-    items.push(
+      {
+        id: 'splitVerticalLr',
+        label: t('ocrEditor.pages.context.splitVerticalLr'),
+        enabled: !runLocked && !pageHasAreas,
+        run: () => void splitPage(ctx, menuPage.id, 'verticalLr'),
+      },
+      {
+        id: 'splitVerticalRl',
+        label: t('ocrEditor.pages.context.splitVerticalRl'),
+        enabled: !runLocked && !pageHasAreas,
+        run: () => void splitPage(ctx, menuPage.id, 'verticalRl'),
+      },
+      {
+        id: 'splitHorizontal',
+        label: t('ocrEditor.pages.context.splitHorizontal'),
+        enabled: !runLocked && !pageHasAreas,
+        run: () => void splitPage(ctx, menuPage.id, 'horizontal'),
+      },
       {
         id: 'resetTransforms',
         label: t('ocrEditor.pages.context.resetTransforms'),
@@ -316,7 +512,9 @@ export function OcrPagesSidebar() {
               const isActive = page.id === activePageId;
               const isSelected = selectedSet.has(page.id);
               const isCover = cover?.pageId === page.id;
-              const isSplit = page.split.kind !== 'none';
+              const isDragging = draggingIds?.includes(page.id) ?? false;
+              const showDropBefore = dropSlot === index;
+              const showDropAfter = dropSlot === index + 1 && index === pages.length - 1;
               const hasTransform =
                 page.transform.rotationCw !== 0 ||
                 Math.abs(page.transform.skewDeg) >= 0.1 ||
@@ -337,12 +535,16 @@ export function OcrPagesSidebar() {
                   key={page.id}
                   role="option"
                   aria-selected={isSelected}
+                  draggable={!runLocked && pages.length > 1}
                   {...tip(t('tip.ocrEditor.pageThumbnail'))}
                   className={[
                     'mfbe-ocr-page-row',
                     isActive ? 'mfbe-ocr-page-row-active' : '',
                     isSelected ? 'mfbe-ocr-page-row-selected' : '',
                     page.ignored ? 'mfbe-ocr-page-row-ignored' : '',
+                    isDragging ? 'mfbe-ocr-page-row-dragging' : '',
+                    showDropBefore ? 'mfbe-ocr-page-row-drop-before' : '',
+                    showDropAfter ? 'mfbe-ocr-page-row-drop-after' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
@@ -355,6 +557,10 @@ export function OcrPagesSidebar() {
                   data-ignored={page.ignored ? 'true' : 'false'}
                   data-cover={isCover ? 'true' : 'false'}
                   onClick={(event) => handleRowClick(event, page.id)}
+                  onDragStart={(event) => handleDragStart(event, page.id)}
+                  onDragOver={(event) => handleDragOverRow(event, index)}
+                  onDrop={(event) => handleDropRow(event, index)}
+                  onDragEnd={handleDragEnd}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     if (runLocked) return;
@@ -382,11 +588,6 @@ export function OcrPagesSidebar() {
                   <div className="mfbe-ocr-page-meta">
                     <div className="mfbe-ocr-page-heading">
                       <span className="mfbe-ocr-page-num">{pageLabel}</span>
-                      {isSplit || page.sourcePage !== index + 1 ? (
-                        <span className="mfbe-ocr-page-source">
-                          {t('ocrEditor.pages.sourcePageHint', { source: page.sourcePage })}
-                        </span>
-                      ) : null}
                     </div>
                     <div className="mfbe-ocr-page-badges">
                       {isCover ? (
@@ -420,11 +621,6 @@ export function OcrPagesSidebar() {
                       ) : recognizedCount > 0 ? (
                         <span className="mfbe-ocr-pill mfbe-ocr-pill-ocr">
                           {`${t('ocrEditor.pages.recognizedBadge')} ${recognizedCount}`}
-                        </span>
-                      ) : null}
-                      {isSplit ? (
-                        <span className="mfbe-ocr-pill mfbe-ocr-pill-split">
-                          {t('ocrEditor.pages.splitBadge')}
                         </span>
                       ) : null}
                       {hasTransform && page.transform.rotationCw !== 0 ? (

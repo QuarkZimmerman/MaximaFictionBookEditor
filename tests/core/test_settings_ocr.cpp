@@ -23,6 +23,8 @@ TEST_CASE("ocr & imports settings: defaults and schemaVersion 1 compatibility",
     CHECK(def["ocr"]["folder"] == "");
     CHECK(def["ocr"]["autoDetect"] == true);
     CHECK(def["ocr"]["enabledLanguages"] == json::array({"eng", "rus"}));
+    CHECK(def["ocr"]["importDpiMode"] == "current");
+    CHECK(def["ocr"]["importDpi"] == 300);
 
     // Legacy settings.json without imports or ocr upgrades seamlessly to defaults
     json legacy = {{"schemaVersion", 1}, {"view", {{"fastMode", true}}}};
@@ -32,6 +34,8 @@ TEST_CASE("ocr & imports settings: defaults and schemaVersion 1 compatibility",
     CHECK(legacy["ocr"]["folder"] == "");
     CHECK(legacy["ocr"]["autoDetect"] == true);
     CHECK(legacy["ocr"]["enabledLanguages"] == json::array({"eng", "rus"}));
+    CHECK(legacy["ocr"]["importDpiMode"] == "current");
+    CHECK(legacy["ocr"]["importDpi"] == 300);
 }
 
 TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or invalid pack codes",
@@ -59,6 +63,15 @@ TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or inval
     CHECK_THROWS_AS(validate_patch(json{{"imports", {{"pdf", {{"useOcr", "yes"}}}}}}),
                     SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetect", 1}}}}), SettingsError);
+
+    REQUIRE_NOTHROW(validate_patch(
+        json{{"ocr", {{"importDpiMode", "fixed"}, {"importDpi", 400}}}}));
+    REQUIRE_NOTHROW(validate_patch(
+        json{{"ocr", {{"importDpiMode", "current"}, {"importDpi", 100}}}}));
+    REQUIRE_NOTHROW(validate_patch(json{{"ocr", {{"importDpi", 600}}}}));
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpiMode", "auto"}}}}), SettingsError);
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 99}}}}), SettingsError);
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 601}}}}), SettingsError);
 }
 
 TEST_CASE("ocr & imports settings: settings.set applies live without restartRequired",

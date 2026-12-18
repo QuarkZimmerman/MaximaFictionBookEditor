@@ -179,6 +179,7 @@ export function keyboardLayoutChoice(
 
 export const BODY_FONT_SIZE_RANGE = { min: 6, max: 96 } as const;
 export const JPEG_QUALITY_RANGE = { min: 1, max: 100 } as const;
+export const OCR_IMPORT_DPI_RANGE = { min: 100, max: 600 } as const;
 
 export function isIntegerInRange(value: unknown, range: { min: number; max: number }): boolean {
   return (
@@ -273,6 +274,17 @@ export function validateSettings(
         field: 'ocr.enabledLanguages',
         message: t('ocr.settings.noEnabledInstalled'),
       });
+    }
+    if (draft.ocr.importDpiMode === 'fixed') {
+      if (!isIntegerInRange(draft.ocr.importDpi, OCR_IMPORT_DPI_RANGE)) {
+        errors.push({
+          field: 'ocr.importDpi',
+          message: t('dialog.settings.rangeError', {
+            field: stripLabel(t('ocr.settings.importDpiFixed')),
+            ...OCR_IMPORT_DPI_RANGE,
+          }),
+        });
+      }
     }
   }
   if (draft.docx && draft.docx.margins === 'custom') {

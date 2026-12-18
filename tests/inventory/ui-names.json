@@ -360,15 +360,45 @@
       "tooltip": "Clear Areas...",
       "description": "Remove defined areas across the current page, selected pages, all pages, a range, or odd/even pages. Opens a scope dialog before clearing."
     },
+    "ocr.copyPageImage": {
+      "label": "Copy Page to Clipboard",
+      "tooltip": "Copy Page to Clipboard",
+      "description": "Copy the active page image to the system clipboard as lossless PNG."
+    },
+    "ocr.deletePages": {
+      "label": "Delete Page(s)...",
+      "tooltip": "Delete Page(s)...",
+      "description": "Delete the selected page(s) from the project after confirmation (can be undone with Edit -> Undo)."
+    },
     "ocr.extractEmbeddedText": {
       "label": "E&xtract Embedded Text",
       "tooltip": "Extract Embedded Text",
       "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
     },
+    "ocr.extractPagePng": {
+      "label": "Extract Page to PNG...",
+      "tooltip": "Extract Page to PNG...",
+      "description": "Export the active page (with rotation, straighten, and crop transforms applied) to a standalone lossless PNG file."
+    },
     "ocr.generateFb2": {
       "label": "Generate &FB2...",
       "tooltip": "Generate FB2...",
       "description": "Assemble a valid FB2 2.1 book from all included pages, recognizing any remaining unedited areas and switching into normal FB2 editing mode."
+    },
+    "ocr.insertPageClipboard": {
+      "label": "Insert Page from Clipboard",
+      "tooltip": "Insert Page from Clipboard",
+      "description": "Insert an image currently on the system clipboard as a new lossless PNG page after the active page."
+    },
+    "ocr.insertPagesAfter": {
+      "label": "Insert Pages After...",
+      "tooltip": "Insert Pages After...",
+      "description": "Insert one or more image files (PNG, JPEG, TIFF, WebP, BMP) or PDF pages after the active page."
+    },
+    "ocr.insertPagesBefore": {
+      "label": "Insert Pages Before...",
+      "tooltip": "Insert Pages Before...",
+      "description": "Insert one or more image files (PNG, JPEG, TIFF, WebP, BMP) or PDF pages before the active page."
     },
     "ocr.manageTemplates": {
       "label": "Manage / App&ly Templates...",
@@ -399,6 +429,11 @@
       "label": "Recognize &Pages...",
       "tooltip": "Recognize Pages...",
       "description": "Run offline OCR on defined Text and Notes areas across a chosen page scope (current, selected, all, range, or odd/even). Opens a scope dialog."
+    },
+    "ocr.replacePageImage": {
+      "label": "Replace Page Image...",
+      "tooltip": "Replace Page Image...",
+      "description": "Replace the active page's raster image with another image file (offers to clear or keep existing areas)."
     },
     "ocr.resetPageTransforms": {
       "label": "Reset Page Transforms",
@@ -433,7 +468,7 @@
     "ocr.splitPage": {
       "label": "Split Page in Two...",
       "tooltip": "Split Page in Two...",
-      "description": "Split double-page spreads into two logical pages. Opens a scope dialog to choose split direction, automatic gutter detection, and target pages."
+      "description": "Physically split double-page spreads into two independent lossless PNG pages. Pages with existing areas are skipped until their areas are cleared."
     },
     "ocr.toggleCover": {
       "label": "Set / Unset Cover",
@@ -484,11 +519,6 @@
       "label": "&Select Area",
       "tooltip": "Select Area",
       "description": "Select mode: click an area on the current page to edit its properties, drag to move, or drag corner handles to resize."
-    },
-    "ocr.unsplitPage": {
-      "label": "&Unsplit Page",
-      "tooltip": "Unsplit Page",
-      "description": "Recombine this split page back into its original single logical page (restores the unsplit view without altering the source PDF)."
     },
     "scripts.last": {
       "label": "&Last script",
@@ -1297,15 +1327,45 @@
       "tooltip": "Очистить области...",
       "description": "Удалить области на текущей, выбранных, всех, чётных, нечётных страницах или в диапазоне. Перед очисткой открывает диалог диапазона."
     },
+    "ocr.copyPageImage": {
+      "label": "Копировать страницу в буфер обмена",
+      "tooltip": "Копировать страницу в буфер обмена",
+      "description": "Скопировать изображение активной страницы в системный буфер обмена в формате PNG без потерь."
+    },
+    "ocr.deletePages": {
+      "label": "Удалить страницы...",
+      "tooltip": "Удалить страницы...",
+      "description": "Удалить выбранные страницы из проекта после подтверждения (можно отменить через Правка -> Отменить)."
+    },
     "ocr.extractEmbeddedText": {
       "label": "Извлечь встро&енный текст",
       "tooltip": "Извлечь встроенный текст",
       "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
     },
+    "ocr.extractPagePng": {
+      "label": "Извлечь страницу в PNG...",
+      "tooltip": "Извлечь страницу в PNG...",
+      "description": "Сохранить активную страницу (с применённым поворотом, выравниванием и обрезкой) в отдельный файл PNG без потерь."
+    },
     "ocr.generateFb2": {
       "label": "Создать &FB2...",
       "tooltip": "Создать FB2...",
       "description": "Собрать валидную книгу FB2 2.1 из всех включённых страниц, распознав оставшиеся нераспознанные области, и перейти в режим редактирования FB2."
+    },
+    "ocr.insertPageClipboard": {
+      "label": "Вставить страницу из буфера обмена",
+      "tooltip": "Вставить страницу из буфера обмена",
+      "description": "Вставить изображение из системного буфера обмена как новую страницу PNG без потерь после активной страницы."
+    },
+    "ocr.insertPagesAfter": {
+      "label": "Вставить страницы после...",
+      "tooltip": "Вставить страницы после...",
+      "description": "Вставить один или несколько файлов изображений (PNG, JPEG, TIFF, WebP, BMP) или страницы PDF после активной страницы."
+    },
+    "ocr.insertPagesBefore": {
+      "label": "Вставить страницы перед...",
+      "tooltip": "Вставить страницы перед...",
+      "description": "Вставить один или несколько файлов изображений (PNG, JPEG, TIFF, WebP, BMP) или страницы PDF перед активной страницей."
     },
     "ocr.manageTemplates": {
       "label": "&Управление шаблонами...",
@@ -1336,6 +1396,11 @@
       "label": "Распознать &страницы...",
       "tooltip": "Распознать страницы...",
       "description": "Запустить автономное OCR для заданных областей текста и примечаний в выбранном диапазоне страниц (текущая, выбранные, все, диапазон, чёт/нечёт)."
+    },
+    "ocr.replacePageImage": {
+      "label": "Заменить изображение страницы...",
+      "tooltip": "Заменить изображение страницы...",
+      "description": "Заменить растровое изображение активной страницы другим файлом изображения (предложит очистить или сохранить области)."
     },
     "ocr.resetPageTransforms": {
       "label": "Сбросить преобразования страницы",
@@ -1370,7 +1435,7 @@
     "ocr.splitPage": {
       "label": "Разделить страницу попо&лам...",
       "tooltip": "Разделить страницу пополам...",
-      "description": "Разделить двойные развороты на две логические страницы. Открывает диалог направления разреза, автоопределения сгиба и диапазона страниц."
+      "description": "Физически разделить двойные развороты на две независимые страницы PNG без потерь. Страницы с уже заданными областями пропускаются, пока области не очищены."
     },
     "ocr.toggleCover": {
       "label": "Назначить / снять о&бложку",
@@ -1421,11 +1486,6 @@
       "label": "&Выбор области",
       "tooltip": "Выбор области",
       "description": "Режим выбора: нажмите на область на текущей странице для настройки свойств, перетащите для перемещения или потяните маркеры для изменения размера."
-    },
-    "ocr.unsplitPage": {
-      "label": "Объе&динить разделённую страницу",
-      "tooltip": "Объединить разделённую страницу",
-      "description": "Объединить разделённую страницу обратно в исходную одиночную логическую страницу без изменения исходного PDF."
     },
     "scripts.last": {
       "label": "&Последний скрипт",
@@ -2234,15 +2294,45 @@
       "tooltip": "Очистити області...",
       "description": "Видалити області на поточній, вибраних, усіх, парних, непарних сторінках або в діапазоні. Перед очищенням відкриває діалог діапазону."
     },
+    "ocr.copyPageImage": {
+      "label": "Копіювати сторінку в буфер обміну",
+      "tooltip": "Копіювати сторінку в буфер обміну",
+      "description": "Скопіювати зображення активної сторінки до системного буфера обміну у форматі PNG без втрат."
+    },
+    "ocr.deletePages": {
+      "label": "Видалити сторінки...",
+      "tooltip": "Видалити сторінки...",
+      "description": "Видалити вибрані сторінки з проєкту після підтвердження (можна скасувати через Редагування -> Скасувати)."
+    },
     "ocr.extractEmbeddedText": {
       "label": "Вит&ягти вбудований текст",
       "tooltip": "Витягти вбудований текст",
       "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
     },
+    "ocr.extractPagePng": {
+      "label": "Витягти сторінку в PNG...",
+      "tooltip": "Витягти сторінку в PNG...",
+      "description": "Зберегти активну сторінку (із застосованим поворотом, вирівнюванням і обрізанням) в окремий файл PNG без втрат."
+    },
     "ocr.generateFb2": {
       "label": "Створити &FB2...",
       "tooltip": "Створити FB2...",
       "description": "Зібрати валідну книгу FB2 2.1 з усіх включених сторінок, розпізнавши решту нерозпізнаних областей, і перейти у режим редагування FB2."
+    },
+    "ocr.insertPageClipboard": {
+      "label": "Вставити сторінку з буфера обміну",
+      "tooltip": "Вставити сторінку з буфера обміну",
+      "description": "Вставити зображення із системного буфера обміну як нову сторінку PNG без втрат після активної сторінки."
+    },
+    "ocr.insertPagesAfter": {
+      "label": "Вставити сторінки після...",
+      "tooltip": "Вставити сторінки після...",
+      "description": "Вставити один або кілька файлів зображень (PNG, JPEG, TIFF, WebP, BMP) чи сторінки PDF після активної сторінки."
+    },
+    "ocr.insertPagesBefore": {
+      "label": "Вставити сторінки перед...",
+      "tooltip": "Вставити сторінки перед...",
+      "description": "Вставити один або кілька файлів зображень (PNG, JPEG, TIFF, WebP, BMP) чи сторінки PDF перед активною сторінкою."
     },
     "ocr.manageTemplates": {
       "label": "&Керування шаблонами...",
@@ -2273,6 +2363,11 @@
       "label": "Розпізнати &сторінки...",
       "tooltip": "Розпізнати сторінки...",
       "description": "Запустити автономне OCR для заданих областей тексту й приміток у вибраному діапазоні сторінок (поточна, вибрані, усі, діапазон, парні/непарні)."
+    },
+    "ocr.replacePageImage": {
+      "label": "Замінити зображення сторінки...",
+      "tooltip": "Замінити зображення сторінки...",
+      "description": "Замінити растрове зображення активної сторінки іншим файлом зображення (запропонує очистити або зберегти області)."
     },
     "ocr.resetPageTransforms": {
       "label": "Скинути перетворення сторінки",
@@ -2307,7 +2402,7 @@
     "ocr.splitPage": {
       "label": "Розділити сторінку навпіл...",
       "tooltip": "Розділити сторінку навпіл...",
-      "description": "Розділити подвійні розвороти на дві логічні сторінки. Відкриває діалог напрямку розрізу, автовизначення згину та діапазону сторінок."
+      "description": "Фізично розділити подвійні розвороти на дві незалежні сторінки PNG без втрат. Сторінки з уже заданими областями пропускаються, доки області не очищено."
     },
     "ocr.toggleCover": {
       "label": "Призначити / зняти о&бкладинку",
@@ -2358,11 +2453,6 @@
       "label": "&Вибір області",
       "tooltip": "Вибір області",
       "description": "Режим вибору: клацніть на область на поточній сторінці для налаштування властивостей, перетягніть для переміщення або потягніть маркери для зміни розміру."
-    },
-    "ocr.unsplitPage": {
-      "label": "Об'&єднати розділену сторінку",
-      "tooltip": "Об'єднати розділену сторінку",
-      "description": "Об'єднати розділену сторінку назад у вихідну одиночну логічну сторінку без зміни вихідного PDF."
     },
     "scripts.last": {
       "label": "&Останній скрипт",

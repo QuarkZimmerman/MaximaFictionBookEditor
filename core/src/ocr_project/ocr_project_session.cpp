@@ -28,10 +28,6 @@ std::string sanitize_cache_token(std::string_view s) {
     return out.empty() ? "x" : out;
 }
 
-json split_to_req_json(const OcrPageSplit& s) {
-    return json{{"kind", s.kind}, {"ratio", s.ratio}};
-}
-
 json transform_to_req_json(const OcrPageTransform& tr) {
     return json{{"rotationCw", tr.rotation_cw},
                 {"skewDeg", tr.skew_deg},
@@ -53,9 +49,7 @@ json cleanup_to_req_json(const OcrScanCleanup& cl) {
 }  // namespace
 
 OcrProjectSession::OcrProjectSession(std::string session_id, std::string doc_id,
-                                     fs::path scratch_dir,
-                                     std::map<std::string, fs::path> source_disk_paths,
-                                     std::optional<fs::path> project_path,
+                                     fs::path scratch_dir, std::optional<fs::path> project_path,
                                      OcrProjectDocument project,
                                      std::unique_ptr<OcrInteractiveWorker> worker,
                                      std::string owner_client_id)
@@ -64,7 +58,6 @@ OcrProjectSession::OcrProjectSession(std::string session_id, std::string doc_id,
       owner_client_id_(std::move(owner_client_id)),
       scratch_dir_(std::move(scratch_dir)),
       cache_dir_(scratch_dir_ / "cache"),
-      source_disk_paths_(std::move(source_disk_paths)),
       project_path_(std::move(project_path)),
       project_(std::move(project)),
       worker_(std::move(worker)) {
@@ -93,26 +86,44 @@ OcrProjectDocument OcrProjectSession::project_snapshot() const {
 
 void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    // Preserve runtime-computed `has_embedded_text` per (source_id, source_page) and source
-    // declarations when UI syncs edited pages/areas.
-    std::map<std::pair<std::string, int>, bool> embedded_by_source;
+    // Preserve page image/text asset bindings by page UUID when callers sync partial page JSON.
+    struct PageAssetInfo {
+        std::string image_entry;
+        std::string text_entry;
+        int width_px = 0;
+        int height_px = 0;
+        int dpi = 300;
+        bool has_embedded_text = false;
+    };
+    std::map<std::string, PageAssetInfo> assets_by_id;
     for (const auto& p : project_.pages) {
-        embedded_by_source[{p.source_id, p.source_page}] = p.has_embedded_text;
+        assets_by_id[p.id] = PageAssetInfo{p.image_entry, p.text_entry, p.width_px,
+                                           p.height_px,   p.dpi,        p.has_embedded_text};
     }
     OcrProjectDocument merged = next_project;
-    if (merged.sources.empty()) {
-        merged.sources = project_.sources;
-    }
-    if (merged.source_page_count <= 0) {
-        merged.source_page_count = project_.source_page_count;
-    }
-    normalize_project(merged);
+    merged.schema_version = kProjectSchemaVersion;
     for (auto& p : merged.pages) {
-        if (const auto it = embedded_by_source.find({p.source_id, p.source_page});
-            it != embedded_by_source.end()) {
-            p.has_embedded_text = it->second;
+        if (const auto it = assets_by_id.find(p.id); it != assets_by_id.end()) {
+            if (p.image_entry.empty()) {
+                p.image_entry = it->second.image_entry;
+            }
+            if (p.text_entry.empty() && it->second.has_embedded_text &&
+                p.image_entry == it->second.image_entry) {
+                p.text_entry = it->second.text_entry;
+                p.has_embedded_text = true;
+            }
+            if (p.width_px <= 0) {
+                p.width_px = it->second.width_px;
+            }
+            if (p.height_px <= 0) {
+                p.height_px = it->second.height_px;
+            }
+            if (p.dpi <= 0) {
+                p.dpi = it->second.dpi;
+            }
         }
     }
+    normalize_project(merged);
     project_ = std::move(merged);
 }
 
@@ -159,7 +170,8 @@ void OcrProjectSession::evict_cache_locked() {
 
 RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_id,
                                                        const std::string& kind, int dpi,
-                                                       bool apply_cleanup, int rev) {
+                                                       bool apply_cleanup, int rev,
+                                                       const std::string& area_id) {
     RenderedImageResponse resp;
     std::optional<OcrLogicalPage> page;
     std::optional<NormalizedRect> crop_rect;
@@ -194,6 +206,22 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
             for (const auto& p : project_.pages) {
                 if (p.id == page_id) {
                     page = p;
+                    if (kind == "area-png") {
+                        bool found_area = false;
+                        for (const auto& a : p.areas) {
+                            if (a.id == area_id) {
+                                crop_rect = a.rect;
+                                effective_cleanup =
+                                    a.type == "image" ? a.apply_page_cleanup : apply_cleanup;
+                                found_area = true;
+                                break;
+                            }
+                        }
+                        if (!found_area) {
+                            resp.error = "unknown areaId";
+                            return resp;
+                        }
+                    }
                     break;
                 }
             }
@@ -205,26 +233,28 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         return resp;
     }
 
-    int target_dpi = 150;
+    const bool lossless_png = (kind == "page-png" || kind == "area-png");
     int max_dim = 2400;
     int quality = 88;
     if (kind == "thumb") {
-        target_dpi = 72;
         max_dim = 160;
         quality = 78;
     } else if (kind == "cover") {
-        target_dpi = 150;
         max_dim = 640;
         quality = 85;
+    } else if (lossless_png) {
+        max_dim = 0;  // native full resolution lossless PNG for clipboard / export
     } else {
-        target_dpi = std::clamp(dpi > 0 ? dpi : 150, 72, 220);
-        max_dim = 2400;
+        const int req_dpi = std::clamp(dpi > 0 ? dpi : 150, 72, 220);
+        max_dim = req_dpi <= 110 ? 1400 : 2400;
         quality = 88;
     }
 
+    const std::string ext = lossless_png ? ".png" : ".jpg";
+    const std::string format = lossless_png ? "png" : "jpg";
     std::string key = sanitize_cache_token(kind) + "_" + sanitize_cache_token(effective_page_id) +
-                      "_r" + std::to_string(rev) + "_d" + std::to_string(target_dpi) + "_c" +
-                      (effective_cleanup ? "1" : "0");
+                      "_" + sanitize_cache_token(page->image_entry) + "_r" + std::to_string(rev) +
+                      "_m" + std::to_string(max_dim) + "_c" + (effective_cleanup ? "1" : "0");
     if (crop_rect.has_value()) {
         key += "_x" + std::to_string(static_cast<int>(crop_rect->x * 1000)) + "_" +
                std::to_string(static_cast<int>(crop_rect->y * 1000)) + "_" +
@@ -254,15 +284,14 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         }
     }
 
-    const std::string rel_file = "cache/" + key + ".jpg";
+    const std::string rel_file = "cache/" + key + ext;
     json req{{"op", "render"},
-             {"sourcePage", page->source_page},
-             {"dpi", target_dpi},
+             {"imageEntry", page->image_entry},
+             {"dpi", page->dpi},
              {"maxDim", max_dim},
-             {"format", "jpg"},
+             {"format", format},
              {"quality", quality},
              {"outFile", rel_file},
-             {"split", split_to_req_json(page->split)},
              {"transform", transform_to_req_json(page->transform)},
              {"cleanup", cleanup_to_req_json(page->cleanup)},
              {"applyCleanup", effective_cleanup}};
@@ -277,14 +306,15 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         return resp;
     }
 
-    const fs::path file_path = scratch_dir_ / "cache" / (key + ".jpg");
+    const fs::path file_path = scratch_dir_ / "cache" / (key + ext);
     try {
         resp.bytes = atomic_file::read_file(file_path);
     } catch (const std::exception& e) {
         resp.error = e.what();
         return resp;
     }
-    resp.content_type = reply.value("contentType", std::string("image/jpeg"));
+    resp.content_type = reply.value(
+        "contentType", lossless_png ? std::string("image/png") : std::string("image/jpeg"));
     resp.ok = true;
 
     {

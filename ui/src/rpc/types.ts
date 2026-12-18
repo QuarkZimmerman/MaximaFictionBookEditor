@@ -484,11 +484,13 @@ export interface Settings {
       useOcr: boolean;
     };
   };
-  /** Feature 020 (data-model.md §1.2): global OCR configuration (Settings -> OCR). */
+  /** Feature 020/025: global OCR configuration (Settings -> OCR). */
   ocr?: {
     folder: string;
     autoDetect: boolean;
     enabledLanguages: string[];
+    importDpiMode?: 'current' | 'fixed';
+    importDpi?: number;
   };
   /** Feature 025 (data-model.md §2.2): persistent Generate FB2 cross-page assembly defaults. */
   ocrEditor?: {
@@ -2651,6 +2653,66 @@ export interface RpcMethods {
       summary: OcrFb2AssemblySummary;
     }>;
   };
+  'ocrProject.inspectPdf': {
+    params: { path: string; password?: string };
+    result: MaybeJob<{
+      ok: boolean;
+      pages?: number;
+      needsPassword?: boolean;
+      wrongPassword?: boolean;
+      ownerPassword?: boolean;
+      metadata?: { title: string; author: string; lang: string };
+    }>;
+  };
+  'ocrProject.insertFiles': {
+    params: { sessionId: string; paths: string[]; insertIndex: number; password?: string };
+    result: MaybeJob<{
+      inserted: boolean;
+      needsPassword?: boolean;
+      wrongPassword?: boolean;
+      ownerPassword?: boolean;
+      failedPath?: string;
+      insertedPages?: OcrLogicalPage[];
+      project?: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.insertImageBytes': {
+    params: { sessionId: string; base64Png: string; insertIndex: number };
+    result: MaybeJob<{
+      inserted: boolean;
+      insertedPages: OcrLogicalPage[];
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.replacePageImage': {
+    params: { sessionId: string; pageId: string; path: string; clearAreas?: boolean };
+    result: MaybeJob<{
+      page: OcrLogicalPage;
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.splitPages': {
+    params: {
+      sessionId: string;
+      splits: { pageId: string; axis: 'vertical' | 'horizontal'; ratio: number }[];
+    };
+    result: MaybeJob<{
+      splitCount: number;
+      skippedWithAreas: string[];
+      replacedPages: { originalPageId: string; newPageIds: [string, string] }[];
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.exportPagePng': {
+    params: {
+      sessionId: string;
+      pageId: string;
+      targetPath: string;
+      applyTransforms?: boolean;
+      applyCleanup?: boolean;
+    };
+    result: MaybeJob<{ path: string; width: number; height: number }>;
+  };
   'ocrTemplates.list': {
     params: Record<string, never> | void;
     result: { templates: OcrAreaTemplate[] };
@@ -2752,6 +2814,11 @@ export interface OcrProjectSource {
 
 export interface OcrLogicalPage {
   id: string;
+  imageEntry?: string;
+  textEntry?: string;
+  widthPx?: number;
+  heightPx?: number;
+  dpi?: number;
   sourceId?: string;
   sourcePage: number;
   split: OcrPageSplit;
@@ -2770,7 +2837,7 @@ export interface OcrCoverTarget {
 }
 
 export interface OcrProjectDocument {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   sourceFileName: string;
   sourcePageCount: number;
   sources?: OcrProjectSource[];

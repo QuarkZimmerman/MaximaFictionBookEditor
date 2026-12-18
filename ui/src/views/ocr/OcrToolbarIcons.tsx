@@ -194,6 +194,23 @@ export function OcrIconPanelRight({ className }: IconProps) {
   );
 }
 
+export function OcrIconPanelBottom({ className }: IconProps) {
+  return (
+    <SvgIcon className={className}>
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1.2" />
+      <path d="M2 9.4h12" />
+    </SvgIcon>
+  );
+}
+
+export function OcrIconClose({ className }: IconProps) {
+  return (
+    <SvgIcon className={className}>
+      <path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6" />
+    </SvgIcon>
+  );
+}
+
 export function OcrIconStar({ className }: IconProps) {
   return (
     <SvgIcon className={className}>

@@ -54,6 +54,7 @@
     "batch.naming.patternPlaceholder",
     "ocrEditor.toolbar.actualSize",
     "ocrEditor.templatesDialog.colX",
-    "ocrEditor.templatesDialog.colY"
+    "ocrEditor.templatesDialog.colY",
+    "ocr.settings.importDpiUnit"
   ]
 }

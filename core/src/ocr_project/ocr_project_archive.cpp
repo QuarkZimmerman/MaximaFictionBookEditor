@@ -28,6 +28,7 @@ namespace fs = std::filesystem;
 
 constexpr std::uint64_t kMaxArchiveBytes = 2ull * 1024 * 1024 * 1024;  // 2 GiB
 constexpr std::uint64_t kMaxProjectXmlBytes = 128ull * 1024 * 1024;    // 128 MiB
+constexpr std::uint64_t kMaxPageTextJsonBytes = 64ull * 1024 * 1024;   // 64 MiB
 constexpr std::uint64_t kZipBombCheckFloor = 1ull * 1024 * 1024;       // 1 MiB
 constexpr std::uint64_t kMaxCompressionRatio = 100;
 constexpr std::size_t kStreamChunkBytes = 64 * 1024;
@@ -58,8 +59,18 @@ bool has_unsafe_entry_name(std::string_view name) {
     return false;
 }
 
+bool is_page_png_entry_path(std::string_view name) {
+    constexpr std::string_view kPrefix = "pages/";
+    constexpr std::string_view kSuffix = ".png";
+    if (name.size() <= kPrefix.size() + kSuffix.size()) {
+        return false;
+    }
+    return name.substr(0, kPrefix.size()) == kPrefix &&
+           name.substr(name.size() - kSuffix.size()) == kSuffix && name.back() != '/';
+}
+
 bool is_source_entry_path(std::string_view name) {
-    if (name == "source.pdf") {
+    if (is_page_png_entry_path(name) || name == "source.pdf") {
         return true;
     }
     constexpr std::string_view kPrefix = "sources/";
@@ -460,13 +471,20 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
         res.error = parsed.error;
         return res;
     }
-    if (parsed.project.sources.empty()) {
-        res.error = "project.xml declares no source files";
+    if (parsed.project.schema_version < 2) {
+        res.unsupported_version = true;
+        res.error =
+            "This .fb2ocr project uses an outdated pre-release schema (v1); please "
+            "re-import the original PDF.";
+        return res;
+    }
+    if (parsed.project.pages.empty()) {
+        res.error = "project.xml declares no pages";
         return res;
     }
 
-    // Resolve and extract every declared source file, enforcing total archive bounds and validating
-    // magic headers per declared media type.
+    // Extract every page PNG (verifying PNG signature + CRC + cumulative size) and every optional
+    // embedded text JSON sidecar into `extract_dir`.
     std::vector<fs::path> created_files;
     auto cleanup_extracted = [&] {
         std::error_code rm_ec;
@@ -476,55 +494,88 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
     };
 
     std::uint64_t total_extracted = xml_rec->uncompressed_size;
-    std::map<std::string, fs::path> extracted_map;
-    for (const auto& src : parsed.project.sources) {
-        if (has_unsafe_entry_name(src.entry) || src.entry == "project.xml" ||
-            src.entry.back() == '/') {
+    std::map<std::string, fs::path> extracted_pages;
+    std::map<std::string, fs::path> extracted_texts;
+    for (const auto& page : parsed.project.pages) {
+        if (has_unsafe_entry_name(page.image_entry) || !is_page_png_entry_path(page.image_entry)) {
             cleanup_extracted();
-            res.error = "project.xml declares unsafe source entry: " + src.entry;
+            res.error = "project.xml declares unsafe page image entry: " + page.image_entry;
             return res;
         }
-        const auto rec_it = by_name.find(src.entry);
+        const auto rec_it = by_name.find(page.image_entry);
         if (rec_it == by_name.end()) {
             cleanup_extracted();
-            res.error = "archive is missing declared source entry: " + src.entry;
+            res.error = "archive is missing page image entry: " + page.image_entry;
             return res;
         }
         const archive::SourceCdRecord* rec = rec_it->second;
         if (rec->uncompressed_size > kMaxArchiveBytes ||
             total_extracted > kMaxArchiveBytes - rec->uncompressed_size) {
             cleanup_extracted();
-            res.error = "extracted project sources exceed 2 GiB limit";
+            res.error = "extracted project pages exceed 2 GiB limit";
             return res;
         }
         total_extracted += rec->uncompressed_size;
 
-        const fs::path dst_path = extract_dir / platform::path_from_utf8(src.entry);
-        if (!stream_extract_entry_to_file(archive_path, *rec, dst_path, kMaxArchiveBytes,
+        const fs::path dst_png = extract_dir / platform::path_from_utf8(page.image_entry);
+        if (!stream_extract_entry_to_file(archive_path, *rec, dst_png, kMaxArchiveBytes,
                                           extract_err)) {
             cleanup_extracted();
             res.error = extract_err;
             return res;
         }
-        created_files.push_back(dst_path);
+        created_files.push_back(dst_png);
 
         std::string magic_err;
-        if (!validate_source_magic(dst_path, src.media_type, magic_err)) {
+        if (!validate_source_magic(dst_png, "image/png", magic_err)) {
             cleanup_extracted();
             res.error = magic_err;
             return res;
         }
-        extracted_map[src.id] = dst_path;
+        extracted_pages[page.id] = dst_png;
+
+        if (!page.text_entry.empty()) {
+            if (has_unsafe_entry_name(page.text_entry) || page.text_entry.rfind("pages/", 0) != 0 ||
+                page.text_entry.back() == '/') {
+                cleanup_extracted();
+                res.error = "project.xml declares unsafe page text entry: " + page.text_entry;
+                return res;
+            }
+            const auto txt_it = by_name.find(page.text_entry);
+            if (txt_it == by_name.end()) {
+                cleanup_extracted();
+                res.error = "archive is missing page text entry: " + page.text_entry;
+                return res;
+            }
+            const archive::SourceCdRecord* trec = txt_it->second;
+            if (trec->uncompressed_size > kMaxPageTextJsonBytes ||
+                total_extracted > kMaxArchiveBytes - trec->uncompressed_size) {
+                cleanup_extracted();
+                res.error = "page embedded text entry exceeds size limit";
+                return res;
+            }
+            total_extracted += trec->uncompressed_size;
+            const fs::path dst_txt = extract_dir / platform::path_from_utf8(page.text_entry);
+            if (!stream_extract_entry_to_file(archive_path, *trec, dst_txt, kMaxPageTextJsonBytes,
+                                              extract_err)) {
+                cleanup_extracted();
+                res.error = extract_err;
+                return res;
+            }
+            created_files.push_back(dst_txt);
+            extracted_texts[page.id] = dst_txt;
+        }
     }
 
     res.ok = true;
     res.project = std::move(parsed.project);
-    res.extracted_sources = std::move(extracted_map);
+    res.extracted_pages = std::move(extracted_pages);
+    res.extracted_texts = std::move(extracted_texts);
     return res;
 }
 
 bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocument& input_project,
-                              const std::map<std::string, fs::path>& source_disk_paths,
+                              const fs::path& assets_root,
                               const std::optional<fs::path>& previous_archive_path,
                               std::string& error_out, std::uint64_t& bytes_written_out,
                               const SaveProgressFn& on_progress, const SaveCancelFn& is_cancelled) {
@@ -532,15 +583,12 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
     const std::string target_label = platform::utf8_from_path(target_path);
 
     OcrProjectDocument project = input_project;
+    project.schema_version = kProjectSchemaVersion;
     normalize_project(project);
-    // Upgrade legacy top-level `source.pdf` entry names to canonical `sources/s_1.pdf` on save so
-    // every saved archive follows the multi-source `sources/` layout cleanly.
-    for (auto& src : project.sources) {
-        if (src.entry == "source.pdf") {
-            src.entry = "sources/" + src.id + ".pdf";
-        }
+    if (project.pages.empty()) {
+        error_out = "cannot save an OCR project with no pages";
+        return false;
     }
-    normalize_project(project);
 
     // Serialize and self-verify project.xml with hardened libxml2 before touching disk.
     const std::string xml_bytes = serialize_project_xml(project);
@@ -550,8 +598,8 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
         return false;
     }
 
-    // Index cleanly stored entries in `previous_archive_path` (if available) for zero-copy 64 KiB
-    // raw pass-through per source file.
+    // Index STORE entries in `previous_archive_path` (if available) for zero-copy 64 KiB raw
+    // pass-through. Safe because every page image_entry UUID is immutable once written.
     std::ifstream prev_stream;
     std::map<std::string, archive::SourceCdRecord> prev_stored_records;
     if (previous_archive_path.has_value()) {
@@ -582,61 +630,75 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
 
     struct WritePlan {
         std::string target_entry;
+        bool deflate = false;
         const archive::SourceCdRecord* raw_rec = nullptr;
         fs::path disk_path;
     };
     std::vector<WritePlan> plans;
-    plans.reserve(project.sources.size());
+    plans.reserve(project.pages.size() * 2);
 
     std::uint64_t total_bytes = xml_bytes.size();
     bool uses_prev_stream = false;
 
-    for (const auto& src : project.sources) {
-        WritePlan plan;
-        plan.target_entry = src.entry;
-
-        if (const auto it = prev_stored_records.find(src.entry); it != prev_stored_records.end()) {
-            plan.raw_rec = &it->second;
+    for (const auto& page : project.pages) {
+        // 1. Lossless PNG stored without recompression (ZIP method 0 / STORE).
+        WritePlan img_plan;
+        img_plan.target_entry = page.image_entry;
+        img_plan.deflate = false;
+        if (const auto it = prev_stored_records.find(page.image_entry);
+            it != prev_stored_records.end()) {
+            img_plan.raw_rec = &it->second;
             total_bytes += it->second.compressed_size;
             uses_prev_stream = true;
-        } else if (project.sources.size() == 1 && src.media_type == "application/pdf") {
-            if (const auto legacy_it = prev_stored_records.find("source.pdf");
-                legacy_it != prev_stored_records.end()) {
-                plan.raw_rec = &legacy_it->second;
-                total_bytes += legacy_it->second.compressed_size;
-                uses_prev_stream = true;
-            }
-        }
-
-        if (plan.raw_rec == nullptr) {
-            const auto disk_it = source_disk_paths.find(src.id);
-            if (disk_it == source_disk_paths.end()) {
-                if (prev_stream.is_open()) {
-                    prev_stream.close();
-                }
-                error_out = "source file is unavailable on disk: " + src.id;
-                return false;
-            }
+        } else {
+            const fs::path disk = assets_root / platform::path_from_utf8(page.image_entry);
             std::error_code ec;
-            if (!fs::is_regular_file(disk_it->second, ec)) {
+            if (!fs::is_regular_file(disk, ec)) {
                 if (prev_stream.is_open()) {
                     prev_stream.close();
                 }
-                error_out = "source file is unavailable on disk: " + src.file_name;
+                error_out = "page image file is unavailable on disk: " + page.image_entry;
                 return false;
             }
-            const auto file_sz = fs::file_size(disk_it->second, ec);
+            const auto file_sz = fs::file_size(disk, ec);
             if (ec) {
                 if (prev_stream.is_open()) {
                     prev_stream.close();
                 }
-                error_out = "cannot read source file size: " + src.file_name;
+                error_out = "cannot read page image size: " + page.image_entry;
                 return false;
             }
-            plan.disk_path = disk_it->second;
+            img_plan.disk_path = disk;
             total_bytes += static_cast<std::uint64_t>(file_sz);
         }
-        plans.push_back(std::move(plan));
+        plans.push_back(std::move(img_plan));
+
+        // 2. Optional embedded text sidecar JSON (DEFLATE).
+        if (page.has_embedded_text && !page.text_entry.empty()) {
+            const fs::path disk = assets_root / platform::path_from_utf8(page.text_entry);
+            std::error_code ec;
+            if (!fs::is_regular_file(disk, ec)) {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "page embedded text file is unavailable on disk: " + page.text_entry;
+                return false;
+            }
+            const auto file_sz = fs::file_size(disk, ec);
+            if (ec) {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "cannot read page embedded text size: " + page.text_entry;
+                return false;
+            }
+            WritePlan txt_plan;
+            txt_plan.target_entry = page.text_entry;
+            txt_plan.deflate = true;
+            txt_plan.disk_path = disk;
+            total_bytes += static_cast<std::uint64_t>(file_sz);
+            plans.push_back(std::move(txt_plan));
+        }
     }
 
     if (!uses_prev_stream && prev_stream.is_open()) {
@@ -673,7 +735,7 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
                                                           : plan.target_entry;
                     writer.write_raw_from_source(prev_stream, *plan.raw_rec, override_name);
                 } else {
-                    writer.write_disk_file(plan.target_entry, /*deflate=*/false, plan.disk_path);
+                    writer.write_disk_file(plan.target_entry, plan.deflate, plan.disk_path);
                 }
             }
             writer.finish();

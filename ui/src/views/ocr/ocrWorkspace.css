@@ -100,6 +100,18 @@
   filter: grayscale(0.65);
 }
 
+.mfbe-ocr-page-row-dragging {
+  opacity: 0.45;
+}
+
+.mfbe-ocr-page-row-drop-before {
+  box-shadow: inset 0 3px 0 var(--mfbe-color-accent);
+}
+
+.mfbe-ocr-page-row-drop-after {
+  box-shadow: inset 0 -3px 0 var(--mfbe-color-accent);
+}
+
 .mfbe-ocr-page-thumb-frame {
   flex: 0 0 76px;
   width: 76px;
@@ -258,6 +270,7 @@
   border-radius: 4px;
   background: var(--mfbe-color-bg);
   color: var(--mfbe-color-fg);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -373,14 +386,15 @@
   margin-left: auto;
 }
 
-/* Joined segmented control for mutually exclusive view/pointer modes */
+/* Recessed pill-track switch for mutually exclusive view/pointer modes (distinct from bordered push buttons and flat underline tabs) */
 .mfbe-ocr-segmented {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--mfbe-color-border-strong);
-  border-radius: 4px;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--mfbe-color-border);
+  border-radius: 6px;
   background: var(--mfbe-color-chrome-bg-2);
-  overflow: hidden;
 }
 
 .mfbe-ocr-seg-btn {
@@ -388,34 +402,32 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 23px;
+  height: 21px;
   padding: 0 8px;
   border: 0;
-  border-right: 1px solid var(--mfbe-color-border);
+  border-radius: 4px;
   background: transparent;
-  color: var(--mfbe-color-fg);
+  color: var(--mfbe-color-fg-muted);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
 }
 
-.mfbe-ocr-seg-btn:last-child {
-  border-right: 0;
-}
-
-.mfbe-ocr-seg-btn:hover:not(:disabled) {
+.mfbe-ocr-seg-btn:hover:not(:disabled):not(.mfbe-ocr-seg-btn-active) {
   background: var(--mfbe-color-button-hover);
+  color: var(--mfbe-color-fg);
 }
 
 .mfbe-ocr-seg-btn:focus-visible {
   outline: 2px solid var(--mfbe-color-accent);
-  outline-offset: -2px;
+  outline-offset: -1px;
 }
 
 .mfbe-ocr-seg-btn-active {
   background: var(--mfbe-color-accent);
   color: var(--mfbe-color-on-accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
 .mfbe-ocr-seg-btn-active:hover:not(:disabled) {
@@ -1017,11 +1029,10 @@
 .mfbe-ocr-verify-header {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--mfbe-color-border);
   background: var(--mfbe-color-chrome-bg);
 }
@@ -1030,18 +1041,62 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .mfbe-ocr-verify-title {
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.mfbe-ocr-verify-controls {
+/* VS Code / Visual Studio style borderless icon-only pane chrome (dock right / dock bottom / close) */
+.mfbe-ocr-pane-chrome {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.mfbe-ocr-pane-chrome-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mfbe-color-fg-muted);
+  cursor: pointer;
+}
+
+.mfbe-ocr-pane-chrome-btn:hover:not(:disabled) {
+  background: var(--mfbe-color-button-hover);
+  color: var(--mfbe-color-fg);
+}
+
+.mfbe-ocr-pane-chrome-btn-active {
+  background: var(--mfbe-color-accent-soft);
+  color: var(--mfbe-color-accent);
+}
+
+.mfbe-ocr-pane-chrome-btn:focus-visible {
+  outline: 2px solid var(--mfbe-color-accent);
+  outline-offset: -1px;
+}
+
+/* Dedicated compact action strip directly below the Verification Pane header */
+.mfbe-ocr-verify-actions-bar {
+  flex: 0 0 auto;
+  display: flex;
   flex-wrap: wrap;
-  gap: 3px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--mfbe-color-border);
+  background: var(--mfbe-color-chrome-bg-2);
 }
 
 .mfbe-ocr-verify-body {
@@ -1167,9 +1222,46 @@
 .mfbe-ocr-verify-source-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 6px;
+  border-bottom: 1px solid var(--mfbe-color-border);
+  padding-bottom: 2px;
+}
+
+/* Flat underline content tabs inside Verification cards (Recognized | Embedded) */
+.mfbe-ocr-inline-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.mfbe-ocr-inline-tab {
+  position: relative;
+  padding: 3px 8px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--mfbe-color-fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  margin-bottom: -3px;
+}
+
+.mfbe-ocr-inline-tab:hover:not(.mfbe-ocr-inline-tab-active) {
+  color: var(--mfbe-color-fg);
+}
+
+.mfbe-ocr-inline-tab-active {
+  color: var(--mfbe-color-fg);
+  font-weight: 600;
+  border-bottom-color: var(--mfbe-color-accent);
+}
+
+.mfbe-ocr-inline-tab:focus-visible {
+  outline: 2px solid var(--mfbe-color-accent);
+  outline-offset: -2px;
 }
 
 .mfbe-ocr-verify-embedded-wrap {

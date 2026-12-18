@@ -53,6 +53,7 @@ import type {
   OcrUncertainWord,
 } from '@/rpc/types';
 
+import { OcrIconClose, OcrIconPanelBottom, OcrIconPanelRight } from './OcrToolbarIcons';
 import {
   buildVerificationHighlights,
   findMisspelledTokenAtPointer,
@@ -651,7 +652,7 @@ function VerificationCard({
           data-testid={`ocr-verify-embedded-bar-${area.id}`}
         >
           <div
-            className="mfbe-ocr-segmented"
+            className="mfbe-ocr-inline-tabs"
             role="tablist"
             aria-label={t('ocrEditor.verification.sourceSwitcherAria')}
           >
@@ -659,7 +660,7 @@ function VerificationCard({
               type="button"
               role="tab"
               aria-selected={effectiveViewMode === 'recognized'}
-              className={`mfbe-ocr-seg-btn${effectiveViewMode === 'recognized' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              className={`mfbe-ocr-inline-tab${effectiveViewMode === 'recognized' ? ' mfbe-ocr-inline-tab-active' : ''}`}
               data-testid={`ocr-verify-tab-recognized-${area.id}`}
               {...tip(t('tip.ocrEditor.verificationTabRecognized'))}
               onClick={(event) => {
@@ -673,7 +674,7 @@ function VerificationCard({
               type="button"
               role="tab"
               aria-selected={effectiveViewMode === 'embedded'}
-              className={`mfbe-ocr-seg-btn${effectiveViewMode === 'embedded' ? ' mfbe-ocr-seg-btn-active' : ''}`}
+              className={`mfbe-ocr-inline-tab${effectiveViewMode === 'embedded' ? ' mfbe-ocr-inline-tab-active' : ''}`}
               data-testid={`ocr-verify-tab-embedded-${area.id}`}
               {...tip(t('tip.ocrEditor.verificationTabEmbedded'))}
               onClick={(event) => {
@@ -902,71 +903,75 @@ export function OcrVerificationPane() {
           ) : null}
         </div>
 
-        <div className="mfbe-ocr-verify-controls">
+        <div
+          className="mfbe-ocr-pane-chrome"
+          role="group"
+          aria-label={t('ocrEditor.verification.dockControlsAria')}
+        >
           <button
             type="button"
-            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-            disabled={runLocked || pendingRecognitionCount === 0}
-            data-testid="ocr-verify-recognize-all"
-            {...tip(
-              pendingRecognitionCount > 0
-                ? t('tip.ocrEditor.recognizeAllPending', { count: pendingRecognitionCount })
-                : `${t('tip.ocrEditor.recognizeAllPendingNone')} ${t('ocrEditor.unavailable.noPendingRecognition')}`,
-            )}
-            onClick={() => void recognizePendingOnPage(ctx, page.id)}
+            className={`mfbe-ocr-pane-chrome-btn${dock === 'side' ? ' mfbe-ocr-pane-chrome-btn-active' : ''}`}
+            aria-label={t('ocrEditor.verification.dockSide')}
+            aria-pressed={dock === 'side'}
+            data-testid="ocr-dock-side"
+            {...tip(t('tip.ocrEditor.dockSide'))}
+            onClick={() => toggleVerificationDock(services.store, 'side')}
           >
-            {t('ocrEditor.verification.recognizeAll')}
+            <OcrIconPanelRight />
           </button>
           <button
             type="button"
-            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-            disabled={runLocked || projectUncertainTotal === 0}
-            data-testid="ocr-next-uncertain"
-            {...tip(
-              projectUncertainTotal > 0
-                ? t('tip.ocrEditor.nextUncertain')
-                : `${t('tip.ocrEditor.nextUncertain')} ${t('ocrEditor.unavailable.noUncertainWords')}`,
-            )}
-            onClick={() => jumpToNextUncertainWord(ctx)}
+            className={`mfbe-ocr-pane-chrome-btn${dock === 'bottom' ? ' mfbe-ocr-pane-chrome-btn-active' : ''}`}
+            aria-label={t('ocrEditor.verification.dockBottom')}
+            aria-pressed={dock === 'bottom'}
+            data-testid="ocr-dock-bottom"
+            {...tip(t('tip.ocrEditor.dockBottom'))}
+            onClick={() => toggleVerificationDock(services.store, 'bottom')}
           >
-            {t('ocrEditor.verification.nextUncertain')}
+            <OcrIconPanelBottom />
           </button>
-          <div
-            className="mfbe-ocr-segmented"
-            role="group"
-            aria-label={t('ocrEditor.verification.title')}
+          <button
+            type="button"
+            className="mfbe-ocr-pane-chrome-btn"
+            aria-label={t('ocrEditor.verification.dockHide')}
+            data-testid="ocr-dock-hide"
+            {...tip(t('tip.ocrEditor.dockHide'))}
+            onClick={() => toggleVerificationDock(services.store, 'hidden')}
           >
-            <button
-              type="button"
-              className={`mfbe-ocr-seg-btn${dock === 'side' ? ' mfbe-ocr-seg-btn-active' : ''}`}
-              aria-pressed={dock === 'side'}
-              data-testid="ocr-dock-side"
-              {...tip(t('tip.ocrEditor.dockSide'))}
-              onClick={() => toggleVerificationDock(services.store, 'side')}
-            >
-              {t('ocrEditor.verification.dockSide')}
-            </button>
-            <button
-              type="button"
-              className={`mfbe-ocr-seg-btn${dock === 'bottom' ? ' mfbe-ocr-seg-btn-active' : ''}`}
-              aria-pressed={dock === 'bottom'}
-              data-testid="ocr-dock-bottom"
-              {...tip(t('tip.ocrEditor.dockBottom'))}
-              onClick={() => toggleVerificationDock(services.store, 'bottom')}
-            >
-              {t('ocrEditor.verification.dockBottom')}
-            </button>
-            <button
-              type="button"
-              className="mfbe-ocr-seg-btn"
-              data-testid="ocr-dock-hide"
-              {...tip(t('tip.ocrEditor.dockHide'))}
-              onClick={() => toggleVerificationDock(services.store, 'hidden')}
-            >
-              {t('ocrEditor.verification.dockHide')}
-            </button>
-          </div>
+            <OcrIconClose />
+          </button>
         </div>
+      </div>
+
+      <div className="mfbe-ocr-verify-actions-bar" data-testid="ocr-verify-actions-bar">
+        <button
+          type="button"
+          className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+          disabled={runLocked || pendingRecognitionCount === 0}
+          data-testid="ocr-verify-recognize-all"
+          {...tip(
+            pendingRecognitionCount > 0
+              ? t('tip.ocrEditor.recognizeAllPending', { count: pendingRecognitionCount })
+              : `${t('tip.ocrEditor.recognizeAllPendingNone')} ${t('ocrEditor.unavailable.noPendingRecognition')}`,
+          )}
+          onClick={() => void recognizePendingOnPage(ctx, page.id)}
+        >
+          {t('ocrEditor.verification.recognizeAll')}
+        </button>
+        <button
+          type="button"
+          className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+          disabled={runLocked || projectUncertainTotal === 0}
+          data-testid="ocr-next-uncertain"
+          {...tip(
+            projectUncertainTotal > 0
+              ? t('tip.ocrEditor.nextUncertain')
+              : `${t('tip.ocrEditor.nextUncertain')} ${t('ocrEditor.unavailable.noUncertainWords')}`,
+          )}
+          onClick={() => jumpToNextUncertainWord(ctx)}
+        >
+          {t('ocrEditor.verification.nextUncertain')}
+        </button>
       </div>
 
       <div className="mfbe-ocr-verify-body" data-testid="ocr-verify-body">

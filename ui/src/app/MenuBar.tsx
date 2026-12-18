@@ -65,6 +65,8 @@ interface ResolvedItem {
   checked: boolean;
   /** Command has a checked state (toggle). */
   toggle: boolean;
+  /** Indicator style for checkable items (`checkbox` ✓ vs mutually exclusive `radio` ●). */
+  checkStyle: 'checkbox' | 'radio';
   hotkey: string | undefined;
   /** The icon left of the name (feature 007): a command's or a submenu's own. */
   icon?: MenuIcon;
@@ -130,6 +132,7 @@ function resolveItems(
         enabled: false,
         checked: false,
         toggle: false,
+        checkStyle: 'checkbox',
         hotkey: undefined,
       });
       return;
@@ -155,6 +158,7 @@ function resolveItems(
         enabled,
         checked: command ? services.commands.isChecked(spec.commandId, ctx) : false,
         toggle: command?.checked !== undefined,
+        checkStyle: command?.checkStyle ?? 'checkbox',
         hotkey: services.hotkeys.display(spec.commandId),
         ...(spec.icon ? { icon: spec.icon } : {}),
         title: command && reason ? unavailableTitle(command, reason, t) : undefined,
@@ -185,6 +189,7 @@ function resolveItems(
         enabled,
         checked: false,
         toggle: false,
+        checkStyle: 'checkbox',
         hotkey: undefined,
         ...(spec.icon ? { icon: spec.icon } : {}),
         title: reason ?? undefined,
@@ -201,6 +206,7 @@ function resolveItems(
       enabled: false,
       checked: false,
       toggle: false,
+      checkStyle: 'checkbox',
       hotkey: undefined,
     });
   });
@@ -237,6 +243,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
   /** Set by a key that moved a highlight: the highlighted item is scrolled into view. */
   const revealHighlight = useRef(false);
 
+  const resolveDeps: ResolveDeps = { services, ctx, t, dynamicItems };
   const visibleMenus = menus.filter((m) => !m.visible || m.visible(ctx));
   const openMenu = visibleMenus.find((m) => m.id === openMenuId) ?? null;
   const activeOpenMenuId = openMenu ? openMenu.id : null;
@@ -244,7 +251,6 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
   useEffect(() => {
     if (openDynamic) onOpenDynamic?.(openDynamic);
   }, [openDynamic, onOpenDynamic]);
-  const resolveDeps: ResolveDeps = { services, ctx, t, dynamicItems };
   const openItems = openMenu
     ? resolveItems(openMenu.id, openMenu.items, openMenu.dynamic, resolveDeps)
     : [];
@@ -568,7 +574,13 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       return (
         <div
           key={item.testId}
-          role={item.toggle ? 'menuitemcheckbox' : 'menuitem'}
+          role={
+            item.toggle
+              ? item.checkStyle === 'radio'
+                ? 'menuitemradio'
+                : 'menuitemcheckbox'
+              : 'menuitem'
+          }
           aria-checked={item.toggle ? item.checked : undefined}
           aria-disabled={!item.enabled || undefined}
           title={item.title}
@@ -585,6 +597,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
             .join(' ')}
           data-testid={item.testId}
           data-checked={item.checked || undefined}
+          data-check-style={item.toggle ? item.checkStyle : undefined}
           onMouseMove={() => onItemPointerMove(item, index, inSubmenu)}
           onClick={(event) => {
             event.preventDefault();
@@ -592,7 +605,12 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
             activate(item, index, inSubmenu);
           }}
         >
-          <MenuItemSlot checked={item.checked} checkable={item.toggle} icon={item.icon} />
+          <MenuItemSlot
+            checked={item.checked}
+            checkable={item.toggle}
+            checkStyle={item.checkStyle}
+            icon={item.icon}
+          />
           <span className="mfbe-menu-label">
             <AcceleratedLabel text={item.label} index={item.acceleratorIndex} />
           </span>

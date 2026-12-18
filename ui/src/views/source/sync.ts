@@ -643,6 +643,7 @@ export function registerViewCommands(registry: CommandRegistry): void {
       descriptionKey: `cmd.view.${view}.description`,
       icon: VIEW_ICONS[view],
       checked: (ctx) => ctx.store.getState().activeView === view,
+      checkStyle: 'radio',
       async run(ctx) {
         await requestViewSwitch(ctx, view);
       },

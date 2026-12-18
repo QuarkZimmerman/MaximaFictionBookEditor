@@ -8,13 +8,15 @@
 
 import { resolveToken } from '@/rpc/client';
 
-export type OcrRenderKind = 'thumb' | 'page' | 'cover';
+export type OcrRenderKind = 'thumb' | 'page' | 'cover' | 'page-png' | 'area-png';
 
 export interface OcrRenderUrlOptions {
   /** Requested render DPI for `page` renders (`72..220`). */
   dpi?: number;
   /** Whether to apply non-destructive scan cleanup filters (`true` -> `1`, `false` -> `0`). */
   cleanup?: boolean;
+  /** Required when `kind === 'area-png'`. */
+  areaId?: string;
   /** Optional base URL override (defaults to `import.meta.env.BASE_URL`). */
   baseUrl?: string;
 }
@@ -40,6 +42,9 @@ export function ocrRenderUrl(
   }
   if (opts.cleanup !== undefined) {
     params.set('cleanup', opts.cleanup ? '1' : '0');
+  }
+  if (opts.areaId) {
+    params.set('areaId', opts.areaId);
   }
   const token = resolveToken();
   if (token) {
