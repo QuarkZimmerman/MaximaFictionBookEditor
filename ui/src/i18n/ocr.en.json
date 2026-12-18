@@ -52,7 +52,7 @@
       "folderMissing": "The chosen OCR folder {{path}} does not exist; default and bundled folders are used.",
       "folderUnreadable": "The chosen OCR folder {{path}} cannot be read; default and bundled folders are used.",
       "recognitionGroup": "Recognition",
-      "importDpiGroup": "Manual OCR import & default view",
+      "importDpiGroup": "Manual OCR import and default view",
       "importDpiCurrent": "Current (native PDF / image DPI)",
       "importDpiFixed": "Fixed DPI:",
       "importDpiUnit": "DPI",

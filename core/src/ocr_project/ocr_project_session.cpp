@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <system_error>
 
 namespace mfbe::ocr_project {
@@ -231,6 +232,32 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
     if (!page.has_value()) {
         resp.error = "unknown pageId";
         return resp;
+    }
+
+    // Fast path: untransformed full-page views (`page` / `page-png`) serve the stored lossless PNG
+    // directly from scratch without queueing behind sidebar thumbnails on the single worker.
+    const bool identity_transform =
+        page->transform.rotation_cw == 0 && std::abs(page->transform.skew_deg) < 0.01 &&
+        page->transform.crop.left < 1e-4 && page->transform.crop.top < 1e-4 &&
+        page->transform.crop.right < 1e-4 && page->transform.crop.bottom < 1e-4;
+    const bool cleanup_active =
+        effective_cleanup &&
+        (page->cleanup.background_norm || page->cleanup.despeckle || page->cleanup.invert ||
+         page->cleanup.brightness != 0 || page->cleanup.contrast != 0);
+    if ((kind == "page" || kind == "page-png") && !crop_rect.has_value() && identity_transform &&
+        !cleanup_active && !page->image_entry.empty()) {
+        const fs::path raw_png = scratch_dir_ / platform::path_from_utf8(page->image_entry);
+        std::error_code ec;
+        if (fs::is_regular_file(raw_png, ec)) {
+            try {
+                resp.bytes = atomic_file::read_file(raw_png);
+                resp.content_type = "image/png";
+                resp.ok = true;
+                return resp;
+            } catch (...) {
+                // Fall through to worker render if direct read fails.
+            }
+        }
     }
 
     const bool lossless_png = (kind == "page-png" || kind == "area-png");
