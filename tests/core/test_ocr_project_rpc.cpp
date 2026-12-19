@@ -306,12 +306,16 @@ TEST_CASE(
     const fs::path text_pdf = ocr_fixture("clean-ocr-layer.pdf");
     REQUIRE(fs::is_regular_file(text_pdf));
 
-    // 1. inspectPdf reports page count without opening a session.
-    const json inspected =
-        fx.run_job("ocrProject.inspectPdf", {{"path", platform::utf8_from_path(text_pdf)}});
-    REQUIRE(inspected.contains("result"));
-    CHECK(inspected["result"].value("ok", false));
-    CHECK(inspected["result"].value("pages", 0) >= 1);
+    // 1. inspectPdf reports page count without opening a session (repeated calls exercise
+    // short-lived child pipe-drain after exit).
+    for (int iter = 0; iter < 5; ++iter) {
+        const json inspected =
+            fx.run_job("ocrProject.inspectPdf", {{"path", platform::utf8_from_path(text_pdf)}});
+        INFO("inspectPdf iter " << iter << ": " << inspected.dump());
+        REQUIRE(inspected.contains("result"));
+        CHECK(inspected["result"].value("ok", false));
+        CHECK(inspected["result"].value("pages", 0) >= 1);
+    }
 
     // 2. Fixed DPI setting controls rasterization resolution (150 DPI < 300 DPI).
     REQUIRE(fx.call("settings.set",

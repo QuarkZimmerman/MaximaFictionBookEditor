@@ -281,6 +281,21 @@ std::unique_ptr<ReaderProcess> ReaderProcess::start(const ReaderOptions& o, std:
 
 bool ReaderProcess::next_event(std::string& line, std::chrono::milliseconds wait) {
     const auto until = std::chrono::steady_clock::now() + wait;
+    auto drain_pipe = [&]() -> bool {
+        DWORD available = 0;
+        if (!impl_->out_read ||
+            !PeekNamedPipe(impl_->out_read, nullptr, 0, nullptr, &available, nullptr) ||
+            available == 0) {
+            return false;
+        }
+        std::string chunk(available, '\0');
+        DWORD got = 0;
+        if (ReadFile(impl_->out_read, chunk.data(), available, &got, nullptr) && got > 0) {
+            impl_->buffer.append(chunk.data(), got);
+            return true;
+        }
+        return false;
+    };
     for (;;) {
         if (const auto nl = impl_->buffer.find('\n'); nl != std::string::npos) {
             line = impl_->buffer.substr(0, nl);
@@ -288,18 +303,16 @@ bool ReaderProcess::next_event(std::string& line, std::chrono::milliseconds wait
             impl_->last = std::chrono::steady_clock::now();
             return true;
         }
-        DWORD available = 0;
-        if (impl_->out_read &&
-            PeekNamedPipe(impl_->out_read, nullptr, 0, nullptr, &available, nullptr) &&
-            available > 0) {
-            std::string chunk(available, '\0');
-            DWORD got = 0;
-            ReadFile(impl_->out_read, chunk.data(), available, &got, nullptr);
-            impl_->buffer.append(chunk.data(), got);
+        if (drain_pipe()) {
             continue;
         }
         reap(false);
         if (end_ != ReaderEnd::running) {
+            // Re-check the pipe after process exit so a final event written between
+            // PeekNamedPipe and WaitForSingleObject is never dropped.
+            if (drain_pipe()) {
+                continue;
+            }
             return false;
         }
         if (std::chrono::steady_clock::now() - impl_->last > impl_->silence) {
@@ -549,7 +562,9 @@ bool ReaderProcess::next_event(std::string& line, std::chrono::milliseconds wait
         }
         if (impl_->out_fd >= 0) {
             pollfd p{impl_->out_fd, POLLIN, 0};
-            const int pr = poll(&p, 1, 20);
+            // After the child has been reaped, drain any bytes still buffered in the pipe with a
+            // zero timeout so a short-lived child's final event is never dropped.
+            const int pr = poll(&p, 1, end_ == ReaderEnd::running ? 20 : 0);
             if (pr > 0) {
                 char chunk[65536];
                 const ssize_t n = read(impl_->out_fd, chunk, sizeof chunk);
@@ -567,11 +582,21 @@ bool ReaderProcess::next_event(std::string& line, std::chrono::milliseconds wait
                     impl_->in_fd = -1;
                 }
                 impl_->eof_at = std::chrono::steady_clock::now();
+                continue;
+            }
+            if (end_ != ReaderEnd::running) {
+                close(impl_->out_fd);
+                impl_->out_fd = -1;
+                return false;
             }
         }
         check_limits();
         reap(false);
         if (end_ != ReaderEnd::running) {
+            // Drain unread pipe bytes when the child exited between poll() timing out and reap().
+            if ((end_ == ReaderEnd::exited || end_ == ReaderEnd::crashed) && impl_->out_fd >= 0) {
+                continue;
+            }
             return false;
         }
         const auto now = std::chrono::steady_clock::now();
