@@ -12,7 +12,6 @@
 #include <mfbe/version.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -44,9 +43,11 @@ struct BatchFixture {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (std::chrono::steady_clock::now() < deadline) {
             auto msg = ws.receive_json(10000);
-            if (!msg) break;
+            if (!msg)
+                break;
             const std::string name = msg->value("method", "");
-            if ((name == "job.done" || name == "job.failed") && (*msg)["params"]["jobId"] == job_id) {
+            if ((name == "job.done" || name == "job.failed") &&
+                (*msg)["params"]["jobId"] == job_id) {
                 json result = (*msg)["params"];
                 result["event"] = name;
                 return result;
@@ -100,12 +101,13 @@ TEST_CASE("doc.open and doc.save with ephemeral: true leave Recent files and pos
     const json document = opened["document"];
 
     const fs::path bare_out = f.work.path() / "saved.fb2";
-    const json saved = f.call_maybe_job("doc.save", json{{"docId", doc_id},
-                                                         {"document", document},
-                                                         {"path", platform::utf8_from_path(bare_out)},
-                                                         {"encoding", "utf-8"},
-                                                         {"force", true},
-                                                         {"ephemeral", true}});
+    const json saved =
+        f.call_maybe_job("doc.save", json{{"docId", doc_id},
+                                          {"document", document},
+                                          {"path", platform::utf8_from_path(bare_out)},
+                                          {"encoding", "utf-8"},
+                                          {"force", true},
+                                          {"ephemeral", true}});
     REQUIRE(saved.contains("path"));
     CHECK(fs::exists(bare_out));
 
@@ -148,9 +150,10 @@ TEST_CASE("batch.scan, batch.claimTarget, batch.releaseTarget, batch.writeReport
     const json active = f.ws.call("doc.open", json{{"path", platform::utf8_from_path(book_a)}});
     const std::string open_doc_id = active["result"]["document"]["docId"];
 
-    const json scan_start = f.ws.call("batch.scan", json{{"direction", "fb2ToExport"},
-                                                         {"sourceDir", platform::utf8_from_path(src_dir)},
-                                                         {"includeSubfolders", true}});
+    const json scan_start =
+        f.ws.call("batch.scan", json{{"direction", "fb2ToExport"},
+                                     {"sourceDir", platform::utf8_from_path(src_dir)},
+                                     {"includeSubfolders", true}});
     REQUIRE(scan_start.contains("result"));
     const json scan_done = f.wait_job(scan_start["result"]["jobId"]);
     REQUIRE(scan_done["event"] == "job.done");
@@ -158,40 +161,41 @@ TEST_CASE("batch.scan, batch.claimTarget, batch.releaseTarget, batch.writeReport
     REQUIRE(scan_done["result"]["items"].size() == 2);
 
     // Self-overwrite refusal.
-    const json self_claim = f.ws.call(
-        "batch.claimTarget", json{{"runId", run_id},
-                                  {"sourcePath", platform::utf8_from_path(book_b)},
-                                  {"targetPath", platform::utf8_from_path(book_b)},
-                                  {"overwrite", true}});
+    const json self_claim =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
+                                            {"sourcePath", platform::utf8_from_path(book_b)},
+                                            {"targetPath", platform::utf8_from_path(book_b)},
+                                            {"overwrite", true}});
     CHECK(self_claim["result"]["status"] == "failed");
     CHECK(self_claim["result"]["reason"] == "targetIsSource");
 
     // Open-book overwrite refusal.
-    const json open_claim = f.ws.call(
-        "batch.claimTarget", json{{"runId", run_id},
-                                  {"sourcePath", platform::utf8_from_path(book_b)},
-                                  {"targetPath", platform::utf8_from_path(book_a)},
-                                  {"openDocId", open_doc_id},
-                                  {"overwrite", true}});
+    const json open_claim =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
+                                            {"sourcePath", platform::utf8_from_path(book_b)},
+                                            {"targetPath", platform::utf8_from_path(book_a)},
+                                            {"openDocId", open_doc_id},
+                                            {"overwrite", true}});
     CHECK(open_claim["result"]["status"] == "failed");
     CHECK(open_claim["result"]["reason"] == "targetIsOpenBook");
 
-    // Claim creates missing parent folders; second concurrent claim gets targetBusy even with overwrite=true.
+    // Claim creates missing parent folders; second concurrent claim gets targetBusy even with
+    // overwrite=true.
     const fs::path out_file = dst_dir / "nested" / "b.epub";
-    const json c1 = f.ws.call("batch.claimTarget",
-                              json{{"runId", run_id},
-                                   {"sourcePath", platform::utf8_from_path(book_b)},
-                                   {"targetPath", platform::utf8_from_path(out_file)},
-                                   {"overwrite", false}});
+    const json c1 =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
+                                            {"sourcePath", platform::utf8_from_path(book_b)},
+                                            {"targetPath", platform::utf8_from_path(out_file)},
+                                            {"overwrite", false}});
     REQUIRE(c1["result"]["status"] == "claimed");
     CHECK(fs::is_directory(dst_dir / "nested"));
     const std::string claim_id = c1["result"]["claimId"];
 
-    const json c_busy = f.ws.call("batch.claimTarget",
-                                  json{{"runId", run_id},
-                                       {"sourcePath", platform::utf8_from_path(book_a)},
-                                       {"targetPath", platform::utf8_from_path(out_file)},
-                                       {"overwrite", true}});
+    const json c_busy =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
+                                            {"sourcePath", platform::utf8_from_path(book_a)},
+                                            {"targetPath", platform::utf8_from_path(out_file)},
+                                            {"overwrite", true}});
     CHECK(c_busy["result"]["status"] == "skipped");
     CHECK(c_busy["result"]["reason"] == "targetBusy");
 
@@ -200,16 +204,16 @@ TEST_CASE("batch.scan, batch.claimTarget, batch.releaseTarget, batch.writeReport
               json{{"runId", run_id}, {"claimId", claim_id}, {"succeeded", true}});
 
     // After release, overwrite=false skips with targetExists; overwrite=true claims again.
-    const json c_exists = f.ws.call("batch.claimTarget",
-                                    json{{"runId", run_id},
-                                         {"sourcePath", platform::utf8_from_path(book_a)},
-                                         {"targetPath", platform::utf8_from_path(out_file)},
-                                         {"overwrite", false}});
+    const json c_exists =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
+                                            {"sourcePath", platform::utf8_from_path(book_a)},
+                                            {"targetPath", platform::utf8_from_path(out_file)},
+                                            {"overwrite", false}});
     CHECK(c_exists["result"]["status"] == "skipped");
     CHECK(c_exists["result"]["reason"] == "targetExists");
 
-    const json c_overwrite = f.ws.call("batch.claimTarget",
-                                       json{{"runId", run_id},
+    const json c_overwrite =
+        f.ws.call("batch.claimTarget", json{{"runId", run_id},
                                             {"sourcePath", platform::utf8_from_path(book_a)},
                                             {"targetPath", platform::utf8_from_path(out_file)},
                                             {"overwrite", true}});
@@ -219,9 +223,9 @@ TEST_CASE("batch.scan, batch.claimTarget, batch.releaseTarget, batch.writeReport
 
     // Atomic report write.
     const fs::path report_path = f.work.path() / "report.txt";
-    const json written = f.ws.call("batch.writeReport",
-                                   json{{"path", platform::utf8_from_path(report_path)},
-                                        {"content", "Batch Report\nLine 2\n"}});
+    const json written =
+        f.ws.call("batch.writeReport", json{{"path", platform::utf8_from_path(report_path)},
+                                            {"content", "Batch Report\nLine 2\n"}});
     REQUIRE(written.contains("result"));
     CHECK(atomic_file::read_file(report_path) == "Batch Report\nLine 2\n");
 
@@ -234,9 +238,9 @@ TEST_CASE("dialog.pickFolder forwards optional folder hint through QueuedDialogP
     f.ws.call("test.enqueueDialog",
               json{{"method", "dialog.pickFolder"},
                    {"result", {{"path", platform::utf8_from_path(f.work.path())}}}});
-    const json ans = f.ws.call("dialog.pickFolder",
-                               json{{"title", "Select folder"},
-                                    {"folder", platform::utf8_from_path(f.work.path())}});
+    const json ans = f.ws.call(
+        "dialog.pickFolder",
+        json{{"title", "Select folder"}, {"folder", platform::utf8_from_path(f.work.path())}});
     REQUIRE(ans.contains("result"));
     CHECK(ans["result"]["path"] == platform::utf8_from_path(f.work.path()));
 
@@ -359,10 +363,11 @@ TEST_CASE("CoreServer shutdown removes remaining active batch temp directories",
         auto server = CoreServer::start(options);
         test::WsClient ws;
         REQUIRE(ws.open(server->port(), "/rpc?token=" + server->token()) == 101);
-        const json scan_start = ws.call("batch.scan", json{{"direction", "importToFb2"},
-                                                           {"sourceDir", platform::utf8_from_path(src.path())},
-                                                           {"includeSubfolders", true},
-                                                           {"formats", json::array({"epub"})}});
+        const json scan_start =
+            ws.call("batch.scan", json{{"direction", "importToFb2"},
+                                       {"sourceDir", platform::utf8_from_path(src.path())},
+                                       {"includeSubfolders", true},
+                                       {"formats", json::array({"epub"})}});
         std::string run_id;
         std::string item_id;
         for (;;) {
@@ -375,12 +380,12 @@ TEST_CASE("CoreServer shutdown removes remaining active batch temp directories",
                 break;
             }
         }
-        const json ext_start = ws.call("batch.extractEntry",
-                                       json{{"runId", run_id},
-                                            {"itemId", item_id},
-                                            {"archivePath", platform::utf8_from_path(zip)},
-                                            {"entry", "a.epub"},
-                                            {"format", "epub"}});
+        const json ext_start =
+            ws.call("batch.extractEntry", json{{"runId", run_id},
+                                               {"itemId", item_id},
+                                               {"archivePath", platform::utf8_from_path(zip)},
+                                               {"entry", "a.epub"},
+                                               {"format", "epub"}});
         for (;;) {
             auto msg = ws.receive_json(10000);
             REQUIRE(msg.has_value());
@@ -453,11 +458,11 @@ TEST_CASE("PUT /mobi-write/:token/bundle uploads all slots in one request and co
     const std::string doc_id = opened["docId"].get<std::string>();
 
     const fs::path out_zip = f.work.path() / "bundled.mobi.zip";
-    const json begun = f.ws.call("mobi.write.begin",
-                                 json{{"docId", doc_id},
-                                      {"path", platform::utf8_from_path(out_zip)},
-                                      {"format", "joint"},
-                                      {"zip", true}});
+    const json begun =
+        f.ws.call("mobi.write.begin", json{{"docId", doc_id},
+                                           {"path", platform::utf8_from_path(out_zip)},
+                                           {"format", "joint"},
+                                           {"zip", true}});
     REQUIRE(begun.contains("result"));
     const std::string token = begun["result"]["token"].get<std::string>();
 
@@ -499,6 +504,51 @@ TEST_CASE("PUT /mobi-write/:token/bundle uploads all slots in one request and co
     f.ws.call("doc.close", json{{"docId", doc_id}});
 }
 
+TEST_CASE("PUT /mobi-write/:token/mfbe rejects malformed JSON on upload or commit",
+          "[batch][mobi][rpc]") {
+    BatchFixture f;
+    const fs::path src = test::fixtures_dir() / "books" / "modern-utf8.fb2";
+    const json opened = f.call_maybe_job(
+        "batch.openDoc",
+        json{{"path", platform::utf8_from_path(src)}, {"cleanInvalidChars", true}});
+    const std::string doc_id = opened["docId"].get<std::string>();
+
+    const fs::path out_mobi = f.work.path() / "bad-mfbe.mobi";
+    const json begun =
+        f.ws.call("mobi.write.begin", json{{"docId", doc_id},
+                                           {"path", platform::utf8_from_path(out_mobi)},
+                                           {"format", "mobi7"},
+                                           {"zip", false}});
+    REQUIRE(begun.contains("result"));
+    const std::string token = begun["result"]["token"].get<std::string>();
+
+    const auto bad_shape = test::http_request(
+        f.server->port(), "PUT", "/mobi-write/" + token + "/mfbe?token=" + f.server->token(),
+        {{"Content-Type", "application/json"}}, "not-an-object");
+    CHECK(bad_shape.status == 400);
+
+    const auto html_put = test::http_request(
+        f.server->port(), "PUT", "/mobi-write/" + token + "/mobi7-html?token=" + f.server->token(),
+        {{"Content-Type", "text/html"}}, "<html><body><p>Hello</p></body></html>");
+    REQUIRE(html_put.status == 201);
+
+    const auto malformed_json = test::http_request(
+        f.server->port(), "PUT", "/mobi-write/" + token + "/mfbe?token=" + f.server->token(),
+        {{"Content-Type", "application/json"}}, "{not valid json}");
+    REQUIRE(malformed_json.status == 201);
+
+    const json commit_start = f.ws.call("mobi.write.commit", json{{"token", token},
+                                                                  {"metadata", {{"title", "Bad"}}},
+                                                                  {"nav", json::array()},
+                                                                  {"guide", json::array()}});
+    REQUIRE(commit_start.contains("result"));
+    const json done = f.wait_job(commit_start["result"]["jobId"].get<std::string>());
+    CHECK(done["event"] == "job.failed");
+    CHECK_FALSE(fs::exists(out_mobi));
+
+    f.ws.call("doc.close", json{{"docId", doc_id}});
+}
+
 TEST_CASE("concurrent batch.openDoc calls validate and serialize in parallel safely",
           "[batch][rpc]") {
     BatchFixture f;
@@ -511,9 +561,8 @@ TEST_CASE("concurrent batch.openDoc calls validate and serialize in parallel saf
     for (int i = 0; i < 6; ++i) {
         const bool use_valid = (i % 2) == 0;
         const fs::path& src = use_valid ? valid_src : large_src;
-        const json reply = f.ws.call(
-            "batch.openDoc",
-            json{{"path", platform::utf8_from_path(src)}, {"cleanInvalidChars", true}});
+        const json reply = f.ws.call("batch.openDoc", json{{"path", platform::utf8_from_path(src)},
+                                                           {"cleanInvalidChars", true}});
         REQUIRE(reply.contains("result"));
         jobs.emplace_back(reply["result"]["jobId"].get<std::string>(),
                           use_valid ? "2.1" : "legacy");
@@ -552,7 +601,8 @@ TEST_CASE("batch.openDoc respects recover flag on malformed FB2", "[batch][rpc]"
 
     // Without recover (Fix broken unchecked): fails with 1001 doc.parseError.
     {
-        const json reply = f.ws.call("batch.openDoc", json{{"path", broken_utf8}, {"recover", false}});
+        const json reply =
+            f.ws.call("batch.openDoc", json{{"path", broken_utf8}, {"recover", false}});
         REQUIRE(reply.contains("result"));
         const std::string jid = reply["result"]["jobId"].get<std::string>();
         bool saw_failed = false;
@@ -592,22 +642,23 @@ TEST_CASE("batch.openDoc respects recover flag on malformed FB2", "[batch][rpc]"
     }
 }
 
-TEST_CASE("batch.settings.get and batch.settings.save persist copy of global exports with forward compatibility and last-to-close wins",
-          "[batch][rpc]") {
+TEST_CASE(
+    "batch.settings.get and batch.settings.save persist copy of global exports with forward "
+    "compatibility and last-to-close wins",
+    "[batch][rpc]") {
     BatchFixture f;
     const fs::path batch_file = f.data.path() / "batch-converter.json";
     REQUIRE_FALSE(fs::exists(batch_file));
 
     // 1. Customise global Settings -> Exports first; first batch.settings.get copies them
     // without creating batch-converter.json.
-    REQUIRE(f.ws
-                .call("settings.set",
-                      json{{"patch",
-                            {{"pdf", {{"defaultPageSize", "a5"}, {"customMargin", 30}}},
-                             {"mobi", {{"format", "kf8"}, {"tocPlacement", "end"}}},
-                             {"txt", {{"encodingMode", "language"}, {"bom", true}}},
-                             {"markdown", {{"includePictures", false}}}}}})
-                .contains("result"));
+    REQUIRE(
+        f.ws.call("settings.set", json{{"patch",
+                                        {{"pdf", {{"defaultPageSize", "a5"}, {"customMargin", 30}}},
+                                         {"mobi", {{"format", "kf8"}, {"tocPlacement", "end"}}},
+                                         {"txt", {{"encodingMode", "language"}, {"bom", true}}},
+                                         {"markdown", {{"includePictures", false}}}}}})
+            .contains("result"));
 
     const json first = f.ws.call("batch.settings.get", json::object());
     REQUIRE(first.contains("result"));

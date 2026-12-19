@@ -19,6 +19,7 @@
 #include <mfbe/utf8_paths.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -458,6 +459,22 @@ pdf_import::ReaderOcrOptions build_ocr_reader_options(Services& services) {
     return opts;
 }
 
+void send_rendered_response(uWS::HttpResponse<false>* res,
+                            const ocr_project::RenderedImageResponse& rendered) {
+    if (!rendered.ok) {
+        const bool not_found = rendered.error == "unknown pageId" ||
+                               rendered.error == "unknown areaId" ||
+                               rendered.error == "no cover set";
+        end_plain(res, not_found ? "404 Not Found" : "500 Internal Server Error", rendered.error);
+        return;
+    }
+    res->writeStatus("200 OK");
+    res->writeHeader("Content-Type", rendered.content_type);
+    res->writeHeader("Cache-Control", "private, max-age=60");
+    res->writeHeader("X-Content-Type-Options", "nosniff");
+    res->end(rendered.bytes);
+}
+
 void register_ocr_project_http(LoopbackServer& server, Services& services) {
     server.app().get("/ocr-project/:sessionId/render", [&server, &services](auto* res, auto* req) {
         if (!server.check_auth(res, req)) {
@@ -481,21 +498,29 @@ void register_ocr_project_http(LoopbackServer& server, Services& services) {
         const bool apply_cleanup = (cleanup_q != "0" && cleanup_q != "false");
         const int rev = parse_query_int(req->getQuery("rev"), 0);
 
-        const auto rendered =
-            session->render_cached(page_id, kind, dpi, apply_cleanup, rev, area_id);
-        if (!rendered.ok) {
-            const bool not_found = rendered.error == "unknown pageId" ||
-                                   rendered.error == "unknown areaId" ||
-                                   rendered.error == "no cover set";
-            end_plain(res, not_found ? "404 Not Found" : "500 Internal Server Error",
-                      rendered.error);
+        if (auto fast = session->try_render_fast(page_id, kind, dpi, apply_cleanup, rev, area_id);
+            fast.has_value()) {
+            send_rendered_response(res, *fast);
             return;
         }
-        res->writeStatus("200 OK");
-        res->writeHeader("Content-Type", rendered.content_type);
-        res->writeHeader("Cache-Control", "private, max-age=60");
-        res->writeHeader("X-Content-Type-Options", "nosniff");
-        res->end(rendered.bytes);
+
+        // Slow worker renders run off the loopback event loop so sidebar thumbnails never block
+        // active page fetches or WebSocket RPCs.
+        auto aborted = std::make_shared<std::atomic<bool>>(false);
+        res->onAborted([aborted] { aborted->store(true, std::memory_order_release); });
+        session->enqueue_render_async(
+            page_id, kind, dpi, apply_cleanup, rev, area_id, aborted,
+            [&services, res, aborted](ocr_project::RenderedImageResponse rendered) {
+                if (aborted->load(std::memory_order_acquire) || !services.post) {
+                    return;
+                }
+                services.post([res, aborted, rendered = std::move(rendered)]() {
+                    if (aborted->load(std::memory_order_acquire)) {
+                        return;
+                    }
+                    send_rendered_response(res, rendered);
+                });
+            });
     });
 }
 

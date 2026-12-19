@@ -660,68 +660,70 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
     }
   });
 
-  test('SC-002: 200-page PDF virtualized sidebar, < 2 s template apply, and < 1 s page jump render', async ({
-    core,
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    await cleanupAllTemplates(core);
-    const workDir = mkdtempSync(path.join(tmpdir(), 'mfbe-e2e-ocr-perf-'));
-    try {
-      const pdf200Path = path.join(workDir, 'perf-200p.pdf');
-      writeSyntheticMultiPagePdf(pdf200Path, 200);
-
-      await core.openApp(page);
-      await waitForStartupDocument(page);
-      await openPdfInManualOcr(core, page, pdf200Path, 90_000);
-
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('200');
-
-      // Virtualized thumbnail list must NOT eagerly mount all 200 rows.
-      const mountedRows = await page.locator('[data-testid^="ocr-page-item-"]').count();
-      expect(mountedRows).toBeGreaterThan(0);
-      expect(mountedRows).toBeLessThan(40);
-
-      // Draw 2 areas on page 1, save template, and apply to all 200 pages within < 2000 ms.
-      await drawArea(page, 'ocr-tb-tool-text', 0.1, 0.1, 0.9, 0.8);
-      await drawArea(page, 'ocr-tb-tool-ignored', 0.1, 0.85, 0.9, 0.95);
-
-      await page.getByTestId('ocr-tb-templates').click();
-      await page.getByTestId('ocr-template-save-current').click();
-      await page.getByTestId('ocr-save-template-input-input').fill('Perf 200 Template');
-      await page.getByTestId('ocr-save-template-input-button-ok').click();
-      await expect(page.locator('[data-template-name="Perf 200 Template"]')).toBeVisible();
-
-      await page.getByTestId('ocr-template-apply').click();
-      await page.getByTestId('ocr-scope-all').check();
-
-      const applyStart = Date.now();
-      await page.getByTestId('ocr-scope-apply').click();
-      await expect(page.getByTestId('ocr-scope-dialog')).toHaveCount(0);
-      await expect(page.getByTestId('ocr-templates-dialog')).toHaveCount(0);
-      const applyMs = Date.now() - applyStart;
-      expect(applyMs).toBeLessThan(2000);
-
-      // Jump to page 100 by scrolling sidebar and selecting it; assert render completes in < 1000 ms.
-      const list = page.getByTestId('ocr-pages-list');
-      await list.evaluate((el) => {
-        el.scrollTop = 99 * 136;
-      });
-      const row100 = page.locator('[data-page-index="100"]');
-      await expect(row100).toBeVisible({ timeout: 5000 });
-      const id100 = await row100.getAttribute('data-page-id');
-      expect(id100).toBeTruthy();
-
-      const navStart = Date.now();
-      await row100.click();
-      await expect(page.getByTestId('ocr-page-canvas')).toHaveAttribute('data-page-id', id100!);
-      await waitForPageImageLoaded(page);
-      const navMs = Date.now() - navStart;
-      expect(navMs).toBeLessThan(1000);
-      await expect(page.getByTestId(`ocr-page-areas-badge-${id100}`)).toContainText('2');
-    } finally {
+  test(
+    'SC-002: 200-page PDF virtualized sidebar, < 2 s template apply, and < 1 s page jump render',
+    // Runs under @perf (--workers=1) so competing Playwright workers do not distort the timing budgets.
+    { tag: '@perf' },
+    async ({ core, page }) => {
+      test.setTimeout(120_000);
       await cleanupAllTemplates(core);
-      rmSync(workDir, { recursive: true, force: true });
-    }
-  });
+      const workDir = mkdtempSync(path.join(tmpdir(), 'mfbe-e2e-ocr-perf-'));
+      try {
+        const pdf200Path = path.join(workDir, 'perf-200p.pdf');
+        writeSyntheticMultiPagePdf(pdf200Path, 200);
+
+        await core.openApp(page);
+        await waitForStartupDocument(page);
+        await openPdfInManualOcr(core, page, pdf200Path, 90_000);
+
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('200');
+
+        // Virtualized thumbnail list must NOT eagerly mount all 200 rows.
+        const mountedRows = await page.locator('[data-testid^="ocr-page-item-"]').count();
+        expect(mountedRows).toBeGreaterThan(0);
+        expect(mountedRows).toBeLessThan(40);
+
+        // Draw 2 areas on page 1, save template, and apply to all 200 pages within < 2000 ms.
+        await drawArea(page, 'ocr-tb-tool-text', 0.1, 0.1, 0.9, 0.8);
+        await drawArea(page, 'ocr-tb-tool-ignored', 0.1, 0.85, 0.9, 0.95);
+
+        await page.getByTestId('ocr-tb-templates').click();
+        await page.getByTestId('ocr-template-save-current').click();
+        await page.getByTestId('ocr-save-template-input-input').fill('Perf 200 Template');
+        await page.getByTestId('ocr-save-template-input-button-ok').click();
+        await expect(page.locator('[data-template-name="Perf 200 Template"]')).toBeVisible();
+
+        await page.getByTestId('ocr-template-apply').click();
+        await page.getByTestId('ocr-scope-all').check();
+
+        const applyStart = Date.now();
+        await page.getByTestId('ocr-scope-apply').click();
+        await expect(page.getByTestId('ocr-scope-dialog')).toHaveCount(0);
+        await expect(page.getByTestId('ocr-templates-dialog')).toHaveCount(0);
+        const applyMs = Date.now() - applyStart;
+        expect(applyMs).toBeLessThan(2000);
+
+        // Jump to page 100 by scrolling sidebar and selecting it; assert render completes in < 1000 ms.
+        const list = page.getByTestId('ocr-pages-list');
+        await list.evaluate((el) => {
+          el.scrollTop = 99 * 136;
+        });
+        const row100 = page.locator('[data-page-index="100"]');
+        await expect(row100).toBeVisible({ timeout: 5000 });
+        const id100 = await row100.getAttribute('data-page-id');
+        expect(id100).toBeTruthy();
+
+        const navStart = Date.now();
+        await row100.click();
+        await expect(page.getByTestId('ocr-page-canvas')).toHaveAttribute('data-page-id', id100!);
+        await waitForPageImageLoaded(page);
+        const navMs = Date.now() - navStart;
+        expect(navMs).toBeLessThan(1000);
+        await expect(page.getByTestId(`ocr-page-areas-badge-${id100}`)).toContainText('2');
+      } finally {
+        await cleanupAllTemplates(core);
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    },
+  );
 });

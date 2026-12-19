@@ -68,13 +68,16 @@ export class BatchSharedCache {
   private appVersionPromise: Promise<string> | null = null;
   readonly pdfPrintLock = new AsyncSemaphore(1);
   readonly pdfOcrSlots: AsyncSemaphore;
+  readonly workerSlots: number;
   readonly workerPool = new BatchWorkerPool();
 
   constructor(
     private readonly rpc: RpcClient,
     maxOcrWorkers = 2,
+    workerSlots = 1,
   ) {
     this.pdfOcrSlots = new AsyncSemaphore(Math.max(1, maxOcrWorkers));
+    this.workerSlots = Math.max(1, workerSlots);
   }
 
   dispose(): void {

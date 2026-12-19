@@ -850,7 +850,13 @@ void MobiWriter::set_kf8_css(std::string css) {
 }
 
 void MobiWriter::set_mfbe_json(nlohmann::json mfbe) {
+    mfbe_raw_json_.reset();
     mfbe_json_ = std::move(mfbe);
+}
+
+void MobiWriter::set_mfbe_raw_json(std::string raw_json) {
+    mfbe_json_.reset();
+    mfbe_raw_json_ = std::move(raw_json);
 }
 
 MobiWriteResult MobiWriter::commit(const MobiCommitInput& input, const ProgressFn& progress,
@@ -890,11 +896,20 @@ MobiWriteResult MobiWriter::commit(const MobiCommitInput& input, const ProgressF
     // mobi7 for mobi7 per contracts/mobi-file.md §5).
     std::optional<std::string> mfbe_payload;
     bool mfbe_skipped = false;
+    if (mfbe_raw_json_.has_value()) {
+        nlohmann::json parsed = nlohmann::json::parse(*mfbe_raw_json_, nullptr, false);
+        mfbe_raw_json_.reset();
+        if (parsed.is_discarded() || !parsed.is_object()) {
+            throw MobiError("badPart", "invalid MFBE JSON payload");
+        }
+        mfbe_json_ = std::move(parsed);
+    }
     if (mfbe_json_.has_value()) {
         const std::string_view canonical_html = prepared8.has_value()
                                                     ? std::string_view(prepared8->canonical_html)
                                                     : std::string_view(patched7->html);
-        mfbe_payload = encode_mfbe_record(*mfbe_json_, canonical_html, input.metadata);
+        mfbe_payload = encode_mfbe_record(std::move(*mfbe_json_), canonical_html, input.metadata);
+        mfbe_json_.reset();
         if (!mfbe_payload.has_value()) {
             mfbe_skipped = true;
         }

@@ -1554,6 +1554,7 @@ export function OcrPageView() {
                 className="mfbe-ocr-page-image"
                 src={pageImageUrl}
                 alt={t('ocrEditor.pages.pageLabel', { num: activePageIndex + 1 })}
+                fetchPriority="high"
                 draggable={false}
                 data-testid="ocr-page-image"
                 onLoad={(event) => {

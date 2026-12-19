@@ -53,7 +53,7 @@ import { isRunLocked, useAppState } from '@/model/store';
 import './ocrWorkspace.css';
 
 const PAGE_ROW_HEIGHT = 136;
-const OVERSCAN_ROWS = 5;
+const OVERSCAN_ROWS = 2;
 
 export function OcrPagesSidebar() {
   const { t } = useTranslation();
@@ -583,6 +583,7 @@ export function OcrPagesSidebar() {
                       alt={pageLabel}
                       loading="lazy"
                       decoding="async"
+                      fetchPriority="low"
                       draggable={false}
                       data-testid={`ocr-page-thumb-${page.id}`}
                     />

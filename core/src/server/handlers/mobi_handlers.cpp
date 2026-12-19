@@ -303,12 +303,15 @@ bool apply_write_slot(mobi::MobiWriter& writer, std::string_view slot, std::stri
         return true;
     }
     if (slot == "mfbe") {
-        json parsed = json::parse(payload, nullptr, false);
-        if (parsed.is_discarded() || !parsed.is_object()) {
+        // Defer full JSON parsing to MobiWriter::commit()'s parallel worker thread so uploading
+        // large round-trip envelopes never stalls the single loopback event loop thread.
+        const std::size_t first = payload.find_first_not_of(" \t\r\n");
+        const std::size_t last = payload.find_last_not_of(" \t\r\n");
+        if (first == std::string::npos || payload[first] != '{' || payload[last] != '}') {
             error_out = "invalid MFBE JSON payload";
             return false;
         }
-        writer.set_mfbe_json(std::move(parsed));
+        writer.set_mfbe_raw_json(std::move(payload));
         return true;
     }
     error_out = "unknown MOBI upload slot";
@@ -349,13 +352,17 @@ void upload_write_slot(LoopbackServer& server, Services& services, uWS::HttpResp
         if (!last) {
             return;
         }
-        std::lock_guard lock(services.mobi.mutex);
-        const auto it = services.mobi.writers.find(token);
-        if (it == services.mobi.writers.end()) {
-            end_plain(res, "404 Not Found", "unknown MOBI write token");
-            return;
+        std::shared_ptr<Services::MobiWriteSession> session;
+        {
+            std::lock_guard lock(services.mobi.mutex);
+            const auto it = services.mobi.writers.find(token);
+            if (it == services.mobi.writers.end()) {
+                end_plain(res, "404 Not Found", "unknown MOBI write token");
+                return;
+            }
+            session = it->second;
         }
-        mobi::MobiWriter& writer = *it->second->writer;
+        mobi::MobiWriter& writer = *session->writer;
         if (slot == "bundle") {
             const std::string_view view(*buffer);
             std::size_t pos = 0;

@@ -29,9 +29,28 @@ export type WorkerOutboundMessage<TResult> =
  */
 export class BatchWorkerPool {
   private readonly idle = new Map<string, Worker[]>();
+  private readonly active = new Map<string, number>();
   private disposed = false;
 
+  /**
+   * Spawns idle workers up to `targetCount` (counting both active and idle workers) so browser
+   * worker threads and ESM bundles initialize while C++ opens the first batch documents.
+   */
+  prewarm(key: string, targetCount: number, createWorker: () => Worker): void {
+    if (this.disposed || targetCount <= 0) return;
+    let bucket = this.idle.get(key);
+    if (!bucket) {
+      bucket = [];
+      this.idle.set(key, bucket);
+    }
+    const inUse = this.active.get(key) ?? 0;
+    while (inUse + bucket.length < targetCount) {
+      bucket.push(createWorker());
+    }
+  }
+
   acquire(key: string, createWorker: () => Worker): Worker {
+    this.active.set(key, (this.active.get(key) ?? 0) + 1);
     if (!this.disposed) {
       const bucket = this.idle.get(key);
       const cached = bucket?.pop();
@@ -41,6 +60,8 @@ export class BatchWorkerPool {
   }
 
   release(key: string, worker: Worker): void {
+    const remaining = Math.max(0, (this.active.get(key) ?? 1) - 1);
+    this.active.set(key, remaining);
     if (this.disposed) {
       worker.terminate();
       return;
@@ -51,6 +72,12 @@ export class BatchWorkerPool {
       this.idle.set(key, bucket);
     }
     bucket.push(worker);
+  }
+
+  discard(key: string, worker: Worker): void {
+    const remaining = Math.max(0, (this.active.get(key) ?? 1) - 1);
+    this.active.set(key, remaining);
+    worker.terminate();
   }
 
   dispose(): void {
@@ -96,6 +123,8 @@ export function runWorkerTask<TPayload, TResult>(
       worker.onmessageerror = null;
       if (reusable && options.pool) {
         options.pool.pool.release(options.pool.key, worker);
+      } else if (options.pool) {
+        options.pool.pool.discard(options.pool.key, worker);
       } else {
         worker.terminate();
       }

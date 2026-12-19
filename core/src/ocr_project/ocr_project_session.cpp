@@ -169,33 +169,32 @@ void OcrProjectSession::evict_cache_locked() {
     }
 }
 
-RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_id,
-                                                       const std::string& kind, int dpi,
-                                                       bool apply_cleanup, int rev,
-                                                       const std::string& area_id) {
-    RenderedImageResponse resp;
+OcrProjectSession::PreparedRender OcrProjectSession::prepare_or_fast_render(
+    const std::string& page_id, const std::string& kind, int dpi, bool apply_cleanup, int rev,
+    const std::string& area_id) {
+    PreparedRender prep;
     std::optional<OcrLogicalPage> page;
-    std::optional<NormalizedRect> crop_rect;
-    bool effective_cleanup = apply_cleanup;
+    prep.effective_cleanup = apply_cleanup;
     std::string effective_page_id = page_id;
 
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (kind == "cover") {
             if (!project_.cover.has_value()) {
-                resp.error = "no cover set";
-                return resp;
+                prep.resolved = true;
+                prep.immediate.error = "no cover set";
+                return prep;
             }
             effective_page_id = project_.cover->page_id;
-            effective_cleanup = project_.cover->apply_page_cleanup;
+            prep.effective_cleanup = project_.cover->apply_page_cleanup;
             for (const auto& p : project_.pages) {
                 if (p.id == effective_page_id) {
                     page = p;
                     if (project_.cover->kind == "area") {
                         for (const auto& a : p.areas) {
                             if (a.id == project_.cover->area_id) {
-                                crop_rect = a.rect;
-                                effective_cleanup = a.apply_page_cleanup;
+                                prep.crop_rect = a.rect;
+                                prep.effective_cleanup = a.apply_page_cleanup;
                                 break;
                             }
                         }
@@ -211,16 +210,17 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
                         bool found_area = false;
                         for (const auto& a : p.areas) {
                             if (a.id == area_id) {
-                                crop_rect = a.rect;
-                                effective_cleanup =
+                                prep.crop_rect = a.rect;
+                                prep.effective_cleanup =
                                     a.type == "image" ? a.apply_page_cleanup : apply_cleanup;
                                 found_area = true;
                                 break;
                             }
                         }
                         if (!found_area) {
-                            resp.error = "unknown areaId";
-                            return resp;
+                            prep.resolved = true;
+                            prep.immediate.error = "unknown areaId";
+                            return prep;
                         }
                     }
                     break;
@@ -230,8 +230,9 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
     }
 
     if (!page.has_value()) {
-        resp.error = "unknown pageId";
-        return resp;
+        prep.resolved = true;
+        prep.immediate.error = "unknown pageId";
+        return prep;
     }
 
     // Fast path: untransformed full-page views (`page` / `page-png`) serve the stored lossless PNG
@@ -241,65 +242,67 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         page->transform.crop.left < 1e-4 && page->transform.crop.top < 1e-4 &&
         page->transform.crop.right < 1e-4 && page->transform.crop.bottom < 1e-4;
     const bool cleanup_active =
-        effective_cleanup &&
+        prep.effective_cleanup &&
         (page->cleanup.background_norm || page->cleanup.despeckle || page->cleanup.invert ||
          page->cleanup.brightness != 0 || page->cleanup.contrast != 0);
-    if ((kind == "page" || kind == "page-png") && !crop_rect.has_value() && identity_transform &&
-        !cleanup_active && !page->image_entry.empty()) {
+    if ((kind == "page" || kind == "page-png") && !prep.crop_rect.has_value() &&
+        identity_transform && !cleanup_active && !page->image_entry.empty()) {
         const fs::path raw_png = scratch_dir_ / platform::path_from_utf8(page->image_entry);
         std::error_code ec;
         if (fs::is_regular_file(raw_png, ec)) {
             try {
-                resp.bytes = atomic_file::read_file(raw_png);
-                resp.content_type = "image/png";
-                resp.ok = true;
-                return resp;
+                prep.immediate.bytes = atomic_file::read_file(raw_png);
+                prep.immediate.content_type = "image/png";
+                prep.immediate.ok = true;
+                prep.resolved = true;
+                return prep;
             } catch (...) {
                 // Fall through to worker render if direct read fails.
             }
         }
     }
 
-    const bool lossless_png = (kind == "page-png" || kind == "area-png");
-    int max_dim = 2400;
-    int quality = 88;
+    prep.lossless_png = (kind == "page-png" || kind == "area-png");
+    prep.max_dim = 2400;
+    prep.quality = 88;
     if (kind == "thumb") {
-        max_dim = 160;
-        quality = 78;
+        prep.max_dim = 160;
+        prep.quality = 78;
     } else if (kind == "cover") {
-        max_dim = 640;
-        quality = 85;
-    } else if (lossless_png) {
-        max_dim = 0;  // native full resolution lossless PNG for clipboard / export
+        prep.max_dim = 640;
+        prep.quality = 85;
+    } else if (prep.lossless_png) {
+        prep.max_dim = 0;  // native full resolution lossless PNG for clipboard / export
     } else {
         const int req_dpi = std::clamp(dpi > 0 ? dpi : 150, 72, 220);
-        max_dim = req_dpi <= 110 ? 1400 : 2400;
-        quality = 88;
+        prep.max_dim = req_dpi <= 110 ? 1400 : 2400;
+        prep.quality = 88;
     }
 
-    const std::string ext = lossless_png ? ".png" : ".jpg";
-    const std::string format = lossless_png ? "png" : "jpg";
-    std::string key = sanitize_cache_token(kind) + "_" + sanitize_cache_token(effective_page_id) +
-                      "_" + sanitize_cache_token(page->image_entry) + "_r" + std::to_string(rev) +
-                      "_m" + std::to_string(max_dim) + "_c" + (effective_cleanup ? "1" : "0");
-    if (crop_rect.has_value()) {
-        key += "_x" + std::to_string(static_cast<int>(crop_rect->x * 1000)) + "_" +
-               std::to_string(static_cast<int>(crop_rect->y * 1000)) + "_" +
-               std::to_string(static_cast<int>(crop_rect->w * 1000)) + "_" +
-               std::to_string(static_cast<int>(crop_rect->h * 1000));
+    prep.ext = prep.lossless_png ? ".png" : ".jpg";
+    prep.format = prep.lossless_png ? "png" : "jpg";
+    prep.key = sanitize_cache_token(kind) + "_" + sanitize_cache_token(effective_page_id) + "_" +
+               sanitize_cache_token(page->image_entry) + "_r" + std::to_string(rev) + "_m" +
+               std::to_string(prep.max_dim) + "_c" + (prep.effective_cleanup ? "1" : "0");
+    if (prep.crop_rect.has_value()) {
+        prep.key += "_x" + std::to_string(static_cast<int>(prep.crop_rect->x * 1000)) + "_" +
+                    std::to_string(static_cast<int>(prep.crop_rect->y * 1000)) + "_" +
+                    std::to_string(static_cast<int>(prep.crop_rect->w * 1000)) + "_" +
+                    std::to_string(static_cast<int>(prep.crop_rect->h * 1000));
     }
 
     {
         std::lock_guard<std::mutex> lock(cache_mutex_);
-        if (const auto it = cache_index_.find(key); it != cache_index_.end()) {
+        if (const auto it = cache_index_.find(prep.key); it != cache_index_.end()) {
             std::error_code ec;
             if (fs::is_regular_file(it->second->path, ec)) {
                 try {
-                    resp.bytes = atomic_file::read_file(it->second->path);
-                    resp.content_type = it->second->content_type;
-                    resp.ok = true;
+                    prep.immediate.bytes = atomic_file::read_file(it->second->path);
+                    prep.immediate.content_type = it->second->content_type;
+                    prep.immediate.ok = true;
                     cache_lru_.splice(cache_lru_.begin(), cache_lru_, it->second);
-                    return resp;
+                    prep.resolved = true;
+                    return prep;
                 } catch (...) {
                     // Fall through to re-render if cache file vanished.
                 }
@@ -311,20 +314,46 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         }
     }
 
-    const std::string rel_file = "cache/" + key + ext;
+    prep.page = std::move(*page);
+    return prep;
+}
+
+std::optional<RenderedImageResponse> OcrProjectSession::try_render_fast(
+    const std::string& page_id, const std::string& kind, int dpi, bool apply_cleanup, int rev,
+    const std::string& area_id) {
+    PreparedRender prep = prepare_or_fast_render(page_id, kind, dpi, apply_cleanup, rev, area_id);
+    if (prep.resolved) {
+        return std::move(prep.immediate);
+    }
+    return std::nullopt;
+}
+
+RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_id,
+                                                       const std::string& kind, int dpi,
+                                                       bool apply_cleanup, int rev,
+                                                       const std::string& area_id) {
+    PreparedRender prep = prepare_or_fast_render(page_id, kind, dpi, apply_cleanup, rev, area_id);
+    if (prep.resolved) {
+        return std::move(prep.immediate);
+    }
+
+    RenderedImageResponse resp;
+    const std::string rel_file = "cache/" + prep.key + prep.ext;
     json req{{"op", "render"},
-             {"imageEntry", page->image_entry},
-             {"dpi", page->dpi},
-             {"maxDim", max_dim},
-             {"format", format},
-             {"quality", quality},
+             {"imageEntry", prep.page.image_entry},
+             {"dpi", prep.page.dpi},
+             {"maxDim", prep.max_dim},
+             {"format", prep.format},
+             {"quality", prep.quality},
              {"outFile", rel_file},
-             {"transform", transform_to_req_json(page->transform)},
-             {"cleanup", cleanup_to_req_json(page->cleanup)},
-             {"applyCleanup", effective_cleanup}};
-    if (crop_rect.has_value()) {
-        req["rect"] = {
-            {"x", crop_rect->x}, {"y", crop_rect->y}, {"w", crop_rect->w}, {"h", crop_rect->h}};
+             {"transform", transform_to_req_json(prep.page.transform)},
+             {"cleanup", cleanup_to_req_json(prep.page.cleanup)},
+             {"applyCleanup", prep.effective_cleanup}};
+    if (prep.crop_rect.has_value()) {
+        req["rect"] = {{"x", prep.crop_rect->x},
+                       {"y", prep.crop_rect->y},
+                       {"w", prep.crop_rect->w},
+                       {"h", prep.crop_rect->h}};
     }
 
     const json reply = worker_->request(std::move(req), std::chrono::seconds(45), true);
@@ -333,7 +362,7 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         return resp;
     }
 
-    const fs::path file_path = scratch_dir_ / "cache" / (key + ext);
+    const fs::path file_path = scratch_dir_ / "cache" / (prep.key + prep.ext);
     try {
         resp.bytes = atomic_file::read_file(file_path);
     } catch (const std::exception& e) {
@@ -341,22 +370,22 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
         return resp;
     }
     resp.content_type = reply.value(
-        "contentType", lossless_png ? std::string("image/png") : std::string("image/jpeg"));
+        "contentType", prep.lossless_png ? std::string("image/png") : std::string("image/jpeg"));
     resp.ok = true;
 
     {
         std::lock_guard<std::mutex> lock(cache_mutex_);
-        if (const auto existing = cache_index_.find(key); existing != cache_index_.end()) {
+        if (const auto existing = cache_index_.find(prep.key); existing != cache_index_.end()) {
             cache_bytes_ = cache_bytes_ >= existing->second->size_bytes
                                ? cache_bytes_ - existing->second->size_bytes
                                : 0;
             cache_lru_.erase(existing->second);
             cache_index_.erase(existing);
         }
-        CacheEntry entry{key, file_path, resp.content_type,
+        CacheEntry entry{prep.key, file_path, resp.content_type,
                          static_cast<std::uint64_t>(resp.bytes.size())};
         cache_lru_.push_front(std::move(entry));
-        cache_index_[key] = cache_lru_.begin();
+        cache_index_[prep.key] = cache_lru_.begin();
         cache_bytes_ += static_cast<std::uint64_t>(resp.bytes.size());
         evict_cache_locked();
     }
@@ -364,11 +393,96 @@ RenderedImageResponse OcrProjectSession::render_cached(const std::string& page_i
     return resp;
 }
 
+void OcrProjectSession::enqueue_render_async(std::string page_id, std::string kind, int dpi,
+                                             bool apply_cleanup, int rev, std::string area_id,
+                                             std::shared_ptr<std::atomic<bool>> aborted,
+                                             std::function<void(RenderedImageResponse)> on_done) {
+    bool rejected = false;
+    {
+        std::lock_guard<std::mutex> lock(render_mutex_);
+        if (render_stop_ || cleaned_.load(std::memory_order_acquire)) {
+            rejected = true;
+        } else {
+            PendingRender task{
+                std::move(page_id), std::move(kind),   dpi, apply_cleanup, rev, std::move(area_id),
+                std::move(aborted), std::move(on_done)};
+            if (task.kind == "thumb") {
+                low_priority_renders_.push_back(std::move(task));
+            } else {
+                high_priority_renders_.push_back(std::move(task));
+            }
+            if (!render_thread_.joinable()) {
+                render_thread_ = std::thread([this] { render_thread_main(); });
+            }
+            render_cv_.notify_one();
+        }
+    }
+    if (rejected && on_done && (!aborted || !aborted->load(std::memory_order_acquire))) {
+        RenderedImageResponse resp;
+        resp.error = "session closed";
+        on_done(std::move(resp));
+    }
+}
+
+void OcrProjectSession::render_thread_main() {
+    for (;;) {
+        PendingRender task;
+        {
+            std::unique_lock<std::mutex> lock(render_mutex_);
+            render_cv_.wait(lock, [this] {
+                return render_stop_ || !high_priority_renders_.empty() ||
+                       !low_priority_renders_.empty();
+            });
+            if (render_stop_) {
+                return;
+            }
+            if (!high_priority_renders_.empty()) {
+                task = std::move(high_priority_renders_.front());
+                high_priority_renders_.pop_front();
+            } else {
+                task = std::move(low_priority_renders_.front());
+                low_priority_renders_.pop_front();
+            }
+        }
+        if (task.aborted && task.aborted->load(std::memory_order_acquire)) {
+            continue;
+        }
+        RenderedImageResponse resp = render_cached(task.page_id, task.kind, task.dpi,
+                                                   task.apply_cleanup, task.rev, task.area_id);
+        if (task.on_done && (!task.aborted || !task.aborted->load(std::memory_order_acquire))) {
+            task.on_done(std::move(resp));
+        }
+    }
+}
+
 void OcrProjectSession::cleanup() {
-    if (cleaned_) {
+    if (cleaned_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    cleaned_ = true;
+    std::vector<PendingRender> dropped;
+    {
+        std::lock_guard<std::mutex> lock(render_mutex_);
+        render_stop_ = true;
+        while (!high_priority_renders_.empty()) {
+            dropped.push_back(std::move(high_priority_renders_.front()));
+            high_priority_renders_.pop_front();
+        }
+        while (!low_priority_renders_.empty()) {
+            dropped.push_back(std::move(low_priority_renders_.front()));
+            low_priority_renders_.pop_front();
+        }
+    }
+    render_cv_.notify_all();
+    if (render_thread_.joinable()) {
+        render_thread_.join();
+    }
+    for (auto& task : dropped) {
+        if (task.on_done && (!task.aborted || !task.aborted->load(std::memory_order_acquire))) {
+            RenderedImageResponse resp;
+            resp.error = "session closed";
+            task.on_done(std::move(resp));
+        }
+    }
     if (worker_) {
         worker_->stop();
     }

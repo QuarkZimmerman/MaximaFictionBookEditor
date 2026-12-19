@@ -34,6 +34,10 @@ const createMobiExportWorker = () =>
 
 export async function runFb2ToMobi(params: BatchAdapterContext): Promise<BatchAdapterOutcome> {
   const { ctx, rpc, settings, config, item, claimTarget, signal, onStage, cache } = params;
+  // Overlap Chromium Web Worker creation and bundle parsing with C++ batch.openDoc.
+  if (typeof Worker !== 'undefined') {
+    cache.workerPool.prewarm('mobiExport', cache.workerSlots, createMobiExportWorker);
+  }
   const { mobiWordsLanguage } = await import('@/features/mobi/shared/words');
 
   const mobiSettings = settings?.mobi;

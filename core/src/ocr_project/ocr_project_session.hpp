@@ -7,14 +7,19 @@
 
 #include <mfbe/ocr_project.hpp>
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -58,11 +63,26 @@ public:
     void set_area_recognition(const std::string& page_id, const std::string& area_id,
                               const OcrAreaRecognition& rec);
 
+    // Fast non-blocking path for GET /ocr-project/:sessionId/render: returns validation errors,
+    // untransformed full-page scratch PNGs, or disk LRU cache hits without touching the worker.
+    // Returns std::nullopt when the request must run on the background render queue.
+    std::optional<RenderedImageResponse> try_render_fast(const std::string& page_id,
+                                                         const std::string& kind, int dpi,
+                                                         bool apply_cleanup, int rev,
+                                                         const std::string& area_id = {});
+
     // Renders or returns cached JPEG/PNG bytes for GET /ocr-project/:sessionId/render.
     // Supports kind = "page" | "thumb" | "cover" | "page-png" | "area-png" (with optional area_id).
     RenderedImageResponse render_cached(const std::string& page_id, const std::string& kind,
                                         int dpi, bool apply_cleanup, int rev,
                                         const std::string& area_id = {});
+
+    // Dispatches a cache-miss render onto the session's background priority thread so sidebar
+    // thumbnails never block the loopback event loop or preempt active page renders.
+    void enqueue_render_async(std::string page_id, std::string kind, int dpi, bool apply_cleanup,
+                              int rev, std::string area_id,
+                              std::shared_ptr<std::atomic<bool>> aborted,
+                              std::function<void(RenderedImageResponse)> on_done);
 
     OcrInteractiveWorker& worker() { return *worker_; }
 
@@ -77,6 +97,35 @@ private:
         std::uint64_t size_bytes = 0;
     };
 
+    struct PreparedRender {
+        bool resolved = false;
+        RenderedImageResponse immediate;
+        OcrLogicalPage page;
+        std::optional<NormalizedRect> crop_rect;
+        bool effective_cleanup = true;
+        int max_dim = 2400;
+        int quality = 88;
+        bool lossless_png = false;
+        std::string ext;
+        std::string format;
+        std::string key;
+    };
+
+    struct PendingRender {
+        std::string page_id;
+        std::string kind;
+        int dpi = 150;
+        bool apply_cleanup = true;
+        int rev = 0;
+        std::string area_id;
+        std::shared_ptr<std::atomic<bool>> aborted;
+        std::function<void(RenderedImageResponse)> on_done;
+    };
+
+    PreparedRender prepare_or_fast_render(const std::string& page_id, const std::string& kind,
+                                          int dpi, bool apply_cleanup, int rev,
+                                          const std::string& area_id);
+    void render_thread_main();
     void evict_cache_locked();
 
     std::string session_id_;
@@ -94,8 +143,15 @@ private:
     std::unordered_map<std::string, std::list<CacheEntry>::iterator> cache_index_;
     std::uint64_t cache_bytes_ = 0;
 
+    std::mutex render_mutex_;
+    std::condition_variable render_cv_;
+    std::deque<PendingRender> high_priority_renders_;
+    std::deque<PendingRender> low_priority_renders_;
+    bool render_stop_ = false;
+    std::thread render_thread_;
+
     std::unique_ptr<OcrInteractiveWorker> worker_;
-    bool cleaned_ = false;
+    std::atomic<bool> cleaned_{false};
 };
 
 class OcrProjectRegistry {

@@ -61,6 +61,9 @@ public:
     void set_kf8_html(std::string html);
     void set_kf8_css(std::string css);
     void set_mfbe_json(nlohmann::json mfbe);
+    // Stores raw JSON text so HTTP upload handlers avoid blocking the single event loop thread
+    // with large JSON parsing; commit() parses it on the parallel job thread.
+    void set_mfbe_raw_json(std::string raw_json);
 
     std::optional<std::uint32_t> cover_rec_index() const { return cover_rec_index_; }
     std::optional<std::uint32_t> thumbnail_rec_index() const { return thumbnail_rec_index_; }
@@ -86,6 +89,7 @@ private:
     std::optional<std::string> kf8_html_;
     std::string kf8_css_;
     std::optional<nlohmann::json> mfbe_json_;
+    std::optional<std::string> mfbe_raw_json_;
 };
 
 }  // namespace mfbe::mobi

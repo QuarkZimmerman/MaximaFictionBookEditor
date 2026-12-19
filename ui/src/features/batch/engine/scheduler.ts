@@ -319,7 +319,7 @@ export function startBatchRun(options: BatchSchedulerOptions): BatchRunControlle
         1,
         Math.min(workerSlots, Math.min(4, Math.ceil(cpuCores / 2))),
       );
-      cache = new BatchSharedCache(rpc, maxOcrWorkers);
+      cache = new BatchSharedCache(rpc, maxOcrWorkers, workerSlots);
       const activeCache = cache;
       const adapterCache = new Map<string, Promise<BatchAdapterFn>>();
       const getAdapter = (format: BatchBookFormat) => {
