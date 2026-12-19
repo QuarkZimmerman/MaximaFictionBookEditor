@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -39,6 +40,8 @@ struct Entry {
     std::uint16_t flags = 0;  // general-purpose bit flags (bit 0: encrypted)
     std::uint32_t crc = 0;    // CRC-32 of the uncompressed data, from the central directory
     bool directory = false;
+    bool symlink = false;                  // Unix symlink bit in external file attributes
+    std::optional<std::int64_t> mtime_ms;  // UTC epoch ms (0x5455 > 0x000A > DOS date/time)
 };
 
 // A book of the archive: a `.fb2` or `.fbd` entry in any letter case (data-model §3).
@@ -81,6 +84,15 @@ std::string read_entry(const std::filesystem::path& archive, const std::string& 
 // directory's size and CRC, and never unpacked past the declared size (throws ArchiveError:
 // encrypted, method, damaged, too_large when the data run past the declared size).
 std::string read_entry_at(const std::filesystem::path& archive, const Entry& entry);
+
+// Feature 026 (DD-2): streams one listed entry directly to `dst_path` without holding the full
+// uncompressed payload in memory, enforcing encryption rejection, `max_bytes`, zip-bomb ratio
+// (`max_compression_ratio` for entries larger than 1 MiB), and CRC-32 verification. Falls back to
+// libarchive for non-STORE/DEFLATE compression methods. Returns `entry` uncompressed bytes written
+// or throws ArchiveError on error (removing any partial `dst_path` before throwing).
+std::uint64_t extract_entry_to_file(const std::filesystem::path& archive, const Entry& entry,
+                                    const std::filesystem::path& dst_path, std::uint64_t max_bytes,
+                                    std::uint64_t max_compression_ratio = 100);
 
 // The bytes of a new archive holding `bytes` as its only entry, deflated, at its top level,
 // named `entry_name` (UTF-8, flagged as such when not ASCII), stamped with the current time,
