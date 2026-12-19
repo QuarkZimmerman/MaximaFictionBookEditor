@@ -23,7 +23,7 @@ Help > Check for new version, the editor asks GitHub
 release and, if it is newer, offers to open its page in your web browser; the request carries
 nothing about you or your books. Nothing is downloaded or installed. The editor can also make
 this same single request by itself when it starts, as often as Settings > Other > Version check
-says - once a month unless you change it, or at every start, once a day or once a week; it then
+says - at every start unless you change it, or once a day, once a week or once a month; it then
 speaks up only when a newer version exists, and "never" switches the automatic check off (the
 manual command keeps working). The second is the AI assistant (release 0.0.5): when you have
 turned it on and send it an instruction, or press *Test connection* or *Fetch models* on its

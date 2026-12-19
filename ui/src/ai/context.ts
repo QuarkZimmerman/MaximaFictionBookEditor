@@ -41,6 +41,13 @@ import type { Document } from '@/model/document';
 import type { ChatRequest, ModelPoint, ViewId } from '@/rpc/types';
 import { documentStats, plainText } from '@/scripting/api-impl';
 
+import {
+  sanitizeSourceFileName,
+  type OcrActiveAreaSummary,
+  type OcrPageAreaMetadataSummary,
+  type OcrWorkingContextData,
+} from './ocrAreaDraft';
+
 /**
  * This contract's version (ai-catalogue §2.1 `catalogueVersion`) - the one constant, which the
  * catalogue re-exports. 3 since feature 007 (User Story 9): `list_scripts` narrowed and paged,
@@ -67,8 +74,13 @@ const FORBIDDEN_REQUEST_MEMBERS: ReadonlySet<string> = new Set([
   'docid',
   'path',
   'filepath',
+  'projectpath',
   'filename',
   'file',
+  'sessionid',
+  'imagebytes',
+  'pdfbytes',
+  'imagedata',
   'key',
   'apikey',
   'api_key',
@@ -218,12 +230,22 @@ export interface ContextRequest {
 export interface WorkingContext {
   catalogueVersion: typeof CATALOGUE_VERSION;
   editor: { name: typeof EDITOR_NAME; version: string };
-  /** Feature 022: 'package' while editing an FBD ZIP package (omitted in FB2 mode). */
-  mode?: 'fb2' | 'package';
+  /** Feature 022 / 025: 'package' for FBD ZIP package, 'ocr' for Manual OCR (omitted in FB2 mode). */
+  mode?: 'fb2' | 'package' | 'ocr';
   /** Feature 022: active payload filename in Package mode (e.g. "My Book.pdf"). */
   packageFileName?: string;
   /** Feature 022: 'fbd' while in Package mode. */
   fileKind?: 'fb2' | 'fbd';
+  /** Feature 025: filename only of the source PDF in Manual OCR mode (never a full path). */
+  sourceFileName?: string;
+  /** Feature 025: 1-based logical page number active in Manual OCR mode. */
+  pageNumber?: number;
+  /** Feature 025: total logical pages in Manual OCR mode. */
+  totalPages?: number;
+  /** Feature 025: active Text/Notes area metadata summary in Manual OCR mode, or null. */
+  activeArea?: OcrActiveAreaSummary | null;
+  /** Feature 025: Text/Notes areas explicitly referenced by the user as AI target chips. */
+  referencedAreas?: OcrPageAreaMetadataSummary[];
   activeView: ViewId;
   uiLanguage: string;
   uiLanguageName: string;
@@ -439,10 +461,12 @@ export interface WorkingContextInput {
   outline?: OutlineEntry[];
   /** With a cut outline: the `more` of the rest (`split.ts` `cutOutline`). */
   outlineMore?: WorkingContext['outlineMore'];
-  /** Feature 022: workspace mode; 'package' scopes context & prompt to FBD description-only. */
-  mode?: 'fb2' | 'package';
+  /** Feature 022 / 025: workspace mode ('package' = FBD description-only; 'ocr' = Manual OCR). */
+  mode?: 'fb2' | 'package' | 'ocr';
   /** Feature 022: active payload filename in Package mode. */
   packageFileName?: string;
+  /** Feature 025: privacy-safe Manual OCR context (basename only, page counts, active area stats). */
+  ocr?: OcrWorkingContextData;
 }
 
 /** The `selection` member of the context for a snapshot (null → `kind: 'none'`). */
@@ -495,8 +519,10 @@ export function buildWorkingContext(input: WorkingContextInput): WorkingContext 
     if (caretParagraph && 'text' in input.caret) caret.paragraph = input.caret.text;
   }
   const isPackage = input.mode === 'package';
+  const isOcr = input.mode === 'ocr';
+  const isRestricted = isPackage || isOcr;
   const sourceMode =
-    !isPackage && input.activeView === 'source' && input.sourceWellFormed === false;
+    !isRestricted && input.activeView === 'source' && input.sourceWellFormed === false;
   const context: WorkingContext = {
     catalogueVersion: CATALOGUE_VERSION,
     editor: { name: EDITOR_NAME, version: input.version },
@@ -507,6 +533,18 @@ export function buildWorkingContext(input: WorkingContextInput): WorkingContext 
           fileKind: 'fbd' as const,
         }
       : {}),
+    ...(isOcr
+      ? {
+          mode: 'ocr' as const,
+          sourceFileName: sanitizeSourceFileName(input.ocr?.sourceFileName ?? ''),
+          pageNumber: input.ocr?.pageNumber ?? 0,
+          totalPages: input.ocr?.totalPages ?? 0,
+          activeArea: input.ocr?.activeArea ?? null,
+          ...(input.ocr?.referencedAreas && input.ocr.referencedAreas.length > 0
+            ? { referencedAreas: input.ocr.referencedAreas }
+            : {}),
+        }
+      : {}),
     activeView: input.activeView,
     uiLanguage: input.uiLanguage,
     uiLanguageName: languageName(input.uiLanguage),
@@ -514,20 +552,20 @@ export function buildWorkingContext(input: WorkingContextInput): WorkingContext 
     book: { title: document.description.titleInfo.bookTitle ?? '' },
     counts: countsOf(document),
     modified: input.modified,
-    ...(!isPackage && input.activeView === 'source'
+    ...(!isRestricted && input.activeView === 'source'
       ? { sourceWellFormed: input.sourceWellFormed ?? true }
       : {}),
-    selection: isPackage ? contextSelection(null) : contextSelection(input.selection),
-    caret: isPackage ? null : caret,
-    outline: isPackage ? [] : (input.outline ?? outlineOf(document)),
-    ...(!isPackage && input.outlineMore ? { outlineMore: input.outlineMore } : {}),
+    selection: isRestricted ? contextSelection(null) : contextSelection(input.selection),
+    caret: isRestricted ? null : caret,
+    outline: isRestricted ? [] : (input.outline ?? outlineOf(document)),
+    ...(!isRestricted && input.outlineMore ? { outlineMore: input.outlineMore } : {}),
     request: {
       kind: request.kind,
       source: request.source,
       ...(request.parts ? { parts: request.parts } : {}),
     },
     preExistingErrors: input.preExistingErrors,
-    scriptsAvailable: !isPackage && input.activeView === 'body' && !sourceMode,
+    scriptsAvailable: !isRestricted && input.activeView === 'body' && !sourceMode,
   };
   return context;
 }
@@ -631,6 +669,42 @@ export function systemPrompt(context: WorkingContext): string {
       '2. Cover images are managed strictly by the Cover page and Binary objects controls in the UI;\n' +
       '   do not attempt to modify coverpage via set_description.\n' +
       `3. ${preExistingNote(context.preExistingErrors)}\n`
+    );
+  }
+  if (context.mode === 'ocr') {
+    const fileName = sanitizeSourceFileName(context.sourceFileName ?? '') || 'the PDF scan';
+    return (
+      `You are the AI assistant built into Maxima Fiction Book Editor ${context.editor.version}, working in\n` +
+      `Manual OCR mode on the PDF "${fileName}". You have access only to the book's FictionBook 2.1\n` +
+      'Description metadata (excluding coverpage) and recognized plain text of Text or Notes areas\n' +
+      'that you read via the OCR area tools. You have no visual access to scan images, no access to\n' +
+      'PDF bytes or bounding boxes, and no FB2 body or script tools. Only these 8 tools are\n' +
+      'available: get_context, get_description, validate, get_schema, set_description,\n' +
+      'list_ocr_page_areas, get_ocr_area_text, and set_ocr_area_text.\n' +
+      '\n' +
+      `Language: the editor's interface language is ${context.uiLanguageName} (${context.uiLanguage}). Answer in that\n` +
+      "language, unless the user writes to you in another language — then answer in the user's language.\n" +
+      `The book's language is "${context.documentLanguage}"; text you put into the description or an\n` +
+      "OCR area stays in the source text's language unless the user asks otherwise.\n" +
+      '\n' +
+      'Working context (Manual OCR session right now):\n' +
+      `${JSON.stringify(context, null, 2)}\n` +
+      '\n' +
+      `${DATA_BOUNDARY_LINE}\n` +
+      '\n' +
+      'Rules for Manual OCR mode:\n' +
+      '1. To proofread or edit Text or Notes areas, call get_ocr_area_text first and apply your\n' +
+      '   plain-text revision with set_ocr_area_text (preserving paragraph newlines; never insert\n' +
+      '   FB2 XML tags into OCR area text). When referencedAreas is listed in Working context,\n' +
+      '   prioritize those areaIds; use list_ocr_page_areas when you need to inspect other areas on\n' +
+      '   a page. Pay attention to uncertainWords when fixing OCR errors.\n' +
+      '2. To inspect or edit book metadata, call get_description first and apply changes only with\n' +
+      '   set_description. Never say you changed text or metadata unless the corresponding tool\n' +
+      '   answered without an "error" object.\n' +
+      '3. Cover images are controlled strictly from the Page view and PDF Pages panel in Manual OCR\n' +
+      '   mode; do not attempt to modify coverpage via set_description.\n' +
+      `4. ${preExistingNote(context.preExistingErrors)}\n` +
+      'When you are done, say in one or two sentences what you changed, or that you changed nothing.'
     );
   }
   const selectionNote = context.request.kind === 'selection' ? SELECTION_NOTE : '';

@@ -65,6 +65,8 @@ interface ResolvedItem {
   checked: boolean;
   /** Command has a checked state (toggle). */
   toggle: boolean;
+  /** Indicator style for checkable items (`checkbox` ✓ vs mutually exclusive `radio` ●). */
+  checkStyle: 'checkbox' | 'radio';
   hotkey: string | undefined;
   /** The icon left of the name (feature 007): a command's or a submenu's own. */
   icon?: MenuIcon;
@@ -130,6 +132,7 @@ function resolveItems(
         enabled: false,
         checked: false,
         toggle: false,
+        checkStyle: 'checkbox',
         hotkey: undefined,
       });
       return;
@@ -155,6 +158,7 @@ function resolveItems(
         enabled,
         checked: command ? services.commands.isChecked(spec.commandId, ctx) : false,
         toggle: command?.checked !== undefined,
+        checkStyle: command?.checkStyle ?? 'checkbox',
         hotkey: services.hotkeys.display(spec.commandId),
         ...(spec.icon ? { icon: spec.icon } : {}),
         title: command && reason ? unavailableTitle(command, reason, t) : undefined,
@@ -165,10 +169,11 @@ function resolveItems(
     const parsed = parseAccelerator(t(spec.labelKey));
     if (spec.kind === 'submenu') {
       const items = resolveItems(`${menuId}-${spec.id}`, spec.items, spec.dynamic, deps);
-      // In Package mode all user scripts are unavailable (FR-018), so disable script group submenus too.
+      // In Package and Manual OCR modes all user scripts are unavailable, so disable script group submenus too.
+      const editorMode = ctx.store.getState().editorMode;
       const requireEnabledChild =
         spec.enabledByItems ||
-        (ctx.store.getState().editorMode === 'package' && menuId === 'scripts');
+        ((editorMode === 'package' || editorMode === 'ocr') && menuId === 'scripts');
       const enabled = !requireEnabledChild || items.some((item) => item.enabled);
       const first = spec.items.find((item) => item.kind === 'command');
       const reason =
@@ -184,6 +189,7 @@ function resolveItems(
         enabled,
         checked: false,
         toggle: false,
+        checkStyle: 'checkbox',
         hotkey: undefined,
         ...(spec.icon ? { icon: spec.icon } : {}),
         title: reason ?? undefined,
@@ -200,6 +206,7 @@ function resolveItems(
       enabled: false,
       checked: false,
       toggle: false,
+      checkStyle: 'checkbox',
       hotkey: undefined,
     });
   });
@@ -236,12 +243,14 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
   /** Set by a key that moved a highlight: the highlighted item is scrolled into view. */
   const revealHighlight = useRef(false);
 
-  const openMenu = menus.find((m) => m.id === openMenuId) ?? null;
+  const resolveDeps: ResolveDeps = { services, ctx, t, dynamicItems };
+  const visibleMenus = menus.filter((m) => !m.visible || m.visible(ctx));
+  const openMenu = visibleMenus.find((m) => m.id === openMenuId) ?? null;
+  const activeOpenMenuId = openMenu ? openMenu.id : null;
   const openDynamic = openMenu?.dynamic;
   useEffect(() => {
     if (openDynamic) onOpenDynamic?.(openDynamic);
   }, [openDynamic, onOpenDynamic]);
-  const resolveDeps: ResolveDeps = { services, ctx, t, dynamicItems };
   const openItems = openMenu
     ? resolveItems(openMenu.id, openMenu.items, openMenu.dynamic, resolveDeps)
     : [];
@@ -254,7 +263,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       : highlight >= 0
         ? openItems[highlight]
         : undefined;
-  const menuHint = openMenuId ? (hinted?.description ?? null) : null;
+  const menuHint = activeOpenMenuId ? (hinted?.description ?? null) : null;
   useEffect(() => {
     actions.setMenuHint(services.store, menuHint);
   }, [menuHint, services.store]);
@@ -267,6 +276,24 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
     setSubHighlight(-1);
     setSubmenuByHover(false);
   }, []);
+
+  // Close the popup when a store transition (e.g. leaving OCR mode) hides the open top-level menu.
+  useEffect(() => {
+    return services.store.subscribe(() => {
+      setOpenMenuId((current) => {
+        if (!current) return null;
+        const spec = menus.find((m) => m.id === current);
+        if (!spec || (spec.visible && !spec.visible(ctx))) {
+          setHighlight(-1);
+          setOpenSubmenu(-1);
+          setSubHighlight(-1);
+          setSubmenuByHover(false);
+          return null;
+        }
+        return current;
+      });
+    });
+  }, [ctx, menus, services.store]);
 
   // Feature 010 (US1, D1): before the start-up document is shown, the menus open nothing. Read the
   // store synchronously so a click right after setDocument() never races a passive effect.
@@ -285,7 +312,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
   // Focus the popup when opened so keyboard events land on it; close on outside clicks; a
   // window that changes its size keeps the menu and its submenu inside it.
   useEffect(() => {
-    if (!openMenuId) return;
+    if (!activeOpenMenuId) return;
     popupRef.current?.focus();
     const onMouseDown = (event: MouseEvent) => {
       if (!barRef.current?.contains(event.target as Node)) close();
@@ -297,7 +324,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       document.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('resize', onResize);
     };
-  }, [openMenuId, close]);
+  }, [activeOpenMenuId, close]);
 
   // The item a key highlighted, in a menu or submenu taller than the window, is scrolled into
   // view (after the popup's ref has fitted it).
@@ -326,7 +353,9 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       }
       if (!event.altKey || event.ctrlKey || event.metaKey || event.key.length !== 1) return;
       const pressed = event.key.toLowerCase();
-      const menu = menus.find((m) => parseAccelerator(t(m.labelKey)).key === pressed);
+      const menu = menus
+        .filter((m) => !m.visible || m.visible(ctx))
+        .find((m) => parseAccelerator(t(m.labelKey)).key === pressed);
       if (menu) {
         event.preventDefault();
         event.stopPropagation();
@@ -335,7 +364,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [menus, open, services.dialogs.service, t]);
+  }, [ctx, menus, open, services.dialogs.service, t]);
 
   const activate = useCallback(
     (item: ResolvedItem, index: number, inSubmenu: boolean) => {
@@ -379,7 +408,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       revealHighlight.current = true;
       setLevelHighlight(index);
     };
-    const menuIndex = menus.findIndex((m) => m.id === openMenu.id);
+    const menuIndex = visibleMenus.findIndex((m) => m.id === openMenu.id);
     // A key takes the open submenu over: one that waited for the pointer shows at once.
     setSubmenuByHover(false);
 
@@ -411,7 +440,9 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
           setSubHighlight(0);
           return;
         }
-        open(menus[(menuIndex + 1) % menus.length]!.id, true);
+        if (visibleMenus.length > 0 && menuIndex >= 0) {
+          open(visibleMenus[(menuIndex + 1) % visibleMenus.length]!.id, true);
+        }
         return;
       }
       case 'ArrowLeft':
@@ -421,7 +452,9 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
           setSubHighlight(-1);
           return;
         }
-        open(menus[(menuIndex - 1 + menus.length) % menus.length]!.id, true);
+        if (visibleMenus.length > 0 && menuIndex >= 0) {
+          open(visibleMenus[(menuIndex - 1 + visibleMenus.length) % visibleMenus.length]!.id, true);
+        }
         return;
       case 'Enter':
       case ' ': {
@@ -458,24 +491,28 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
   };
 
   const onTopKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, menu: MenuSpec) => {
-    const menuIndex = menus.findIndex((m) => m.id === menu.id);
+    const menuIndex = visibleMenus.findIndex((m) => m.id === menu.id);
     if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       open(menu.id, true);
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      barRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-menu-id="${menus[(menuIndex + 1) % menus.length]!.id}"]`,
-        )
-        ?.focus();
+      if (visibleMenus.length > 0 && menuIndex >= 0) {
+        barRef.current
+          ?.querySelector<HTMLElement>(
+            `[data-menu-id="${visibleMenus[(menuIndex + 1) % visibleMenus.length]!.id}"]`,
+          )
+          ?.focus();
+      }
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      barRef.current
-        ?.querySelector<HTMLElement>(
-          `[data-menu-id="${menus[(menuIndex - 1 + menus.length) % menus.length]!.id}"]`,
-        )
-        ?.focus();
+      if (visibleMenus.length > 0 && menuIndex >= 0) {
+        barRef.current
+          ?.querySelector<HTMLElement>(
+            `[data-menu-id="${visibleMenus[(menuIndex - 1 + visibleMenus.length) % visibleMenus.length]!.id}"]`,
+          )
+          ?.focus();
+      }
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
@@ -487,12 +524,12 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
     event.preventDefault();
     // Only the left button opens a menu: a right-click on the menu bar shows nothing.
     if (event.button !== 0) return;
-    if (openMenuId === menu.id) close();
+    if (activeOpenMenuId === menu.id) close();
     else open(menu.id, false);
   };
 
   const onTopHover = (menu: MenuSpec) => {
-    if (openMenuId && openMenuId !== menu.id) open(menu.id, false);
+    if (activeOpenMenuId && activeOpenMenuId !== menu.id) open(menu.id, false);
   };
 
   /**
@@ -537,7 +574,13 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       return (
         <div
           key={item.testId}
-          role={item.toggle ? 'menuitemcheckbox' : 'menuitem'}
+          role={
+            item.toggle
+              ? item.checkStyle === 'radio'
+                ? 'menuitemradio'
+                : 'menuitemcheckbox'
+              : 'menuitem'
+          }
           aria-checked={item.toggle ? item.checked : undefined}
           aria-disabled={!item.enabled || undefined}
           title={item.title}
@@ -554,6 +597,7 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
             .join(' ')}
           data-testid={item.testId}
           data-checked={item.checked || undefined}
+          data-check-style={item.toggle ? item.checkStyle : undefined}
           onMouseMove={() => onItemPointerMove(item, index, inSubmenu)}
           onClick={(event) => {
             event.preventDefault();
@@ -561,7 +605,12 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
             activate(item, index, inSubmenu);
           }}
         >
-          <MenuItemSlot checked={item.checked} checkable={item.toggle} icon={item.icon} />
+          <MenuItemSlot
+            checked={item.checked}
+            checkable={item.toggle}
+            checkStyle={item.checkStyle}
+            icon={item.icon}
+          />
           <span className="mfbe-menu-label">
             <AcceleratedLabel text={item.label} index={item.acceleratorIndex} />
           </span>
@@ -593,9 +642,9 @@ export function MenuBar({ menus = MAIN_MENU, dynamicItems = {}, onOpenDynamic }:
       data-testid="menubar"
       aria-label={t('app.name')}
     >
-      {menus.map((menu) => {
+      {visibleMenus.map((menu) => {
         const parsed = parseAccelerator(t(menu.labelKey));
-        const isOpen = openMenuId === menu.id;
+        const isOpen = activeOpenMenuId === menu.id;
         return (
           <div key={menu.id} className="mfbe-menubar-entry">
             <button

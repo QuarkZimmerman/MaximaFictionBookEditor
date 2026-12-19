@@ -82,6 +82,32 @@
         </RegistryKey>
       </Component>
 
+      <!-- ProgId for .fb2ocr (Feature 025, FR-025a) -->
+      <Component Id="MfbeProgIdFb2Ocr" Guid="E4C1B629-7F08-4A52-9B3C-6E2B917D4D10">
+        <RegistryKey Root="HKMU" Key="Software\Classes\MaximaFBE.fb2ocr">
+          <RegistryValue Type="string" Value="FictionBook 2 OCR project" KeyPath="yes"/>
+          <RegistryValue Name="FriendlyTypeName" Type="string" Value="FictionBook 2 OCR project"/>
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="&quot;[INSTALL_ROOT]bin\mfbe.exe&quot;,0"/>
+          </RegistryKey>
+          <RegistryKey Key="shell">
+            <RegistryValue Type="string" Value="open"/>
+            <RegistryKey Key="open">
+              <RegistryValue Type="string" Value="Open"/>
+              <RegistryKey Key="command">
+                <RegistryValue Type="string" Value="&quot;[INSTALL_ROOT]bin\mfbe.exe&quot; &quot;%1&quot;"/>
+              </RegistryKey>
+            </RegistryKey>
+            <RegistryKey Key="edit">
+              <RegistryValue Type="string" Value="Edit"/>
+              <RegistryKey Key="command">
+                <RegistryValue Type="string" Value="&quot;[INSTALL_ROOT]bin\mfbe.exe&quot; &quot;%1&quot;"/>
+              </RegistryKey>
+            </RegistryKey>
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+
       <!-- Feature 009 (D12, DP-19): offered in "Open with" for ZIP archives; the default
            value of .zip is never written, so the editor never becomes their default program. -->
       <Component Id="MfbeProgIdFb2Zip" Guid="85E36D60-750F-4531-B02D-751DCA779CF3">
@@ -129,6 +155,16 @@
           </RegistryKey>
         </RegistryKey>
       </Component>
+      <Component Id="MfbeExtensionFb2Ocr" Guid="91A42F8C-3E5B-4B94-8A12-1E7C5F60B9D2">
+        <RegistryKey Root="HKMU" Key="Software\Classes\.fb2ocr">
+          <RegistryValue Type="string" Value="MaximaFBE.fb2ocr" KeyPath="yes"/>
+          <RegistryValue Name="Content Type" Type="string" Value="application/x-mfbe-ocr-project+zip"/>
+          <RegistryValue Name="PerceivedType" Type="string" Value="document"/>
+          <RegistryKey Key="OpenWithProgids">
+            <RegistryValue Name="MaximaFBE.fb2ocr" Type="string" Value=""/>
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
 
       <!-- Application registration: "Open with" entry and Default Programs capabilities -->
       <Component Id="MfbeApplicationRegistration" Guid="55F3DCC0-F497-40BB-A334-764BD37F11DE">
@@ -137,6 +173,7 @@
           <RegistryKey Key="SupportedTypes">
             <RegistryValue Name=".fb2" Type="string" Value=""/>
             <RegistryValue Name=".fbd" Type="string" Value=""/>
+            <RegistryValue Name=".fb2ocr" Type="string" Value=""/>
           </RegistryKey>
           <RegistryKey Key="shell\open\command">
             <RegistryValue Type="string" Value="&quot;[INSTALL_ROOT]bin\mfbe.exe&quot; &quot;%1&quot;"/>
@@ -149,9 +186,11 @@
           <RegistryKey Key="FileAssociations">
             <RegistryValue Name=".fb2" Type="string" Value="MaximaFBE.fb2"/>
             <RegistryValue Name=".fbd" Type="string" Value="MaximaFBE.fbd"/>
+            <RegistryValue Name=".fb2ocr" Type="string" Value="MaximaFBE.fb2ocr"/>
           </RegistryKey>
           <RegistryKey Key="MimeAssociations">
             <RegistryValue Name="application/x-fictionbook+xml" Type="string" Value="MaximaFBE.fb2"/>
+            <RegistryValue Name="application/x-mfbe-ocr-project+zip" Type="string" Value="MaximaFBE.fb2ocr"/>
           </RegistryKey>
         </RegistryKey>
         <RegistryKey Root="HKMU" Key="Software\RegisteredApplications">

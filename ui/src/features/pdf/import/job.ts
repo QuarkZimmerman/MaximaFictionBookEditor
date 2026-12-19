@@ -4,9 +4,12 @@
  * counts (D31). The window's book is replaced only by the finished new one; Cancel leaves it as it was.
  */
 
+import { createElement } from 'react';
+
 import type { CommandContext } from '@/app/commands';
 import { brokenWordCandidate, knownWords } from '@/features/text/joinWords';
 import type { FileFeature } from '@/features/file/fileCommands';
+import { OcrFileBridge } from '@/features/ocr';
 import type { ReadDescriptionResult } from '@/features/transfer/importEntries';
 import type { BinaryMeta } from '@/model/document';
 import { actions } from '@/model/store';
@@ -15,6 +18,7 @@ import type { PdfImportOcrSummary } from '@/rpc/types';
 import { pdfImportReason, type PdfImportRun } from '../importCommand';
 import { FB2_NS, XLINK_NS } from './fb2';
 import type { HintsV1 } from './model';
+import { OcrModeChoiceDialog, type OcrModeChoice } from './OcrModeChoiceDialog';
 import { convertOurs, type PictureWanted } from './ours';
 import { loadDocument, loadPages } from './pages';
 import { flatten } from './parts';
@@ -57,6 +61,7 @@ export async function importPdf(
     await rpc.call('pdfImport.end', { token }).catch(() => undefined);
   };
   let docId: string | null = null;
+  let chosenOcrMode: OcrModeChoice | null = null;
   // Use a 10,000-unit progress bar matching ModalJobOverlay's tenth-of-a-permille precision so
   // OCR (3,000 units) and inline crop/fallback (1,000 units) each advance visibly on every page
   // even on 800+ page scans.
@@ -78,6 +83,7 @@ export async function importPdf(
     // Feature 017 (D39): a PDF the editor did not make, outside an archive, asks about the FBD lying beside
     // it with its name - with the question an archive's matching FBD gets (016 D22).
     let besidePath: string | null = null;
+    let handoffFbdPath: string | undefined;
     if (run.entry === undefined && run.fbds.length === 0) {
       const beside = await rpc
         .call('files.fbdBeside', { path: run.path })
@@ -97,7 +103,10 @@ export async function importPdf(
         });
         modal = run.reopen();
         if (answer === 'cancel') throw new Cancelled();
-        if (answer === 'yes') besidePath = beside.path;
+        if (answer === 'yes') {
+          besidePath = beside.path;
+          handoffFbdPath = beside.path;
+        }
       }
     }
     if (run.fbds.length > 0) {
@@ -115,10 +124,12 @@ export async function importPdf(
         let probe: ReadDescriptionResult | null = null;
         try {
           const { path } = await rpc.call('pdfImport.extractFbd', { token, entry: fbd });
+          handoffFbdPath = path;
           probe = await readDescriptionFile(ctx, windowDoc, path);
         } catch (error) {
           await fbdUnreadable(ctx, fbd, error);
           fbd = null;
+          handoffFbdPath = undefined;
         } finally {
           await closeRead(ctx, probe);
         }
@@ -133,24 +144,49 @@ export async function importPdf(
     let kinds: Record<string, number> = {};
     let drawingsLeftOut = 0;
     let ocrSummary: PdfImportOcrSummary | undefined;
+    let handedOffToManualOcr = false;
+    let choiceAsked = false;
     let maxReadProgress = 0;
     const advanceRead = (value: number, title?: string): void => {
       maxReadProgress = Math.max(maxReadProgress, Math.min(CROP_END, value));
       modal.progress(maxReadProgress, total, title);
     };
     try {
-      ({
-        kinds,
-        drawingsLeftOut = 0,
-        ocr: ocrSummary,
-      } = await rpc.runJob(
+      const readResult = await rpc.runJob(
         'pdfImport.read',
-        { token },
+        run.stopBeforeOcr ? { token, stopBeforeOcr: true } : { token },
         {
           onStart: (id) => {
             jobId = id;
           },
           onProgress: (progress) => {
+            if (progress.phase === 'ocrChoiceNeeded' && !choiceAsked) {
+              choiceAsked = true;
+              const ocrPages = progress.ocrPages ?? progress.done;
+              const totalPages = progress.totalPages ?? (progress.total || run.pages);
+              modal.end();
+              void ctx.dialogs
+                .openCustom<OcrModeChoice>((close) =>
+                  createElement(OcrModeChoiceDialog, {
+                    fileName: baseName(originPath),
+                    ocrPages,
+                    totalPages,
+                    onChoose: close,
+                  }),
+                )
+                .then(async (choice) => {
+                  const decided: OcrModeChoice = choice ?? 'cancel';
+                  chosenOcrMode = decided;
+                  if (decided === 'auto') {
+                    modal = run.reopen();
+                    advanceRead(READ_END, ctx.t('pdfImport.progress.ocr'));
+                  }
+                  await rpc
+                    .call('pdfImport.decideOcr', { token, choice: decided })
+                    .catch(() => undefined);
+                });
+              return;
+            }
             const frac = progress.total > 0 ? Math.min(1, progress.done / progress.total) : 0;
             if (progress.phase === 'ocrDetect') {
               advanceRead(
@@ -172,9 +208,36 @@ export async function importPdf(
             }
           },
         },
-      ));
+      );
+      handedOffToManualOcr = Boolean(readResult.handedOffToManualOcr);
+      kinds = readResult.kinds ?? {};
+      drawingsLeftOut = readResult.drawingsLeftOut ?? 0;
+      ocrSummary = readResult.ocr;
     } finally {
       clearInterval(watch);
+    }
+    if (chosenOcrMode === 'cancel') {
+      throw new Cancelled();
+    }
+    if (handedOffToManualOcr || chosenOcrMode === 'manual') {
+      modal.end();
+      if (fbd && !handoffFbdPath) {
+        const extracted = await rpc
+          .call('pdfImport.extractFbd', { token, entry: fbd })
+          .catch(() => null);
+        if (extracted?.path) handoffFbdPath = extracted.path;
+      }
+      try {
+        await OcrFileBridge.startFromPdf(ctx, {
+          path: run.entry ? originPath : run.path,
+          entry: run.entry,
+          fromPdfImportToken: token,
+          fbdPath: handoffFbdPath,
+        });
+      } finally {
+        await end();
+      }
+      return;
     }
     // D17, D19: pages without text that the book does not get - blank pages, and a scan's plates (the
     // first page's picture becomes the cover, not counted).
@@ -606,7 +669,7 @@ export async function importPdf(
     modal.end();
     if (docId) await rpc.call('doc.close', { docId }).catch(() => undefined);
     await end();
-    if (run.cancelled() || error instanceof Cancelled) {
+    if (run.cancelled() || chosenOcrMode === 'cancel' || error instanceof Cancelled) {
       actions.setStatusMessage(ctx.store, ctx.t('pdfImport.importCancelled'));
       return;
     }

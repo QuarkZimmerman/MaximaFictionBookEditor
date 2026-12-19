@@ -628,6 +628,8 @@ const VIEW_ICONS: Record<ViewId, string> = {
   source: 'id_view_source',
   // Feature 011 (US8): the Styles view.
   styles: 'id_style_normal',
+  // Feature 025: Manual OCR Page view.
+  page: 'id_view_body',
 };
 
 /** Replaces the four `view.*` commands with the parse-before-leaving behaviour. */
@@ -641,6 +643,7 @@ export function registerViewCommands(registry: CommandRegistry): void {
       descriptionKey: `cmd.view.${view}.description`,
       icon: VIEW_ICONS[view],
       checked: (ctx) => ctx.store.getState().activeView === view,
+      checkStyle: 'radio',
       async run(ctx) {
         await requestViewSwitch(ctx, view);
       },

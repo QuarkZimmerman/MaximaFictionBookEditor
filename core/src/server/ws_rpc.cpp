@@ -91,9 +91,16 @@ void LoopbackServer::setup_ws() {
         on_message(ws, message);
     };
     behavior.close = [this](WebSocketPtr ws, int /*code*/, std::string_view /*reason*/) {
-        clients_.erase(ws->getUserData()->id);
-        held_messages_.erase(ws->getUserData()->id);
-        log::debug("server", "client disconnected: " + std::to_string(ws->getUserData()->id));
+        const std::uint64_t closed_id = ws->getUserData()->id;
+        clients_.erase(closed_id);
+        held_messages_.erase(closed_id);
+        for (const std::string& doc_id :
+             services_.ocr_projects.close_by_owner(std::to_string(closed_id))) {
+            if (!doc_id.empty()) {
+                services_.documents.close(doc_id);
+            }
+        }
+        log::debug("server", "client disconnected: " + std::to_string(closed_id));
     };
     app_->ws<WsClient>("/rpc", std::move(behavior));
 }

@@ -4,6 +4,10 @@
  * command items take their label from the command's `labelKey`.
  */
 
+import { isOcrMenuVisible } from '@/features/ocr/ocrModePolicy';
+
+import type { CommandContext } from './commands';
+
 /**
  * A menu item's icon (feature 007, User Story 8; data-model §6, plan DP-6): a 16 px image left of
  * the item's name, `url` carrying the session token. Shown by `MenuItemSlot` (MenuIcon.tsx) in
@@ -38,10 +42,20 @@ export interface MenuSpec {
   items: MenuItemSpec[];
   /** Items provided at run time (recent files, scripts); replaces `items` when non-empty. */
   dynamic?: string;
+  /** Optional top-level menu visibility predicate (feature 025: OCR menu shown only in OCR mode). */
+  visible?: (ctx: CommandContext) => boolean;
 }
 
 const sep: MenuItemSpec = { kind: 'separator' };
 const cmd = (commandId: string): MenuItemSpec => ({ kind: 'command', commandId });
+
+/**
+ * Top-level FB2-only menus (`Add`, `Style`, `Scripts`) whose commands are always inapplicable
+ * in Manual OCR and Package modes are hidden completely outside FB2 mode.
+ */
+export function isFb2OnlyMenuVisible(ctx: CommandContext): boolean {
+  return ctx.store.getState().editorMode === 'fb2';
+}
 
 /**
  * *Table structure* (feature 006, FR-039; data-model §9.1, §9.2): the 24 table commands in the
@@ -91,6 +105,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       cmd('file.new'),
       cmd('file.newPackage'),
       cmd('file.open'),
+      cmd('file.openOcrProject'),
       cmd('file.save'),
       cmd('file.saveAs'),
       cmd('file.validate'),
@@ -105,6 +120,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
           cmd('file.importMarkdown'),
           cmd('file.importEpub'),
           cmd('file.importPdf'),
+          cmd('file.importPdfManualOcr'),
           cmd('file.importTxt'),
           cmd('file.importMobi'),
           cmd('file.importDocx'),
@@ -188,6 +204,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       // disabled (`Command.visible`), so this list does not change with the setting.
       cmd('ai.toggle'),
       sep,
+      cmd('view.page'),
       cmd('view.description'),
       cmd('view.body'),
       cmd('view.source'),
@@ -203,6 +220,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'add',
     labelKey: 'menu.add.caption',
+    visible: isFb2OnlyMenuVisible,
     items: [
       cmd('insert.body'),
       cmd('insert.title'),
@@ -223,6 +241,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'style',
     labelKey: 'menu.style.caption',
+    visible: isFb2OnlyMenuVisible,
     items: [
       cmd('style.normal'),
       cmd('style.textAuthor'),
@@ -259,8 +278,59 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'scripts',
     labelKey: 'menu.scripts.caption',
+    visible: isFb2OnlyMenuVisible,
     dynamic: 'scripts',
     items: [{ kind: 'placeholder', id: 'none', labelKey: 'menu.scripts.none' }],
+  },
+  {
+    id: 'ocr',
+    labelKey: 'menu.ocr.caption',
+    visible: isOcrMenuVisible,
+    items: [
+      cmd('ocr.toolSelect'),
+      cmd('ocr.toolDrawText'),
+      cmd('ocr.toolDrawNotes'),
+      cmd('ocr.toolDrawImage'),
+      cmd('ocr.toolDrawIgnored'),
+      cmd('ocr.toolCutVertical'),
+      cmd('ocr.toolCutHorizontal'),
+      sep,
+      cmd('ocr.analyzeLayout'),
+      cmd('ocr.recognizeArea'),
+      cmd('ocr.reRecognizeArea'),
+      cmd('ocr.extractEmbeddedText'),
+      cmd('ocr.recognizeScope'),
+      sep,
+      cmd('ocr.saveTemplate'),
+      cmd('ocr.manageTemplates'),
+      cmd('ocr.clearAreas'),
+      sep,
+      cmd('ocr.rotateCw'),
+      cmd('ocr.rotateCcw'),
+      cmd('ocr.rotate180'),
+      cmd('ocr.autoRotate'),
+      cmd('ocr.autoDeskew'),
+      cmd('ocr.splitPage'),
+      cmd('ocr.scanCleanup'),
+      cmd('ocr.resetPageTransforms'),
+      sep,
+      cmd('ocr.insertPagesBefore'),
+      cmd('ocr.insertPagesAfter'),
+      cmd('ocr.insertPageClipboard'),
+      cmd('ocr.replacePageImage'),
+      cmd('ocr.extractPagePng'),
+      cmd('ocr.copyPageImage'),
+      cmd('ocr.deletePages'),
+      sep,
+      cmd('ocr.toggleIgnorePage'),
+      cmd('ocr.markPageAsImage'),
+      cmd('ocr.toggleCover'),
+      sep,
+      cmd('ocr.nextUncertainWord'),
+      cmd('ocr.toggleVerificationPane'),
+      sep,
+      cmd('ocr.generateFb2'),
+    ],
   },
   {
     id: 'help',

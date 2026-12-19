@@ -28,14 +28,20 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
   const splitRef = useRef<HTMLSpanElement>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
-  const activeCommandId = toolbarNewAction === 'package' ? 'file.newPackage' : 'file.new';
+  const activeCommandId =
+    toolbarNewAction === 'package'
+      ? 'file.newPackage'
+      : toolbarNewAction === 'ocr'
+        ? 'file.importPdfManualOcr'
+        : 'file.new';
   const activeCommand = services.commands.get(activeCommandId) ?? services.commands.get('file.new');
   if (!activeCommand) return null;
 
   const primaryEnabled = services.commands.isEnabled(activeCommandId, ctx);
   const fb2Enabled = services.commands.isEnabled('file.new', ctx);
   const packageEnabled = services.commands.isEnabled('file.newPackage', ctx);
-  const dropdownEnabled = fb2Enabled || packageEnabled;
+  const ocrEnabled = services.commands.isEnabled('file.importPdfManualOcr', ctx);
+  const dropdownEnabled = fb2Enabled || packageEnabled || ocrEnabled;
 
   const tooltip = commandTooltip(activeCommand, t);
   const hotkey = services.hotkeys.displayAll(activeCommandId);
@@ -59,7 +65,11 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
   };
 
   const iconName =
-    toolbarNewAction === 'package' ? 'id_file_new_package' : (activeCommand.icon ?? 'id_file_new');
+    toolbarNewAction === 'package'
+      ? 'id_file_new_package'
+      : toolbarNewAction === 'ocr'
+        ? 'id_file_new_ocr'
+        : (activeCommand.icon ?? 'id_file_new');
 
   return (
     <span ref={splitRef} className="mfbe-toolbar-split" data-testid="toolbar-file.new-split">
@@ -117,6 +127,15 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
               enabled: packageEnabled,
               run: () => {
                 actions.setToolbarNewAction(services.store, 'package');
+              },
+            },
+            {
+              id: 'ocr',
+              label: t('menu.file.newOcr'),
+              icon: { url: iconUrl('id_file_new_ocr', 16) },
+              enabled: ocrEnabled,
+              run: () => {
+                actions.setToolbarNewAction(services.store, 'ocr');
               },
             },
           ]}

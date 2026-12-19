@@ -6,6 +6,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { OCR_MODE_VIEWS } from '@/features/ocr/ocrModePolicy';
 import { PACKAGE_MODE_VIEWS } from '@/features/package/packageModePolicy';
 import { useAppState } from '@/model/store';
 import type { ViewId } from '@/rpc/types';
@@ -21,7 +22,8 @@ export function ViewSwitcher() {
   const services = useAppServices();
   const ctx = useCommandContext();
   const editorMode = useAppState((s) => s.editorMode, services.store);
-  const views = editorMode === 'package' ? PACKAGE_MODE_VIEWS : VIEWS;
+  const views =
+    editorMode === 'ocr' ? OCR_MODE_VIEWS : editorMode === 'package' ? PACKAGE_MODE_VIEWS : VIEWS;
   const viewTip = (view: ViewId) => t(`tip.views.${view}`);
   useAppRevision();
 
@@ -50,36 +52,68 @@ export function ViewSwitcher() {
     void services.commands.execute(`view.${next}`, ctx);
   };
 
+  const ocrPaneOpen =
+    editorMode === 'ocr' && services.commands.isChecked('ocr.toggleVerificationPane', ctx);
+  const ocrPaneEnabled =
+    editorMode === 'ocr' && services.commands.isEnabled('ocr.toggleVerificationPane', ctx);
+
   return (
-    <div
-      className="mfbe-view-switcher"
-      role="tablist"
-      aria-label={t('views.switcher')}
-      data-testid="view-switcher"
-    >
-      {views.map((view) => {
-        // Feature 010 (FR-040): a view tab says what the view shows.
-        const id = `view.${view}`;
-        const active = services.commands.isChecked(id, ctx);
-        const enabled = services.commands.isEnabled(id, ctx);
-        return (
-          <button
-            key={view}
-            type="button"
-            role="tab"
-            {...tip(viewTip(view))}
-            aria-selected={active}
-            aria-controls={`panel-${view}`}
-            className={`mfbe-view-tab${active ? ' mfbe-view-tab-active' : ''}`}
-            data-testid={`view-${view}`}
-            disabled={!enabled}
-            onClick={() => void services.commands.execute(id, ctx)}
-            onKeyDown={(event) => onKeyDown(event, view)}
+    <div className="mfbe-view-switcher" data-testid="view-switcher">
+      <div className="mfbe-view-tabs" role="tablist" aria-label={t('views.switcher')}>
+        {views.map((view) => {
+          // Feature 010 (FR-040): a view tab says what the view shows.
+          const id = `view.${view}`;
+          const active = services.commands.isChecked(id, ctx);
+          const enabled = services.commands.isEnabled(id, ctx);
+          return (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              {...tip(viewTip(view))}
+              aria-selected={active}
+              aria-controls={`panel-${view}`}
+              className={`mfbe-view-tab${active ? ' mfbe-view-tab-active' : ''}`}
+              data-testid={`view-${view}`}
+              disabled={!enabled}
+              onClick={() => void services.commands.execute(id, ctx)}
+              onKeyDown={(event) => onKeyDown(event, view)}
+            >
+              {t(`views.${view}.title`)}
+            </button>
+          );
+        })}
+      </div>
+
+      {editorMode === 'ocr' ? (
+        <button
+          type="button"
+          className={`mfbe-view-pane-toggle${ocrPaneOpen ? ' mfbe-view-pane-toggle-active' : ''}`}
+          aria-pressed={ocrPaneOpen}
+          disabled={!ocrPaneEnabled}
+          data-testid="ocr-tb-verification-pane"
+          {...tip(t('tip.ocrEditor.togglePane'))}
+          onClick={() => void services.commands.execute('ocr.toggleVerificationPane', ctx)}
+        >
+          <svg
+            className="mfbe-view-pane-icon"
+            width={14}
+            height={14}
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
           >
-            {t(`views.${view}.title`)}
-          </button>
-        );
-      })}
+            <rect x="2" y="2.8" width="12" height="10.4" rx="1.2" />
+            <path d="M9.5 2.8v10.4" />
+          </svg>
+          <span>{t('ocrEditor.verification.title')}</span>
+        </button>
+      ) : null}
     </div>
   );
 }

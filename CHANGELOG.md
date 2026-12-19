@@ -3,6 +3,129 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.17 - unreleased
+
+### In short
+
+- Interactive Manual OCR Editor mode for scanned and mixed PDFs (Auto vs Manual, plus New OCR mode)
+- Lossless PNG .fb2ocr projects: insert images/PDFs, drag-reorder, replace, extract, copy, delete
+- Four color-coded page areas (Text/Section Title, Notes, Image/Full-page Image, Ignored) + Cover
+- Docked Verification Pane: Hunspell spellcheck, Recognize All, uncertain words, Embedded switcher
+- Scan preprocessing: Rotate, Deskew, physical Split (with area guard), Cut/Crop, Cleanup, Ignore
+- Reusable Area Templates Library, OCR Import DPI settings, and clean FB2 2.1 book generation
+- Mode-aware 8-tool AI Assistant with area chips and quick actions (hidden when AI is disabled)
+- UI polish: radio menu bullets, hiding empty menus in OCR/Package mode, startup version check
+
+### Added
+
+- **Interactive Manual OCR Editor Mode** (feature 025) integrates an offline, FineReader-style
+  workspace for converting scanned and mixed PDFs into valid FictionBook 2.1 e-books:
+  - *File -> Import -> PDF File...* (with *Use OCR* checked) continues importing clean searchable
+    PDFs — even those with embedded raster illustrations — immediately without prompting, and
+    pauses once after Pass 1 when at least one full page needs recognition to offer **Automatic
+    OCR** (resuming without repeating Pass 1), **Manual OCR**, or **Cancel**. *File -> Import ->
+    PDF File (Manual OCR)...* and a new **New Manual OCR** option on the toolbar **New** split
+    button (with its own *OCR* icon, without affecting *Settings -> Other -> Startup mode*) open
+    any PDF (bare or inside a `.zip` archive) directly in Manual OCR mode, while Batch Converter
+    stays strictly unattended.
+  - Dedicated workspace: left virtualized **PDF Pages** thumbnail list replaces the FB2 document
+    tree (with multi-select, drag-and-drop reorder, right-click **Ignore Page / Unignore Page**
+    dimmed state, **Mark Entire Page as Image**, and **Set Page as Cover**), main tabs show
+    **Page** and filtered **Description** (hiding Body, Source, Styles, Binary objects, and FB2
+    File info while displaying a live read-only Cover preview, with the **Recognized Text** pane
+    toggle pinned on the right side of the view switcher bar), the standard FB2 toolbars are
+    replaced by a workflow-ordered **OCR action bar** (*Page*, *Layout*, *Recognition*, and
+    primary *Generate FB2...*), while the **Page** view separates recessed pill-track mode switches
+    (defaulting to drawing Text on blank pages and disabling actions with nothing to act on),
+    tactile push-button actions, flat underline content tabs, a contextual selected-area inspector
+    / workflow hint bar, and descriptive tooltips explaining every operation and scope; the
+    top-level **OCR** menu appears exclusively in Manual OCR mode.
+  - **Page spine & clipboard management** backed by immutable UUID-addressed lossless PNG pages:
+    drag-and-drop single or multi-selected pages in **PDF Pages** with a confirmation dialog citing
+    moved page numbers, right-click **Reorder** (*Move Up/Down*, *Move to First/Last*, *Move
+    Before/After Page...*), **Insert Pages Before/After...** accepting PNG, JPEG, single- or
+    multi-page TIFF, WebP, BMP, and PDF files (displaying a confirmation prompt citing the exact
+    PDF page count before rasterizing; GIF is unsupported), **Replace Page Image...** (offering to
+    clear or keep existing areas with stale markers), **Extract Page to PNG...**, **Delete
+    Page(s)...** (confirming page numbers and any edited text counts, always keeping at least one
+    page, with single-step Undo), plus system clipboard actions (**Copy Page to Clipboard**,
+    **Insert Page from Clipboard**, and **Copy Area as Image** on any area type).
+  - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
+    Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
+    one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and
+    unambiguous same-page `<a type="note">` linking plus safe unlinked fallback), **Image** (clean
+    RGB crop by default with optional per-image Scan Cleanup opt-in, plus one-click **Mark Entire
+    Page as Image** with confirmation before clearing existing areas), and **Ignored** (excluded
+    from output and masked solid white when overlapping Text/Notes regions). Each Text/Notes area
+    supports `Auto` or explicit per-area installed OCR language and explicit `1..K` reading order;
+    at most one Image area or full page may be marked as **Cover** (setting a full-page Cover
+    confirms before clearing existing areas on that page so full-page covers and areas never
+    coexist).
+  - Single-area, page-level **Recognize All** (recognizing all unrecognized and stale non-edited
+    areas on the active page without touching manually edited text), and scoped **Recognize (OCR)**
+    (Current / Selected / All / Range / Odd / Even, skipping Ignored pages and full-page Cover);
+    docked collapsible **Verification Pane** (`side` / `bottom` / `hidden`, with compact icon-only
+    dock/close controls in the header and a dedicated action strip below) displaying all Text/Notes
+    areas on the active page in reading order with low-confidence word highlighting, live Hunspell
+    **spell checking** (red wavy underlines and right-click suggestions, *Ignore all*, and *Add to
+    dictionary* honoring per-area language and Settings dictionaries), conditional **`Recognized` /
+    `Embedded`** underline tabs with read-only embedded PDF preview and **Copy Embedded Text**
+    (shown only on pages with embedded PDF text), cross-area/cross-page **Next uncertain word**
+    stepping, stale-edit indicators that preserve manual edits, and confirmation before
+    re-recognizing user-edited text.
+  - **Area Templates Library** stored across projects in `<Config>/ocr-templates.json` (portable
+    and installed isolated) via the **Templates Manager** dialog (visual preview, direct bounds
+    and property editor, fire-and-forget scoped Apply with Replace/Add, Rename, Delete, Load) and
+    scoped **Clear Areas** with edited-text confirmation and single-step Undo.
+  - Scan preprocessing across Current / Selected / All / Range / Odd / Even: **Rotate** (90°
+    CW/CCW, 180°, Auto-rotate OSD), **Deskew** (Auto-deskew + Manual Straighten `-15°..+15°`),
+    physical **Split Page in Two** (Vertical L->R / R->L or Horizontal Top->Bottom with
+    auto-gutter detection or interactive **Manual Vertical Cut** / **Manual Horizontal Cut**
+    guidelines splitting the page PNG and embedded PDF text layer into two independent UUID pages
+    or cropping margins non-destructively; refuses pages with existing areas so area coordinates
+    never lose sync, with single-step Undo), **Reset Page Transforms**, offline **Auto-Analyze
+    Layout** (defaulting to *All pages* with session-sticky non-persistent scope, optional Ignored
+    header/footer detection, and Replace/Skip/Cancel conflict dialog), and non-destructive **Scan
+    Cleanup** filters (Background normalization, Despeckle, Brightness, Contrast, Invert).
+  - Self-contained **`.fb2ocr`** ZIP64 project format (schema v2: `project.xml` DEFLATE +
+    immutable `pages/<uuid>.png` lossless grayscale/RGB PNGs written uncompressed via ZIP `STORE`
+    with 64 KiB raw pass-through on re-save + optional `pages/<uuid>.text.json` DEFLATE embedded
+    text sidecars) openable via *File -> Open OCR Project...*, *File -> Open*, Recent Files,
+    drag-and-drop, and CLI, with OS `.fb2ocr` file associations registered by Windows MSI, Linux
+    `.deb`/`.rpm`/AppImage, and macOS `.dmg` installers (portable ZIP registers nothing). Reopening
+    a saved `.fb2ocr` project restores the last viewed page, zoom/fit mode, and Verification Pane
+    dock via `<Config>/ocr-project-views.json` without modifying or dirtying the project file, and
+    **Save** disables cleanly whenever a saved project has no unsaved changes.
+  - **Manual OCR import & view settings** (*Tools -> Settings -> OCR*): configures **Manual OCR
+    page import resolution** — **Current** (default, preserving native scan DPI from PDFs, falling
+    back to 300 DPI for vector pages, and keeping inserted images at native pixel dimensions without
+    resampling) or **Fixed DPI** (`100–600` DPI) — and **Default page view** for new PDFs (**Fit
+    Page** by default, **Fit Width**, or **100%**).
+  - **Generate FB2** prompts to save unsaved `.fb2ocr` edits, guards empty zero-area projects
+    (offering *Auto-analyze & recognize all pages*), shows a compact summary dialog with
+    persistent cross-page *Rejoin hyphenated words* and *Merge split paragraphs across pages*
+    options, reuses recognized/edited text without re-OCR, assembles valid UTF-8 FB2 2.1 in
+    memory, and switches cleanly back to normal FB2 editing mode.
+  - **AI Assistant** in Manual OCR mode (when enabled in Settings; completely absent with no
+    toggle, context menu entries, or placeholder panel when disabled) exposes strictly 8 tools: 5
+    Description tools (with coverpage guard) plus `list_ocr_page_areas`, `get_ocr_area_text`, and
+    `set_ocr_area_text` supporting multi-area plain-text proofreading with one-step atomic Undo,
+    Cancel discard, right-click & inline **Ask AI / Reference in AI** entry points (including
+    selected text excerpts), attachable `+ Area` reference chips, quick-action chips (*Proofread
+    area*, *Proofread page*, *Fill Description*), and zero image or PDF exposure.
+
+### Changed
+
+- **Menu bar clarity & radio indicators**: completely inapplicable top-level menus (*Add*, *Style*,
+  *Scripts*) are now hidden in Manual OCR and Package modes (while *Tools* remains visible for
+  Settings and Batch Converter), and mutually exclusive view and tool menu commands (*View ->
+  Description / Body / Source / Styles / Page* and OCR tool choices) now display a radio dot (`●`)
+  distinct from independent toggle checkmarks (`✓`).
+- **Version check default**: *Tools -> Settings -> Other -> Version check* now defaults to *at every
+  start* (`everyStart`) for fresh profiles and upgraded settings files without an explicit value
+  (previously *once a month*); users can still switch to *once a day*, *once a week*, *once a
+  month*, or *never* at any time.
+
 ## 0.0.16 - 2026-11-30
 
 ### In short

@@ -22,6 +22,12 @@ import { keepsBackup, savedMessage } from '@/features/file/saveOutcome';
 import { parseAccelerator } from '@/i18n';
 import type { CaretRegistry } from '@/model/caret';
 import {
+  isCommandAllowedInOcrMode,
+  isCommandVisibleInOcrMode,
+  isCommandVisibleOutsideOcrMode,
+} from '@/features/ocr/ocrModePolicy';
+import { proposedOcrProjectSavePath } from '@/features/ocr/ocrSessionModel';
+import {
   isCommandAllowedInPackageMode,
   isCommandVisibleInPackageMode,
   requiresActivePackageEntry,
@@ -113,6 +119,8 @@ export interface Command {
   visible?: (ctx: CommandContext) => boolean;
   /** Present for toggles; drives menu checkmarks and pressed toolbar buttons. */
   checked?: (ctx: CommandContext) => boolean;
+  /** Visual indicator when `checked` is true: independent `checkbox` (✓) or exclusive `radio` (●). */
+  checkStyle?: 'checkbox' | 'radio';
   /**
    * Policy while the run lock is held (`store.runLock` - a script run or an AI request, the
    * quiet lock of feature 003 FR-011 and feature 005 FR-022): `blocked` (the default) disables
@@ -193,7 +201,12 @@ export class CommandRegistry {
     if (state.editorMode === 'package') {
       if (!isCommandAllowedInPackageMode(id)) return false;
       if (requiresActivePackageEntry(id) && !state.document) return false;
+    } else if (state.editorMode === 'ocr') {
+      // Feature 025 (FR-009, FR-009a): central Manual OCR mode command allow-list.
+      if (!isCommandAllowedInOcrMode(id)) return false;
+      if (id === 'ai.toggle' && !isCommandVisibleInOcrMode(id, ctx)) return false;
     }
+    if (state.editorMode !== 'ocr' && !isCommandVisibleOutsideOcrMode(id)) return false;
     if (isRunLocked(state) && command.duringScriptRun !== 'allowed') return false;
     return command.enabled ? command.enabled(ctx) : true;
   }
@@ -217,6 +230,10 @@ export class CommandRegistry {
       }
       if (requiresActivePackageEntry(id) && !state.document) {
         return ctx.t('package.unavailable.noActiveFile') as string;
+      }
+    } else if (state.editorMode === 'ocr') {
+      if (!isCommandAllowedInOcrMode(id)) {
+        return ctx.t('ocrEditor.unavailable.ocrMode') as string;
       }
     }
     if (!command.unavailableReason) return null;
@@ -274,7 +291,14 @@ export class CommandRegistry {
   isVisible(id: string, ctx: CommandContext): boolean {
     const command = this.commands.get(id);
     if (!command) return false;
-    if (ctx.store.getState().editorMode === 'package' && !isCommandVisibleInPackageMode(id)) {
+    const editorMode = ctx.store.getState().editorMode;
+    if (editorMode === 'package' && !isCommandVisibleInPackageMode(id)) {
+      return false;
+    }
+    if (editorMode === 'ocr' && !isCommandVisibleInOcrMode(id, ctx)) {
+      return false;
+    }
+    if (editorMode !== 'ocr' && !isCommandVisibleOutsideOcrMode(id)) {
       return false;
     }
     return command.visible ? command.visible(ctx) : true;
@@ -436,6 +460,7 @@ export function currentDocumentName(ctx: Pick<CommandContext, 'store' | 't'>): s
  * proceed (saved or discarded), false when the user cancelled.
  */
 const discardHandlers = new WeakMap<AppStore, (ctx: CommandContext) => Promise<boolean>>();
+const ocrDiscardHandlers = new WeakMap<AppStore, (ctx: CommandContext) => Promise<boolean>>();
 
 export function setConfirmDiscardHandler(
   store: AppStore,
@@ -444,12 +469,63 @@ export function setConfirmDiscardHandler(
   discardHandlers.set(store, handler);
 }
 
+export function setOcrConfirmDiscardHandler(
+  store: AppStore,
+  handler: (ctx: CommandContext) => Promise<boolean>,
+): void {
+  ocrDiscardHandlers.set(store, handler);
+}
+
 export async function confirmDiscardChanges(ctx: CommandContext): Promise<boolean> {
-  if (ctx.store.getState().editorMode === 'package') {
+  const state = ctx.store.getState();
+  if (state.editorMode === 'package') {
     const custom = discardHandlers.get(ctx.store);
     if (custom) return custom(ctx);
   }
-  if (!ctx.store.getState().modified) return true;
+  if (state.editorMode === 'ocr') {
+    const custom = ocrDiscardHandlers.get(ctx.store);
+    if (custom) return custom(ctx);
+    if (!state.ocrState?.modified) return true;
+    const name =
+      documentFileName({ path: state.ocrState.projectPath }) ??
+      (state.ocrState.sourceFileName || (ctx.t('app.untitled') as string));
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.dialogs.unsavedPrompt', { name }),
+      caption: ctx.t('ocrEditor.dialogs.unsavedCaption'),
+      buttons: 'yesNoCancel',
+      icon: 'question',
+      testId: 'ocr-save-changes-prompt',
+    });
+    if (answer === 'cancel') return false;
+    if (answer === 'yes') {
+      if (!ctx.rpc) return false;
+      let savePath = state.ocrState.projectPath ?? undefined;
+      if (!savePath) {
+        const choice = await ctx.rpc.call('dialog.saveFile', {
+          title: ctx.t('ocrEditor.dialogs.saveTitle'),
+          role: 'document',
+          filters: [{ name: ctx.t('ocrEditor.filters.ocrProject'), extensions: ['fb2ocr'] }],
+          defaultPath: proposedOcrProjectSavePath(state.ocrState),
+        });
+        if (!choice.path) return false;
+        savePath = choice.path;
+      }
+      const result = await ctx.rpc.runJob(
+        'ocrProject.save',
+        {
+          sessionId: state.ocrState.sessionId,
+          path: savePath,
+          project: state.ocrState.project,
+        },
+        { onProgress: (progress) => actions.setProgress(ctx.store, progress) },
+      );
+      actions.setProgress(ctx.store, null);
+      actions.updateOcrState(ctx.store, { projectPath: result.path, modified: false });
+      return true;
+    }
+    return true;
+  }
+  if (!state.modified) return true;
   const answer = await ctx.dialogs.showMessage({
     text: ctx.t('msg.saveChanges', { name: currentDocumentName(ctx) }),
     caption: ctx.t('app.name'),
@@ -499,8 +575,10 @@ async function openDocument(ctx: CommandContext, path: string): Promise<void> {
       { path },
       { onProgress: (progress) => actions.setProgress(ctx.store, progress) },
     );
-    // This minimal path has no book chooser or package opener; FileCommands handles both.
-    if ('needsChoice' in result || 'packageDetected' in result) return;
+    // This minimal path has no book chooser, package opener, or OCR project opener; FileCommands handles them.
+    if ('needsChoice' in result || 'packageDetected' in result || 'ocrProjectDetected' in result) {
+      return;
+    }
     loadDocument(ctx, result.document);
   } catch (error) {
     const reason = error instanceof RpcError ? error.message : String(error);
@@ -1193,6 +1271,7 @@ function viewCommand(view: ViewId, icon: string): Command {
     ...cmdKeys(`view.${view}`, `menu.view.${view}`),
     icon,
     checked: (ctx) => ctx.store.getState().activeView === view,
+    checkStyle: 'radio',
     // Source-only documents (malformed XML) stay in the Source view until repaired (FR-021).
     enabled: (ctx) => view === 'source' || !ctx.store.getState().sourceOnly,
     run(ctx) {

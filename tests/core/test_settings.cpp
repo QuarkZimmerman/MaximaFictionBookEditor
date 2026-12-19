@@ -54,7 +54,7 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
     CHECK(d["other"]["pasteImageFormat"] == "jpeg");
     CHECK(d["other"]["jpegQuality"] == 90);
     CHECK(d["other"]["nbspDisplayChar"] == "\u00A0");    // no marker, as in the original
-    CHECK(d["other"]["versionCheck"] == "monthly");      // feature 003
+    CHECK(d["other"]["versionCheck"] == "everyStart");   // default: check at every start
     CHECK(d["other"]["switchKeyboardLayout"] == false);  // feature 004
     CHECK(d["other"]["keyboardLayoutId"] == "");
     CHECK(d["other"]["keyboardLayoutName"] == "");
@@ -124,7 +124,10 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
     CHECK(d["imports"] == json{{"pdf", {{"useOcr", true}}}});
     CHECK(d["ocr"] == json{{"folder", ""},
                            {"autoDetect", true},
-                           {"enabledLanguages", json::array({"eng", "rus"})}});
+                           {"enabledLanguages", json::array({"eng", "rus"})},
+                           {"importDpiMode", "current"},
+                           {"importDpi", 300},
+                           {"defaultPageView", "fitPage"}});
     // Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 configuration.
     CHECK(d["maximaLibrary"] == json{{"enabled", false},
                                      {"domain", "https://www.maxima-library.com"},
@@ -143,7 +146,9 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
                             {"tocPlacement", "afterTitle"},
                             {"notesPlacement", "footnotes"},
                             {"zip", false}});
-    CHECK(d.size() == 15);
+    // Feature 025 (contracts/rpc-api.md): Manual OCR Editor Generate FB2 defaults.
+    CHECK(d["ocrEditor"] == json{{"rejoinHyphens", true}, {"mergeParagraphs", true}});
+    CHECK(d.size() == 16);
 }
 
 TEST_CASE(
@@ -607,7 +612,7 @@ TEST_CASE("settings: a 0.0.2 settings file keeps every value; the new keys take 
     }
     CHECK(s["view"]["sourceTagCompletion"] == true);
     CHECK(s["other"]["dictionariesFolder"] == "");
-    CHECK(s["other"]["versionCheck"] == "monthly");
+    CHECK(s["other"]["versionCheck"] == "everyStart");
     CHECK_FALSE(s["session"].contains("lastVersionCheck"));
     CHECK(s["other"]["switchKeyboardLayout"] == false);  // feature 004
     CHECK(s["other"]["keyboardLayoutId"] == "");

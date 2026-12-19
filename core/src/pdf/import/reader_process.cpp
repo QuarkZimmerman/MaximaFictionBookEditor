@@ -30,6 +30,7 @@ extern char** environ;
 #ifdef __linux__
 #include <fstream>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #endif
 #ifdef __APPLE__
 #include <libproc.h>
@@ -42,11 +43,19 @@ namespace mfbe::pdf_import {
 namespace {
 
 std::vector<std::string> arguments(const ReaderOptions& o) {
-    std::vector<std::string> args{platform::utf8_from_path(o.reader), "--pdf",
-                                  platform::utf8_from_path(o.pdf),    "--out",
-                                  platform::utf8_from_path(o.folder), "--max-memory",
-                                  std::to_string(o.max_memory_mb),    "--quality",
-                                  std::to_string(o.quality)};
+    std::vector<std::string> args{platform::utf8_from_path(o.reader)};
+    if (!o.pdf.empty()) {
+        args.push_back("--pdf");
+        args.push_back(platform::utf8_from_path(o.pdf));
+    }
+    if (!o.folder.empty()) {
+        args.push_back("--out");
+        args.push_back(platform::utf8_from_path(o.folder));
+    }
+    args.push_back("--max-memory");
+    args.push_back(std::to_string(o.max_memory_mb));
+    args.push_back("--quality");
+    args.push_back(std::to_string(o.quality));
     if (!o.fonts.empty()) {
         args.push_back("--fonts");
         args.push_back(platform::utf8_from_path(o.fonts));
@@ -464,6 +473,22 @@ std::unique_ptr<ReaderProcess> ReaderProcess::start(const ReaderOptions& o, std:
                     close(fd);
                 }
             }
+            // Close all remaining inherited descriptors above stderr so the isolated PDF reader
+            // never keeps the loopback listen socket, WebSocket clients, or log files open.
+            bool closed_all = false;
+#if defined(__linux__) && defined(SYS_close_range)
+            if (syscall(SYS_close_range, 3U, ~0U, 0U) == 0) {
+                closed_all = true;
+            }
+#endif
+            if (!closed_all) {
+                const long open_max = sysconf(_SC_OPEN_MAX);
+                const int limit_fd =
+                    (open_max > 3 && open_max <= 16384) ? static_cast<int>(open_max) : 4096;
+                for (int fd = 3; fd < limit_fd; ++fd) {
+                    close(fd);
+                }
+            }
 #ifdef __linux__
             if (!envp.empty()) {
                 execve(argv[0], argv.data(), envp.data());
@@ -624,6 +649,9 @@ ReaderProcess::ReaderProcess(std::unique_ptr<Impl> impl) : impl_(std::move(impl)
 
 void ReaderProcess::set_silence_timeout(std::chrono::milliseconds timeout) {
     impl_->silence = timeout;
+    // Reset the silence clock whenever the timeout window is re-armed (e.g. resuming after a
+    // user prompt pause) so prior idle wait time does not trigger an immediate timeout.
+    impl_->last = std::chrono::steady_clock::now();
 }
 
 }  // namespace mfbe::pdf_import

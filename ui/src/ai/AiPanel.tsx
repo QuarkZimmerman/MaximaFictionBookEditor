@@ -26,6 +26,7 @@ import i18next, { type TFunction } from 'i18next';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -34,8 +35,17 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import { getAiFeature } from '@/ai';
+import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useCommandContext } from '@/app/services';
 import { issueMessage } from '@/dialogs/validation';
+import {
+  addOcrAiAreaRef,
+  consumePendingOcrAiPrompt,
+  removeOcrAiAreaRef,
+  subscribeOcrAiPrompts,
+  type OcrAiPromptRequest,
+} from '@/features/ocr/ocrAiChannel';
+import { activeOcrPage, selectedOcrArea } from '@/features/ocr/ocrSessionModel';
 import { activePackageEntry } from '@/features/package/packageSessionModel';
 import { getSettingsFeature } from '@/features/settings/apply';
 import { openSettingsDialog } from '@/features/settings/index';
@@ -149,6 +159,7 @@ export function changesText(t: TFunction, changes: unknown): string {
   const record = changes as Record<string, unknown>;
   const body = asNumber(record.body);
   const description = asNumber(record.description);
+  const ocr = asNumber(record.ocr);
   const fields = Array.isArray(record.fields)
     ? record.fields.filter((f): f is string => typeof f === 'string' && f !== '')
     : [];
@@ -164,6 +175,7 @@ export function changesText(t: TFunction, changes: unknown): string {
         : t('ai.activity.changesDescription', { count: description }),
     );
   }
+  if (ocr > 0 && parts.length > 0) parts.push(t('ai.count.changes', { count: ocr }));
   if (parts.length > 0) return parts.join(', ');
   const total = asNumber(record.total);
   return total > 0 ? t('ai.count.changes', { count: total }) : '';
@@ -430,6 +442,7 @@ export function AiPanel() {
   const hasDocument = useAppState((s) => s.document !== null, store);
   const editorMode = useAppState((s) => s.editorMode, store);
   const packageState = useAppState((s) => s.packageState, store);
+  const ocrState = useAppState((s) => s.ocrState, store);
   const locked = useAppState((s) => isRunLocked(s), store);
   const lockKind = useAppState((s) => s.runLock?.kind ?? null, store);
 
@@ -438,8 +451,12 @@ export function AiPanel() {
   const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
   /** A failure before the request got as far as the lock (nothing in the conversation says it). */
   const [sendFailure, setSendFailure] = useState<string | null>(null);
+  const [ocrSelectionExcerpt, setOcrSelectionExcerpt] = useState<string | null>(null);
+  const [areaPickerAt, setAreaPickerAt] = useState<{ x: number; y: number } | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const addAreaBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingAutoSendRef = useRef<OcrAiPromptRequest | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const activityRef = useRef<HTMLOListElement>(null);
   const mountedRef = useRef(true);
@@ -461,10 +478,13 @@ export function AiPanel() {
     };
   }, []);
 
+  const ocrDisabled = editorMode === 'ocr' && settings?.ai?.mode === 'disabled';
+
   // The header: the target of the latest settings snapshot (FR-041; "settings OK, target
   // changed" updates it - the previous one stays shown until the new one is known). The
   // service list is the core's; nothing reaches a service here.
   useEffect(() => {
+    if (ocrDisabled) return;
     let cancelled = false;
     resolveActiveTarget(rpc ?? NO_RPC, settings, store.getState().ai.customModels)
       .then((resolved) => {
@@ -477,7 +497,7 @@ export function AiPanel() {
     return () => {
       cancelled = true;
     };
-  }, [rpc, settings, store]);
+  }, [ocrDisabled, rpc, settings, store]);
 
   // The popup's "Continue in panel" and the turn-on ask for the focus (`panelFocus`).
   useEffect(() => {
@@ -514,7 +534,103 @@ export function AiPanel() {
   }, [conversation.activity.length]);
 
   const isPackage = editorMode === 'package';
+  const isOcr = editorMode === 'ocr';
   const activeEntry = isPackage ? activePackageEntry(packageState) : null;
+  const activeOcrArea = isOcr ? selectedOcrArea(ocrState) : null;
+  const activePage = isOcr ? activeOcrPage(ocrState) : null;
+  const activePageNumber = useMemo(() => {
+    if (!ocrState || !activePage) return 0;
+    const idx = ocrState.project.pages.findIndex((p) => p.id === activePage.id);
+    return idx >= 0 ? idx + 1 : 0;
+  }, [activePage, ocrState]);
+
+  const resolvedOcrRefs = useMemo(() => {
+    if (!isOcr || !ocrState) return [];
+    const pages = ocrState.project.pages;
+    return (ocrState.aiReferencedAreas ?? [])
+      .map((ref) => {
+        const pIdx = pages.findIndex((p) => p.id === ref.pageId);
+        if (pIdx < 0) return null;
+        const area = pages[pIdx]!.areas.find((a) => a.id === ref.areaId);
+        if (!area || (area.type !== 'text' && area.type !== 'notes')) return null;
+        return {
+          ref,
+          pageNumber: pIdx + 1,
+          order: area.order,
+          type: area.type,
+          recognized: area.recognition !== null,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [isOcr, ocrState]);
+
+  const hasRecognizedOcrTextArea =
+    (activeOcrArea !== null &&
+      (activeOcrArea.type === 'text' || activeOcrArea.type === 'notes') &&
+      activeOcrArea.recognition !== null) ||
+    resolvedOcrRefs.some((r) => r.recognized);
+
+  const pageHasRecognizedAreas = useMemo(() => {
+    if (!activePage || activePage.ignored) return false;
+    const fullCoverId =
+      ocrState?.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
+    if (fullCoverId && activePage.id === fullCoverId) return false;
+    return activePage.areas.some(
+      (a) => (a.type === 'text' || a.type === 'notes') && a.recognition !== null,
+    );
+  }, [activePage, ocrState?.project.cover]);
+
+  const areaPickerItems = useMemo<PopupMenuItem[]>(() => {
+    if (!isOcr || !ocrState) return [];
+    const pages = ocrState.project.pages;
+    const fullCoverId =
+      ocrState.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
+    const attachedKeys = new Set(
+      (ocrState.aiReferencedAreas ?? []).map((r) => `${r.pageId}\u0000${r.areaId}`),
+    );
+    const items: PopupMenuItem[] = [];
+    const orderedPages = pages
+      .map((p, idx) => ({ page: p, pageNumber: idx + 1 }))
+      .sort((a, b) => {
+        if (a.page.id === ocrState.activePageId) return -1;
+        if (b.page.id === ocrState.activePageId) return 1;
+        return a.pageNumber - b.pageNumber;
+      });
+    for (const { page: p, pageNumber } of orderedPages) {
+      if (p.ignored || (fullCoverId && p.id === fullCoverId)) continue;
+      const textual = p.areas
+        .filter((a) => (a.type === 'text' || a.type === 'notes') && a.recognition !== null)
+        .sort((a, b) => a.order - b.order);
+      for (const a of textual) {
+        const key = `${p.id}\u0000${a.id}`;
+        const already = attachedKeys.has(key);
+        items.push({
+          id: `${p.id}-${a.id}`,
+          label: t('ocrEditor.ai.areaChipLabel', {
+            page: pageNumber,
+            order: a.order,
+            type: t(`ocrEditor.area.types.${a.type}`),
+          }),
+          checked: already,
+          enabled: true,
+          run: () => {
+            if (already) removeOcrAiAreaRef(store, { pageId: p.id, areaId: a.id });
+            else addOcrAiAreaRef(store, { pageId: p.id, areaId: a.id });
+          },
+        });
+      }
+    }
+    if (items.length === 0) {
+      items.push({
+        id: 'empty',
+        label: t('ocrEditor.ai.noRecognizedAreas'),
+        enabled: false,
+        run: () => undefined,
+      });
+    }
+    return items;
+  }, [isOcr, ocrState, store, t]);
+
   const running = live !== null;
   const sendable = hasDocument && !locked && target.kind === 'ok';
   const trimmed = instruction.trim();
@@ -530,29 +646,79 @@ export function AiPanel() {
   // claimed change was never made.
   const marks = resultMarks(t, conversation.messages, conversation.activity);
 
-  const send = useCallback(async () => {
-    const text = instruction.trim();
-    if (!text || running || !sendable) return;
-    setInstruction('');
-    setSendFailure(null);
-    const before = store.getState().ai.conversation.messages.length;
-    const outcome = await startRequest(ctx, {
-      origin: 'panel',
-      instruction: text,
-      selection: null,
-    });
-    if (!mountedRef.current) return;
-    const after = store.getState().ai.conversation.messages.length;
-    if (after === before) {
-      // The request never got as far as the lock (no service, a script holding the lock, the
-      // notice answered No): the instruction comes back and the reason is shown here.
-      setInstruction(text);
-      if (outcome.kind === 'failed') {
-        setSendFailure(failureText(t, outcome.failure as Failure, displayKey));
+  const sendWithText = useCallback(
+    async (rawText: string, explicitExcerpt?: string | null) => {
+      const text = rawText.trim();
+      if (!text || running || !sendable) return;
+      const excerpt = explicitExcerpt !== undefined ? explicitExcerpt : ocrSelectionExcerpt;
+      setInstruction('');
+      setOcrSelectionExcerpt(null);
+      setSendFailure(null);
+      const before = store.getState().ai.conversation.messages.length;
+      const outcome = await startRequest(ctx, {
+        origin: 'panel',
+        instruction: text,
+        selection: null,
+        ...(isOcr && excerpt ? { ocrSelectionExcerpt: excerpt } : {}),
+      });
+      if (!mountedRef.current) return;
+      const after = store.getState().ai.conversation.messages.length;
+      if (after === before) {
+        // The request never got as far as the lock (no service, a script holding the lock, the
+        // notice answered No): the instruction comes back and the reason is shown here.
+        setInstruction(text);
+        if (excerpt) setOcrSelectionExcerpt(excerpt);
+        if (outcome.kind === 'failed') {
+          setSendFailure(failureText(t, outcome.failure as Failure, displayKey));
+        }
       }
+      inputRef.current?.focus();
+    },
+    [ctx, displayKey, isOcr, ocrSelectionExcerpt, running, sendable, store, t],
+  );
+
+  const send = useCallback(async () => {
+    await sendWithText(instruction);
+  }, [instruction, sendWithText]);
+
+  // Receive OCR right-click / card-button prompts and area focus hand-offs.
+  useEffect(() => {
+    if (!isOcr) return;
+    const handlePrompt = (req: OcrAiPromptRequest) => {
+      if (req.selectionExcerpt !== undefined) {
+        setOcrSelectionExcerpt(req.selectionExcerpt);
+      }
+      if (req.autoSend && req.instruction) {
+        if (sendable && !running) {
+          void sendWithText(req.instruction, req.selectionExcerpt ?? null);
+        } else {
+          pendingAutoSendRef.current = req;
+          setInstruction(req.instruction);
+        }
+        return;
+      }
+      if (req.instruction !== undefined) {
+        setInstruction(req.instruction);
+      }
+      inputRef.current?.focus();
+    };
+    const pending = consumePendingOcrAiPrompt(store);
+    if (pending) handlePrompt(pending);
+    return subscribeOcrAiPrompts(store, (req) => {
+      consumePendingOcrAiPrompt(store);
+      handlePrompt(req);
+    });
+  }, [isOcr, running, sendWithText, sendable, store]);
+
+  // Fire a queued auto-send once the AI target finishes resolving after panel mount.
+  useEffect(() => {
+    const queued = pendingAutoSendRef.current;
+    if (!queued || !isOcr || !sendable || running) return;
+    pendingAutoSendRef.current = null;
+    if (queued.instruction) {
+      void sendWithText(queued.instruction, queued.selectionExcerpt ?? null);
     }
-    inputRef.current?.focus();
-  }, [ctx, displayKey, instruction, running, sendable, store, t]);
+  }, [isOcr, running, sendWithText, sendable]);
 
   const stop = useCallback(() => {
     cancelRequest(store);
@@ -605,6 +771,9 @@ export function AiPanel() {
   };
 
   /* ------------------------------------------------------------ texts */
+
+  // Feature 025 (FR-009a): when AI is disabled in Settings, the panel is completely absent in OCR mode.
+  if (ocrDisabled) return null;
 
   let serviceText: string;
   let serviceNote: string | null = null;
@@ -671,6 +840,11 @@ export function AiPanel() {
             {t('package.ai.descriptionOnlyHint', { fileName: activeEntry.fileName })}
           </div>
         ) : null}
+        {isOcr && !hasRecognizedOcrTextArea ? (
+          <div className="mfbe-ai-service-note" data-testid="ai-ocr-mode-hint">
+            {t('ocrEditor.ai.noActiveArea')}
+          </div>
+        ) : null}
       </header>
 
       {/* The two scrollers stay out of the Tab sequence (Chromium makes scrollable boxes
@@ -727,6 +901,134 @@ export function AiPanel() {
       </section>
 
       <div className="mfbe-ai-composer">
+        {isOcr ? (
+          <div className="mfbe-ai-ocr-context" data-testid="ai-ocr-context-bar">
+            <div className="mfbe-ai-ocr-chips">
+              {resolvedOcrRefs.length > 0 ? (
+                resolvedOcrRefs.map((entry) => (
+                  <span
+                    key={`${entry.ref.pageId}-${entry.ref.areaId}`}
+                    className="mfbe-ai-ocr-chip"
+                    data-testid={`ai-ocr-ref-chip-${entry.ref.areaId}`}
+                  >
+                    <span>
+                      {t('ocrEditor.ai.areaChipLabel', {
+                        page: entry.pageNumber,
+                        order: entry.order,
+                        type: t(`ocrEditor.area.types.${entry.type}`),
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      className="mfbe-ai-ocr-chip-remove"
+                      aria-label={t('ocrEditor.ai.removeRefAria')}
+                      data-testid={`ai-ocr-ref-remove-${entry.ref.areaId}`}
+                      {...tip(t('tip.ocrEditor.aiRemoveRef'))}
+                      onClick={() => removeOcrAiAreaRef(store, entry.ref)}
+                    >
+                      {'\u00D7'}
+                    </button>
+                  </span>
+                ))
+              ) : activeOcrArea &&
+                (activeOcrArea.type === 'text' || activeOcrArea.type === 'notes') ? (
+                <span
+                  className="mfbe-ai-ocr-chip mfbe-ai-ocr-chip-passive"
+                  data-testid="ai-ocr-active-target"
+                >
+                  {t('ocrEditor.ai.areaChipLabel', {
+                    page: activePageNumber,
+                    order: activeOcrArea.order,
+                    type: t(`ocrEditor.area.types.${activeOcrArea.type}`),
+                  })}
+                </span>
+              ) : null}
+
+              {ocrSelectionExcerpt ? (
+                <span
+                  className="mfbe-ai-ocr-chip mfbe-ai-ocr-chip-excerpt"
+                  data-testid="ai-ocr-selection-chip"
+                >
+                  <span>
+                    {t('ocrEditor.ai.selectionChip', { chars: ocrSelectionExcerpt.length })}
+                  </span>
+                  <button
+                    type="button"
+                    className="mfbe-ai-ocr-chip-remove"
+                    aria-label={t('ocrEditor.ai.removeSelectionAria')}
+                    data-testid="ai-ocr-selection-remove"
+                    {...tip(t('tip.ocrEditor.aiRemoveSelection'))}
+                    onClick={() => setOcrSelectionExcerpt(null)}
+                  >
+                    {'\u00D7'}
+                  </button>
+                </span>
+              ) : null}
+
+              <button
+                ref={addAreaBtnRef}
+                type="button"
+                className="mfbe-ai-ocr-add-btn"
+                disabled={running}
+                data-testid="ai-ocr-add-area"
+                {...tip(t('tip.ocrEditor.aiAddArea'))}
+                onClick={() => {
+                  const rect = addAreaBtnRef.current?.getBoundingClientRect();
+                  if (!rect) return;
+                  setAreaPickerAt({ x: Math.round(rect.left), y: Math.round(rect.top) });
+                }}
+              >
+                {t('ocrEditor.ai.addAreaButton')}
+              </button>
+            </div>
+
+            <div className="mfbe-ai-ocr-quick-actions" data-testid="ai-ocr-quick-actions">
+              <button
+                type="button"
+                className="mfbe-ai-ocr-quick-btn"
+                disabled={!sendable || running || !hasRecognizedOcrTextArea}
+                data-testid="ai-ocr-quick-proofread-area"
+                {...tip(t('tip.ocrEditor.aiQuickProofreadArea'))}
+                onClick={() =>
+                  void sendWithText(t('ocrEditor.ai.prompts.proofreadActiveOrReferenced'))
+                }
+              >
+                {t('ocrEditor.ai.quick.proofreadArea')}
+              </button>
+              <button
+                type="button"
+                className="mfbe-ai-ocr-quick-btn"
+                disabled={!sendable || running || !pageHasRecognizedAreas}
+                data-testid="ai-ocr-quick-proofread-page"
+                {...tip(t('tip.ocrEditor.aiQuickProofreadPage'))}
+                onClick={() =>
+                  void sendWithText(
+                    t('ocrEditor.ai.prompts.proofreadPage', { page: activePageNumber }),
+                  )
+                }
+              >
+                {t('ocrEditor.ai.quick.proofreadPage')}
+              </button>
+              <button
+                type="button"
+                className="mfbe-ai-ocr-quick-btn"
+                disabled={
+                  !sendable || running || !(pageHasRecognizedAreas || hasRecognizedOcrTextArea)
+                }
+                data-testid="ai-ocr-quick-fill-description"
+                {...tip(t('tip.ocrEditor.aiQuickFillDescription'))}
+                onClick={() =>
+                  void sendWithText(
+                    t('ocrEditor.ai.prompts.fillDescription', { page: activePageNumber }),
+                  )
+                }
+              >
+                {t('ocrEditor.ai.quick.fillDescription')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div
           className="mfbe-ai-status"
           data-testid="ai-status"
@@ -806,6 +1108,16 @@ export function AiPanel() {
           </div>
         ) : null}
       </div>
+
+      {areaPickerAt ? (
+        <PopupMenu
+          testId="ai-ocr-area-picker"
+          ariaLabel={t('ocrEditor.ai.addAreaButton')}
+          position={areaPickerAt}
+          onClose={() => setAreaPickerAt(null)}
+          items={areaPickerItems}
+        />
+      ) : null}
 
       {/* Last in the DOM - and in the Tab order of quickstart §3 - shown at the top right. */}
       <button

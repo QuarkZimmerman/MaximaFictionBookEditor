@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { useCommandContext } from '@/app/services';
 import { getSettingsFeature } from '@/features/settings/apply';
 import { openSettingsDialog } from '@/features/settings/index';
-import { actions } from '@/model/store';
+import { actions, useAppState } from '@/model/store';
 
 import { getAiFeature } from './index';
 import { tip } from '@/app/tooltips';
@@ -29,6 +29,7 @@ export function DisabledPanel() {
   const { t } = useTranslation();
   const ctx = useCommandContext();
   const { store } = ctx;
+  const editorMode = useAppState((s) => s.editorMode, store);
 
   const openSettings = useCallback(() => {
     const feature = getSettingsFeature(store);
@@ -43,6 +44,9 @@ export function DisabledPanel() {
     }
     actions.setAiPanelVisible(store, false); // a bare render: hidden at once
   }, [ctx, store]);
+
+  // Feature 025 (FR-009a): the inert disabled panel is never rendered in Manual OCR mode.
+  if (editorMode === 'ocr') return null;
 
   return (
     <div className="mfbe-ai-inert" data-testid="ai-panel-disabled" data-inert="true">

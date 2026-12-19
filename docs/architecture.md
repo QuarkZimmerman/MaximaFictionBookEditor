@@ -54,8 +54,8 @@ display (Constitution II).
   initiative (FR-125, Constitution VI, version 3.1.1: fully offline with exactly two
   exceptions, both on the user's action). The first is the check for a new version (feature
   002, decision D15): on Help > Check for new version, and at start-up when the schedule
-  `other.versionCheck` is due (feature 003 US5: at every start, once a day / week / month - the
-  default - or never; the UI decides from `session.lastVersionCheck`, the time of the last
+  `other.versionCheck` is due (feature 003 US5: at every start - the default - once a day / week
+  / month, or never; the UI decides from `session.lastVersionCheck`, the time of the last
   answered check, once the window is usable, `ui/src/features/help/schedule.ts`), the shell
   sends one `GET .../releases/latest` to GitHub with CEF's network stack (Accept and User-Agent
   headers only, no cookies or credentials, 15-second limit; `app/src/release_request.*`,

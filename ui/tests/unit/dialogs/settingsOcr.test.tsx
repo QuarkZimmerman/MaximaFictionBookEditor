@@ -169,5 +169,69 @@ describe('Settings -> OCR page and validation (T040)', () => {
       ocr: { folder: '', autoDetect: true, enabledLanguages: ['eng'] },
     });
     expect(validateSettings(validDraft, i18n.t.bind(i18n), report)).toEqual([]);
+
+    // Manual OCR Import DPI defaults to Current with number input disabled
+    const dpiCurrent = screen.getByTestId('settings-ocr-dpi-current');
+    const dpiFixed = screen.getByTestId('settings-ocr-dpi-fixed');
+    const dpiValue = screen.getByTestId('settings-ocr-dpi-value');
+    expect(dpiCurrent).toBeChecked();
+    expect(dpiFixed).not.toBeChecked();
+    expect(dpiValue).toBeDisabled();
+    expect(dpiValue).toHaveValue(300);
+
+    // Selecting Fixed DPI enables the numeric input
+    await user.click(dpiFixed);
+    expect(dpiFixed).toBeChecked();
+    expect(dpiValue).not.toBeDisabled();
+
+    // Default page view selector defaults to Fit Page and switches cleanly
+    const defaultViewSelect = screen.getByTestId('settings-ocr-default-page-view');
+    expect(defaultViewSelect).toHaveValue('fitPage');
+    await user.selectOptions(defaultViewSelect, 'fitWidth');
+    expect(defaultViewSelect).toHaveValue('fitWidth');
+    await user.selectOptions(defaultViewSelect, 'actualSize');
+    expect(defaultViewSelect).toHaveValue('actualSize');
+
+    // Validation rejects out-of-range DPI (< 100 or > 600) only when mode is 'fixed'
+    const lowDpiDraft = defaultSettings({
+      ocr: {
+        folder: '',
+        autoDetect: true,
+        enabledLanguages: ['eng'],
+        importDpiMode: 'fixed',
+        importDpi: 50,
+      },
+    });
+    expect(
+      validateSettings(lowDpiDraft, i18n.t.bind(i18n), report).some(
+        (e) => e.field === 'ocr.importDpi',
+      ),
+    ).toBe(true);
+
+    const highDpiDraft = defaultSettings({
+      ocr: {
+        folder: '',
+        autoDetect: true,
+        enabledLanguages: ['eng'],
+        importDpiMode: 'fixed',
+        importDpi: 900,
+      },
+    });
+    expect(
+      validateSettings(highDpiDraft, i18n.t.bind(i18n), report).some(
+        (e) => e.field === 'ocr.importDpi',
+      ),
+    ).toBe(true);
+
+    const okDpiDraft = defaultSettings({
+      ocr: {
+        folder: '',
+        autoDetect: true,
+        enabledLanguages: ['eng'],
+        importDpiMode: 'fixed',
+        importDpi: 400,
+      },
+    });
+    expect(validateSettings(okDpiDraft, i18n.t.bind(i18n), report)).toEqual([]);
   });
 });

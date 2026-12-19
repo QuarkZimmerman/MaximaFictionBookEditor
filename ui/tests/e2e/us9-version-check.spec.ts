@@ -10,7 +10,7 @@
  * editor (`app.openUrl`), whose test provider records them and opens nothing (`test.openedUrls`).
  *
  * US5 (feature 003) - the check on a schedule (FR-040 to FR-045): Settings > Other > Version
- * check offers at every start / once a day / once a week / once a month / never (monthly by
+ * check offers at every start / once a day / once a week / once a month / never (at every start by
  * default, also for a settings file without the key); the schedule and the record
  * `session.lastVersionCheck` are preset through `settings.set` before the page loads. A due
  * check at start-up makes the same single request once the document is shown and announces
@@ -331,17 +331,17 @@ test.describe('US5 (feature 003) - the check for a new version on a schedule', (
     test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
   });
 
-  test('1. Settings > Other offers the five schedules, once a month by default; the choice is kept', async ({
+  test('1. Settings > Other offers the five schedules, at every start by default; the choice is kept', async ({
     core,
     page,
   }) => {
     await core.rpc('settings.set', { patch: { other: null, session: { lastVersionCheck: null } } });
-    expect((await core.rpc<SettingsJson>('settings.get')).other.versionCheck).toBe('monthly');
+    expect((await core.rpc<SettingsJson>('settings.get')).other.versionCheck).toBe('everyStart');
     await openApp(core, page);
     await openSettings(page);
     await page.getByTestId('settings-tab-other').click();
     const select = page.getByTestId('settings-other-version-check');
-    await expect(select).toHaveValue('monthly');
+    await expect(select).toHaveValue('everyStart');
     await expect(select.locator('option')).toHaveText([
       'at every start',
       'once a day',
@@ -599,7 +599,7 @@ test.describe('US5 (feature 003) - the check for a new version on a schedule', (
     await expect(page.getByTestId('dialog-version-new')).toHaveCount(0);
   });
 
-  test('9. a fresh installation and a settings file of release 0.0.2: once a month, and the first start checks', async ({
+  test('9. a fresh installation and a settings file of release 0.0.2: at every start, and the first start checks', async ({
     browser,
   }) => {
     const binary = process.env.MFBE_CORE_BIN!;
@@ -627,7 +627,7 @@ test.describe('US5 (feature 003) - the check for a new version on a schedule', (
       const context = await browser.newContext();
       try {
         const settings = await client.call<SettingsJson>('settings.get');
-        expect(settings.other.versionCheck).toBe('monthly');
+        expect(settings.other.versionCheck).toBe('everyStart');
         expect(settings.session.lastVersionCheck).toBeUndefined();
         expect(await client.call<NetworkRequest[]>('test.requests')).toEqual([]);
         await client.call('test.enqueueRelease', { result: { tag: 'v99.0.1' } });

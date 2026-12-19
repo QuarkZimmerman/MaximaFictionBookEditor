@@ -61,16 +61,24 @@ import {
   actions,
   emptyConversation,
   isRunLocked,
+  type AppState,
   type AppStore,
   type AssistantActivityEntry,
   type AssistantMessage,
   type AssistantRequestView,
 } from '@/model/store';
 import { resolveToken, RpcError, type RpcClient } from '@/rpc/client';
-import { RpcErrorCode, type AiOutcome, type ChatRequest, type FragmentNode } from '@/rpc/types';
+import {
+  RpcErrorCode,
+  type AiOutcome,
+  type ChatRequest,
+  type FragmentNode,
+  type OcrProjectDocument,
+} from '@/rpc/types';
 import { plainText } from '@/scripting/api-impl';
 import { getScriptsFeature, type ScriptsFeature } from '@/scripting/catalog';
 import { scriptName, type ScriptHost } from '@/scripting/host';
+import type { PresentPhase } from '@/scripting/runSession';
 import type { ScriptInfo } from '@/scripting/types';
 import type { WorkingCopy } from '@/scripting/workingCopy';
 import {
@@ -99,6 +107,7 @@ import {
   ToolError,
   type Catalogue,
   type CatalogueDeps,
+  type CatalogueMode,
   type CatalogueScript,
   type ChangeHook,
   type ChangeHookOptions,
@@ -113,6 +122,7 @@ import {
   type ToolCallOutcome,
   type ToolErrorEnvelope,
 } from './catalogue';
+import { MAX_OCR_SELECTION_EXCERPT_CHARS, OcrAreaTextDraft } from './ocrAreaDraft';
 import {
   appliedLine,
   assertChatRequestPrivate,
@@ -252,12 +262,14 @@ export interface ChangePlaces {
   body: number;
   /** Changes in the description (metadata) - the Description view shows them, the Body view not. */
   description: number;
+  /** Feature 025: changes in Manual OCR area plain text. */
+  ocr?: number;
   /** The description fields written (`titleInfo.bookTitle`, …), each once, in order. */
   fields: string[];
 }
 
 /** One accepted change's place: known at once, or `unknown` until the commit's diff decides. */
-type ChangePlace = 'body' | 'description' | 'unknown';
+type ChangePlace = 'body' | 'description' | 'ocr' | 'unknown';
 
 export type RequestOutcome =
   | {
@@ -290,6 +302,8 @@ export interface StartRequestOptions {
    * `preparing` step classifies (US5).
    */
   selection?: SelectionSnapshot | null;
+  /** Optional plain-text excerpt selected inside an OCR Verification Pane textarea. */
+  ocrSelectionExcerpt?: string;
 }
 
 /** The request as the popup and the panel follow it live (`store.ai.request`). */
@@ -367,13 +381,20 @@ export function stopAssistant(store: AppStore): void {
 
 let catalogueGeneration = 0;
 let cataloguePromise: Promise<Catalogue> | null = null;
-let catalogueMode: 'fb2' | 'package' = 'fb2';
+let catalogueMode: CatalogueMode = 'fb2';
 
-/** Rebuilds the MCP catalogue when workspace mode switches between FB2 and Package while AI is on. */
+function catalogueModeOf(editorMode: AppState['editorMode']): CatalogueMode {
+  if (editorMode === 'package') return 'package';
+  if (editorMode === 'ocr') return 'ocr';
+  return 'fb2';
+}
+
+/** Rebuilds the MCP catalogue when workspace mode switches (FB2 / Package / Manual OCR) while AI is on. */
 export function syncCatalogueMode(store: AppStore): void {
   const state = store.getState();
   if (!state.ai.on) return;
-  if (cataloguePromise && catalogueMode === state.editorMode) return;
+  const wantedMode = catalogueModeOf(state.editorMode);
+  if (cataloguePromise && catalogueMode === wantedMode) return;
   void openCatalogue(store).catch(() => {});
 }
 
@@ -407,7 +428,7 @@ function unboundDeps(): CatalogueDeps {
  * instance whose turn-on ended while it was being built is closed at once.
  */
 function openCatalogue(store: AppStore): Promise<Catalogue> {
-  const wantedMode = store.getState().editorMode;
+  const wantedMode = catalogueModeOf(store.getState().editorMode);
   if (cataloguePromise && catalogueMode === wantedMode) return cataloguePromise;
   if (cataloguePromise && catalogueMode !== wantedMode) {
     closeCatalogue();
@@ -608,7 +629,8 @@ export function summarisePlaces(
     if (place === 'unknown') {
       place = diff.descriptionChanged && !diff.bodiesChanged ? 'description' : 'body';
     }
-    if (place === 'description') out.description += 1;
+    if (place === 'ocr') out.ocr = (out.ocr ?? 0) + 1;
+    else if (place === 'description') out.description += 1;
     else out.body += 1;
     for (const field of change.fields) if (!out.fields.includes(field)) out.fields.push(field);
   }
@@ -865,6 +887,19 @@ class RequestRun {
   private controller: BodyEditorController | null = null;
   /** The Source view's state when the request runs there (US5; null in the Body view). */
   private source: SourceRequestState | null = null;
+  /** Feature 025: request-local draft for `get_ocr_area_text` / `set_ocr_area_text` in OCR mode. */
+  private ocrDraft: OcrAreaTextDraft | null = null;
+  /** Feature 025: frozen commit/undo payload for atomic Description + OCR area publication. */
+  private ocrCommitted: {
+    beforeProject: OcrProjectDocument | null;
+    afterProject: OcrProjectDocument | null;
+    beforeModified: boolean;
+    sessionId: string;
+    pageId: string;
+    areaId: string | null;
+    docChanged: boolean;
+    ocrChanged: boolean;
+  } | null = null;
   /** The RPC surface that counts the request's parses (`fromXmlCalls`). */
   private sessionRpc: SessionRpc | null = null;
   private selection: SelectionSnapshot | null = null;
@@ -1078,9 +1113,14 @@ class RequestRun {
     };
     this.sessionRpc = sessionRpc;
     const isPackage = state.editorMode === 'package';
+    const isOcr = state.editorMode === 'ocr';
+    const isRestricted = isPackage || isOcr;
+    if (isOcr) {
+      this.ocrDraft = new OcrAreaTextDraft(state.ocrState);
+    }
     const sourceEditor =
-      !isPackage && state.activeView === 'source' ? getSourceEditor(store) : null;
-    let selection = options.selection;
+      !isRestricted && state.activeView === 'source' ? getSourceEditor(store) : null;
+    let selection = isRestricted ? null : options.selection;
     // The text's own report when the text path starts on a well-formed text (its baseline).
     let textReport: ValidationReport | null = null;
     // The Source selection the catalogue works on - the panel's request stays `general` (its
@@ -1115,9 +1155,9 @@ class RequestRun {
       selection = options.origin === 'panel' ? null : prepared.selection;
       textReport = prepared.textReport;
       this.caret = null;
-    } else if (selection === undefined) {
+    } else if (!isRestricted && selection === undefined) {
       selection = editorState ? await selectionSnapshot(editorState, window, toXml) : null;
-    } else if (selection === null && options.origin === 'panel' && editorState) {
+    } else if (!isRestricted && selection === null && options.origin === 'panel' && editorState) {
       // The panel's request in the Body view stays `general` (the instruction as typed, no fast
       // path) while the tools see the Body selection - the context's `selection`,
       // `get_selection`, a `needsSelection` script of `run_script` (ai-catalogue §2.1, §3.2,
@@ -1126,7 +1166,7 @@ class RequestRun {
     }
     if (this.cancelled) return { kind: 'cancelled' };
     let fieldCaret: CaretBlock | null = null;
-    if (!sourceEditor && state.activeView === 'description') {
+    if (!isRestricted && !sourceEditor && state.activeView === 'description') {
       // Feature 006 (FR-063; analyze decision 7): with the Description view active, a block of
       // cells in the active field is the request's selection, its head cell the caret; without
       // one the Body editor's selection is reported as in feature 005.
@@ -1146,7 +1186,9 @@ class RequestRun {
     const blockSelected = sourceSelection?.form === 'cells';
     this.selection = selection ?? null;
     if (!sourceEditor) {
-      this.caret = fieldCaret ?? (editorState ? caretBlock(editorState, window) : null);
+      this.caret = isRestricted
+        ? null
+        : (fieldCaret ?? (editorState ? caretBlock(editorState, window) : null));
     }
     this.kind = this.selection ? 'selection' : 'general';
     this.publish({ kind: this.kind });
@@ -1187,20 +1229,28 @@ class RequestRun {
           onCancel: () => this.cancel(),
           onDocumentReplaced: () => this.cancel(),
           onTick: (elapsedMs) => this.publish({ elapsedMs }),
-          // In Package mode publish strictly through the store (never the hidden Body controller).
-          ...(isPackage
+          // In Manual OCR mode publish Description + OCR area atomically under one `'page'` snapshot;
+          // in Package mode publish strictly through the store (never the hidden Body controller).
+          ...(isOcr
             ? {
-                present: (doc: Document) => {
-                  actions.updateDocument(store, doc);
-                  if (store.getState().activeView === 'source') {
-                    void getSourceEditor(store)?.load(this.ctx);
-                  }
+                present: (doc: Document, phase: PresentPhase) => {
+                  this.presentOcr(doc, phase);
                 },
-                undoView: 'description' as const,
+                undoView: 'page' as const,
               }
-            : this.source
-              ? { present: sourcePresenter(store, this.source), undoView: 'source' as const }
-              : {}),
+            : isPackage
+              ? {
+                  present: (doc: Document) => {
+                    actions.updateDocument(store, doc);
+                    if (store.getState().activeView === 'source') {
+                      void getSourceEditor(store)?.load(this.ctx);
+                    }
+                  },
+                  undoView: 'description' as const,
+                }
+              : this.source
+                ? { present: sourcePresenter(store, this.source), undoView: 'source' as const }
+                : {}),
           // A cancel during the baseline stops its job and ends the request, nothing sent.
           cancel,
         },
@@ -1242,13 +1292,13 @@ class RequestRun {
     appendMessage(store, { requestId: this.id, role: 'user', text: options.instruction });
     // The privacy record's first line (US7 T081, FR-042): what the system message carries - the
     // outline (its sections) - and the selection that goes with a selection request, by size.
-    this.outlineEntries = outlineOf(session.before);
+    this.outlineEntries = isOcr ? [] : outlineOf(session.before);
     this.activity('request.start', {
       kind: this.kind,
       origin: options.origin,
       service: target.name,
       model: target.model,
-      outline: { sections: countSections(this.outlineEntries) },
+      ...(!isOcr ? { outline: { sections: countSections(this.outlineEntries) } } : {}),
       ...(this.selection
         ? { selection: { characters: this.selection.characters, blocks: this.selection.blocks } }
         : {}),
@@ -1269,15 +1319,20 @@ class RequestRun {
       version: this.ctx.version,
       activeView: state.activeView,
       uiLanguage: state.uiLanguage,
-      modified: session.modifiedBefore,
+      modified: isOcr
+        ? (state.ocrState?.modified ?? session.modifiedBefore)
+        : session.modifiedBefore,
       // The Source view's panel request describes the selected text too (the tools see it).
-      selection: isPackage ? null : (this.selection ?? sourceSelection),
-      caret: isPackage ? null : (this.caret ?? source?.caret?.ref ?? null),
+      selection: isRestricted ? null : (this.selection ?? sourceSelection),
+      caret: isRestricted ? null : (this.caret ?? source?.caret?.ref ?? null),
       request: { kind: this.kind, source: options.origin },
       preExistingErrors: session.preExistingErrors,
-      ...(!isPackage && source ? { sourceWellFormed: source.wellFormed } : {}),
+      ...(!isRestricted && source ? { sourceWellFormed: source.wellFormed } : {}),
       ...(isPackage
         ? { mode: 'package' as const, packageFileName: activePkgEntry?.fileName ?? '' }
+        : {}),
+      ...(isOcr && this.ocrDraft
+        ? { mode: 'ocr' as const, ocr: this.ocrDraft.workingContextData() }
         : {}),
     };
     this.context = buildWorkingContext(this.contextInput);
@@ -1296,7 +1351,16 @@ class RequestRun {
     catalogue.rebind({
       copy: session.copy,
       selection: holder,
-      context: () => this.context as unknown as Record<string, unknown>,
+      context: () =>
+        (isOcr && this.ocrDraft && this.context
+          ? {
+              ...this.context,
+              activeArea: this.ocrDraft.activeAreaSummary(),
+              ...(this.ocrDraft.referencedAreaSummaries().length > 0
+                ? { referencedAreas: this.ocrDraft.referencedAreaSummaries() }
+                : {}),
+            }
+          : this.context) as unknown as Record<string, unknown>,
       changesInThisRequest: () => session.changesInThisRequest,
       startedAt: this.startedAt,
       fragmentToXml: (nodes) => this.toXml(docId, nodes as unknown as ModelNodeJson[]),
@@ -1327,6 +1391,8 @@ class RequestRun {
       // US6 (ai-catalogue §3.1, §3.4, §7): the scripts - the list, a package's files, the
       // nested run on the request's copy, the FR-084 gate and the proposal dialog.
       scripts: this.scriptsDeps(session),
+      // Feature 025: request-local active Text/Notes area plain-text staging in Manual OCR mode.
+      ...(this.ocrDraft ? { ocrArea: this.ocrDraft.toCatalogueDeps() } : {}),
       // US5 (ai-catalogue §8): the text path of `replace_selection` on a `source` selection and
       // the gate - the six tools of the text mode, the structured change tools after a text
       // change, `run_script` outside the Body view (C8).
@@ -1353,6 +1419,13 @@ class RequestRun {
         path: this.caret.path,
         xml: await toXml([this.caret.node]),
       });
+    } else if (
+      isOcr &&
+      options.ocrSelectionExcerpt &&
+      options.ocrSelectionExcerpt.trim().length > 0
+    ) {
+      const snippet = options.ocrSelectionExcerpt.slice(0, MAX_OCR_SELECTION_EXCERPT_CHARS);
+      user = `${options.instruction}\n\nSelected excerpt:\n"""\n${snippet}\n"""`;
     } else {
       user = options.instruction;
     }
@@ -1435,7 +1508,7 @@ class RequestRun {
       }
       // 4. A general request: the outline cut to its first top-level entries, whole subtrees,
       // halving; then the bodies alone; then nothing is left to remove.
-      if (this.selection || !this.contextInput) return false;
+      if (this.selection || !this.contextInput || this.outlineEntries.length === 0) return false;
       const current = this.outlineEntries;
       const withOutline = (entries: OutlineEntry[], more?: WorkingContext['outlineMore']) => {
         const input: WorkingContextInput = {
@@ -1878,7 +1951,19 @@ class RequestRun {
     const summarised: SummarisedCall = { name: call.name, args: argumentsOf(call.arguments) };
     const entry = this.activity('tool.call', {
       name: call.name,
-      summary: callSummary(t, summarised, session.copy.document),
+      summary: callSummary(
+        t,
+        summarised,
+        session.copy.document,
+        this.ocrDraft
+          ? {
+              ocrPageNumber: this.ocrDraft.pageNumber,
+              ...(this.ocrDraft.activeAreaSummary()
+                ? { ocrCharCount: this.ocrDraft.activeAreaSummary()!.charCount }
+                : {}),
+            }
+          : undefined,
+      ),
     });
     if (failNextTool && failNextTool.name === call.name) {
       const { message } = failNextTool;
@@ -2221,8 +2306,15 @@ class RequestRun {
               throw error;
             }
           },
-          // The Source text path (US5): the spliced text validated whole instead of the copy.
-          ...(options?.textPath && this.holder ? textPathSpec(session, this.holder) : {}),
+          // Plain-text OCR area edits skip FB2 XML doc.validate; Source text path validates spliced XML.
+          ...(options?.skipDocumentValidate
+            ? {
+                validate: () =>
+                  Promise.resolve({ issues: [], errorCount: 0, warningCount: 0, durationMs: 0 }),
+              }
+            : options?.textPath && this.holder
+              ? textPathSpec(session, this.holder)
+              : {}),
         });
       } catch (error) {
         // A gate or failure: the copy is back at the checkpoint, no strike, the envelope as is.
@@ -2258,6 +2350,8 @@ class RequestRun {
     switch (tool) {
       case 'set_description':
         return 'description';
+      case 'set_ocr_area_text':
+        return 'ocr';
       case 'replace_all':
         return 'body';
       case 'replace_selection':
@@ -2381,19 +2475,48 @@ class RequestRun {
     this.publish({ state: 'committing' });
     // The Source view (US5, §8.3): the text path's one `doc.fromXml` with the binary store
     // asserted, the structured path's re-render, the caret at the first change.
-    const result = this.source
-      ? await commitSource({
-          ctx: this.ctx,
-          rpc: this.sessionRpc ?? this.rpc,
-          session,
-          state: this.source,
-          firstChangedNodeId: firstChangedNodeId(session),
-          insertedIds: this.insertedIds(),
-        })
-      : await session.commit();
+    // Manual OCR mode (feature 025): publish staged Description and/or OCR area text atomically
+    // under one single undoable snapshot.
+    let result;
+    if (this.source) {
+      result = await commitSource({
+        ctx: this.ctx,
+        rpc: this.sessionRpc ?? this.rpc,
+        session,
+        state: this.source,
+        firstChangedNodeId: firstChangedNodeId(session),
+        insertedIds: this.insertedIds(),
+      });
+    } else if (this.ocrDraft) {
+      const docChanged = session.copy.changed;
+      const beforeProject = this.ocrDraft.beforeProject;
+      const afterProject = this.ocrDraft.buildAfterProject();
+      const ocrChanged = this.ocrDraft.changed && beforeProject !== null && afterProject !== null;
+      if (!docChanged && !ocrChanged) {
+        result = await session.commit();
+      } else {
+        const focus = this.ocrDraft.focusAfterCommit();
+        this.ocrCommitted = {
+          beforeProject,
+          afterProject,
+          beforeModified: this.ocrDraft.beforeModified,
+          sessionId: this.ocrDraft.sessionId,
+          pageId: focus.pageId,
+          areaId: focus.areaId,
+          docChanged,
+          ocrChanged,
+        };
+        result = docChanged ? await session.commit() : session.publish(session.before);
+        if (result.kind !== 'committed') {
+          this.ocrCommitted = null;
+        }
+      }
+    } else {
+      result = await session.commit();
+    }
     switch (result.kind) {
       case 'committed':
-        if (!this.source) this.selectReplacement(split, replacement);
+        if (!this.source && !this.ocrDraft) this.selectReplacement(split, replacement);
         // Where the changes went (FR-106): the places known per change, the unknown ones
         // decided by the diff of the document before and after.
         this.places = summarisePlaces(
@@ -2442,6 +2565,54 @@ class RequestRun {
         .filter((id): id is string => typeof id === 'string' && id !== '');
     }
     return [];
+  }
+
+  /**
+   * Publishes or replays (undo/redo) Manual OCR edits atomically under one snapshot step,
+   * keeping `store.document`, `store.ocrState`, `modified`, and `ocrProject.syncState` in sync.
+   */
+  private presentOcr(doc: Document, phase: PresentPhase): void {
+    const committed = this.ocrCommitted;
+    const { store, rpc } = this;
+    if (!committed) {
+      if (phase === 'discard' && store.getState().document !== doc) {
+        actions.updateDocument(store, doc);
+      }
+      return;
+    }
+    const {
+      beforeProject,
+      afterProject,
+      beforeModified,
+      sessionId,
+      pageId,
+      areaId,
+      docChanged,
+      ocrChanged,
+    } = committed;
+    const isUndo = phase === 'undo' || phase === 'discard';
+    if (docChanged) {
+      actions.updateDocument(store, doc);
+    }
+    if (ocrChanged && beforeProject && afterProject) {
+      const project = isUndo ? beforeProject : afterProject;
+      const nextModified = isUndo ? beforeModified : true;
+      actions.updateOcrState(store, (prev) => {
+        if (prev.sessionId !== sessionId) return prev;
+        return {
+          ...prev,
+          project,
+          ...(pageId ? { activePageId: pageId } : {}),
+          ...(areaId !== undefined ? { selectedAreaId: areaId } : {}),
+          modified: nextModified,
+        };
+      });
+      void Promise.resolve(rpc.call('ocrProject.syncState', { sessionId, project })).catch(
+        () => {},
+      );
+    } else if (docChanged && isUndo) {
+      actions.setModified(store, beforeModified);
+    }
   }
 
   /** Selects the replacement in the Body view (FR-031): by its nodes, else by its range. */

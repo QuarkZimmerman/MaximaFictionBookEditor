@@ -8,6 +8,8 @@
  */
 
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -31,6 +33,7 @@ import { LinksBar } from './LinksBar';
 import { NewSplitButton } from './NewSplitButton';
 import { PopupMenu } from './PopupMenu';
 import { TableBar } from './TableBar';
+
 import { iconUrl } from './toolbarIcons';
 import {
   LAST_SCRIPT,
@@ -41,6 +44,9 @@ import {
   withHiddenItems,
   type CustomizableToolbar,
 } from './toolbarLayouts';
+
+// Feature 025 (D4): the dedicated OCR toolbar lives in the lazy `ocr-editor` chunk.
+const OcrToolbar = lazy(() => import('@/views/ocr/OcrToolbar'));
 
 /** The script buttons the Scripts toolbar can show (supplied by the scripting module). */
 export interface ScriptToolbarButtons {
@@ -394,11 +400,21 @@ export function ScriptsToolbar({ scripts }: { scripts?: ScriptToolbarButtons }) 
   );
 }
 
-/** All toolbars, each shown according to the View menu toggles (Package mode shows Commands only). */
+/** All toolbars, each shown according to the View menu toggles (Package mode shows Commands only; OCR mode replaces all FB2 toolbars with OcrToolbar). */
 export function Toolbars({ scripts }: { scripts?: ScriptToolbarButtons }) {
   const services = useAppServices();
   const toolbars = useAppState((s) => s.toolbars, services.store);
   const editorMode = useAppState((s) => s.editorMode, services.store);
+  if (editorMode === 'ocr') {
+    if (!toolbars.commands) return null;
+    return (
+      <div className="mfbe-toolbars" data-testid="toolbars">
+        <Suspense fallback={<div className="mfbe-toolbar" />}>
+          <OcrToolbar />
+        </Suspense>
+      </div>
+    );
+  }
   const isPackage = editorMode === 'package';
   const showScripts = !isPackage && toolbars.scripts;
   const showLinks = !isPackage && toolbars.links;

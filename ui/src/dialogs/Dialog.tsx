@@ -139,6 +139,8 @@ const TITLE_CONTROLS = 'button, a, input, select, textarea';
 
 export interface DialogButton {
   id: string;
+  /** Optional explicit `data-testid` override; defaults to `${dialogTestId}-button-${id}`. */
+  testId?: string;
   /** Label, may contain an `&` accelerator marker. */
   label: string;
   onClick: () => void;
@@ -472,7 +474,7 @@ export function Dialog({
             key={button.id}
             button={button}
             isDefault={button.id === defaultButton?.id}
-            testId={`${testId}-button-${button.id}`}
+            testId={button.testId ?? `${testId}-button-${button.id}`}
           />
         ))}
       </div>
@@ -498,6 +500,7 @@ function AcceleratorButton({
       data-testid={testId}
       disabled={button.disabled}
       title={button.title}
+      aria-description={button.title}
       onClick={button.onClick}
     >
       {index >= 0 ? (

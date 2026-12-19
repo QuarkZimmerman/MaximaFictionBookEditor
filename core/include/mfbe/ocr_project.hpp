@@ -1,0 +1,268 @@
+// Feature 025 (Interactive Manual OCR Editor Mode): core domain types, .fb2ocr XML/ZIP archive
+// interfaces, persistent interactive worker, session registry, and FB2 assembler declarations.
+#pragma once
+
+#include <mfbe/document.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mfbe::ocr_project {
+
+inline constexpr int kProjectSchemaVersion = 2;
+
+// Generates an order-independent lowercase RFC 4122 UUID v4 for page IDs and image assets.
+std::string generate_page_uuid();
+
+struct NormalizedRect {
+    double x = 0.0;
+    double y = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+};
+
+struct OcrCropMargins {
+    double left = 0.0;
+    double top = 0.0;
+    double right = 0.0;
+    double bottom = 0.0;
+};
+
+struct OcrPageSplit {
+    // "none" | "verticalLeft" | "verticalRight" | "horizontalTop" | "horizontalBottom"
+    std::string kind = "none";
+    double ratio = 0.5;
+};
+
+struct OcrPageTransform {
+    int rotation_cw = 0;    // 0 | 90 | 180 | 270
+    double skew_deg = 0.0;  // -15.0 .. +15.0
+    OcrCropMargins crop{};
+};
+
+struct OcrScanCleanup {
+    bool background_norm = false;
+    bool despeckle = false;
+    int brightness = 0;  // -50 .. +50
+    int contrast = 0;    // -50 .. +50
+    bool invert = false;
+};
+
+struct OcrUncertainWord {
+    int start = 0;  // UTF-16 code unit offset in OcrAreaRecognition::text
+    int end = 0;
+    int conf = 0;  // 0 .. 100 (< 75 considered uncertain)
+    std::optional<NormalizedRect> box;
+};
+
+struct OcrAreaRecognition {
+    std::string text;
+    std::string source = "ocr";  // "ocr" | "embedded" | "manual"
+    std::string detected_lang;   // FB2 ISO language code (e.g. "en", "ru")
+    bool user_edited = false;
+    bool stale = false;
+    std::vector<OcrUncertainWord> uncertain_words;
+};
+
+struct OcrPageArea {
+    std::string id;
+    std::string type = "text";  // "text" | "notes" | "image" | "ignored"
+    NormalizedRect rect{};
+    int order = 0;                    // 1..K for non-ignored areas; 0 for ignored
+    std::string language = "auto";    // "auto" or Tesseract pack code
+    bool section_title = false;       // text areas only
+    bool apply_page_cleanup = false;  // image areas only
+    std::optional<OcrAreaRecognition> recognition;
+};
+
+struct OcrProjectSource {
+    std::string id;                              // stable id within project, e.g. "s_1", "s_2"
+    std::string entry;                           // ZIP path inside archive, e.g. "sources/s_1.pdf"
+    std::string file_name;                       // original user-facing filename
+    std::string media_type = "application/pdf";  // MIME type (application/pdf, image/tiff, ...)
+    int page_count = 1;                          // physical pages/frames inside this source (>= 1)
+};
+
+struct OcrEmbeddedWord {
+    double x = 0.0;  // normalized [0..1] in upright raw PNG page space
+    double y = 0.0;
+    double w = 0.0;
+    double h = 0.0;
+    int block = 0;
+    int para = 0;
+    int line = 0;
+    std::string text;
+    bool space_after = true;
+};
+
+struct OcrPageEmbeddedText {
+    std::vector<OcrEmbeddedWord> words;
+};
+
+struct OcrLogicalPage {
+    std::string id;           // order-independent UUID v4
+    std::string image_entry;  // ZIP path, e.g. "pages/<uuid>.png"
+    std::string text_entry;   // optional ZIP path, e.g. "pages/<uuid>.text.json"
+    int width_px = 0;         // pixel width of the page PNG
+    int height_px = 0;        // pixel height of the page PNG
+    int dpi = 300;            // nominal resolution in DPI
+    std::string source_id;    // legacy optional metadata
+    int source_page = 1;      // legacy optional metadata
+    OcrPageSplit split{};     // always "none" in schema v2 (splits create independent pages)
+    OcrPageTransform transform{};
+    OcrScanCleanup cleanup{};
+    bool ignored = false;
+    bool has_embedded_text = false;
+    std::vector<OcrPageArea> areas;
+};
+
+struct OcrCoverTarget {
+    std::string kind = "page";  // "page" | "area"
+    std::string page_id;
+    std::string area_id;  // non-empty iff kind == "area"
+    bool apply_page_cleanup = false;
+};
+
+struct OcrProjectDocument {
+    int schema_version = kProjectSchemaVersion;
+    std::string source_file_name;  // project/primary source display name (e.g. PDF name or folder)
+    int source_page_count = 0;     // total physical pages across all sources
+    std::vector<OcrProjectSource> sources;
+    std::vector<OcrLogicalPage> pages;
+    std::optional<OcrCoverTarget> cover;
+    std::string description_xml;
+};
+
+// JSON conversion helpers matching contracts/rpc-api.md & data-model.md.
+nlohmann::json to_json(const OcrProjectDocument& doc);
+OcrProjectDocument project_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrAreaRecognition& rec);
+OcrAreaRecognition recognition_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrPageArea& area);
+OcrPageArea area_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrLogicalPage& page);
+OcrLogicalPage page_from_json(const nlohmann::json& j);
+
+// Per-page embedded text sidecar (`pages/<uuid>.text.json`) persistence, physical split remapping,
+// and region extraction honoring non-destructive rotation/skew/crop and ignored masks.
+nlohmann::json to_json(const OcrPageEmbeddedText& embedded);
+OcrPageEmbeddedText embedded_text_from_json(const nlohmann::json& j);
+bool save_page_embedded_text(const std::filesystem::path& path, const OcrPageEmbeddedText& embedded,
+                             std::string& error_out);
+bool load_page_embedded_text(const std::filesystem::path& path, OcrPageEmbeddedText& out,
+                             std::string& error_out);
+
+struct SplitEmbeddedTextResult {
+    OcrPageEmbeddedText first;
+    OcrPageEmbeddedText second;
+};
+SplitEmbeddedTextResult split_embedded_text(const OcrPageEmbeddedText& src,
+                                            const OcrPageTransform& transform,
+                                            std::string_view axis, double ratio);
+
+std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
+                                           const OcrPageTransform& transform,
+                                           const NormalizedRect& rect,
+                                           const std::vector<NormalizedRect>& ignored_masks);
+
+// Sanitizes / clamps numeric ranges and invariants on a project document in place.
+void normalize_project(OcrProjectDocument& doc);
+
+// XML serialization / hardened libxml2 (XML_PARSE_NONET) parsing for project.xml.
+struct XmlParseResult {
+    bool ok = false;
+    bool unsupported_version = false;
+    OcrProjectDocument project;
+    std::string error;
+};
+
+std::string serialize_project_xml(const OcrProjectDocument& doc);
+XmlParseResult parse_project_xml(std::string_view xml_bytes);
+
+// .fb2ocr ZIP archive sniffing, hostile-archive inspection, extraction, and atomic streaming save.
+struct ArchiveOpenResult {
+    bool ok = false;
+    bool unsupported_version = false;
+    OcrProjectDocument project;
+    // Maps each page.id -> extracted PNG path (`<extract_dir>/pages/<uuid>.png`).
+    std::map<std::string, std::filesystem::path> extracted_pages;
+    // Maps page.id -> extracted embedded text JSON (`<extract_dir>/pages/<uuid>.text.json`).
+    std::map<std::string, std::filesystem::path> extracted_texts;
+    std::string error;
+};
+
+// True if `path` is a valid .fb2ocr archive (has project.xml + at least one `pages/*.png` entry or
+// legacy embedded source entry, and no .fb2/.fbd entries).
+bool is_ocr_project_archive(const std::filesystem::path& path);
+
+// Validates ZIP/XML limits, parses project.xml, and extracts every page PNG (verifying PNG magic
+// and CRC/size bounds) and optional `.text.json` sidecar into `extract_dir`.
+ArchiveOpenResult open_ocr_project_archive(const std::filesystem::path& archive_path,
+                                           const std::filesystem::path& extract_dir);
+
+using SaveProgressFn = std::function<void(std::uint64_t done_bytes, std::uint64_t total_bytes)>;
+using SaveCancelFn = std::function<bool()>;
+
+// Atomically writes a self-contained schema v2 .fb2ocr archive (deflated project.xml + STORE page
+// PNGs + deflated `.text.json` sidecars for pages currently in `project.pages`). For each PNG,
+// prefers zero-copy 64 KiB raw pass-through from `previous_archive_path` when an identical STORE
+// entry already exists (safe because page image_entry UUIDs are immutable once created); otherwise
+// streams from `assets_root / entry`.
+bool save_ocr_project_archive(const std::filesystem::path& target_path,
+                              const OcrProjectDocument& project,
+                              const std::filesystem::path& assets_root,
+                              const std::optional<std::filesystem::path>& previous_archive_path,
+                              std::string& error_out, std::uint64_t& bytes_written_out,
+                              const SaveProgressFn& on_progress = {},
+                              const SaveCancelFn& is_cancelled = {});
+
+// FB2 2.1 assembly options & results for Generate FB2 (OcrFb2Assembler).
+struct OcrFb2ImageAsset {
+    std::string id;            // binary id (e.g. "cover.jpg", "ocr_img_1.png")
+    std::string content_type;  // "image/jpeg" or "image/png"
+    std::filesystem::path file_path;
+};
+
+struct OcrFb2AssemblyInput {
+    OcrProjectDocument project;
+    // Map of "pageId/areaId" -> cropped image asset for every included Image area.
+    std::map<std::string, OcrFb2ImageAsset> area_images;
+    // Optional cropped cover asset (for either full-page cover or cover Image area).
+    std::optional<OcrFb2ImageAsset> cover_image;
+    bool rejoin_hyphens = true;
+    bool merge_paragraphs = true;
+    std::string fallback_lang = "en";
+    int areas_recognized_on_fly = 0;
+    int areas_reused = 0;
+};
+
+struct OcrFb2AssemblySummary {
+    int pages_processed = 0;
+    int areas_recognized_on_fly = 0;
+    int areas_reused = 0;
+    int notes_count = 0;
+    int notes_linked = 0;
+    int images_cropped = 0;
+    bool cover_included = false;
+    std::vector<std::string> warnings;
+};
+
+struct OcrFb2AssemblyResult {
+    bool ok = false;
+    std::string fb2_xml;
+    std::vector<OcrFb2ImageAsset> binaries;
+    OcrFb2AssemblySummary summary;
+    std::string error;
+};
+
+OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& input);
+
+}  // namespace mfbe::ocr_project

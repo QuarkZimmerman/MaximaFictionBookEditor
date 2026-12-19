@@ -42,6 +42,7 @@ import { registerDocxExportFeature } from '@/features/docx/exportCommand';
 import { registerDocxImportFeature } from '@/features/docx/importCommand';
 import { registerPdfImportFeature } from '@/features/pdf/importCommand';
 import { registerMarkdownImport } from '@/features/markdown/importCommand';
+import { registerOcrFeature } from '@/features/ocr';
 import { registerBatchFeature } from '@/features/batch';
 
 /** What a feature registrar receives; keep it minimal and stable. */
@@ -136,6 +137,7 @@ export function createAppServices(options: CreateAppServicesOptions = {}): AppSe
   registerTxtImportFeature(commands, files);
   registerMobiImportFeature(commands, files);
   registerDocxImportFeature(commands, files);
+  registerOcrFeature(commands, files, store);
   registerBatchFeature(commands);
   registerViewCommands(commands);
   // Feature modules (editing, source tools, description, tree, spelling, images, words,
@@ -205,7 +207,7 @@ export function createAppServices(options: CreateAppServicesOptions = {}): AppSe
 
   // Undo/redo of an entry owned by another view activates that view.
   undo.setActivateView((view) => {
-    if (view === 'body' || view === 'source' || view === 'description') {
+    if (view === 'body' || view === 'source' || view === 'description' || view === 'page') {
       store.setState({ activeView: view as ViewId });
     }
   });

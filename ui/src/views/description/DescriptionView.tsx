@@ -340,26 +340,30 @@ export function DescriptionView() {
             <CustomInfoList />
           </Section>
 
-          <Section id="description-binaries" title={t('description.binaries')}>
-            <BinaryObjects />
-          </Section>
+          {editorMode !== 'ocr' ? (
+            <>
+              <Section id="description-binaries" title={t('description.binaries')}>
+                <BinaryObjects />
+              </Section>
 
-          <Section id="description-file-info" title={t('description.fileInfo')}>
-            <dl className="mfbe-desc-fileinfo">
-              <dt>{t('description.fields.path')}</dt>
-              <dd data-testid="description-path">{document.path ?? '\u2014'}</dd>
-              <dt>{t('description.fields.encoding')}</dt>
-              <dd data-testid="description-encoding">{document.sourceEncoding}</dd>
-              <dt>{t('description.fields.schemaHint')}</dt>
-              <dd data-testid="description-schema-hint">
-                {t(
-                  `description.schema.${document.schemaHint === '2.1' ? 'current' : document.schemaHint}`,
-                )}
-              </dd>
-              <dt>{t('description.fields.bodiesCount')}</dt>
-              <dd data-testid="description-bodies-count">{String(document.bodies.length)}</dd>
-            </dl>
-          </Section>
+              <Section id="description-file-info" title={t('description.fileInfo')}>
+                <dl className="mfbe-desc-fileinfo">
+                  <dt>{t('description.fields.path')}</dt>
+                  <dd data-testid="description-path">{document.path ?? '\u2014'}</dd>
+                  <dt>{t('description.fields.encoding')}</dt>
+                  <dd data-testid="description-encoding">{document.sourceEncoding}</dd>
+                  <dt>{t('description.fields.schemaHint')}</dt>
+                  <dd data-testid="description-schema-hint">
+                    {t(
+                      `description.schema.${document.schemaHint === '2.1' ? 'current' : document.schemaHint}`,
+                    )}
+                  </dd>
+                  <dt>{t('description.fields.bodiesCount')}</dt>
+                  <dd data-testid="description-bodies-count">{String(document.bodies.length)}</dd>
+                </dl>
+              </Section>
+            </>
+          ) : null}
         </div>
       </DescriptionFormContext.Provider>
       {fieldMenu ? (

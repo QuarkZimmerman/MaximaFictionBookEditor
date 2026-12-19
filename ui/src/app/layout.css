@@ -437,8 +437,19 @@ textarea {
 }
 
 .mfbe-menu-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   font-weight: 700;
+}
+
+.mfbe-menu-radio-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* A menu item's icon (feature 007, FR-043): 16 x 16 CSS pixels in the 22 px column of the
@@ -938,19 +949,30 @@ textarea {
 
 .mfbe-view-switcher {
   display: flex;
-  gap: 2px;
-  padding: 4px 8px 0;
+  align-items: stretch;
+  gap: 8px;
+  padding: 2px 10px 0;
   background: var(--mfbe-color-chrome-bg);
   border-bottom: 1px solid var(--mfbe-color-border);
 }
 
+.mfbe-view-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .mfbe-view-tab {
-  padding: 4px 14px;
-  border: 1px solid var(--mfbe-color-border);
-  border-bottom: 0;
-  border-radius: 4px 4px 0 0;
-  background: var(--mfbe-color-chrome-bg-2);
-  cursor: default;
+  position: relative;
+  padding: 5px 12px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  color: var(--mfbe-color-fg-muted);
+  cursor: pointer;
   /* Feature 011 (US8): four tabs since the Styles view - in a narrow view a tab gives way, its
      name cut with an ellipsis (the whole name in its tooltip), before the switcher overflows;
      one line keeps the tabs' height. */
@@ -961,19 +983,71 @@ textarea {
   white-space: nowrap;
 }
 
+.mfbe-view-tab:hover:not(:disabled):not(.mfbe-view-tab-active) {
+  color: var(--mfbe-color-fg);
+  background: var(--mfbe-color-button-hover);
+}
+
 .mfbe-view-tab-active {
-  background: var(--mfbe-color-bg);
+  color: var(--mfbe-color-fg);
   font-weight: 600;
+  border-bottom-color: var(--mfbe-color-accent);
   margin-bottom: -1px;
 }
 
 .mfbe-view-tab:disabled {
   color: var(--mfbe-color-disabled);
+  cursor: default;
 }
 
 .mfbe-view-tab:focus-visible {
   outline: 2px solid var(--mfbe-color-accent);
   outline-offset: -2px;
+}
+
+/* Flat panel-visibility toggle pinned to the right end of the view switcher bar in Manual OCR mode */
+.mfbe-view-pane-toggle {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  color: var(--mfbe-color-fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mfbe-view-pane-toggle:hover:not(:disabled) {
+  color: var(--mfbe-color-fg);
+  background: var(--mfbe-color-button-hover);
+}
+
+.mfbe-view-pane-toggle-active {
+  color: var(--mfbe-color-fg);
+  font-weight: 600;
+  border-bottom-color: var(--mfbe-color-accent);
+  margin-bottom: -1px;
+}
+
+.mfbe-view-pane-toggle:disabled {
+  color: var(--mfbe-color-disabled);
+  cursor: default;
+}
+
+.mfbe-view-pane-toggle:focus-visible {
+  outline: 2px solid var(--mfbe-color-accent);
+  outline-offset: -2px;
+}
+
+.mfbe-view-pane-icon {
+  flex: 0 0 auto;
+  opacity: 0.85;
 }
 
 .mfbe-view-content {

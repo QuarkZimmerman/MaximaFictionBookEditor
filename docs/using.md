@@ -679,6 +679,98 @@ page size*, *Margins* (Narrow / Standard / Wide / Custom mm reusing PDF proporti
 built-in default, *Reset*, and *Reset all*. The Document export and import modules load lazily on
 demand only when used.
 
+## Manual OCR Editor Mode
+
+When importing a scanned or image-heavy PDF via *File > Import > PDF File…* with OCR enabled, the
+editor detects whether any pages require recognition and asks whether to run **Automatic OCR**
+(existing one-shot import) or open **Manual OCR Editor** mode. Searchable text PDFs continue
+importing directly without prompting, and *File > Import > PDF File (Manual OCR)…* or selecting
+**New Manual OCR…** from the toolbar **New** split button opens any PDF directly in Manual OCR
+Editor mode (without changing *Settings > Other > Startup mode*). *Tools > Batch Converter…*
+remains non-interactive and always uses Automatic OCR.
+
+- **Focused workspace**: the Document Structure sidebar switches to a virtualized **PDF Pages**
+  thumbnail list, the view switcher shows **Page** and **Description** (*Body*, *Source*, and
+  *Styles* are hidden; *Binary Objects* stays hidden inside *Description* until an FB2 book is
+  generated, replaced by a live cover preview) with the **Recognized Text** pane toggle pinned on
+  the right side of the switcher bar. A dedicated **OCR** menu and a workflow-ordered OCR action
+  bar (*Page*, *Layout*, *Recognition*, and *Generate FB2…*) appear while the **Page** view
+  separates recessed mode switches, tactile action buttons, flat view/content tabs, and a
+  contextual area inspector with descriptive tooltips across all controls. Completely inapplicable
+  top-level menus (*Add*, *Style*, *Scripts*) are hidden in Manual OCR and Package modes, while
+  *Tools* stays visible for Settings and Batch Converter, and mutually exclusive menu options use
+  radio bullets (`●`).
+- **Page spine & clipboard management**: each page is backed by an independent UUID-addressed
+  lossless PNG (and optional extracted PDF text layer), enabling full page-list editing in the
+  **PDF Pages** sidebar and **OCR** menu: drag-and-drop single or multi-selected pages to reorder
+  (with a confirmation prompt citing the moved page numbers) or use *Reorder* (*Move Up/Down*,
+  *First/Last*, *Move Before/After Page…*), **Insert Pages Before/After…** from PNG, JPEG,
+  single- or multi-page TIFF, WebP, BMP, or another PDF (displaying the exact page count before
+  inserting; GIF is unsupported), **Replace Page Image…** (offering to clear or keep existing
+  areas), **Extract Page to PNG…**, **Delete Page(s)…** (with confirmation and single-step Undo,
+  keeping at least one page), and system clipboard operations (**Copy Page to Clipboard**, **Insert
+  Page from Clipboard**, and **Copy Area as Image** on any area type).
+- **Area zoning and semantics**: draw, drag, resize, delete, and reorder semi-transparent areas on
+  each page in four types — **Text** (with an optional **Section Title** flag for starting a new
+  FB2 `<section>`), **Notes** (assembled into `<body name="notes">`), **Image** (embedded as
+  JPEG/PNG with optional per-image scan-cleanup opt-in, plus one-click **Mark Entire Page as
+  Image** from the page context menu or canvas bar), and **Ignored** (skipped and excluded from
+  recognition). Each Text or Notes area supports `Auto` or any installed OCR language pack, and any
+  single Image area or whole page can be marked as the book **Cover** (updating the Description
+  cover preview live; marking a page as full-page Cover confirms and clears existing areas on that
+  page first so full-page covers and areas never coexist).
+- **Interactive OCR & Verification Pane**: right-click an area, click **Recognize All** in the
+  Verification Pane action strip (recognizing all unrecognized and stale non-edited areas on the
+  active page while preserving manual edits), or run scoped recognition (*Current page*, *Selected
+  pages*, *All pages*, *Page range*, *Odd pages*, or *Even pages*) with progress and cancellation.
+  Open the dockable **Verification Pane** (side or bottom, with compact icon-only dock and close
+  buttons in the header) to inspect and edit text with live Hunspell **spell checking** (red wavy
+  underlines, right-click replacement suggestions, *Ignore all*, and *Add to dictionary*), switch
+  between editable **Recognized** text and read-only **Embedded** PDF text + **Copy Embedded Text**
+  on pages that carry an embedded text layer, jump between low-confidence uncertain words, and keep
+  manually edited text protected during subsequent recognition and FB2 generation.
+- **Templates Library & scoped clearing**: save the active page's layout as a reusable named
+  template in the **Templates** manager, edit template areas directly, and apply templates in a
+  fire-and-forget step across any page scope (automatically skipping ignored pages and full-page
+  covers). Scoped **Clear Areas** removes areas across a chosen scope as one undoable step.
+- **Scan preprocessing & auto-layout**: rotate pages (`90°` CW/CCW, `180°`, or Auto-rotate OSD),
+  auto-deskew or manually straighten (`-15°` to `+15°`), physically **Split** two-page spreads
+  (L->R, R->L, or Top->Bottom, with auto-gutter detection or interactive **Manual
+  Vertical/Horizontal Cut** guidelines to split into two independent lossless PNG pages or crop one
+  side; splitting refuses pages that already have areas so coordinates never become misaligned, and
+  splits the embedded PDF text layer alongside the image with single-step Undo), toggle **Ignore
+  Page** from the page context menu (dimming skipped pages in the list), adjust **Scan Cleanup**
+  (background normalization, despeckle, invert, brightness/contrast) for recognition without
+  altering source artwork unless opted in, or run offline **Auto-Analyze Layout** (defaulting to
+  *All pages* with session-sticky scope and prompting to Replace, Skip, or Cancel when areas already
+  exist).
+- **Self-contained `.fb2ocr` projects, import resolution & remembered view**: save and reopen
+  projects via *File > Save*, *File > Save As…*, *File > Open…*, *File > Open OCR Project…*,
+  Recent files, or OS file associations (for installed MSI, DEB, RPM, AppImage, and DMG builds).
+  Each `.fb2ocr` ZIP stores every page as an immutable, uncompressed (`STORE`) lossless PNG
+  (`pages/<uuid>.png`) with fast 64 KiB raw pass-through on re-save, optional deflated embedded
+  text layers (`pages/<uuid>.text.json`), and `project.xml` (ordered UUID page spine, areas,
+  language tags, edited texts, transforms, cover selection, and book metadata). Reopening a saved
+  `.fb2ocr` project restores your last viewed page, zoom/fit mode, and Verification Pane dock
+  automatically from `<Config>/ocr-project-views.json` without modifying or dirtying the project
+  file (respecting *Settings > Other > Restore last reading position*), and the **Save** button
+  stays disabled while a saved project has no unsaved edits. *Tools > Settings > OCR* configures
+  both the **Manual OCR import resolution** (**Current** default — preserving native scan DPI from
+  PDFs, 300 DPI fallback for vector pages, and keeping inserted image pixels untouched — or **Fixed
+  DPI** `100–600`) and the **Default page view** for new PDFs (**Fit Page** by default, **Fit
+  Width**, or **100%**).
+- **Generate FB2**: click **Generate FB2** (or *OCR > Generate FB2…*), save if dirty, optionally
+  toggle *Rejoin end-of-line hyphens* and *Merge paragraphs across pages*, recognize any remaining
+  unrecognized areas while preserving edited text, and transition straight into normal FB2 editing
+  mode with a valid FB2 2.1 document in memory.
+- **AI Assistant in Manual OCR mode**: when an AI provider is enabled, the AI Assistant panel
+  operates in a text-only OCR proofreading mode with eight tools scoped to *Description* metadata
+  and already-recognized Text/Notes areas (`list_ocr_page_areas`, `get_ocr_area_text`, and
+  `set_ocr_area_text`, never sending PDF bytes or page images). Right-click any Text/Notes area or
+  recognized text selection to ask or reference it in AI, attach areas via the `+ Area` picker, or
+  run one-click *Proofread area*, *Proofread page*, and *Fill Description* actions with atomic
+  one-step Undo. When AI is set to *Disabled*, all AI controls remain completely hidden.
+
 ## Batch Converter
 
 *Tools > Batch Converter…* converts whole folders and folder trees of e-books unattended without altering

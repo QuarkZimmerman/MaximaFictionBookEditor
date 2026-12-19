@@ -20,6 +20,13 @@ Session::~Session() {
 }
 
 void Session::end() {
+    {
+        std::lock_guard<std::mutex> dlock(decision_mutex_);
+        if (waiting_for_decision_ && pending_decision_.empty()) {
+            pending_decision_ = "cancel";
+            decision_cv_.notify_all();
+        }
+    }
     if (reader_) {
         reader_->kill();
         reader_.reset();
@@ -52,6 +59,9 @@ json Session::wait_open() {
         const std::string event = e.is_object() ? e.value("event", "") : "";
         if (event == "opened") {
             pages_ = e.value("pages", 0);
+            if (last_sent_password_.has_value() && !last_sent_password_->empty()) {
+                accepted_password_ = last_sent_password_;
+            }
             return {{"opened", true}, {"pages", pages_}};
         }
         if (event == "needs-password") {
@@ -70,9 +80,11 @@ json Session::wait_open() {
     return {{"failed", ended_reason()}};
 }
 
-json Session::inspect(const ReaderOcrOptions& ocr) {
+json Session::inspect(const ReaderOcrOptions& ocr, bool stop_before_ocr) {
     std::error_code ec;
     std::filesystem::create_directories(folder_, ec);
+    last_ocr_ = ocr;
+    stop_before_ocr_armed_ = stop_before_ocr && ocr.enabled;
     ReaderOptions o;
     o.reader = find_reader();
     o.pdf = pdf_;
@@ -80,6 +92,9 @@ json Session::inspect(const ReaderOcrOptions& ocr) {
     o.quality = quality_;
     o.fonts = fonts_;
     o.ocr = ocr;
+    if (stop_before_ocr_armed_) {
+        o.extra_args.push_back("--stop-before-ocr");
+    }
     if (o.reader.empty()) {
         return {{"failed", "crashed"}};
     }
@@ -95,11 +110,42 @@ json Session::password(const std::string& password) {
     if (!reader_ || !reader_->send_line(password)) {
         return {{"failed", "passwordCancelled"}};
     }
+    last_sent_password_ = password;
     return wait_open();
 }
 
+bool Session::decide_ocr(const std::string& choice) {
+    if (choice != "auto" && choice != "manual" && choice != "cancel") {
+        return false;
+    }
+    std::lock_guard<std::mutex> dlock(decision_mutex_);
+    if (!waiting_for_decision_) {
+        return false;
+    }
+    pending_decision_ = choice;
+    decision_cv_.notify_all();
+    return true;
+}
+
 std::string Session::read(const std::function<bool(const std::string&, int, int)>& progress,
-                          json& result) {
+                          json& result, bool stop_before_ocr) {
+    // If caller asked for stopBeforeOcr on read() after inspect() launched without it, restart
+    // cleanly with --stop-before-ocr using the accepted in-memory password if any.
+    if (stop_before_ocr && last_ocr_.enabled && !stop_before_ocr_armed_) {
+        if (reader_) {
+            reader_->kill();
+            reader_.reset();
+        }
+        json reopened = inspect(last_ocr_, true);
+        if (reopened.value("needsPassword", false) || reopened.value("ownerPassword", false)) {
+            if (accepted_password_.has_value()) {
+                reopened = password(*accepted_password_);
+            }
+        }
+        if (!reopened.value("opened", false)) {
+            return reopened.value("failed", std::string("damaged"));
+        }
+    }
     result = json{{"kinds", json::object()}};
     json& kinds = result["kinds"];
     std::vector<std::string> page_kinds(static_cast<std::size_t>(std::max(0, pages_)));
@@ -178,6 +224,59 @@ std::string Session::read(const std::function<bool(const std::string&, int, int)
             // Scale page completions to the same 100-unit per-page scale as sub-page ocr-stage
             // ticks so progress stays monotonically non-decreasing.
             if (!progress("ocr", done * 100, total * 100)) {
+                end();
+                return "cancelled";
+            }
+        } else if (event == "ocr-choice-needed") {
+            const int ocr_pages = e.value("ocrPages", 0);
+            const int total_pages = e.value("totalPages", pages_);
+            reader_->set_silence_timeout(std::chrono::hours(24));
+            {
+                std::lock_guard<std::mutex> dlock(decision_mutex_);
+                waiting_for_decision_ = true;
+                pending_decision_.clear();
+            }
+            if (!progress("ocrChoiceNeeded", ocr_pages, total_pages)) {
+                {
+                    std::lock_guard<std::mutex> dlock(decision_mutex_);
+                    waiting_for_decision_ = false;
+                }
+                reader_->send_line(R"({"action":"cancel"})");
+                end();
+                return "cancelled";
+            }
+            std::string chosen;
+            for (;;) {
+                std::unique_lock<std::mutex> dlock(decision_mutex_);
+                if (decision_cv_.wait_for(dlock, 100ms,
+                                          [&] { return !pending_decision_.empty(); })) {
+                    chosen = pending_decision_;
+                    waiting_for_decision_ = false;
+                    break;
+                }
+                dlock.unlock();
+                if (!progress("read", -1, pages_)) {
+                    std::lock_guard<std::mutex> dlock2(decision_mutex_);
+                    waiting_for_decision_ = false;
+                    reader_->send_line(R"({"action":"cancel"})");
+                    end();
+                    return "cancelled";
+                }
+            }
+            if (chosen == "auto") {
+                reader_->set_silence_timeout(60s);
+                if (!reader_->send_line(R"({"action":"auto"})")) {
+                    return ended_reason();
+                }
+            } else if (chosen == "manual") {
+                reader_->send_line(R"({"action":"cancel"})");
+                reader_->kill();
+                reader_.reset();
+                // Keep folder_ and pdf_ intact for immediate ocrProject.createFromPdf hand-off.
+                result["handedOffToManualOcr"] = true;
+                return "";
+            } else {
+                reader_->send_line(R"({"action":"cancel"})");
                 end();
                 return "cancelled";
             }

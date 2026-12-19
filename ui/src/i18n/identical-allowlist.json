@@ -51,6 +51,10 @@
     "batch.reportFile.ocr",
     "batch.reportFile.ocrHeading",
     "batch.reportFile.ocrDetailPrefix",
-    "batch.naming.patternPlaceholder"
+    "batch.naming.patternPlaceholder",
+    "ocrEditor.toolbar.actualSize",
+    "ocrEditor.templatesDialog.colX",
+    "ocrEditor.templatesDialog.colY",
+    "ocr.settings.importDpiUnit"
   ]
 }

@@ -28,7 +28,7 @@ import { createElement } from 'react';
 
 import type { CommandContext } from '@/app/commands';
 import { describeError, isClientSideError, logUiError } from '@/app/diagnostics';
-import { openFileTypes } from '@/dialogs/fileTypes';
+import { bookOpenFileTypes } from '@/dialogs/fileTypes';
 import { showArchiveBookChooser } from '@/dialogs/show';
 import { archiveErrorMessage } from '@/features/file/fileCommands';
 import type { Document } from '@/model/document';
@@ -59,7 +59,7 @@ import { isUntouchedNewDocument } from './untouched';
  * selected by default, followed by individual `.fb2`, `.fbd`, `.zip`, and All files.
  */
 export function importFileTypes(t: CommandContext['t']): FileFilter[] {
-  return openFileTypes(t);
+  return bookOpenFileTypes(t);
 }
 
 function fileName(path: string): string {

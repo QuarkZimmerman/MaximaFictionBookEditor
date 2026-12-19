@@ -15,6 +15,7 @@ import { useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { defaultSaveEncoding } from '@/features/file/fileCommands';
+import { activeOcrPage } from '@/features/ocr/ocrSessionModel';
 import { actions, isRunLocked, useAppState } from '@/model/store';
 import { RunBar } from '@/scripting/RunBar';
 
@@ -47,6 +48,7 @@ export function StatusBar() {
   const activeView = useAppState((s) => s.activeView, store);
   const editorMode = useAppState((s) => s.editorMode, store);
   const packageState = useAppState((s) => s.packageState, store);
+  const ocrState = useAppState((s) => s.ocrState, store);
   const caretInfo = useAppState((s) => s.caretInfo, store);
   const document = useAppState((s) => s.document, store);
   const lastCheck = useAppState((s) => s.lastCheck, store);
@@ -147,91 +149,119 @@ export function StatusBar() {
         </span>
       )}
       {visible ? (
-        <>
-          {editorMode === 'package' && packageState ? (
-            <span className="mfbe-status-pane" data-testid="status-package-mode">
-              {`${t('package.modeLabel')} — ${t('package.sidebar.count', { count: packageState.entries.length })}`}
-            </span>
-          ) : null}
-          {shown.has('path') ? (
-            <span
-              className="mfbe-status-pane mfbe-status-path"
-              data-testid="status-path"
-              title={selectionPath}
-            >
-              {selectionPath}
-            </span>
-          ) : null}
-          {shown.has('position') && info?.line !== undefined ? (
-            <span className="mfbe-status-pane mfbe-status-position" data-testid="status-position">
-              {t('status.position', { line: info.line, column: info.column })}
-            </span>
-          ) : null}
-          {shown.has('selection') && selection ? (
-            <span className="mfbe-status-pane mfbe-status-selection" data-testid="status-selection">
-              {selectionText}
-            </span>
-          ) : null}
-          {shown.has('character') && char !== undefined ? (
-            <span
-              className="mfbe-status-pane mfbe-status-character"
-              data-testid="status-character"
-              title={t('status.character.tooltip')}
-              onDoubleClick={copyCode}
-            >
-              {codePointLabel(char)} {characterReference(char)}
-              {charKey ? ` ${t(charKey)}` : ''}
-            </span>
-          ) : null}
-          {shown.has('encoding') && document ? (
-            <span className="mfbe-status-pane mfbe-status-encoding" data-testid="status-encoding">
-              {encodingText(document.sourceEncoding, defaultSaveEncoding(store))}
-            </span>
-          ) : null}
-          {shown.has('validity') && document ? (
+        editorMode === 'ocr' && ocrState ? (
+          (() => {
+            const pages = ocrState.project.pages;
+            const pageIdx = Math.max(
+              0,
+              pages.findIndex((p) => p.id === ocrState.activePageId),
+            );
+            const currentPage = activeOcrPage(ocrState);
+            const pageInfo = t('ocrEditor.status.pageInfo', {
+              page: pages.length > 0 ? pageIdx + 1 : 0,
+              total: pages.length,
+              zoom: ocrState.zoomPercent,
+            });
+            const areasInfo =
+              currentPage && currentPage.areas.length > 0
+                ? ` \u00B7 ${t('ocrEditor.pages.areasCount', { count: currentPage.areas.length })}`
+                : '';
+            return (
+              <span className="mfbe-status-pane" data-testid="status-ocr-mode">
+                {`${pageInfo}${areasInfo}`}
+              </span>
+            );
+          })()
+        ) : (
+          <>
+            {editorMode === 'package' && packageState ? (
+              <span className="mfbe-status-pane" data-testid="status-package-mode">
+                {`${t('package.modeLabel')} — ${t('package.sidebar.count', { count: packageState.entries.length })}`}
+              </span>
+            ) : null}
+            {shown.has('path') ? (
+              <span
+                className="mfbe-status-pane mfbe-status-path"
+                data-testid="status-path"
+                title={selectionPath}
+              >
+                {selectionPath}
+              </span>
+            ) : null}
+            {shown.has('position') && info?.line !== undefined ? (
+              <span className="mfbe-status-pane mfbe-status-position" data-testid="status-position">
+                {t('status.position', { line: info.line, column: info.column })}
+              </span>
+            ) : null}
+            {shown.has('selection') && selection ? (
+              <span
+                className="mfbe-status-pane mfbe-status-selection"
+                data-testid="status-selection"
+              >
+                {selectionText}
+              </span>
+            ) : null}
+            {shown.has('character') && char !== undefined ? (
+              <span
+                className="mfbe-status-pane mfbe-status-character"
+                data-testid="status-character"
+                title={t('status.character.tooltip')}
+                onDoubleClick={copyCode}
+              >
+                {codePointLabel(char)} {characterReference(char)}
+                {charKey ? ` ${t(charKey)}` : ''}
+              </span>
+            ) : null}
+            {shown.has('encoding') && document ? (
+              <span className="mfbe-status-pane mfbe-status-encoding" data-testid="status-encoding">
+                {encodingText(document.sourceEncoding, defaultSaveEncoding(store))}
+              </span>
+            ) : null}
+            {shown.has('validity') && document ? (
+              <button
+                type="button"
+                className="mfbe-status-pane mfbe-status-validity"
+                data-testid="status-validity"
+                data-state={validity.state}
+                title={t('status.validity.tooltip')}
+                onClick={() => void services.commands.execute('file.validate', ctx)}
+              >
+                {validity.state === 'valid'
+                  ? t('status.validity.valid')
+                  : validity.state === 'problems'
+                    ? t('status.validity.problems', { count: validity.count })
+                    : t('status.validity.unchecked')}
+              </button>
+            ) : null}
+            {shown.has('insmode') ? (
+              <span
+                className="mfbe-status-pane mfbe-status-insmode"
+                data-testid="status-insmode"
+                data-mode={insertMode}
+              >
+                {insertMode === 'insert' ? t('status.ins') : t('status.ovr')}
+              </span>
+            ) : null}
+            {/* Feature 011 (US10, FR-020i): a small button that opens Preview. */}
             <button
               type="button"
-              className="mfbe-status-pane mfbe-status-validity"
-              data-testid="status-validity"
-              data-state={validity.state}
-              title={t('status.validity.tooltip')}
-              onClick={() => void services.commands.execute('file.validate', ctx)}
+              className="mfbe-status-pane mfbe-status-preview"
+              data-testid="status-preview"
+              title={t('preview.statusTip')}
+              aria-label={t('preview.statusTip')}
+              disabled={!services.commands.isEnabled('view.preview', ctx)}
+              onClick={() => void services.commands.execute('view.preview', ctx)}
             >
-              {validity.state === 'valid'
-                ? t('status.validity.valid')
-                : validity.state === 'problems'
-                  ? t('status.validity.problems', { count: validity.count })
-                  : t('status.validity.unchecked')}
+              <img
+                src={`${import.meta.env.BASE_URL}icons/toolbar16/preview.png`}
+                width={16}
+                height={16}
+                alt=""
+                draggable={false}
+              />
             </button>
-          ) : null}
-          {shown.has('insmode') ? (
-            <span
-              className="mfbe-status-pane mfbe-status-insmode"
-              data-testid="status-insmode"
-              data-mode={insertMode}
-            >
-              {insertMode === 'insert' ? t('status.ins') : t('status.ovr')}
-            </span>
-          ) : null}
-          {/* Feature 011 (US10, FR-020i): a small button that opens Preview. */}
-          <button
-            type="button"
-            className="mfbe-status-pane mfbe-status-preview"
-            data-testid="status-preview"
-            title={t('preview.statusTip')}
-            aria-label={t('preview.statusTip')}
-            disabled={!services.commands.isEnabled('view.preview', ctx)}
-            onClick={() => void services.commands.execute('view.preview', ctx)}
-          >
-            <img
-              src={`${import.meta.env.BASE_URL}icons/toolbar16/preview.png`}
-              width={16}
-              height={16}
-              alt=""
-              draggable={false}
-            />
-          </button>
-        </>
+          </>
+        )
       ) : null}
       {menu ? (
         <PopupMenu

@@ -322,6 +322,7 @@ void LoopbackServer::setup_http() {
     register_epub_http(*this, services_);
     register_pdf_http(*this, services_);
     register_pdf_import_http(*this, services_);
+    register_ocr_project_http(*this, services_);
     register_mobi_http(*this, services_);
     register_docx_http(*this, services_);
     register_batch_http(*this, services_);

@@ -127,6 +127,14 @@ export const RpcErrorCode = {
   docxRefused: 1125,
   docxWriteFailed: 1126,
   docxUnknownToken: 1127,
+  /** Feature 025: Interactive Manual OCR Editor Mode errors (`ocrProject.*`, `ocrTemplates.*`). */
+  ocrProjectInvalid: 1128,
+  ocrProjectUnsupportedVersion: 1129,
+  ocrProjectUnknownSession: 1130,
+  ocrProjectPasswordRequired: 1131,
+  ocrProjectWorkerFailed: 1132,
+  ocrProjectSaveFailed: 1133,
+  ocrTemplateError: 1134,
   spellDictionaryUnavailable: 1020,
   scriptNotFound: 1030,
   scriptInvalidManifest: 1031,
@@ -204,8 +212,8 @@ export interface ReleaseUnavailableData {
 /* Shared value types                                                       */
 /* ------------------------------------------------------------------------ */
 
-/** The views; feature 011 (US8) adds the Styles view (`styles`), which carries no caret or position. */
-export type ViewId = 'description' | 'body' | 'source' | 'styles';
+/** The views; feature 011 (US8) adds `styles`, feature 025 adds `page` (Manual OCR mode). */
+export type ViewId = 'description' | 'body' | 'source' | 'styles' | 'page';
 export type UiLanguage = 'en' | 'ru' | 'uk';
 export type ThemeSetting = 'system' | 'light' | 'dark';
 export type UiLanguageSetting = UiLanguage | 'system';
@@ -476,11 +484,19 @@ export interface Settings {
       useOcr: boolean;
     };
   };
-  /** Feature 020 (data-model.md §1.2): global OCR configuration (Settings -> OCR). */
+  /** Feature 020/025: global OCR configuration (Settings -> OCR). */
   ocr?: {
     folder: string;
     autoDetect: boolean;
     enabledLanguages: string[];
+    importDpiMode?: 'current' | 'fixed';
+    importDpi?: number;
+    defaultPageView?: OcrDefaultPageView;
+  };
+  /** Feature 025 (data-model.md §2.2): persistent Generate FB2 cross-page assembly defaults. */
+  ocrEditor?: {
+    rejoinHyphens: boolean;
+    mergeParagraphs: boolean;
   };
   /** Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 configuration (non-secret). */
   maximaLibrary?: MaximaLibrarySettings;
@@ -658,12 +674,14 @@ export interface OcrCatalogReport {
   passedOver: OcrPassedOver[];
 }
 
-/** Feature 020 (contracts/rpc-api.md §4): optional OCR configuration passed on `pdfImport.inspect`. */
+/** Feature 020 / 025 (contracts/rpc-api.md §4 / §2.2): optional OCR configuration passed on `pdfImport.inspect`. */
 export interface PdfImportOcrParams {
   enabled: boolean;
   autoDetect?: boolean;
   languages?: string[];
   maxThreads?: number;
+  /** Feature 025: pause after Pass 1 before running OCR when full-page OCR is needed. */
+  stopBeforeOcr?: boolean;
 }
 
 /** Feature 020 (contracts/rpc-api.md §4): OCR summary returned by `pdfImport.read`. */
@@ -883,6 +901,15 @@ export interface JobProgress {
   phase: string;
   done: number;
   total: number;
+  /** Feature 025 (contracts/rpc-api.md §2.2): scanned vs total pages on `ocrChoiceNeeded`. */
+  ocrPages?: number;
+  totalPages?: number;
+  /** Feature 025 (contracts/rpc-api.md §4.4): per-area completion payload from `ocrProject.recognizeScope`. */
+  completed?: {
+    pageId: string;
+    areaId: string;
+    recognition: OcrAreaRecognition;
+  };
 }
 
 export interface WordsEntry {
@@ -1475,6 +1502,7 @@ export interface RpcMethods {
       | { document: Document & LoadReport; warnings: ValidationIssue[] }
       | { needsChoice: ArchiveChoice }
       | { packageDetected: true; path: string }
+      | { ocrProjectDetected: true; path: string }
     >;
   };
   'doc.encodingPreview': {
@@ -1681,14 +1709,18 @@ export interface RpcMethods {
   /** Feature 016 (contracts/rpc-api.md): the PDF import's session; 1113 {reason}, 1114 unknown token. */
   'pdfImport.begin': { params: { path: string; entry?: string }; result: PdfImportBegun };
   'pdfImport.inspect': {
-    params: { token: string; ocr?: PdfImportOcrParams };
+    params: { token: string; ocr?: PdfImportOcrParams; stopBeforeOcr?: boolean };
     result: PdfImportOpen;
   };
   'pdfImport.password': { params: { token: string; password: string }; result: PdfImportOpen };
-  /** A job: progress per page/OCR stage; its result `{ pages, kinds, garbledShare, ocr? }`. */
+  /** A job: progress per page/OCR stage; its result `{ pages, kinds, garbledShare, ocr?, handedOffToManualOcr? }`. */
   'pdfImport.read': {
-    params: { token: string };
-    /** The pages of each kind (DP-8), plain-word share (DP-9), and optional OCR summary (020). */
+    params: {
+      token: string;
+      /** Feature 025 (contracts/rpc-api.md §2.2): pause before Pass 2 when full-page OCR is needed. */
+      stopBeforeOcr?: boolean;
+    };
+    /** The pages of each kind (DP-8), plain-word share (DP-9), optional OCR summary (020), and manual hand-off (025). */
     result: MaybeJob<{
       pages: number;
       kinds: Record<string, number>;
@@ -1697,7 +1729,14 @@ export interface RpcMethods {
       drawingsLeftOut?: number;
       /** Feature 020: present when OCR was invoked during the read. */
       ocr?: PdfImportOcrSummary;
+      /** Feature 025: true when the user chose Manual OCR hand-off during `ocrChoiceNeeded`. */
+      handedOffToManualOcr?: boolean;
     }>;
+  };
+  /** Feature 025 (contracts/rpc-api.md §2.2): answers an `ocrChoiceNeeded` pre-OCR pause. */
+  'pdfImport.decideOcr': {
+    params: { token: string; choice: 'auto' | 'manual' | 'cancel' };
+    result: { ok?: boolean };
   };
   'pdfImport.addPictures': {
     params: {
@@ -2547,7 +2586,336 @@ export interface RpcMethods {
     params: { packageId: string };
     result: Empty;
   };
+
+  /** Feature 025 (contracts/rpc-api.md §§3–5): Interactive Manual OCR Editor Mode. */
+  'ocrProject.createFromPdf': {
+    params: {
+      path?: string;
+      entry?: string;
+      password?: string;
+      fromPdfImportToken?: string;
+      fbdPath?: string;
+    };
+    result: MaybeJob<OcrProjectCreateFromPdfResult>;
+  };
+  'ocrProject.open': {
+    params: { path: string; password?: string };
+    result: MaybeJob<OcrProjectOpenResult>;
+  };
+  'ocrProject.syncState': {
+    params: { sessionId: string; project: OcrProjectDocument; document?: Document };
+    result: { ok: true };
+  };
+  'ocrProject.save': {
+    params: {
+      sessionId: string;
+      path: string;
+      project: OcrProjectDocument;
+      document?: Document;
+      viewState?: OcrProjectViewState;
+    };
+    result: MaybeJob<{ path: string; bytes: number }>;
+  };
+  'ocrProject.saveViewState': {
+    params: { sessionId: string; viewState: OcrProjectViewState };
+    result: { ok: true; saved: boolean };
+  };
+  'ocrProject.close': {
+    params: { sessionId: string; viewState?: OcrProjectViewState };
+    result: { ok: true };
+  };
+  'ocrProject.autoRotate': {
+    params: { sessionId: string; pageIds: string[] };
+    result: MaybeJob<{ results: { pageId: string; deltaCw: OcrPageRotationCw }[] }>;
+  };
+  'ocrProject.autoDeskew': {
+    params: { sessionId: string; pageIds: string[] };
+    result: MaybeJob<{ results: { pageId: string; skewDeg: number }[] }>;
+  };
+  'ocrProject.autoSplit': {
+    params: { sessionId: string; pageIds: string[]; orientation: 'vertical' | 'horizontal' };
+    result: MaybeJob<{ results: { pageId: string; ratio: number }[] }>;
+  };
+  'ocrProject.analyzeLayout': {
+    params: { sessionId: string; pageIds: string[]; markHeadersFootersIgnored?: boolean };
+    result: MaybeJob<{ pages: { pageId: string; areas: OcrPageArea[] }[] }>;
+  };
+  'ocrProject.recognizeArea': {
+    params: { sessionId: string; pageId: string; areaId: string };
+    result: MaybeJob<{ pageId: string; areaId: string; recognition: OcrAreaRecognition }>;
+  };
+  'ocrProject.recognizeScope': {
+    params: {
+      sessionId: string;
+      targets: { pageId: string; areaId: string }[];
+      overwriteExisting?: boolean;
+    };
+    result: MaybeJob<{ recognized: number; failed: number; cancelled: boolean }>;
+  };
+  'ocrProject.extractEmbeddedText': {
+    params: { sessionId: string; pageId: string; areaId: string; previewOnly?: boolean };
+    result: MaybeJob<{ available: boolean; recognition?: OcrAreaRecognition }>;
+  };
+  'ocrProject.generateFb2': {
+    params: { sessionId: string; rejoinHyphens: boolean; mergeParagraphs: boolean };
+    result: MaybeJob<{
+      docId: string;
+      document: Document & LoadReport;
+      summary: OcrFb2AssemblySummary;
+    }>;
+  };
+  'ocrProject.inspectPdf': {
+    params: { path: string; password?: string };
+    result: MaybeJob<{
+      ok: boolean;
+      pages?: number;
+      needsPassword?: boolean;
+      wrongPassword?: boolean;
+      ownerPassword?: boolean;
+      metadata?: { title: string; author: string; lang: string };
+    }>;
+  };
+  'ocrProject.insertFiles': {
+    params: { sessionId: string; paths: string[]; insertIndex: number; password?: string };
+    result: MaybeJob<{
+      inserted: boolean;
+      needsPassword?: boolean;
+      wrongPassword?: boolean;
+      ownerPassword?: boolean;
+      failedPath?: string;
+      insertedPages?: OcrLogicalPage[];
+      project?: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.insertImageBytes': {
+    params: { sessionId: string; base64Png: string; insertIndex: number };
+    result: MaybeJob<{
+      inserted: boolean;
+      insertedPages: OcrLogicalPage[];
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.replacePageImage': {
+    params: { sessionId: string; pageId: string; path: string; clearAreas?: boolean };
+    result: MaybeJob<{
+      page: OcrLogicalPage;
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.splitPages': {
+    params: {
+      sessionId: string;
+      splits: { pageId: string; axis: 'vertical' | 'horizontal'; ratio: number }[];
+    };
+    result: MaybeJob<{
+      splitCount: number;
+      skippedWithAreas: string[];
+      replacedPages: { originalPageId: string; newPageIds: [string, string] }[];
+      project: OcrProjectDocument;
+    }>;
+  };
+  'ocrProject.exportPagePng': {
+    params: {
+      sessionId: string;
+      pageId: string;
+      targetPath: string;
+      applyTransforms?: boolean;
+      applyCleanup?: boolean;
+    };
+    result: MaybeJob<{ path: string; width: number; height: number }>;
+  };
+  'ocrTemplates.list': {
+    params: Record<string, never> | void;
+    result: { templates: OcrAreaTemplate[] };
+  };
+  'ocrTemplates.save': {
+    params: { template: OcrAreaTemplate };
+    result: { template: OcrAreaTemplate; templates: OcrAreaTemplate[] };
+  };
+  'ocrTemplates.rename': {
+    params: { id: string; name: string };
+    result: { templates: OcrAreaTemplate[] };
+  };
+  'ocrTemplates.delete': {
+    params: { id: string };
+    result: { templates: OcrAreaTemplate[] };
+  };
 }
+
+/* ------------------------------------------------------------------------ */
+/* feature 025 — Interactive Manual OCR Editor Mode (contracts/rpc-api.md)  */
+/* ------------------------------------------------------------------------ */
+
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface OcrCropMargins {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export type OcrPageSplitKind =
+  'none' | 'verticalLeft' | 'verticalRight' | 'horizontalTop' | 'horizontalBottom';
+
+export interface OcrPageSplit {
+  kind: OcrPageSplitKind;
+  ratio: number;
+}
+
+export type OcrPageRotationCw = 0 | 90 | 180 | 270;
+
+export interface OcrPageTransform {
+  rotationCw: OcrPageRotationCw;
+  skewDeg: number;
+  crop: OcrCropMargins;
+}
+
+export interface OcrScanCleanup {
+  backgroundNorm: boolean;
+  despeckle: boolean;
+  brightness: number;
+  contrast: number;
+  invert: boolean;
+}
+
+export interface OcrUncertainWord {
+  start: number;
+  end: number;
+  conf: number;
+  box?: NormalizedRect;
+}
+
+export type OcrAreaRecognitionSource = 'ocr' | 'embedded' | 'manual';
+
+export interface OcrAreaRecognition {
+  text: string;
+  source: OcrAreaRecognitionSource;
+  detectedLang: string;
+  userEdited: boolean;
+  stale: boolean;
+  uncertainWords: OcrUncertainWord[];
+}
+
+export type OcrPageAreaType = 'text' | 'notes' | 'image' | 'ignored';
+
+export interface OcrPageArea {
+  id: string;
+  type: OcrPageAreaType;
+  rect: NormalizedRect;
+  order: number;
+  language: string;
+  sectionTitle: boolean;
+  applyPageCleanup: boolean;
+  recognition: OcrAreaRecognition | null;
+}
+
+export interface OcrProjectSource {
+  id: string;
+  entry: string;
+  fileName: string;
+  mediaType: string;
+  pageCount: number;
+}
+
+export interface OcrLogicalPage {
+  id: string;
+  imageEntry?: string;
+  textEntry?: string;
+  widthPx?: number;
+  heightPx?: number;
+  dpi?: number;
+  sourceId?: string;
+  sourcePage: number;
+  split: OcrPageSplit;
+  transform: OcrPageTransform;
+  cleanup: OcrScanCleanup;
+  ignored: boolean;
+  hasEmbeddedText: boolean;
+  areas: OcrPageArea[];
+}
+
+export interface OcrCoverTarget {
+  kind: 'page' | 'area';
+  pageId: string;
+  areaId: string | null;
+  applyPageCleanup: boolean;
+}
+
+export interface OcrProjectDocument {
+  schemaVersion: 1 | 2;
+  sourceFileName: string;
+  sourcePageCount: number;
+  sources?: OcrProjectSource[];
+  pages: OcrLogicalPage[];
+  cover: OcrCoverTarget | null;
+  descriptionXml: string;
+}
+
+export interface OcrTemplateArea {
+  type: OcrPageAreaType;
+  rect: NormalizedRect;
+  language: string;
+  sectionTitle: boolean;
+  applyPageCleanup: boolean;
+}
+
+export interface OcrAreaTemplate {
+  id: string;
+  name: string;
+  areas: OcrTemplateArea[];
+  updatedAt: string;
+}
+
+export interface OcrFb2AssemblySummary {
+  pagesProcessed: number;
+  areasRecognizedOnFly: number;
+  areasReused: number;
+  notesCount: number;
+  notesLinked: number;
+  imagesCropped: number;
+  coverIncluded: boolean;
+  warnings: string[];
+}
+
+export interface OcrProjectPasswordPrompt {
+  opened: false;
+  ownerPassword: boolean;
+  wrongPassword: boolean;
+}
+
+export interface OcrProjectCreateFromPdfOpened {
+  opened: true;
+  sessionId: string;
+  docId: string;
+  document: Document & LoadReport;
+  project: OcrProjectDocument;
+}
+
+export type OcrProjectCreateFromPdfResult =
+  OcrProjectCreateFromPdfOpened | OcrProjectPasswordPrompt;
+
+export type OcrDefaultPageView = 'fitPage' | 'fitWidth' | 'actualSize';
+
+export interface OcrProjectViewState {
+  pageId: string;
+  pageIndex: number;
+  zoomMode: 'fitPage' | 'fitWidth' | 'custom';
+  zoomPercent: number;
+  verificationDock: 'side' | 'bottom' | 'hidden';
+}
+
+export interface OcrProjectOpenOpened extends OcrProjectCreateFromPdfOpened {
+  projectPath: string;
+  viewState?: OcrProjectViewState | null;
+}
+
+export type OcrProjectOpenResult = OcrProjectOpenOpened | OcrProjectPasswordPrompt;
 
 /* ------------------------------------------------------------------------ */
 /* feature 022 — FBD ZIP Package Mode (contracts/rpc-api.md)                */

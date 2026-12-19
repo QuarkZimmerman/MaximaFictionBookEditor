@@ -4,6 +4,7 @@
 #include "batch/run_state.hpp"
 #include "mobi/mobi_reader.hpp"
 #include "mobi/mobi_writer.hpp"
+#include "ocr_project/ocr_project_session.hpp"
 #include "pdf/import/session.hpp"
 #include "print/queued_print_service.hpp"
 #include "server/ai_state.hpp"
@@ -23,6 +24,8 @@
 #include <mfbe/images.hpp>
 #include <mfbe/keyboard_layout_provider.hpp>
 #include <mfbe/maxima_lookup_service.hpp>
+#include <mfbe/ocr_project_view_state.hpp>
+#include <mfbe/ocr_templates.hpp>
 #include <mfbe/platform.hpp>
 #include <mfbe/positions.hpp>
 #include <mfbe/print_service.hpp>
@@ -170,6 +173,11 @@ struct Services {
     batch::BatchState batch;
     // Feature 022 (package.*): active FBD ZIP package sessions and entry metadata.
     package::FbdPackageRegistry packages;
+    // Feature 025 (ocrProject.*, ocrTemplates.*): Manual OCR editor sessions, templates library,
+    // and external per-project view state (`ocr-project-views.json`).
+    ocr_project::OcrProjectRegistry ocr_projects;
+    ocr_project::OcrTemplatesStore ocr_templates;
+    ocr_project::OcrProjectViewStateStore ocr_project_views;
 
     rpc::Notifier& notifier;
     rpc::JobManager jobs;
@@ -291,6 +299,9 @@ void register_binary_handlers(rpc::RpcRouter& router, Services& services);
 void register_resources_handlers(rpc::RpcRouter& router, Services& services);
 // Feature 020: ocr.report (ocr_handlers.cpp).
 void register_ocr_handlers(rpc::RpcRouter& router, Services& services);
+// Feature 025: ocrProject.* and ocrTemplates.* (ocr_project_handlers.cpp).
+void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services);
+pdf_import::ReaderOcrOptions build_ocr_reader_options(Services& services);
 // Feature 022: package.* (package_handlers.cpp).
 void register_package_handlers(rpc::RpcRouter& router, Services& services);
 void register_spell_handlers(rpc::RpcRouter& router, Services& services);

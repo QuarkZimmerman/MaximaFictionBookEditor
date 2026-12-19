@@ -295,17 +295,17 @@ export class SpellChecker {
    * Synchronous verdict for a normalised word: true = misspelled, false = correct (or ignored,
    * or no dictionary), undefined = not checked yet.
    */
-  lookup(check: string): boolean | undefined {
+  lookup(check: string, langsOverride?: readonly string[]): boolean | undefined {
     if (this.session.isIgnored(check)) return false;
-    const langsKey = this.langsKey();
+    const langsKey = langsOverride ? langsOverride.join(',') : this.langsKey();
     if (!langsKey || this.unavailable.has(langsKey)) return false;
     return this.cache.get(this.key(check, langsKey));
   }
 
   /** Words of `checks` that still need a `spell.check` round trip. */
-  unknown(checks: Iterable<string>): string[] {
+  unknown(checks: Iterable<string>, langsOverride?: readonly string[]): string[] {
     const out = new Set<string>();
-    for (const check of checks) if (this.lookup(check) === undefined) out.add(check);
+    for (const check of checks) if (this.lookup(check, langsOverride) === undefined) out.add(check);
     return [...out];
   }
 
@@ -313,8 +313,8 @@ export class SpellChecker {
    * Checks the given normalised words (unique, batched); resolves with the misspelled ones.
    * Rejects only on transport errors; an unavailable dictionary resolves with an empty set.
    */
-  async check(checks: Iterable<string>): Promise<Set<string>> {
-    const langs = this.activeLangs();
+  async check(checks: Iterable<string>, langsOverride?: readonly string[]): Promise<Set<string>> {
+    const langs = langsOverride ? [...langsOverride] : this.activeLangs();
     const langsKey = langs.join(',');
     const misspelled = new Set<string>();
     if (!langsKey || this.unavailable.has(langsKey)) return misspelled;
@@ -370,9 +370,10 @@ export class SpellChecker {
   }
 
   /** Suggestions for a misspelled word (cached per word and languages). */
-  async suggest(check: string, max = 10): Promise<string[]> {
-    const langs = this.activeLangs();
-    const key = this.key(check);
+  async suggest(check: string, max = 10, langsOverride?: readonly string[]): Promise<string[]> {
+    const langs = langsOverride ? [...langsOverride] : this.activeLangs();
+    const langsKey = langs.join(',');
+    const key = this.key(check, langsKey);
     const cached = this.suggestions.get(key);
     if (cached) return cached;
     const rpc = this.getRpc();
@@ -392,8 +393,9 @@ export class SpellChecker {
   }
 
   /** Cached suggestions, if already fetched. */
-  cachedSuggestions(check: string): string[] | undefined {
-    return this.suggestions.get(this.key(check));
+  cachedSuggestions(check: string, langsOverride?: readonly string[]): string[] | undefined {
+    const langsKey = langsOverride ? langsOverride.join(',') : this.langsKey();
+    return this.suggestions.get(this.key(check, langsKey));
   }
 
   /* ----------------------------------------------------- custom dictionary */

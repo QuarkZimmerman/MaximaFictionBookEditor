@@ -70,6 +70,7 @@ import type { Fb2Elements } from '@/views/source/completion';
 import fb2ElementsJson from '@/views/source/fb2Elements.json';
 
 import { CATALOGUE_VERSION } from './context';
+import type { OcrAreaCatalogueDeps } from './ocrAreaDraft';
 import {
   errorForModel,
   invalidXmlHint,
@@ -293,6 +294,8 @@ export type ToolErrorCode =
   | 'scriptIdBundled'
   | 'scriptExists'
   | 'scriptFailed'
+  | 'noActiveOcrTextArea'
+  | 'areaNotRecognized'
   | 'cancelled'
   | 'internal';
 
@@ -428,6 +431,11 @@ export interface ChangeHookOptions {
    * text; the hook validates that text (`doc.validate({text})`) instead of the copy.
    */
   textPath?: boolean;
+  /**
+   * Feature 025: plain-text OCR area edits do not mutate the synthetic FB2 description document,
+   * so the hook records the change without running a redundant FB2 XML validation round-trip.
+   */
+  skipDocumentValidate?: boolean;
 }
 
 /** Why a tool is unavailable right now: the `unavailable` envelope's message and hint (§8). */
@@ -526,6 +534,8 @@ export interface CatalogueDeps {
    * `unavailable` (the catalogue alone, in unit tests).
    */
   scripts?: ScriptsDeps;
+  /** Feature 025: request-local draft for `get_ocr_area_text` / `set_ocr_area_text` in `'ocr'` mode. */
+  ocrArea?: OcrAreaCatalogueDeps;
 }
 
 /** A script of the effective layers as the catalogue lists it (`list_scripts`, ai-catalogue §3.1). */
@@ -710,7 +720,19 @@ export const PACKAGE_MODE_TOOL_NAMES = [
   'set_description',
 ] as const;
 
-export type CatalogueMode = 'fb2' | 'package';
+/** The 8 tools exposed in Manual OCR editing mode (feature 025, contracts/ai-catalogue.md §1). */
+export const OCR_MODE_TOOL_NAMES = [
+  'get_context',
+  'get_description',
+  'validate',
+  'get_schema',
+  'set_description',
+  'list_ocr_page_areas',
+  'get_ocr_area_text',
+  'set_ocr_area_text',
+] as const;
+
+export type CatalogueMode = 'fb2' | 'package' | 'ocr';
 
 export interface CreateCatalogueOptions {
   mode?: CatalogueMode;
@@ -724,24 +746,28 @@ export async function createCatalogue(
   deps: CatalogueDeps,
   options: CreateCatalogueOptions = {},
 ): Promise<Catalogue> {
-  const packageMode = options.mode === 'package';
+  const mode: CatalogueMode = options.mode ?? 'fb2';
+  const restrictedMode = mode === 'package' || mode === 'ocr';
   const server = new McpServer({ name: 'mfbe-ai-catalogue', version: String(CATALOGUE_VERSION) });
   const context = new ToolContext(deps);
-  registerReadTools(server, context, packageMode);
+  registerReadTools(server, context, restrictedMode);
   registerSchemaTools(server, context);
-  if (!packageMode) {
+  if (!restrictedMode) {
     registerScriptReadTools(server, context);
     registerTableReadTools(server, context);
     registerBackupReadTools(server, context);
     registerSelectionTools(server, context);
   }
-  registerChangeTools(server, context, packageMode);
-  if (!packageMode) {
+  registerChangeTools(server, context, mode);
+  if (mode === 'ocr') {
+    registerOcrAreaTools(server, context);
+  }
+  if (!restrictedMode) {
     registerTableChangeTools(server, context);
     registerScriptTools(server, context);
   }
   registerSchemaResources(server, context);
-  if (!packageMode) {
+  if (!restrictedMode) {
     registerScriptResources(server, context);
   }
   registerPrompts(server, () => context.deps);
@@ -3608,8 +3634,13 @@ const changeAnnotations = { readOnlyHint: false, destructiveHint: true, idempote
  * touched (`NodeInfo` with id, path, type, characters) so that the request loop can summarise
  * the call ("Replaced paragraph body[1]/section[2]/p[4]") and the model can re-read them.
  */
-function registerChangeTools(server: McpServer, ctx: ToolContext, packageMode = false): void {
-  if (!packageMode) {
+function registerChangeTools(
+  server: McpServer,
+  ctx: ToolContext,
+  mode: CatalogueMode = 'fb2',
+): void {
+  const restrictedMode = mode === 'package' || mode === 'ocr';
+  if (!restrictedMode) {
     defineTool(
       server,
       'replace_node',
@@ -3987,9 +4018,11 @@ function registerChangeTools(server: McpServer, ctx: ToolContext, packageMode = 
     },
     (args) =>
       ctx.change('set_description:description', async () => {
-        // Package mode coverpage guard (FR-014, FR-021, contracts/ai-catalogue.md §1):
-        // cover images are controlled strictly by the Hybrid Cover page / Binary objects UI.
-        if (packageMode || ctx.deps.context().mode === 'package') {
+        // Coverpage guard in Package and Manual OCR modes: cover images are controlled
+        // strictly by the dedicated mode UI, never via `set_description`.
+        const activeMode =
+          mode !== 'fb2' ? mode : (ctx.deps.context().mode as CatalogueMode | undefined);
+        if (activeMode === 'package' || activeMode === 'ocr') {
           const patch = args.description as Record<string, unknown>;
           const ti = patch.titleInfo as Record<string, unknown> | undefined;
           const sti = patch.srcTitleInfo as Record<string, unknown> | undefined;
@@ -3999,7 +4032,9 @@ function registerChangeTools(server: McpServer, ctx: ToolContext, packageMode = 
           ) {
             throw new ToolError(
               'invalidArguments',
-              'set_description: coverpage cannot be changed by the AI assistant in Package mode; use Cover page or Binary objects in the Description view.',
+              activeMode === 'ocr'
+                ? 'set_description: coverpage cannot be changed by the AI assistant in Manual OCR mode; set the cover from the Page view or PDF Pages panel instead.'
+                : 'set_description: coverpage cannot be changed by the AI assistant in Package mode; use Cover page or Binary objects in the Description view.',
             );
           }
         }
@@ -4023,10 +4058,11 @@ function registerChangeTools(server: McpServer, ctx: ToolContext, packageMode = 
             });
           },
         });
-        if (packageMode || ctx.deps.context().mode === 'package') {
+        if (activeMode === 'package' || activeMode === 'ocr') {
           merged.description.titleInfo.coverpage = ctx.document.description.titleInfo.coverpage;
           if (merged.description.srcTitleInfo) {
-            merged.description.srcTitleInfo.coverpage = [];
+            merged.description.srcTitleInfo.coverpage =
+              ctx.document.description.srcTitleInfo?.coverpage ?? [];
           }
         }
         ctx.deps.copy.setDescription(merged.description);
@@ -4036,6 +4072,195 @@ function registerChangeTools(server: McpServer, ctx: ToolContext, packageMode = 
           fields: merged.fields,
         };
       }),
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Manual OCR plain-text area tools (feature 025, contracts/ai-catalogue.md) */
+/* ------------------------------------------------------------------------ */
+
+function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
+  defineTool(
+    server,
+    'list_ocr_page_areas',
+    {
+      title: 'List Text and Notes areas on an OCR page',
+      description:
+        'Lists read-only metadata for all Text and Notes areas on the active OCR page (or the specified 1-based pageNumber) in ascending reading order: areaId, pageNumber, order, type, language, sectionTitle, recognized, userEdited, stale, charCount, and uncertainWordCount. Never returns raw text, images, PDF bytes, or bounding boxes; call get_ocr_area_text to read an area.',
+      inputSchema: z.object({
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('1-based page number to inspect; defaults to the currently active page'),
+      }),
+      outputSchema: z.looseObject({
+        pageNumber: z.number(),
+        totalPages: z.number(),
+        ignored: z.boolean(),
+        isFullPageCover: z.boolean(),
+        areas: z.array(
+          z.looseObject({
+            areaId: z.string(),
+            pageNumber: z.number(),
+            order: z.number(),
+            type: z.enum(['text', 'notes']),
+            language: z.string(),
+            sectionTitle: z.boolean(),
+            recognized: z.boolean(),
+            userEdited: z.boolean(),
+            stale: z.boolean(),
+            charCount: z.number(),
+            uncertainWordCount: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    (args) => {
+      const ocr = ctx.deps.ocrArea;
+      if (!ocr) {
+        throw new ToolError('noActiveOcrTextArea', 'No Manual OCR session is active.');
+      }
+      const outcome = ocr.listPageAreas(args.pageNumber);
+      if (!outcome.ok) {
+        throw new ToolError(outcome.error.code, outcome.error.message, {
+          ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
+          ...(outcome.error.extra ?? {}),
+        });
+      }
+      return outcome.value as unknown as AnyObject;
+    },
+  );
+
+  defineTool(
+    server,
+    'get_ocr_area_text',
+    {
+      title: 'Read an OCR area text',
+      description:
+        "Reads a Text or Notes area's recognized plain UTF-8 text and low-confidence word spans (areaId, pageNumber, type, language, detectedLang, userEdited, stale, text, uncertainWords). Omit arguments to read the currently selected area, or pass areaId (and optionally 1-based pageNumber) from working context referencedAreas or list_ocr_page_areas. Never reads images, PDF bytes, or geometry boxes.",
+      inputSchema: z.object({
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('optional 1-based page number containing the target area'),
+        areaId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('optional Text or Notes areaId to read; defaults to the selected area'),
+      }),
+      outputSchema: z.looseObject({
+        areaId: z.string(),
+        pageNumber: z.number(),
+        type: z.enum(['text', 'notes']),
+        language: z.string(),
+        detectedLang: z.string(),
+        userEdited: z.boolean(),
+        stale: z.boolean(),
+        text: z.string(),
+        uncertainWords: z.array(
+          z.looseObject({
+            start: z.number(),
+            end: z.number(),
+            word: z.string(),
+            conf: z.number(),
+          }),
+        ),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    (args) => {
+      const ocr = ctx.deps.ocrArea;
+      if (!ocr) {
+        throw new ToolError('noActiveOcrTextArea', 'No Text or Notes area is currently selected.', {
+          hint: 'Select a recognized Text or Notes area or pass areaId from list_ocr_page_areas.',
+        });
+      }
+      const target =
+        args.pageNumber !== undefined || args.areaId !== undefined
+          ? { pageNumber: args.pageNumber, areaId: args.areaId }
+          : undefined;
+      const outcome = ocr.read(target);
+      if (!outcome.ok) {
+        throw new ToolError(outcome.error.code, outcome.error.message, {
+          ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
+          ...(outcome.error.extra ?? {}),
+        });
+      }
+      return outcome.value as unknown as AnyObject;
+    },
+  );
+
+  defineTool(
+    server,
+    'set_ocr_area_text',
+    {
+      title: 'Update an OCR area text',
+      description:
+        'Stages replacement plain UTF-8 text for the selected Text or Notes area — or the specified areaId / pageNumber — in the request working copy (preserving paragraph newlines, marking userEdited = true, stale = false, and updating or clearing overlapping uncertainWords). All edits across areas commit atomically as one undoable step and are discarded on Cancel.',
+      inputSchema: z.object({
+        text: z
+          .string()
+          .describe(
+            'the replacement plain UTF-8 text for the Text or Notes area; preserve paragraph newlines',
+          ),
+        pageNumber: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('optional 1-based page number containing the target area'),
+        areaId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('optional Text or Notes areaId to update; defaults to the selected area'),
+      }),
+      outputSchema: z.looseObject({
+        areaId: z.string(),
+        pageNumber: z.number(),
+        type: z.enum(['text', 'notes']),
+        charCount: z.number(),
+        userEdited: z.boolean(),
+        stale: z.boolean(),
+        uncertainWordCount: z.number(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    (args) =>
+      ctx.change(
+        `set_ocr_area_text:${args.areaId ?? 'activeArea'}`,
+        async () => {
+          const ocr = ctx.deps.ocrArea;
+          if (!ocr) {
+            throw new ToolError(
+              'noActiveOcrTextArea',
+              'No Text or Notes area is currently selected.',
+              {
+                hint: 'Select a Text or Notes area or pass areaId from list_ocr_page_areas.',
+              },
+            );
+          }
+          const target =
+            args.pageNumber !== undefined || args.areaId !== undefined
+              ? { pageNumber: args.pageNumber, areaId: args.areaId }
+              : undefined;
+          const outcome = ocr.write(args.text, target);
+          if (!outcome.ok) {
+            throw new ToolError(outcome.error.code, outcome.error.message, {
+              ...(outcome.error.hint ? { hint: outcome.error.hint } : {}),
+              ...(outcome.error.extra ?? {}),
+            });
+          }
+          return outcome.value as unknown as AnyObject;
+        },
+        { skipDocumentValidate: true },
+      ),
   );
 }
 

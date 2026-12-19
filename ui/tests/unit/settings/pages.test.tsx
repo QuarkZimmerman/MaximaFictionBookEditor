@@ -300,8 +300,8 @@ describe('SettingsDialog - View / Other / Words mapping', () => {
   it('offers the five version-check schedules (feature 003 US5) and applies the choice on OK', async () => {
     const { rpc, user, onClose, ctx } = await setup({ page: 'other' });
     const select = screen.getByTestId('settings-other-version-check');
-    // The default: once a month (FR-040), for new and for older settings files alike.
-    expect(select).toHaveValue('monthly');
+    // The default: at every start, for new and for older settings files alike.
+    expect(select).toHaveValue('everyStart');
     expect(
       within(select)
         .getAllByRole('option')
