@@ -82,6 +82,7 @@ export interface StartOcrFromPdfParams {
 export interface OcrFileBridgeApi {
   createNewProject(ctx: CommandContext): Promise<boolean>;
   startFromPdf(ctx: CommandContext, params: StartOcrFromPdfParams): Promise<boolean>;
+  applyCompanionFbd(ctx: CommandContext, fbd: OcrCompanionFbdCandidate): Promise<boolean>;
   openProject(ctx: CommandContext, path: string): Promise<boolean>;
   saveProject(ctx: CommandContext, saveAs?: boolean): Promise<boolean>;
   saveProjectAs(ctx: CommandContext): Promise<boolean>;
@@ -107,6 +108,15 @@ export const OcrFileBridge: OcrFileBridgeApi = {
   async startFromPdf(ctx, params) {
     const mod = await loadWorkspace();
     return mod.startFromPdf(ctx, params);
+  },
+  async applyCompanionFbd(ctx, fbd) {
+    const mod = await loadWorkspace();
+    return mod.applyCompanionFbdOrPdfMetadata(ctx, {
+      companionFbd: fbd,
+      pdfMetadata: null,
+      priorPageCount: 0,
+      priorDescriptionEdited: false,
+    });
   },
   async openProject(ctx, path) {
     const mod = await loadWorkspace();

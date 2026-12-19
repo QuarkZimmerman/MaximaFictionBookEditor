@@ -408,8 +408,10 @@ OcrImportScanResult scan_ocr_import_zip(const fs::path& zip_path,
             continue;
         }
         const std::string ext_lower = extension_of_name(base);
-        if (ext_lower == ".fbd" && text::fold_case(stem_of_name(base)) == folded_zip_stem &&
-            (entry.flags & 0x0001u) == 0) {
+        if (ext_lower == ".fbd" && text::fold_case(stem_of_name(base)) == folded_zip_stem) {
+            if ((entry.flags & 0x0001u) != 0) {
+                throw OcrImportScanError("encrypted", "Encrypted ZIP archives are not supported");
+            }
             const std::size_t depth = path_depth(norm_rel);
             const bool exact = (base == exact_fbd_name);
             const bool better = !best_fbd.has_value() || depth < best_fbd->depth ||

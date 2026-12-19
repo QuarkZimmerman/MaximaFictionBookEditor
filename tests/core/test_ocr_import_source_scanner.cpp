@@ -176,6 +176,23 @@ TEST_CASE("OcrImportSourceScanner: ZIP always recursive, unsafe paths, symlinks,
     } catch (const OcrImportScanError& err) {
         CHECK(err.reason == "encrypted");
     }
+
+    // Encrypted matched companion .fbd alongside an unencrypted image must also reject as
+    // encrypted per data-model.md §3.3.
+    const fs::path enc_fbd_zip = root.path() / "EncFbd.zip";
+    write_test_zip(enc_fbd_zip, {{"01.png", png, 1720000100, false},
+                                 {"EncFbd.fbd", "<FictionBook/>", 1720000100, false}});
+    std::string raw_fbd = test::read_text(enc_fbd_zip);
+    const std::size_t fbd_cd = raw_fbd.rfind(std::string("PK\x01\x02", 4));
+    REQUIRE(fbd_cd != std::string::npos);
+    raw_fbd[fbd_cd + 8] = static_cast<char>(raw_fbd[fbd_cd + 8] | 0x01);
+    test::write_text(enc_fbd_zip, raw_fbd);
+    try {
+        (void)scan_ocr_import_zip(enc_fbd_zip);
+        FAIL("expected encrypted matched companion FBD rejection");
+    } catch (const OcrImportScanError& err) {
+        CHECK(err.reason == "encrypted");
+    }
     (void)enc_zip;
 }
 
