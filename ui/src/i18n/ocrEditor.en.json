@@ -3,7 +3,8 @@
     "file": {
       "openOcrProject": "Open O&CR Project...",
       "importPdfManualOcr": "PDF File (Ma&nual OCR)...",
-      "newOcr": "New Manual OCR..."
+      "newOcr": "New Manual OCR...",
+      "newOcrProject": "New &Manual OCR Project..."
     },
     "view": {
       "page": "&Page",
@@ -34,6 +35,7 @@
       "splitPage": "Split Page in Two...",
       "scanCleanup": "Scan Cleanup...",
       "resetPageTransforms": "Reset Page Transforms",
+      "addPages": "Add Pages...",
       "insertPagesBefore": "Insert Pages Before...",
       "insertPagesAfter": "Insert Pages After...",
       "insertPageClipboard": "Insert Page from Clipboard",
@@ -54,6 +56,10 @@
       "importPdfManualOcr": {
         "tooltip": "New Manual OCR",
         "description": "Open a PDF in interactive Manual OCR mode to mark areas, recognize text, and build an FB2 book"
+      },
+      "newOcrProject": {
+        "tooltip": "New Manual OCR Project",
+        "description": "Start a new Manual OCR project and add pages from a folder, ZIP archive, images, or PDF files"
       }
     }
   },
@@ -124,7 +130,9 @@
       "replacePageTitle": "Replace Page Image",
       "confirmReplacePageAreas": "This page currently has {{count}} defined area(s). Clear existing areas for the new image?\n\nYes: clear all areas on this page.\nNo: keep existing areas (recognized text will be marked stale).",
       "extractPageTitle": "Extract Page to PNG",
-      "clipboardWriteUnavailable": "Writing images to the system clipboard is unavailable in this environment."
+      "clipboardWriteUnavailable": "Writing images to the system clipboard is unavailable in this environment.",
+      "emptyDiscardPrompt": "This Manual OCR project has no pages yet, so it cannot be saved as a project file. Leaving now will discard the Description changes you entered. Discard changes?",
+      "discardButton": "Discard"
     },
     "pages": {
       "title": "PDF Pages",
@@ -203,6 +211,7 @@
     },
     "toolbar": {
       "groupPage": "Page",
+      "addPages": "Add Pages...",
       "groupLayout": "Layout",
       "groupRecognition": "Recognition",
       "toolLabel": "Tool:",
@@ -448,6 +457,89 @@
       "noEmbeddedText": "This page has no readable embedded PDF text layer to extract.",
       "missingLanguagePack": "OCR language \"{{code}}\" is not installed. Enable or install it in Settings -> OCR before recognizing.",
       "templateError": "Template operation failed: {{reason}}"
+    },
+    "emptyState": {
+      "title": "New Manual OCR Project",
+      "description": "No pages have been added yet. Add scanned images from a folder, a ZIP archive, individual image or PDF files, or paste an image from the clipboard.",
+      "addPages": "Add Pages...",
+      "pasteClipboard": "Paste Page from Clipboard",
+      "sidebarHint": "No pages yet. Click Add Pages to import images or PDFs."
+    },
+    "addPages": {
+      "caption": "Add Pages",
+      "chooseFolder": "Choose Folder...",
+      "chooseZip": "Choose ZIP Archive...",
+      "chooseFiles": "Choose Files...",
+      "pickFolderTitle": "Choose Folder With Images",
+      "pickZipTitle": "Choose ZIP Archive With Images",
+      "pickFilesTitle": "Choose Image or PDF Files",
+      "includeSubfolders": "Include subfolders",
+      "sourceActive": "Source: {{label}}",
+      "sourceNone": "Choose a folder, a ZIP archive, or image and PDF files to preview and add.",
+      "orderBy": "Order by:",
+      "sortName": "Name",
+      "sortDate": "Date",
+      "sortDirection": "Sort direction",
+      "sortAsc": "Ascending",
+      "sortDesc": "Descending",
+      "scanning": "Scanning source...",
+      "emptyFiltered": "No supported image files found in the selected source.",
+      "emptyInitial": "No files selected yet.",
+      "colInclude": "Include",
+      "colName": "Name",
+      "colDate": "Date",
+      "colType": "Type",
+      "typePdfPages_one": "PDF ({{count}} page)",
+      "typePdfPages_other": "PDF ({{count}} pages)",
+      "unknownDate": "—",
+      "selectAll": "Select All",
+      "deselectAll": "Deselect All",
+      "insertAt": "Insert:",
+      "placeEnd": "At end",
+      "placeStart": "At beginning",
+      "placeBefore": "Before page",
+      "placeAfter": "After page",
+      "placePageNumber": "Target page number",
+      "confirmEmpty": "Add",
+      "confirmFiles_one": "Add {{count}} File",
+      "confirmFiles_other": "Add {{count}} Files",
+      "confirmPages_one": "Add {{count}} Page",
+      "confirmPages_other": "Add {{count}} Pages",
+      "cancel": "Cancel",
+      "summaryNone": "0 files selected",
+      "summaryFiles": "{{selected}} of {{total}} file(s) selected",
+      "summaryWithPages": "{{selected}} of {{total}} file(s) selected ({{pages}} page(s))",
+      "undoLabel": "Add OCR Pages",
+      "filters": {
+        "zipArchives": "ZIP Archives (*.zip)"
+      },
+      "notices": {
+        "noImagesFolderTopLevel": "No supported images were found in the top-level folder. Enable \"Include subfolders\" to scan nested directories.",
+        "noImagesFound": "No supported image files (PNG, JPEG, TIFF, WebP, BMP) were found in this source.",
+        "skippedFiles_one": "{{count}} non-image file was skipped.",
+        "skippedFiles_other": "{{count}} non-image files were skipped."
+      },
+      "errors": {
+        "encryptedZip": "This ZIP archive is password-protected or encrypted. Extract the images first and import the folder.",
+        "notZip": "The selected file is not a valid ZIP archive.",
+        "multiVolumeZip": "Multi-volume (split) ZIP archives are not supported.",
+        "tooManyEntries": "This source contains too many files to scan safely in a single import.",
+        "damagedSource": "Could not read the selected source: {{reason}}",
+        "scanFailed": "Failed to inspect the selected source: {{reason}}",
+        "fbdUnreadable": "Could not read book description from \"{{name}}\": {{reason}}. Imported pages were kept.",
+        "allFailed": "None of the selected files could be imported:\n{{details}}"
+      },
+      "prompts": {
+        "descriptionCaption": "Book Description",
+        "importFbdDescription": "A companion FictionBook Description file \"{{name}}\" was found. Populate the project Description from it?",
+        "replaceFbdDescription": "A companion FictionBook Description file \"{{name}}\" was found. Replace the current project Description with it?",
+        "replacePdfMetadata": "The imported PDF contains document metadata (title, author, or language). Replace the current project Description with it?"
+      },
+      "warnings": {
+        "partialSkipped": "Imported {{imported}} page(s), but skipped {{skipped}} unreadable file(s):\n{{details}}",
+        "moreSkipped_one": "...and {{count}} more skipped item.",
+        "moreSkipped_other": "...and {{count}} more skipped items."
+      }
     }
   },
   "tip": {
@@ -544,7 +636,21 @@
       "aiRemoveSelection": "Clear the attached text selection excerpt from the AI prompt.",
       "aiQuickProofreadArea": "Send a one-click prompt asking AI to proofread OCR errors in the attached or currently selected area.",
       "aiQuickProofreadPage": "Send a one-click prompt asking AI to inspect and proofread all recognized Text and Notes areas on the current page.",
-      "aiQuickFillDescription": "Send a one-click prompt asking AI to extract title, author, language, or annotation from the current page into Description metadata."
+      "aiQuickFillDescription": "Send a one-click prompt asking AI to extract title, author, language, or annotation from the current page into Description metadata.",
+      "addPages": "Add pages to this Manual OCR project from a folder, ZIP archive, or individual image and PDF files.",
+      "addPagesChooseFolder": "Choose a directory on disk to scan for supported image files (PNG, JPEG, TIFF, WebP, BMP).",
+      "addPagesChooseZip": "Choose a ZIP archive to scan recursively for supported image files.",
+      "addPagesChooseFiles": "Choose one or more image files or PDF documents directly.",
+      "addPagesIncludeSubfolders": "When scanning a folder, include images inside nested subdirectories.",
+      "addPagesSortKey": "Order previewed files by natural alphanumeric Name or by file modification Date.",
+      "addPagesSortDir": "Switch between ascending and descending import order.",
+      "addPagesPlacement": "Choose where the imported pages will be inserted in the current project.",
+      "addPagesPlacementPage": "Enter the 1-based page number before or after which the new pages will be inserted.",
+      "addPagesItemToggle": "Include or exclude this file from the import batch.",
+      "addPagesSelectAll": "Check all listed files to include them in the import batch.",
+      "addPagesDeselectAll": "Uncheck all listed files so you can pick only specific items to import.",
+      "addPagesConfirm": "Import the checked files into the project in the displayed order.",
+      "addPagesCancel": "Close Add Pages without importing any files."
     }
   }
 }

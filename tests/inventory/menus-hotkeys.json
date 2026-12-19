@@ -5,6 +5,7 @@
       "items": [
         "file.new",
         "file.newPackage",
+        "file.newOcrProject",
         "file.open",
         "file.openOcrProject",
         "file.save",
@@ -224,6 +225,7 @@
         "ocr.scanCleanup",
         "ocr.resetPageTransforms",
         "---",
+        "ocr.addPages",
         "ocr.insertPagesBefore",
         "ocr.insertPagesAfter",
         "ocr.insertPageClipboard",

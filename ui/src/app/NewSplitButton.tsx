@@ -32,7 +32,7 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
     toolbarNewAction === 'package'
       ? 'file.newPackage'
       : toolbarNewAction === 'ocr'
-        ? 'file.importPdfManualOcr'
+        ? 'file.newOcrProject'
         : 'file.new';
   const activeCommand = services.commands.get(activeCommandId) ?? services.commands.get('file.new');
   if (!activeCommand) return null;
@@ -40,7 +40,7 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
   const primaryEnabled = services.commands.isEnabled(activeCommandId, ctx);
   const fb2Enabled = services.commands.isEnabled('file.new', ctx);
   const packageEnabled = services.commands.isEnabled('file.newPackage', ctx);
-  const ocrEnabled = services.commands.isEnabled('file.importPdfManualOcr', ctx);
+  const ocrEnabled = services.commands.isEnabled('file.newOcrProject', ctx);
   const dropdownEnabled = fb2Enabled || packageEnabled || ocrEnabled;
 
   const tooltip = commandTooltip(activeCommand, t);

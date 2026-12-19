@@ -32,10 +32,10 @@ import {
   deletePages,
   extractPageToPng,
   insertPageFromClipboard,
-  insertPagesFromFiles,
   markPageAsImage,
   movePagesRelative,
   movePagesRelativeToPageNumber,
+  openAddPagesDialog,
   recognizePages,
   reorderPages,
   replacePageImage,
@@ -261,6 +261,9 @@ export function OcrPagesSidebar() {
     const canMoveFirst = computeRelativeMoveSlot(pages, targetIds, 'first') !== null;
     const canMoveLast = computeRelativeMoveSlot(pages, targetIds, 'last') !== null;
 
+    const menuPageIndex = pages.findIndex((p) => p.id === menuPage.id);
+    const menuPageNumber = menuPageIndex >= 0 ? menuPageIndex + 1 : 1;
+
     const items: PopupMenuItem[] = [
       {
         id: 'insertSubmenu',
@@ -272,13 +275,13 @@ export function OcrPagesSidebar() {
             id: 'insertBefore',
             label: t('ocrEditor.pages.context.insertBefore'),
             enabled: !runLocked,
-            run: () => void insertPagesFromFiles(ctx, menuPage.id, 'before'),
+            run: () => void openAddPagesDialog(ctx, { kind: 'before', pageNumber: menuPageNumber }),
           },
           {
             id: 'insertAfter',
             label: t('ocrEditor.pages.context.insertAfter'),
             enabled: !runLocked,
-            run: () => void insertPagesFromFiles(ctx, menuPage.id, 'after'),
+            run: () => void openAddPagesDialog(ctx, { kind: 'after', pageNumber: menuPageNumber }),
           },
           'separator',
           {
@@ -501,143 +504,149 @@ export function OcrPagesSidebar() {
         onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         onKeyDown={handleKeyDown}
       >
-        <div
-          className="mfbe-ocr-pages-spacer"
-          style={{ height: `${pages.length * PAGE_ROW_HEIGHT}px` }}
-        >
-          <div
-            className="mfbe-ocr-pages-window"
-            style={{ transform: `translateY(${startIndex * PAGE_ROW_HEIGHT}px)` }}
-          >
-            {visiblePages.map((page, offset) => {
-              const index = startIndex + offset;
-              const isActive = page.id === activePageId;
-              const isSelected = selectedSet.has(page.id);
-              const isCover = cover?.pageId === page.id;
-              const isDragging = draggingIds?.includes(page.id) ?? false;
-              const showDropBefore = dropSlot === index;
-              const showDropAfter = dropSlot === index + 1 && index === pages.length - 1;
-              const hasTransform =
-                page.transform.rotationCw !== 0 ||
-                Math.abs(page.transform.skewDeg) >= 0.1 ||
-                page.transform.crop.left > 0 ||
-                page.transform.crop.top > 0 ||
-                page.transform.crop.right > 0 ||
-                page.transform.crop.bottom > 0;
-              const recognizedCount = page.areas.filter((a) => a.recognition !== null).length;
-              const editedCount = page.areas.filter((a) => a.recognition?.userEdited).length;
-              const rev = ocrState.renderRevisionByPage[page.id] ?? 0;
-              const thumbUrl = ocrRenderUrl(ocrState.sessionId, page.id, 'thumb', rev, {
-                cleanup: true,
-              });
-              const pageLabel = t('ocrEditor.pages.pageLabel', { num: index + 1 });
-
-              return (
-                <div
-                  key={page.id}
-                  role="option"
-                  aria-selected={isSelected}
-                  draggable={!runLocked && pages.length > 1}
-                  {...tip(t('tip.ocrEditor.pageThumbnail'))}
-                  className={[
-                    'mfbe-ocr-page-row',
-                    isActive ? 'mfbe-ocr-page-row-active' : '',
-                    isSelected ? 'mfbe-ocr-page-row-selected' : '',
-                    page.ignored ? 'mfbe-ocr-page-row-ignored' : '',
-                    isDragging ? 'mfbe-ocr-page-row-dragging' : '',
-                    showDropBefore ? 'mfbe-ocr-page-row-drop-before' : '',
-                    showDropAfter ? 'mfbe-ocr-page-row-drop-after' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  style={{ height: `${PAGE_ROW_HEIGHT}px` }}
-                  data-testid={`ocr-page-item-${page.id}`}
-                  data-page-id={page.id}
-                  data-page-index={index + 1}
-                  data-active={isActive ? 'true' : 'false'}
-                  data-selected={isSelected ? 'true' : 'false'}
-                  data-ignored={page.ignored ? 'true' : 'false'}
-                  data-cover={isCover ? 'true' : 'false'}
-                  onClick={(event) => handleRowClick(event, page.id)}
-                  onDragStart={(event) => handleDragStart(event, page.id)}
-                  onDragOver={(event) => handleDragOverRow(event, index)}
-                  onDrop={(event) => handleDropRow(event, index)}
-                  onDragEnd={handleDragEnd}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    if (runLocked) return;
-                    if (!selectedSet.has(page.id)) {
-                      selectPage(services.store, page.id);
-                    }
-                    setContextMenu({
-                      pageId: page.id,
-                      x: Math.round(event.clientX),
-                      y: Math.round(event.clientY),
-                    });
-                  }}
-                >
-                  <div className="mfbe-ocr-page-thumb-frame">
-                    <img
-                      className="mfbe-ocr-page-thumb-img"
-                      src={thumbUrl}
-                      alt={pageLabel}
-                      loading="lazy"
-                      decoding="async"
-                      fetchPriority="low"
-                      draggable={false}
-                      data-testid={`ocr-page-thumb-${page.id}`}
-                    />
-                  </div>
-                  <div className="mfbe-ocr-page-meta">
-                    <div className="mfbe-ocr-page-heading">
-                      <span className="mfbe-ocr-page-num">{pageLabel}</span>
-                    </div>
-                    <div className="mfbe-ocr-page-badges">
-                      {isCover ? (
-                        <span
-                          className="mfbe-ocr-pill mfbe-ocr-pill-cover"
-                          data-testid={`ocr-page-cover-badge-${page.id}`}
-                        >
-                          {`\u2605 ${t('ocrEditor.pages.coverBadge')}`}
-                        </span>
-                      ) : null}
-                      {page.ignored ? (
-                        <span
-                          className="mfbe-ocr-pill mfbe-ocr-pill-ignored"
-                          data-testid={`ocr-page-ignored-badge-${page.id}`}
-                        >
-                          {t('ocrEditor.pages.ignoredBadge')}
-                        </span>
-                      ) : null}
-                      {page.areas.length > 0 ? (
-                        <span
-                          className="mfbe-ocr-pill mfbe-ocr-pill-areas"
-                          data-testid={`ocr-page-areas-badge-${page.id}`}
-                        >
-                          {t('ocrEditor.pages.areasCount', { count: page.areas.length })}
-                        </span>
-                      ) : null}
-                      {editedCount > 0 ? (
-                        <span className="mfbe-ocr-pill mfbe-ocr-pill-edited">
-                          {t('ocrEditor.pages.editedBadge')}
-                        </span>
-                      ) : recognizedCount > 0 ? (
-                        <span className="mfbe-ocr-pill mfbe-ocr-pill-ocr">
-                          {`${t('ocrEditor.pages.recognizedBadge')} ${recognizedCount}`}
-                        </span>
-                      ) : null}
-                      {hasTransform && page.transform.rotationCw !== 0 ? (
-                        <span className="mfbe-ocr-pill mfbe-ocr-pill-transform">
-                          {`${page.transform.rotationCw}\u00B0`}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+        {pages.length === 0 ? (
+          <div className="mfbe-ocr-sidebar-empty" data-testid="ocr-pages-empty">
+            {t('ocrEditor.emptyState.sidebarHint')}
           </div>
-        </div>
+        ) : (
+          <div
+            className="mfbe-ocr-pages-spacer"
+            style={{ height: `${pages.length * PAGE_ROW_HEIGHT}px` }}
+          >
+            <div
+              className="mfbe-ocr-pages-window"
+              style={{ transform: `translateY(${startIndex * PAGE_ROW_HEIGHT}px)` }}
+            >
+              {visiblePages.map((page, offset) => {
+                const index = startIndex + offset;
+                const isActive = page.id === activePageId;
+                const isSelected = selectedSet.has(page.id);
+                const isCover = cover?.pageId === page.id;
+                const isDragging = draggingIds?.includes(page.id) ?? false;
+                const showDropBefore = dropSlot === index;
+                const showDropAfter = dropSlot === index + 1 && index === pages.length - 1;
+                const hasTransform =
+                  page.transform.rotationCw !== 0 ||
+                  Math.abs(page.transform.skewDeg) >= 0.1 ||
+                  page.transform.crop.left > 0 ||
+                  page.transform.crop.top > 0 ||
+                  page.transform.crop.right > 0 ||
+                  page.transform.crop.bottom > 0;
+                const recognizedCount = page.areas.filter((a) => a.recognition !== null).length;
+                const editedCount = page.areas.filter((a) => a.recognition?.userEdited).length;
+                const rev = ocrState.renderRevisionByPage[page.id] ?? 0;
+                const thumbUrl = ocrRenderUrl(ocrState.sessionId, page.id, 'thumb', rev, {
+                  cleanup: true,
+                });
+                const pageLabel = t('ocrEditor.pages.pageLabel', { num: index + 1 });
+
+                return (
+                  <div
+                    key={page.id}
+                    role="option"
+                    aria-selected={isSelected}
+                    draggable={!runLocked && pages.length > 1}
+                    {...tip(t('tip.ocrEditor.pageThumbnail'))}
+                    className={[
+                      'mfbe-ocr-page-row',
+                      isActive ? 'mfbe-ocr-page-row-active' : '',
+                      isSelected ? 'mfbe-ocr-page-row-selected' : '',
+                      page.ignored ? 'mfbe-ocr-page-row-ignored' : '',
+                      isDragging ? 'mfbe-ocr-page-row-dragging' : '',
+                      showDropBefore ? 'mfbe-ocr-page-row-drop-before' : '',
+                      showDropAfter ? 'mfbe-ocr-page-row-drop-after' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    style={{ height: `${PAGE_ROW_HEIGHT}px` }}
+                    data-testid={`ocr-page-item-${page.id}`}
+                    data-page-id={page.id}
+                    data-page-index={index + 1}
+                    data-active={isActive ? 'true' : 'false'}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    data-ignored={page.ignored ? 'true' : 'false'}
+                    data-cover={isCover ? 'true' : 'false'}
+                    onClick={(event) => handleRowClick(event, page.id)}
+                    onDragStart={(event) => handleDragStart(event, page.id)}
+                    onDragOver={(event) => handleDragOverRow(event, index)}
+                    onDrop={(event) => handleDropRow(event, index)}
+                    onDragEnd={handleDragEnd}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      if (runLocked) return;
+                      if (!selectedSet.has(page.id)) {
+                        selectPage(services.store, page.id);
+                      }
+                      setContextMenu({
+                        pageId: page.id,
+                        x: Math.round(event.clientX),
+                        y: Math.round(event.clientY),
+                      });
+                    }}
+                  >
+                    <div className="mfbe-ocr-page-thumb-frame">
+                      <img
+                        className="mfbe-ocr-page-thumb-img"
+                        src={thumbUrl}
+                        alt={pageLabel}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
+                        draggable={false}
+                        data-testid={`ocr-page-thumb-${page.id}`}
+                      />
+                    </div>
+                    <div className="mfbe-ocr-page-meta">
+                      <div className="mfbe-ocr-page-heading">
+                        <span className="mfbe-ocr-page-num">{pageLabel}</span>
+                      </div>
+                      <div className="mfbe-ocr-page-badges">
+                        {isCover ? (
+                          <span
+                            className="mfbe-ocr-pill mfbe-ocr-pill-cover"
+                            data-testid={`ocr-page-cover-badge-${page.id}`}
+                          >
+                            {`\u2605 ${t('ocrEditor.pages.coverBadge')}`}
+                          </span>
+                        ) : null}
+                        {page.ignored ? (
+                          <span
+                            className="mfbe-ocr-pill mfbe-ocr-pill-ignored"
+                            data-testid={`ocr-page-ignored-badge-${page.id}`}
+                          >
+                            {t('ocrEditor.pages.ignoredBadge')}
+                          </span>
+                        ) : null}
+                        {page.areas.length > 0 ? (
+                          <span
+                            className="mfbe-ocr-pill mfbe-ocr-pill-areas"
+                            data-testid={`ocr-page-areas-badge-${page.id}`}
+                          >
+                            {t('ocrEditor.pages.areasCount', { count: page.areas.length })}
+                          </span>
+                        ) : null}
+                        {editedCount > 0 ? (
+                          <span className="mfbe-ocr-pill mfbe-ocr-pill-edited">
+                            {t('ocrEditor.pages.editedBadge')}
+                          </span>
+                        ) : recognizedCount > 0 ? (
+                          <span className="mfbe-ocr-pill mfbe-ocr-pill-ocr">
+                            {`${t('ocrEditor.pages.recognizedBadge')} ${recognizedCount}`}
+                          </span>
+                        ) : null}
+                        {hasTransform && page.transform.rotationCw !== 0 ? (
+                          <span className="mfbe-ocr-pill mfbe-ocr-pill-transform">
+                            {`${page.transform.rotationCw}\u00B0`}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {contextMenu && menuPage ? (

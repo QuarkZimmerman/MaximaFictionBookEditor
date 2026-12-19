@@ -104,6 +104,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
     items: [
       cmd('file.new'),
       cmd('file.newPackage'),
+      cmd('file.newOcrProject'),
       cmd('file.open'),
       cmd('file.openOcrProject'),
       cmd('file.save'),
@@ -314,6 +315,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       cmd('ocr.scanCleanup'),
       cmd('ocr.resetPageTransforms'),
       sep,
+      cmd('ocr.addPages'),
       cmd('ocr.insertPagesBefore'),
       cmd('ocr.insertPagesAfter'),
       cmd('ocr.insertPageClipboard'),

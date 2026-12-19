@@ -19,6 +19,7 @@ import { getOcrFilesFeature, ocrRenderUrl, type StartOcrFromPdfParams } from '@/
 import {
   activeOcrPage,
   createOcrUiState,
+  hasNonEmptyOcrDescription,
   proposedOcrProjectSavePath,
   pruneOcrAiAreaRefs,
   reconcileOcrActiveTool,
@@ -37,8 +38,11 @@ import {
   type NormalizedRect,
   type OcrAreaRecognition,
   type OcrAreaTemplate,
+  type OcrBatchInsertItem,
+  type OcrCompanionFbdCandidate,
   type OcrCoverTarget,
   type OcrCropMargins,
+  type OcrImportPdfMetadata,
   type OcrLanguagePack,
   type OcrLogicalPage,
   type OcrPageArea,
@@ -51,7 +55,13 @@ import {
   type OcrScanCleanup,
 } from '@/rpc/types';
 import {
+  resolveOcrInsertIndex,
+  saveOcrAddPagesSessionPrefs,
+  type OcrInsertPlacement,
+} from '@/views/ocr/ocrAddPagesOrdering';
+import {
   openOcrScanCleanupPopover,
+  showOcrAddPagesDialog,
   showOcrAutoAnalyzeConflictDialog,
   showOcrEmptyProjectDialog,
   showOcrGenerateFb2Dialog,
@@ -566,6 +576,7 @@ function commitProjectEdit(
     return {
       ...prev,
       project: nextProject,
+      sourceFileName: nextProject.sourceFileName,
       modified: true,
       activePageId: nextActivePageId,
       selectedPageIds: options.selectedPageIds ?? prev.selectedPageIds,
@@ -688,6 +699,7 @@ async function enterOcrSession(
   resetSourceSession(ctx.store);
   ctx.undo.clear();
 
+  const loaded = loadedDocument(opened.document);
   const ocrState = createOcrUiState({
     sessionId: opened.sessionId,
     docId: opened.docId,
@@ -696,6 +708,7 @@ async function enterOcrSession(
     fb2TreeWasVisible,
     defaultPageView: ctx.store.getState().settings?.ocr?.defaultPageView,
     restoredViewState: projectPath ? (opened.viewState ?? null) : null,
+    descriptionUserEdited: Boolean(projectPath) && hasNonEmptyOcrDescription(loaded),
   });
 
   ctx.store.setState({
@@ -712,7 +725,6 @@ async function enterOcrSession(
       conversation: emptyConversation(),
     },
   });
-  const loaded = loadedDocument(opened.document);
   actions.setDocument(ctx.store, loaded);
   actions.setModified(ctx.store, false);
 
@@ -745,6 +757,52 @@ async function promptPdfPassword(
   });
   if (answer.button === 'cancel' || !answer.value) return null;
   return answer.value;
+}
+
+/**
+ * Starts a brand-new empty 0-page Manual OCR project and immediately opens the unified Add Pages
+ * dialog (feature 026, FR-003). If the user cancels Add Pages, the editor remains in the empty
+ * Manual OCR workspace with Description editable and Save/Generate/page tools disabled.
+ */
+export async function createNewOcrProject(ctx: CommandContext): Promise<boolean> {
+  const rpc = ctx.rpc;
+  if (!rpc) return false;
+  const fb2TreeWasVisible = captureFb2TreeVisibility(ctx.store);
+
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(ctx.t('ocrEditor.progress.opening'), () => {
+    cancelled = true;
+    if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+  });
+  try {
+    const created = await rpc.runJob('ocrProject.createEmpty', undefined, {
+      onStart: (id) => {
+        jobId = id;
+      },
+    });
+    modal.end();
+    if (cancelled) return false;
+    await enterOcrSession(ctx, created, null, fb2TreeWasVisible);
+  } catch (error) {
+    modal.end();
+    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      return false;
+    }
+    await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.errors.openFailed', {
+        path: ctx.t('ocrEditor.emptyState.title'),
+        reason: errorMessage(error),
+      }),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'ocr-open-failed',
+    });
+    return false;
+  }
+
+  await openAddPagesDialog(ctx, { kind: 'end' });
+  return true;
 }
 
 /** Enters Manual OCR mode from a bare PDF, a `.zip` PDF entry, or an interactive `pdfImport` hand-off token. */
@@ -965,7 +1023,7 @@ export async function saveProject(ctx: CommandContext, saveAs = false): Promise<
   }
 }
 
-/** Prompts Save / Don't Save / Cancel when leaving a modified Manual OCR project. */
+/** Prompts Save / Don't Save / Cancel (or Discard / Cancel at 0 pages) when leaving a modified Manual OCR project. */
 export async function confirmDiscardOcrProject(
   ctx: CommandContext,
   promptKey:
@@ -975,7 +1033,23 @@ export async function confirmDiscardOcrProject(
 ): Promise<boolean> {
   const state = ctx.store.getState();
   const ocr = state.ocrState;
-  if (!ocr || (!ocr.modified && !state.modified)) return true;
+  if (!ocr) return true;
+  // Feature 026 (FR-003): empty 0-page OCR projects cannot be saved; untouched ones leave silently,
+  // while ones with edited Description prompt Discard / Cancel.
+  if (ocr.project.pages.length === 0) {
+    if (!ocr.descriptionUserEdited && !state.modified) return true;
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.dialogs.emptyDiscardPrompt'),
+      caption: ctx.t('ocrEditor.dialogs.unsavedCaption'),
+      buttons: 'okCancel',
+      defaultButton: 'cancel',
+      labels: { ok: ctx.t('ocrEditor.dialogs.discardButton') },
+      icon: 'warning',
+      testId: 'ocr-empty-discard-confirm',
+    });
+    return answer === 'ok';
+  }
+  if (!ocr.modified && !state.modified) return true;
   const name =
     documentFileName({ path: ocr.projectPath }) ?? (ocr.sourceFileName || ctx.t('app.untitled'));
   const answer = await ctx.dialogs.showMessage({
@@ -2447,6 +2521,294 @@ export async function deletePages(
   return changed;
 }
 
+function hasUsefulPdfMetadata(meta: OcrImportPdfMetadata | null | undefined): boolean {
+  if (!meta) return false;
+  return (
+    meta.title.trim().length > 0 ||
+    meta.author.trim().length > 0 ||
+    meta.keywords.trim().length > 0 ||
+    meta.lang.trim().length > 0
+  );
+}
+
+/**
+ * Prompts and applies a companion `.fbd` descriptor (and/or PDF document metadata) to the active
+ * OCR session without overwriting user-entered Description silently (feature 026, FR-004, FR-012).
+ */
+export async function applyCompanionFbdOrPdfMetadata(
+  ctx: Pick<CommandContext, 'store' | 'rpc' | 'dialogs' | 't'>,
+  opts: {
+    companionFbd: OcrCompanionFbdCandidate | null;
+    pdfMetadata: OcrImportPdfMetadata | null;
+    priorPageCount: number;
+    priorDescriptionEdited: boolean;
+  },
+): Promise<boolean> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return false;
+
+  if (opts.companionFbd) {
+    const fbd = opts.companionFbd;
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t(
+        opts.priorDescriptionEdited
+          ? 'ocrEditor.addPages.prompts.replaceFbdDescription'
+          : 'ocrEditor.addPages.prompts.importFbdDescription',
+        { name: fbd.name },
+      ),
+      caption: ctx.t('ocrEditor.addPages.prompts.descriptionCaption'),
+      buttons: 'yesNo',
+      defaultButton: opts.priorDescriptionEdited ? 'no' : 'yes',
+      icon: 'question',
+      testId: 'ocr-import-fbd-confirm',
+    });
+    if (answer === 'yes') {
+      try {
+        const applied = await rpc.runJob('ocrProject.applyDescriptionSource', {
+          sessionId: ocr.sessionId,
+          mode: 'fbd',
+          fbd: {
+            kind: fbd.kind,
+            path: fbd.path,
+            ...(fbd.kind === 'zipEntry' && fbd.entry ? { entry: fbd.entry } : {}),
+          },
+        });
+        if (applied.ok && applied.document && applied.project) {
+          const loaded = loadedDocument(applied.document);
+          actions.setDocument(ctx.store, loaded);
+          actions.updateOcrState(ctx.store, (prev) => ({
+            ...prev,
+            project: applied.project!,
+            descriptionUserEdited: true,
+            modified: true,
+          }));
+          actions.setModified(ctx.store, true);
+          return true;
+        }
+        await ctx.dialogs.showMessage({
+          text: ctx.t('ocrEditor.addPages.errors.fbdUnreadable', {
+            name: fbd.name,
+            reason: applied.error ?? 'Unknown error',
+          }),
+          caption: ctx.t('ocrEditor.addPages.prompts.descriptionCaption'),
+          icon: 'warning',
+          testId: 'ocr-import-fbd-failed',
+        });
+      } catch (error) {
+        await ctx.dialogs.showMessage({
+          text: ctx.t('ocrEditor.addPages.errors.fbdUnreadable', {
+            name: fbd.name,
+            reason: errorMessage(error),
+          }),
+          caption: ctx.t('ocrEditor.addPages.prompts.descriptionCaption'),
+          icon: 'warning',
+          testId: 'ocr-import-fbd-failed',
+        });
+      }
+    }
+  }
+
+  if (opts.pdfMetadata && hasUsefulPdfMetadata(opts.pdfMetadata)) {
+    const existingNonEmpty =
+      opts.priorDescriptionEdited ||
+      (opts.priorPageCount > 0 && hasNonEmptyOcrDescription(ctx.store.getState().document));
+    if (existingNonEmpty) {
+      const answer = await ctx.dialogs.showMessage({
+        text: ctx.t('ocrEditor.addPages.prompts.replacePdfMetadata'),
+        caption: ctx.t('ocrEditor.addPages.prompts.descriptionCaption'),
+        buttons: 'yesNo',
+        defaultButton: 'no',
+        icon: 'question',
+        testId: 'ocr-import-pdf-meta-confirm',
+      });
+      if (answer !== 'yes') return false;
+    }
+    try {
+      const applied = await rpc.runJob('ocrProject.applyDescriptionSource', {
+        sessionId: ocr.sessionId,
+        mode: 'pdfMetadata',
+        pdfMetadata: opts.pdfMetadata,
+      });
+      if (applied.ok && applied.document && applied.project) {
+        const loaded = loadedDocument(applied.document);
+        actions.setDocument(ctx.store, loaded);
+        actions.updateOcrState(ctx.store, (prev) => ({
+          ...prev,
+          project: applied.project!,
+          descriptionUserEdited: true,
+          modified: true,
+        }));
+        actions.setModified(ctx.store, true);
+        return true;
+      }
+    } catch {
+      // PDF metadata application failure is non-fatal to already-imported pages.
+    }
+  }
+  return false;
+}
+
+/**
+ * Opens the unified **Add Pages** dialog (Folder, ZIP Archive, or Image/PDF Files) and imports
+ * the selected items in their exact previewed order as a single undoable step
+ * (feature 026, T018/T031/T035; FR-001..FR-012).
+ */
+export async function openAddPagesDialog(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 'dialogs' | 't'>,
+  initialPlacement: OcrInsertPlacement = { kind: 'end' },
+): Promise<boolean> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return false;
+
+  const choice = await showOcrAddPagesDialog(ctx.dialogs, {
+    rpc,
+    dialogs: ctx.dialogs,
+    existingPageCount: ocr.project.pages.length,
+    initialPlacement,
+  });
+  if (!choice || choice.selectedItems.length === 0) return false;
+
+  // Persist session-sticky sort & subfolder settings only on confirm (FR-005, FR-006).
+  saveOcrAddPagesSessionPrefs({
+    sortKey: choice.sortKey,
+    sortDirection: choice.sortDirection,
+    includeSubfolders: choice.includeSubfolders,
+  });
+
+  const latest = ctx.store.getState().ocrState;
+  if (!latest) return false;
+  const priorPageCount = latest.project.pages.length;
+  const priorDescriptionEdited =
+    latest.descriptionUserEdited || hasNonEmptyOcrDescription(ctx.store.getState().document);
+  const insertIndex = resolveOcrInsertIndex(choice.placement, priorPageCount);
+
+  const batchItems: OcrBatchInsertItem[] = choice.selectedItems.map((item) => {
+    const pw = item.kind === 'pdf' ? choice.pdfPasswords[item.path] : undefined;
+    return {
+      kind: item.sourceKind,
+      path: item.path,
+      ...(item.sourceKind === 'zipEntry' && item.entry ? { entry: item.entry } : {}),
+      displayName: item.relativePath || item.name,
+      ...(pw ? { password: pw } : {}),
+    };
+  });
+
+  await flushSyncState(ctx);
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(ctx.t('ocrEditor.progress.insertingPages'), () => {
+    cancelled = true;
+    if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+  });
+
+  let res;
+  try {
+    res = await rpc.runJob(
+      'ocrProject.insertBatch',
+      {
+        sessionId: latest.sessionId,
+        insertIndex,
+        suggestedSourceName: choice.source.suggestedProjectName,
+        items: batchItems,
+      },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          if (progress.total > 0) {
+            modal.progress(
+              progress.done,
+              progress.total,
+              ctx.t('ocrEditor.progress.insertingPagesCount', {
+                done: progress.done,
+                total: progress.total,
+              }),
+            );
+          }
+        },
+      },
+    );
+  } catch (error) {
+    modal.end();
+    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      return false;
+    }
+    await ctx.dialogs.showMessage({
+      text: errorMessage(error),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'ocr-insert-files-failed',
+    });
+    return false;
+  } finally {
+    modal.end();
+  }
+
+  if (cancelled) return false;
+
+  if (!res.inserted || !res.project || res.insertedPages.length === 0) {
+    const details = res.skippedErrors
+      .slice(0, 10)
+      .map((err) => `• ${err.name}: ${err.reason}`)
+      .join('\n');
+    await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.addPages.errors.allFailed', { details }),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'ocr-batch-all-failed',
+    });
+    return false;
+  }
+
+  const insertedIds = res.insertedPages.map((p) => p.id);
+  const finalProject = res.project;
+  commitProjectEdit(ctx, () => finalProject, {
+    label: ctx.t('ocrEditor.addPages.undoLabel'),
+    activePageId: insertedIds[0],
+    selectedPageIds: insertedIds,
+    selectedAreaId: null,
+    bumpedPages: insertedIds,
+  });
+  await flushAndBumpPages(ctx, insertedIds);
+
+  if (res.skippedErrors.length > 0) {
+    const details = res.skippedErrors
+      .slice(0, 10)
+      .map((err) => `• ${err.name}: ${err.reason}`)
+      .join('\n');
+    const extra =
+      res.skippedErrors.length > 10
+        ? `\n${ctx.t('ocrEditor.addPages.warnings.moreSkipped', { count: res.skippedErrors.length - 10 })}`
+        : '';
+    await ctx.dialogs.showMessage({
+      text: ctx.t('ocrEditor.addPages.warnings.partialSkipped', {
+        imported: insertedIds.length,
+        skipped: res.skippedErrors.length,
+        details: `${details}${extra}`,
+      }),
+      caption: ctx.t('ocrEditor.addPages.caption'),
+      icon: 'warning',
+      testId: 'ocr-batch-skipped-warning',
+    });
+  }
+
+  const pdfMetaCandidate =
+    choice.selectedItems.find(
+      (item) => item.kind === 'pdf' && hasUsefulPdfMetadata(item.pdfMetadata),
+    )?.pdfMetadata ?? null;
+  await applyCompanionFbdOrPdfMetadata(ctx, {
+    companionFbd: choice.source.companionFbd,
+    pdfMetadata: pdfMetaCandidate,
+    priorPageCount,
+    priorDescriptionEdited,
+  });
+
+  return true;
+}
+
 export async function insertPagesFromFiles(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 'dialogs' | 't'>,
   anchorPageId: string,
@@ -2458,7 +2820,12 @@ export async function insertPagesFromFiles(
 
   const anchorIdx = ocr.project.pages.findIndex((p) => p.id === anchorPageId);
   const safeAnchor = anchorIdx >= 0 ? anchorIdx : ocr.project.pages.length - 1;
-  const insertIndex = position === 'before' ? Math.max(0, safeAnchor) : safeAnchor + 1;
+  const insertIndex =
+    ocr.project.pages.length === 0
+      ? 0
+      : position === 'before'
+        ? Math.max(0, safeAnchor)
+        : safeAnchor + 1;
   const anchorPageNumber = Math.max(1, safeAnchor + 1);
 
   const { paths } = await rpc.call('dialog.openFile', {
@@ -2707,8 +3074,12 @@ export async function insertPageFromClipboard(
   }
 
   const anchorIdx = ocr.project.pages.findIndex((p) => p.id === anchorPageId);
-  const safeAnchor = anchorIdx >= 0 ? anchorIdx : ocr.project.pages.length - 1;
-  const insertIndex = position === 'before' ? Math.max(0, safeAnchor) : safeAnchor + 1;
+  const insertIndex =
+    ocr.project.pages.length === 0
+      ? 0
+      : position === 'before'
+        ? Math.max(0, anchorIdx >= 0 ? anchorIdx : ocr.project.pages.length - 1)
+        : (anchorIdx >= 0 ? anchorIdx : ocr.project.pages.length - 1) + 1;
 
   await flushSyncState(ctx);
   try {

@@ -22,6 +22,7 @@ import {
   defaultOcrToolForPage,
   hasActiveOcrCleanup,
   hasAnyOcrAreas,
+  hasNonEmptyOcrDescription,
   hasRecognizableOcrAreas,
   proposedOcrProjectSavePath,
   reconcileOcrActiveTool,
@@ -218,6 +219,7 @@ describe('ocrModePolicy', () => {
     const allowed = [
       'file.new',
       'file.newPackage',
+      'file.newOcrProject',
       'file.open',
       'file.openOcrProject',
       'file.importPdfManualOcr',
@@ -368,6 +370,7 @@ describe('ocrModePolicy', () => {
     expect(isCommandVisibleOutsideOcrMode('view.body')).toBe(true);
     expect(isCommandVisibleOutsideOcrMode('view.description')).toBe(true);
     expect(isCommandVisibleOutsideOcrMode('file.openOcrProject')).toBe(true);
+    expect(isCommandVisibleOutsideOcrMode('file.newOcrProject')).toBe(true);
     expect(isCommandVisibleOutsideOcrMode('file.importPdfManualOcr')).toBe(true);
   });
 
@@ -739,11 +742,27 @@ describe('ocrSessionModel & store OCR seam', () => {
     expect(selectedOcrArea(uiState)).toBeNull();
     expect(selectedOcrArea({ ...uiState, selectedAreaId: 'a_1' })?.id).toBe('a_1');
     expect(proposedOcrProjectSavePath(uiState)).toBe('Dune.fb2ocr');
+    expect(proposedOcrProjectSavePath({ ...uiState, sourceFileName: 'book_scans.zip' })).toBe(
+      'book_scans.fb2ocr',
+    );
+    expect(proposedOcrProjectSavePath({ ...uiState, sourceFileName: 'chapter1_page01.png' })).toBe(
+      'chapter1_page01.fb2ocr',
+    );
     expect(proposedOcrProjectSavePath({ ...uiState, projectPath: '/books/my.fb2ocr' })).toBe(
       '/books/my.fb2ocr',
     );
 
     const syntheticDoc = makeSyntheticDoc('doc_7');
+    expect(hasNonEmptyOcrDescription(syntheticDoc)).toBe(true);
+    const blankDoc: Document = {
+      ...syntheticDoc,
+      description: {
+        ...syntheticDoc.description,
+        titleInfo: { ...syntheticDoc.description.titleInfo, bookTitle: '' },
+      },
+    };
+    expect(hasNonEmptyOcrDescription(blankDoc)).toBe(false);
+    expect(hasNonEmptyOcrDescription(null)).toBe(false);
     const synced = syncOcrDescriptionDocument(uiState, syntheticDoc, true);
     expect(synced.modified).toBe(true);
     expect(syncOcrDescriptionDocument(synced, syntheticDoc, true)).toBe(synced);

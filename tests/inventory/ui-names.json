@@ -195,6 +195,11 @@
       "tooltip": "New",
       "description": "Create a new document"
     },
+    "file.newOcrProject": {
+      "label": "New &Manual OCR Project...",
+      "tooltip": "New Manual OCR Project",
+      "description": "Start a new Manual OCR project and add pages from a folder, ZIP archive, images, or PDF files"
+    },
     "file.newPackage": {
       "label": "New &Package",
       "tooltip": "New Package",
@@ -339,6 +344,11 @@
       "label": "Tree",
       "tooltip": "Tree",
       "description": "Focus the document tree"
+    },
+    "ocr.addPages": {
+      "label": "Add Pages...",
+      "tooltip": "Add Pages...",
+      "description": "Add pages to this Manual OCR project from a folder, ZIP archive, or individual image and PDF files."
     },
     "ocr.analyzeLayout": {
       "label": "&Auto-Analyze Layout...",
@@ -1162,6 +1172,11 @@
       "tooltip": "Новый",
       "description": "Создать новый документ"
     },
+    "file.newOcrProject": {
+      "label": "Новый проект р&учного OCR...",
+      "tooltip": "Новый проект ручного OCR",
+      "description": "Создать новый проект ручного OCR и добавить страницы из папки, ZIP-архива, файлов изображений или PDF"
+    },
     "file.newPackage": {
       "label": "Создать паке&т",
       "tooltip": "Создать пакет",
@@ -1306,6 +1321,11 @@
       "label": "Дерево",
       "tooltip": "Дерево",
       "description": "Перейти в дерево документа"
+    },
+    "ocr.addPages": {
+      "label": "Добавить страницы...",
+      "tooltip": "Добавить страницы...",
+      "description": "Добавить страницы в проект ручного OCR из папки, ZIP-архива или отдельных файлов изображений и PDF."
     },
     "ocr.analyzeLayout": {
       "label": "&Автоанализ разметки...",
@@ -2129,6 +2149,11 @@
       "tooltip": "Створити",
       "description": "Створити новий документ"
     },
+    "file.newOcrProject": {
+      "label": "Новий проєкт р&учного OCR...",
+      "tooltip": "Новий проєкт ручного OCR",
+      "description": "Створити новий проєкт ручного OCR та додати сторінки з теки, ZIP-архіву, файлів зображень або PDF"
+    },
     "file.newPackage": {
       "label": "Створити паке&т",
       "tooltip": "Створити пакет",
@@ -2273,6 +2298,11 @@
       "label": "Дерево",
       "tooltip": "Дерево",
       "description": "Перейти в дерево документа"
+    },
+    "ocr.addPages": {
+      "label": "Додати сторінки...",
+      "tooltip": "Додати сторінки...",
+      "description": "Додати сторінки до проєкту ручного OCR із теки, ZIP-архіву або окремих файлів зображень і PDF."
     },
     "ocr.analyzeLayout": {
       "label": "&Автоаналіз розмітки...",

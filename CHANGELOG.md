@@ -7,14 +7,14 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### In short
 
-- Interactive Manual OCR Editor mode for scanned and mixed PDFs (Auto vs Manual, plus New OCR mode)
-- Lossless PNG .fb2ocr projects: insert images/PDFs, drag-reorder, replace, extract, copy, delete
+- Interactive Manual OCR Editor mode for scanned PDFs, image folders, and ZIP archives
+- Unified Add Pages dialog: folders (with subfolders), ZIPs, images, or PDFs ordered by Name/Date
+- Lossless PNG .fb2ocr projects: insert, drag-reorder, replace, extract, copy, delete, .fbd import
 - Four color-coded page areas (Text/Section Title, Notes, Image/Full-page Image, Ignored) + Cover
 - Docked Verification Pane: Hunspell spellcheck, Recognize All, uncertain words, Embedded switcher
 - Scan preprocessing: Rotate, Deskew, physical Split (with area guard), Cut/Crop, Cleanup, Ignore
 - Reusable Area Templates Library, OCR Import DPI settings, and clean FB2 2.1 book generation
-- Mode-aware 8-tool AI Assistant with area chips and quick actions (hidden when AI is disabled)
-- UI polish: radio menu bullets, hiding empty menus in OCR/Package mode, startup version check
+- Mode-aware 8-tool AI Assistant (hidden when disabled), radio menu bullets, startup version check
 
 ### Added
 
@@ -24,10 +24,39 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     PDFs — even those with embedded raster illustrations — immediately without prompting, and
     pauses once after Pass 1 when at least one full page needs recognition to offer **Automatic
     OCR** (resuming without repeating Pass 1), **Manual OCR**, or **Cancel**. *File -> Import ->
-    PDF File (Manual OCR)...* and a new **New Manual OCR** option on the toolbar **New** split
-    button (with its own *OCR* icon, without affecting *Settings -> Other -> Startup mode*) open
-    any PDF (bare or inside a `.zip` archive) directly in Manual OCR mode, while Batch Converter
-    stays strictly unattended.
+    PDF File (Manual OCR)...* opens any PDF (bare or inside a `.zip` archive) directly in Manual
+    OCR mode, while Batch Converter stays strictly unattended.
+  - **New Manual OCR Project & Unified Add Pages** (feature 026): *File -> New Manual OCR
+    Project...* and the **New Manual OCR** option on the toolbar **New** split button (with its own
+    *OCR* icon, available from FB2, Package, and OCR modes without affecting *Settings -> Other ->
+    Startup mode*) start a new 0-page Manual OCR project and open the unified **Add Pages** dialog
+    (also accessible via the **Add Pages...** toolbar button, *OCR -> Add Pages...*, and sidebar
+    *Insert Pages Before/After...*):
+    - Single-source picker inside one dialog: **Choose Folder...** (top-level by default with a
+      live **Include subfolders** checkbox), **Choose ZIP Archive...** (always recursive, skipping
+      unsafe paths/symlinks and rejecting encrypted/corrupt archives cleanly), and **Choose
+      Files...** (PNG, JPEG, single- and multi-page TIFF, WebP, BMP, and PDFs with inline page
+      counts and inline password prompting; GIF is rejected). Folders and ZIPs collect supported
+      image files only, silently ignore OS junk (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`,
+      `__MACOSX/`), and display non-blocking skipped-file notices for non-image files.
+    - Preview list with natural alphanumeric **Name** (`page_2.png` before `page_10.png`,
+      supporting Cyrillic/Ukrainian) and modification **Date** sorting (**Ascending / Descending**,
+      missing dates always last; sort order and *Include subfolders* stay sticky within the current
+      app session), per-file inclusion checkboxes (**Select All / Deselect All**), and insertion
+      placement controls (*At end*, *At beginning*, *Before page N*, *After page N*) when adding to
+      an existing project.
+    - Cancelling *Add Pages* on a brand-new project stays on a calm empty OCR workspace where
+      **Description** metadata is immediately editable (with a *Discard / Cancel* guard if edited
+      before leaving), while *Save*, *Save As*, *Generate FB2*, and page-dependent tools remain
+      disabled until at least one page is added (via *Add Pages...* or *Paste from Clipboard*).
+    - Partial-skip resilience and atomic cancellation: unreadable/corrupt images in a batch are
+      skipped with a post-import summary warning while valid pages import as one undoable step
+      (undoing the initial import into an empty project cleanly returns to the 0-page empty state;
+      cancelling mid-import leaves zero partial pages or scratch files).
+    - **Companion `.fbd` & PDF metadata protection**: across Folder, ZIP, File, and *Import PDF
+      (Manual OCR)* entry points, case-insensitive same-named `.fbd` descriptors (embedded in ZIPs
+      or beside folders/archives/PDFs on disk) prompt the user before populating **Description**,
+      and importing a PDF never silently overwrites user-entered Description fields.
   - Dedicated workspace: left virtualized **PDF Pages** thumbnail list replaces the FB2 document
     tree (with multi-select, drag-and-drop reorder, right-click **Ignore Page / Unignore Page**
     dimmed state, **Mark Entire Page as Image**, and **Set Page as Cover**), main tabs show
@@ -43,13 +72,12 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   - **Page spine & clipboard management** backed by immutable UUID-addressed lossless PNG pages:
     drag-and-drop single or multi-selected pages in **PDF Pages** with a confirmation dialog citing
     moved page numbers, right-click **Reorder** (*Move Up/Down*, *Move to First/Last*, *Move
-    Before/After Page...*), **Insert Pages Before/After...** accepting PNG, JPEG, single- or
-    multi-page TIFF, WebP, BMP, and PDF files (displaying a confirmation prompt citing the exact
-    PDF page count before rasterizing; GIF is unsupported), **Replace Page Image...** (offering to
-    clear or keep existing areas with stale markers), **Extract Page to PNG...**, **Delete
-    Page(s)...** (confirming page numbers and any edited text counts, always keeping at least one
-    page, with single-step Undo), plus system clipboard actions (**Copy Page to Clipboard**,
-    **Insert Page from Clipboard**, and **Copy Area as Image** on any area type).
+    Before/After Page...*), **Add Pages...** / **Insert Pages Before/After...** (routing to the
+    unified **Add Pages** dialog for folders, ZIP archives, images, and PDFs), **Replace Page
+    Image...** (offering to clear or keep existing areas with stale markers), **Extract Page to
+    PNG...**, **Delete Page(s)...** (confirming page numbers and any edited text counts, always
+    keeping at least one page, with single-step Undo), plus system clipboard actions (**Copy Page
+    to Clipboard**, **Insert Page from Clipboard**, and **Copy Area as Image** on any area type).
   - Four semi-transparent color-coded rectangular area types: **Text** (with manual **Section
     Title** flag starting `<section><title>`; otherwise continuous cross-page section flow — never
     one section per page), **Notes** (routed to `<body name="notes">` with marker splitting and

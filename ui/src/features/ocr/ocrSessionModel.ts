@@ -55,6 +55,8 @@ export interface OcrEditorUiState {
   fb2TreeWasVisible: boolean;
   /** Explicit Text/Notes areas pinned by the user as context chips in the AI Assistant panel. */
   aiReferencedAreas: OcrAiAreaRef[];
+  /** Feature 026 (data-model.md §2.1): true once the user edits Description or accepts FBD/PDF metadata. */
+  descriptionUserEdited: boolean;
 }
 
 export interface CreateOcrUiStateParams {
@@ -65,6 +67,7 @@ export interface CreateOcrUiStateParams {
   fb2TreeWasVisible: boolean;
   defaultPageView?: OcrDefaultPageView;
   restoredViewState?: OcrProjectViewState | null;
+  descriptionUserEdited?: boolean;
 }
 
 export function defaultOcrToolForPage(page: OcrLogicalPage | null): OcrTool {
@@ -129,6 +132,7 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     renderRevisionByPage,
     fb2TreeWasVisible: params.fb2TreeWasVisible,
     aiReferencedAreas: [],
+    descriptionUserEdited: Boolean(params.descriptionUserEdited),
   };
 }
 
@@ -234,14 +238,40 @@ export function proposedOcrProjectSavePath(
   }
   const rawName = (ocr.sourceFileName || ocr.project.sourceFileName || '').trim();
   const baseName = rawName.slice(Math.max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\')) + 1);
-  const stem = baseName.replace(/\.(pdf|fb2ocr)$/i, '').trim();
+  const stem = baseName.replace(/\.(pdf|fb2ocr|zip|png|jpe?g|tiff?|webp|bmp)$/i, '').trim();
   const safeStem = stem.length > 0 ? stem : fallbackName.trim() || 'project';
   return `${safeStem}.fb2ocr`;
 }
 
 /**
+ * Returns true if the synthetic Description document contains any user-visible title/author/
+ * annotation/genre/sequence/keywords text (used to guard opened projects against metadata overwrite).
+ */
+export function hasNonEmptyOcrDescription(document: Document | null | undefined): boolean {
+  if (!document) return false;
+  const ti = document.description.titleInfo;
+  if (ti.bookTitle.trim().length > 0) return true;
+  if (ti.genres.some((g) => g.code.trim().length > 0)) return true;
+  if (
+    ti.authors.some(
+      (a) =>
+        (a.firstName ?? '').trim().length > 0 ||
+        (a.middleName ?? '').trim().length > 0 ||
+        (a.lastName ?? '').trim().length > 0 ||
+        (a.nickname ?? '').trim().length > 0,
+    )
+  ) {
+    return true;
+  }
+  if ((ti.keywords ?? '').trim().length > 0) return true;
+  if (ti.sequences.some((s) => s.name.trim().length > 0)) return true;
+  if (ti.annotation && ti.annotation.content.length > 0) return true;
+  return false;
+}
+
+/**
  * Synchronizes edits made to the session's synthetic `<description>` document back onto
- * `ocrState.modified` without allocating when nothing changed.
+ * `ocrState.modified` and `ocrState.descriptionUserEdited` without allocating when nothing changed.
  */
 export function syncOcrDescriptionDocument(
   ocr: OcrEditorUiState,
@@ -249,9 +279,11 @@ export function syncOcrDescriptionDocument(
   markModified = true,
 ): OcrEditorUiState {
   if (document.docId !== ocr.docId) return ocr;
-  if (!markModified || ocr.modified) return ocr;
+  if (!markModified) return ocr;
+  if (ocr.modified && ocr.descriptionUserEdited) return ocr;
   return {
     ...ocr,
     modified: true,
+    descriptionUserEdited: true,
   };
 }

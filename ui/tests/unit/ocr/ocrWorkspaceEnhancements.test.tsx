@@ -378,7 +378,7 @@ describe('Verification Pane spellcheck helpers', () => {
 });
 
 describe('NewSplitButton Manual OCR mode option', () => {
-  it('switches to OCR mode icon and executes file.importPdfManualOcr without changing Startup mode', () => {
+  it('switches to OCR mode icon and executes file.newOcrProject without changing Startup mode', () => {
     const store = createAppStore();
     const rpc = fakeRpc({});
     const services = createAppServices({ store, platform: 'linux', rpc: rpc.client });
@@ -389,11 +389,11 @@ describe('NewSplitButton Manual OCR mode option', () => {
 
     const runSpy = vi.fn();
     services.commands.replace({
-      id: 'file.importPdfManualOcr',
+      id: 'file.newOcrProject',
       group: 'file',
-      labelKey: 'menu.file.importPdfManualOcr',
-      tooltipKey: 'cmd.file.importPdfManualOcr.tooltip',
-      descriptionKey: 'cmd.file.importPdfManualOcr.description',
+      labelKey: 'menu.file.newOcrProject',
+      tooltipKey: 'cmd.file.newOcrProject.tooltip',
+      descriptionKey: 'cmd.file.newOcrProject.description',
       icon: 'id_file_new_ocr',
       enabled: () => true,
       run: runSpy,
