@@ -23,6 +23,8 @@ inline constexpr int kApiVersion = 1;
 // feature 024 = 22 (Unified Document DOCX/ODT/DOC/RTF + TXT image placeholders:
 // specs/024-doc-odt-and-txt-images/contracts/rpc-api.md),
 // feature 025 = 23 (Interactive Manual OCR Editor mode:
-// specs/025-manual-ocr-editor/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 23;
+// specs/025-manual-ocr-editor/contracts/rpc-api.md),
+// feature 026 = 24 (Manual OCR import from folder or ZIP archive + companion FBD description:
+// specs/026-ocr-folder-zip-import/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 24;
 }  // namespace mfbe::version

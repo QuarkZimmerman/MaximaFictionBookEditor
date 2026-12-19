@@ -2724,6 +2724,41 @@ export interface RpcMethods {
     };
     result: MaybeJob<{ path: string; width: number; height: number }>;
   };
+  /** Feature 026 (contracts/rpc-api.md §1): Empty OCR project, Folder/ZIP source scan & batch insert. */
+  'ocrProject.createEmpty': {
+    params: Record<string, never> | void;
+    result: MaybeJob<OcrProjectCreateEmptyResult>;
+  };
+  'ocrProject.inspectImportSource': {
+    params:
+      | { kind: 'folder'; path: string; includeSubfolders?: boolean }
+      | { kind: 'zip'; path: string }
+      | { kind: 'files'; paths: string[]; pdfPasswords?: Record<string, string> };
+    result: MaybeJob<OcrImportScanResult>;
+  };
+  'ocrProject.insertBatch': {
+    params: {
+      sessionId: string;
+      insertIndex: number;
+      suggestedSourceName?: string;
+      items: OcrBatchInsertItem[];
+    };
+    result: MaybeJob<OcrBatchInsertResult>;
+  };
+  'ocrProject.applyDescriptionSource': {
+    params:
+      | {
+          sessionId: string;
+          mode: 'fbd';
+          fbd: { kind: 'file' | 'zipEntry'; path: string; entry?: string | null };
+        }
+      | {
+          sessionId: string;
+          mode: 'pdfMetadata';
+          pdfMetadata: OcrImportPdfMetadata;
+        };
+    result: MaybeJob<OcrApplyDescriptionSourceResult>;
+  };
   'ocrTemplates.list': {
     params: Record<string, never> | void;
     result: { templates: OcrAreaTemplate[] };
@@ -2916,6 +2951,88 @@ export interface OcrProjectOpenOpened extends OcrProjectCreateFromPdfOpened {
 }
 
 export type OcrProjectOpenResult = OcrProjectOpenOpened | OcrProjectPasswordPrompt;
+
+/* ------------------------------------------------------------------------ */
+/* feature 026 — Manual OCR Folder/ZIP Import & Companion FBD (apiMinor 24) */
+/* ------------------------------------------------------------------------ */
+
+export interface OcrProjectCreateEmptyResult {
+  sessionId: string;
+  docId: string;
+  document: Document & LoadReport;
+  project: OcrProjectDocument;
+}
+
+export interface OcrImportPdfMetadata {
+  title: string;
+  author: string;
+  subject: string;
+  keywords: string;
+  lang: string;
+}
+
+export interface OcrCompanionFbdCandidate {
+  kind: 'file' | 'zipEntry';
+  path: string;
+  entry: string | null;
+  name: string;
+}
+
+export interface OcrImportCandidate {
+  id: string;
+  kind: 'image' | 'pdf';
+  sourceKind: 'file' | 'zipEntry';
+  path: string;
+  entry: string | null;
+  name: string;
+  relativePath: string;
+  extension: 'PNG' | 'JPEG' | 'TIFF' | 'WEBP' | 'BMP' | 'PDF' | string;
+  mtimeMs: number | null;
+  sizeBytes: number;
+  pageCount: number | null;
+  pdfMetadata: OcrImportPdfMetadata | null;
+  needsPassword: boolean;
+  wrongPassword: boolean;
+  ownerPassword: boolean;
+}
+
+export interface OcrImportScanResult {
+  sourceKind: 'folder' | 'zip' | 'files';
+  sourcePath: string;
+  sourceLabel: string;
+  suggestedProjectName: string;
+  items: OcrImportCandidate[];
+  skippedCount: number;
+  gifRejectedName: string | null;
+  companionFbd: OcrCompanionFbdCandidate | null;
+}
+
+export interface OcrBatchInsertItem {
+  kind: 'file' | 'zipEntry';
+  path: string;
+  entry?: string | null;
+  displayName: string;
+  password?: string;
+}
+
+export interface OcrBatchSkippedError {
+  name: string;
+  reason: string;
+}
+
+export interface OcrBatchInsertResult {
+  inserted: boolean;
+  insertedPages: OcrLogicalPage[];
+  project: OcrProjectDocument | null;
+  skippedErrors: OcrBatchSkippedError[];
+}
+
+export interface OcrApplyDescriptionSourceResult {
+  ok: boolean;
+  document?: Document & LoadReport;
+  project?: OcrProjectDocument;
+  error?: string;
+}
 
 /* ------------------------------------------------------------------------ */
 /* feature 022 — FBD ZIP Package Mode (contracts/rpc-api.md)                */

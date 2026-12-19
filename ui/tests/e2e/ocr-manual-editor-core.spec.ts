@@ -549,14 +549,19 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       /id_file_new_ocr\.png/,
     );
 
-    // 2. Click the primary New button (now in OCR mode) to open a scan-only PDF directly in Manual OCR:
-    // verify Embedded switcher is hidden when page has no embedded text.
-    await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('scan-en-10p.pdf')] });
+    // 2. Click the primary New button (now in OCR mode) to start a new Manual OCR project and
+    // auto-open the unified Add Pages dialog; choose a scan-only PDF and confirm to populate pages.
     await page.getByTestId('toolbar-file.new').click();
     await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
       timeout: 30_000,
     });
-    await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ocr-add-pages-dialog')).toBeVisible({ timeout: 15_000 });
+    await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('scan-en-10p.pdf')] });
+    await page.getByTestId('ocr-add-pages-choose-files').click();
+    await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 20_000 });
+    await page.getByTestId('ocr-add-pages-confirm').click();
+    await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 30_000 });
     await waitForPageImageLoaded(page);
 
     const p1TextId = await drawArea(page, 'ocr-tb-tool-text', 0.08, 0.08, 0.92, 0.45);

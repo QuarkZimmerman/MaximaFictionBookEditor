@@ -42,6 +42,15 @@ export function OcrIconSave({ className }: IconProps) {
   );
 }
 
+export function OcrIconAddPages({ className }: IconProps) {
+  return (
+    <SvgIcon className={className}>
+      <path d="M3 2.5h6.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
+      <path d="M8 7v4M6 9h4" />
+    </SvgIcon>
+  );
+}
+
 export function OcrIconRotateCcw({ className }: IconProps) {
   return (
     <SvgIcon className={className}>

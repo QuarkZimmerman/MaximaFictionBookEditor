@@ -4,11 +4,10 @@
 
 #include <mfbe/archive.hpp>
 
+#include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
 #include <catch2/catch_test_macros.hpp>
-
-#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -100,9 +99,8 @@ TEST_CASE("zip reader: books, folders, sizes and other files, in archive order",
 
 TEST_CASE("zip reader: '..' and absolute names are shown as they are, never used as paths",
           "[archive]") {
-    for (const auto& [file, entry] :
-         {std::pair{"dotdot-names.zip", "../evil.fb2"}, std::pair{"absolute-names.zip",
-                                                                  "/abs/evil.fb2"}}) {
+    for (const auto& [file, entry] : {std::pair{"dotdot-names.zip", "../evil.fb2"},
+                                      std::pair{"absolute-names.zip", "/abs/evil.fb2"}}) {
         const auto listing = mfbe::archive::list(fixture(file));
         REQUIRE(listing.books.size() == 1);
         CHECK(listing.books[0].entry == entry);
@@ -131,8 +129,7 @@ TEST_CASE("zip reader: the refusals and their reasons", "[archive]") {
     CHECK(reason_of("single.fb2.zip", "not-there.fb2") == "missing");
 }
 
-TEST_CASE("zip reader: every compression method this build reads (DP-3 as revised)",
-          "[archive]") {
+TEST_CASE("zip reader: every compression method this build reads (DP-3 as revised)", "[archive]") {
     const std::string expected = mfbe::archive::read_entry(fixture("method-bzip2.zip"), "book.fb2");
     CHECK(expected.find("\xD0\x9A\xD0\xB0\xD0\xB6\xD0\xB4\xD1\x8B\xD0\xB9") != std::string::npos);
     for (const char* file : {"method-lzma.zip", "method-xz.zip", "method-zstd.zip"}) {
@@ -199,7 +196,8 @@ TEST_CASE("zip reader: an entry larger than 512 MiB is refused, declared or foun
     } catch (const mfbe::archive::ArchiveError& e) {
         // libarchive either stops at the declared size (the CRC then fails) or the editor's
         // own limit stops it; either way nothing past 512 MiB is held.
-        CHECK((e.reason == mfbe::archive::Reason::too_large || e.reason == mfbe::archive::Reason::damaged));
+        CHECK((e.reason == mfbe::archive::Reason::too_large ||
+               e.reason == mfbe::archive::Reason::damaged));
     }
 }
 
@@ -214,4 +212,107 @@ TEST_CASE("zip reader: a ZIP64 archive of 100,005 books lists 100,000 and counts
     CHECK(listing.books_total == 100005);
     CHECK(listing.books.size() == mfbe::archive::kMaxListedBooks);
     CHECK(mfbe::archive::read_entry(tmp / "big.zip", "b/100004.fb2") == "<FictionBook/>");
+}
+
+TEST_CASE("zip reader: entry mtime_ms, Unix symlink flag, and extract_entry_to_file",
+          "[archive][026]") {
+    test::TempDir tmp("mfbe-zip-026");
+
+    // Build a ZIP containing:
+    //  1) a DEFLATE file with an explicit Unix mtime (2024-05-10 12:00:00 UTC = 1715342400)
+    //  2) a STORE file with a different mtime (2025-01-15 08:30:00 UTC = 1736929800)
+    //  3) a Unix symlink entry (AE_IFLNK)
+    const fs::path zip_path = tmp / "meta-and-stream.zip";
+    const std::string payload_a(2048, 'A');
+    const std::string payload_b = "stored-binary-payload-0123456789";
+    {
+        std::string out;
+        struct archive* a = archive_write_new();
+        archive_write_set_format_zip(a);
+        archive_write_set_format_option(a, "zip", "compression", "deflate");
+        archive_write_set_bytes_in_last_block(a, 1);
+        archive_write_open2(a, &out, nullptr, append, nullptr, nullptr);
+
+        {
+            archive_entry* e = archive_entry_new();
+            archive_entry_set_pathname(e, "pages/001.png");
+            archive_entry_set_size(e, static_cast<la_int64_t>(payload_a.size()));
+            archive_entry_set_filetype(e, AE_IFREG);
+            archive_entry_set_perm(e, 0644);
+            archive_entry_set_mtime(e, 1715342400, 0);
+            archive_write_header(a, e);
+            archive_write_data(a, payload_a.data(), payload_a.size());
+            archive_entry_free(e);
+        }
+        {
+            archive_entry* e = archive_entry_new();
+            archive_entry_set_pathname(e, "pages/002.png");
+            archive_entry_set_size(e, static_cast<la_int64_t>(payload_b.size()));
+            archive_entry_set_filetype(e, AE_IFREG);
+            archive_entry_set_perm(e, 0644);
+            archive_entry_set_mtime(e, 1736929800, 0);
+            archive_write_header(a, e);
+            archive_write_data(a, payload_b.data(), payload_b.size());
+            archive_entry_free(e);
+        }
+        {
+            archive_entry* e = archive_entry_new();
+            archive_entry_set_pathname(e, "pages/link.png");
+            archive_entry_set_filetype(e, AE_IFLNK);
+            archive_entry_set_symlink(e, "/etc/passwd");
+            archive_entry_set_perm(e, 0777);
+            archive_write_header(a, e);
+            archive_entry_free(e);
+        }
+
+        archive_write_close(a);
+        archive_write_free(a);
+        test::write_text(zip_path, out);
+    }
+
+    const auto listing = mfbe::archive::list(zip_path);
+    REQUIRE(listing.entries.size() == 3);
+
+    const auto& e1 = listing.entries[0];
+    const auto& e2 = listing.entries[1];
+    const auto& e3 = listing.entries[2];
+
+    CHECK(e1.name == "pages/001.png");
+    CHECK_FALSE(e1.symlink);
+    REQUIRE(e1.mtime_ms.has_value());
+    CHECK(e2.name == "pages/002.png");
+    CHECK_FALSE(e2.symlink);
+    REQUIRE(e2.mtime_ms.has_value());
+    CHECK(*e2.mtime_ms > *e1.mtime_ms);
+    CHECK(e3.name == "pages/link.png");
+    CHECK(e3.symlink);
+
+    // Streaming extraction reproduces exact payload bytes and checks size bounds.
+    const fs::path dst1 = tmp / "out1.bin";
+    const auto written = mfbe::archive::extract_entry_to_file(zip_path, e1, dst1, 1024 * 1024, 100);
+    CHECK(written == payload_a.size());
+    CHECK(test::read_text(dst1) == payload_a);
+
+    // Tight byte cap rejects oversized extraction and cleans up partial file.
+    const fs::path dst_fail = tmp / "too_small.bin";
+    CHECK_THROWS_AS(mfbe::archive::extract_entry_to_file(zip_path, e1, dst_fail, 64, 100),
+                    mfbe::archive::ArchiveError);
+    CHECK_FALSE(fs::exists(dst_fail));
+
+    // Symlink entry cannot be extracted.
+    const fs::path dst_link = tmp / "link_out.bin";
+    CHECK_THROWS_AS(mfbe::archive::extract_entry_to_file(zip_path, e3, dst_link, 1024, 100),
+                    mfbe::archive::ArchiveError);
+    CHECK_FALSE(fs::exists(dst_link));
+
+    // Encrypted entry is rejected with Reason::encrypted.
+    const auto enc_listing = mfbe::archive::list(fixture("encrypted.zip"));
+    REQUIRE_FALSE(enc_listing.entries.empty());
+    try {
+        mfbe::archive::extract_entry_to_file(fixture("encrypted.zip"), enc_listing.entries[0],
+                                             tmp / "enc.bin", 1024 * 1024, 100);
+        FAIL("expected encrypted refusal");
+    } catch (const mfbe::archive::ArchiveError& err) {
+        CHECK(err.reason == mfbe::archive::Reason::encrypted);
+    }
 }

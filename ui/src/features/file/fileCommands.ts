@@ -1706,7 +1706,11 @@ export class FileFeature {
           const state = ctx.store.getState();
           if (state.editorMode === 'ocr') {
             const ocr = state.ocrState;
-            return Boolean(ocr && (!ocr.projectPath || ocr.modified || state.modified));
+            return Boolean(
+              ocr &&
+              ocr.project.pages.length > 0 &&
+              (!ocr.projectPath || ocr.modified || state.modified),
+            );
           }
           return state.editorMode === 'package' || Boolean(state.document);
         },
@@ -1718,11 +1722,14 @@ export class FileFeature {
         id: 'file.saveAs',
         group: 'file',
         ...keys('file.saveAs', 'menu.file.saveAs'),
-        enabled: (ctx) =>
-          isConnected(ctx) &&
-          (ctx.store.getState().editorMode === 'package' ||
-            ctx.store.getState().editorMode === 'ocr' ||
-            Boolean(ctx.store.getState().document)),
+        enabled: (ctx) => {
+          if (!isConnected(ctx)) return false;
+          const state = ctx.store.getState();
+          if (state.editorMode === 'ocr') {
+            return Boolean(state.ocrState && state.ocrState.project.pages.length > 0);
+          }
+          return state.editorMode === 'package' || Boolean(state.document);
+        },
         run: async (ctx) => {
           await this.saveDocument(ctx, { saveAs: true });
         },

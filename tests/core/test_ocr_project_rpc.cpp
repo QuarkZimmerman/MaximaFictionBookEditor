@@ -8,6 +8,7 @@
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
 
+#include <mfbe/archive.hpp>
 #include <mfbe/base64.hpp>
 #include <mfbe/core_server.hpp>
 #include <mfbe/images.hpp>
@@ -509,6 +510,167 @@ TEST_CASE(
     std::string exp_hdr(8, '\0');
     exp_in.read(exp_hdr.data(), 8);
     CHECK(exp_hdr == png_magic);
+
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+}
+
+TEST_CASE(
+    "ocrProject feature 026 RPCs: createEmpty, inspectImportSource, insertBatch, "
+    "applyDescriptionSource",
+    "[ocr][ocr_project][rpc][026]") {
+    OcrRpcFixture fx;
+    test::TempDir io_dir{"mfbe-ocr-026-rpc"};
+
+    // 1. createEmpty creates a 0-page OCR session; saving an empty project is rejected.
+    const json created = fx.run_job("ocrProject.createEmpty");
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    REQUIRE_FALSE(sid.empty());
+    CHECK(created["result"]["project"]["pages"].empty());
+    CHECK(created["result"]["project"].value("sourceFileName", "") == "");
+
+    const json bad_save = fx.run_job(
+        "ocrProject.save",
+        {{"sessionId", sid}, {"path", platform::utf8_from_path(io_dir.path() / "empty.fb2ocr")}});
+    CHECK(bad_save.contains("error"));
+
+    // 2. Build a ZIP archive with 2 valid PNGs, 1 corrupt PNG, and a same-named valid .fbd.
+    images::Bitmap bmp1;
+    bmp1.width = 40;
+    bmp1.height = 24;
+    bmp1.rgba.assign(40 * 24 * 4, 210);
+    const std::string png1 = images::encode_ocr_page_png(bmp1, 150);
+
+    images::Bitmap bmp2;
+    bmp2.width = 56;
+    bmp2.height = 36;
+    bmp2.rgba.assign(56 * 36 * 4, 180);
+    const std::string png2 = images::encode_ocr_page_png(bmp2, 200);
+
+    const std::string valid_fbd =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\">\n"
+        "  <description>\n"
+        "    <title-info>\n"
+        "      <genre>prose</genre>\n"
+        "      <author><first-name>Leo</first-name><last-name>Tolstoy</last-name></author>\n"
+        "      <book-title>Companion FBD Title</book-title>\n"
+        "      <lang>en</lang>\n"
+        "    </title-info>\n"
+        "  </description>\n"
+        "  <body><section><p/></section></body>\n"
+        "</FictionBook>\n";
+
+    const fs::path zip_path = io_dir.path() / "ScannedBook.zip";
+    const std::string zip_bytes = archive::zip_entries({
+        {"ScannedBook/01.png", png1, false, false},
+        {"ScannedBook/02_broken.png", "NOT_A_VALID_PNG_PAYLOAD", false, false},
+        {"ScannedBook/03.png", png2, false, false},
+        {"ScannedBook/ScannedBook.fbd", valid_fbd, false, false},
+        {"ScannedBook/notes.txt", "ignore me", false, false},
+    });
+    {
+        std::ofstream out(zip_path, std::ios::binary | std::ios::trunc);
+        out.write(zip_bytes.data(), static_cast<std::streamsize>(zip_bytes.size()));
+    }
+
+    // 3. inspectImportSource scans ZIP and discovers 3 PNGs + companion FBD + 1 skipped file.
+    const json inspected =
+        fx.run_job("ocrProject.inspectImportSource",
+                   {{"kind", "zip"}, {"path", platform::utf8_from_path(zip_path)}});
+    REQUIRE(inspected.contains("result"));
+    const json& scan = inspected["result"];
+    CHECK(scan.value("sourceKind", "") == "zip");
+    CHECK(scan.value("suggestedProjectName", "") == "ScannedBook");
+    CHECK(scan.value("skippedCount", -1) == 1);
+    REQUIRE(scan["items"].size() == 3);
+    REQUIRE(scan["companionFbd"].is_object());
+    CHECK(scan["companionFbd"].value("kind", "") == "zipEntry");
+    CHECK(scan["companionFbd"].value("entry", "") == "ScannedBook/ScannedBook.fbd");
+
+    // 4. insertBatch with partial corrupt image skips the corrupt PNG and imports valid pages in
+    // order.
+    const json inserted = fx.run_job("ocrProject.insertBatch",
+                                     {{"sessionId", sid},
+                                      {"insertIndex", 0},
+                                      {"suggestedSourceName", "ScannedBook"},
+                                      {"items", json::array({
+                                                    {{"kind", "zipEntry"},
+                                                     {"path", platform::utf8_from_path(zip_path)},
+                                                     {"entry", "ScannedBook/01.png"},
+                                                     {"displayName", "ScannedBook/01.png"}},
+                                                    {{"kind", "zipEntry"},
+                                                     {"path", platform::utf8_from_path(zip_path)},
+                                                     {"entry", "ScannedBook/02_broken.png"},
+                                                     {"displayName", "ScannedBook/02_broken.png"}},
+                                                    {{"kind", "zipEntry"},
+                                                     {"path", platform::utf8_from_path(zip_path)},
+                                                     {"entry", "ScannedBook/03.png"},
+                                                     {"displayName", "ScannedBook/03.png"}},
+                                                })}});
+    REQUIRE(inserted.contains("result"));
+    CHECK(inserted["result"].value("inserted", false));
+    REQUIRE(inserted["result"]["insertedPages"].size() == 2);
+    CHECK(inserted["result"]["insertedPages"][0].value("widthPx", 0) == 40);
+    CHECK(inserted["result"]["insertedPages"][1].value("widthPx", 0) == 56);
+    CHECK(inserted["result"]["project"].value("sourceFileName", "") == "ScannedBook");
+    REQUIRE(inserted["result"]["skippedErrors"].size() == 1);
+    CHECK(inserted["result"]["skippedErrors"][0].value("name", "") == "ScannedBook/02_broken.png");
+
+    // 5. All-corrupt batch returns inserted=false without mutating existing pages.
+    const json all_bad = fx.run_job("ocrProject.insertBatch",
+                                    {{"sessionId", sid},
+                                     {"insertIndex", 2},
+                                     {"items", json::array({
+                                                   {{"kind", "zipEntry"},
+                                                    {"path", platform::utf8_from_path(zip_path)},
+                                                    {"entry", "ScannedBook/02_broken.png"},
+                                                    {"displayName", "ScannedBook/02_broken.png"}},
+                                               })}});
+    REQUIRE(all_bad.contains("result"));
+    CHECK_FALSE(all_bad["result"].value("inserted", true));
+    CHECK(all_bad["result"]["insertedPages"].empty());
+    CHECK(all_bad["result"]["skippedErrors"].size() == 1);
+
+    // 6. applyDescriptionSource populates Description from ZIP companion FBD cleanly.
+    const json fbd_applied = fx.run_job("ocrProject.applyDescriptionSource",
+                                        {{"sessionId", sid},
+                                         {"mode", "fbd"},
+                                         {"fbd",
+                                          {{"kind", "zipEntry"},
+                                           {"path", platform::utf8_from_path(zip_path)},
+                                           {"entry", "ScannedBook/ScannedBook.fbd"}}}});
+    REQUIRE(fbd_applied.contains("result"));
+    REQUIRE(fbd_applied["result"].value("ok", false));
+    CHECK(fbd_applied["result"]["document"]["description"]["titleInfo"].value("bookTitle", "") ==
+          "Companion FBD Title");
+    CHECK(fbd_applied["result"]["document"]["binaries"].empty());
+
+    // 7. Malformed FBD returns ok=false cleanly without failing the session.
+    const fs::path bad_fbd = io_dir.path() / "broken.fbd";
+    test::write_text(bad_fbd, "<FictionBook><unclosed");
+    const json fbd_bad =
+        fx.run_job("ocrProject.applyDescriptionSource",
+                   {{"sessionId", sid},
+                    {"mode", "fbd"},
+                    {"fbd", {{"kind", "file"}, {"path", platform::utf8_from_path(bad_fbd)}}}});
+    REQUIRE(fbd_bad.contains("result"));
+    CHECK_FALSE(fbd_bad["result"].value("ok", true));
+
+    // 8. PDF metadata mode updates Description cleanly.
+    const json meta_applied =
+        fx.run_job("ocrProject.applyDescriptionSource", {{"sessionId", sid},
+                                                         {"mode", "pdfMetadata"},
+                                                         {"pdfMetadata",
+                                                          {{"title", "PDF Meta Title"},
+                                                           {"author", "Jane Austen"},
+                                                           {"subject", ""},
+                                                           {"keywords", "novel"},
+                                                           {"lang", "en"}}}});
+    REQUIRE(meta_applied.contains("result"));
+    REQUIRE(meta_applied["result"].value("ok", false));
+    CHECK(meta_applied["result"]["document"]["description"]["titleInfo"].value("bookTitle", "") ==
+          "PDF Meta Title");
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }

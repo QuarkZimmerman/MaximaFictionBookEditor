@@ -12,6 +12,11 @@ import type { Dialogs } from '@/dialogs/types';
 import type { OcrProjectDocument } from '@/rpc/types';
 
 import {
+  OcrAddPagesDialog,
+  type OcrAddPagesDialogOptions,
+  type OcrAddPagesDialogResult,
+} from './OcrAddPagesDialog';
+import {
   OcrAutoAnalyzeConflictDialog,
   type OcrAnalyzeConflictChoice,
 } from './OcrAutoAnalyzeConflictDialog';
@@ -28,6 +33,16 @@ import {
   type OcrScopeDialogResult,
 } from './OcrScopeDialog';
 import { OcrTemplatesDialog, type OcrTemplatesDialogProps } from './OcrTemplatesDialog';
+
+/** Opens the unified Add Pages modal dialog (folder, ZIP archive, or image/PDF files). */
+export function showOcrAddPagesDialog(
+  dialogs: Dialogs,
+  options: OcrAddPagesDialogOptions,
+): Promise<OcrAddPagesDialogResult | null> {
+  return dialogs.openCustom<OcrAddPagesDialogResult | null>((close) =>
+    createElement(OcrAddPagesDialog, { ...options, onResolve: close }),
+  );
+}
 
 /** Opens the reusable modal Page Scope dialog and resolves to the chosen scope/options or `null`. */
 export function showOcrScopeDialog(

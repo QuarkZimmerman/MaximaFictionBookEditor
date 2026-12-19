@@ -18,6 +18,7 @@ export const PACKAGE_MODE_ALLOWED_COMMANDS: ReadonlySet<string> = new Set([
   // File lifecycle (FR-001, FR-003, FR-017, FR-020, FR-022)
   'file.new',
   'file.newPackage',
+  'file.newOcrProject',
   'file.open',
   'file.openOcrProject',
   'file.importPdfManualOcr',

@@ -19,7 +19,7 @@ import { showArchiveBookChooser } from '@/dialogs/show';
 import type { FileFeature } from '@/features/file/fileCommands';
 import { pdfImportReason } from '@/features/pdf/importCommand';
 import type { AppStore } from '@/model/store';
-import type { ArchiveChoice, PdfImportEntry } from '@/rpc/types';
+import type { ArchiveChoice, OcrCompanionFbdCandidate, PdfImportEntry } from '@/rpc/types';
 
 import {
   activeOcrPage,
@@ -80,7 +80,9 @@ export interface StartOcrFromPdfParams {
 
 /** Static bridge contract mirroring `PackageFileBridge` so `FileFeature` and `pdf-import` stay decoupled from the lazy `ocr-editor` chunk. */
 export interface OcrFileBridgeApi {
+  createNewProject(ctx: CommandContext): Promise<boolean>;
   startFromPdf(ctx: CommandContext, params: StartOcrFromPdfParams): Promise<boolean>;
+  applyCompanionFbd(ctx: CommandContext, fbd: OcrCompanionFbdCandidate): Promise<boolean>;
   openProject(ctx: CommandContext, path: string): Promise<boolean>;
   saveProject(ctx: CommandContext, saveAs?: boolean): Promise<boolean>;
   saveProjectAs(ctx: CommandContext): Promise<boolean>;
@@ -99,9 +101,22 @@ export function getOcrFilesFeature(store: AppStore): FileFeature | undefined {
 
 /** Static singleton bridge forwarding lifecycle operations lazily to `ocr-editor`. */
 export const OcrFileBridge: OcrFileBridgeApi = {
+  async createNewProject(ctx) {
+    const mod = await loadWorkspace();
+    return mod.createNewOcrProject(ctx);
+  },
   async startFromPdf(ctx, params) {
     const mod = await loadWorkspace();
     return mod.startFromPdf(ctx, params);
+  },
+  async applyCompanionFbd(ctx, fbd) {
+    const mod = await loadWorkspace();
+    return mod.applyCompanionFbdOrPdfMetadata(ctx, {
+      companionFbd: fbd,
+      pdfMetadata: null,
+      priorPageCount: 0,
+      priorDescriptionEdited: false,
+    });
   },
   async openProject(ctx, path) {
     const mod = await loadWorkspace();
@@ -121,7 +136,12 @@ export const OcrFileBridge: OcrFileBridgeApi = {
   },
   async confirmDiscard(ctx) {
     const state = ctx.store.getState();
-    if (state.editorMode !== 'ocr' || (!state.ocrState?.modified && !state.modified)) return true;
+    if (
+      state.editorMode !== 'ocr' ||
+      (!state.ocrState?.modified && !state.ocrState?.descriptionUserEdited && !state.modified)
+    ) {
+      return true;
+    }
     const mod = await loadWorkspace();
     return mod.confirmDiscardOcrProject(ctx);
   },
@@ -141,6 +161,50 @@ const hasOcrPages = (ctx: CommandContext): boolean =>
 
 const baseName = (filePath: string): string =>
   filePath.slice(Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1);
+
+const stemOf = (nameOrPath: string): string => {
+  const base = baseName(nameOrPath);
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(0, dot) : base;
+};
+
+const dirOfPosix = (entryPath: string): string => {
+  const slash = entryPath.lastIndexOf('/');
+  return slash >= 0 ? entryPath.slice(0, slash) : '';
+};
+
+function findMatchingArchiveFbd(
+  zipPath: string,
+  pdfEntry: string,
+  fbds: readonly PdfImportEntry[],
+): OcrCompanionFbdCandidate | null {
+  const pdfStem = stemOf(pdfEntry).toLowerCase();
+  const pdfDir = dirOfPosix(pdfEntry);
+  let best: { entry: string; sameDir: boolean; depth: number; exact: boolean } | null = null;
+  const exactName = `${stemOf(pdfEntry)}.fbd`;
+  for (const fbd of fbds) {
+    const name = baseName(fbd.entry);
+    if (stemOf(name).toLowerCase() !== pdfStem) continue;
+    const sameDir = dirOfPosix(fbd.entry) === pdfDir;
+    const depth = fbd.entry.split('/').length - 1;
+    const exact = name === exactName;
+    if (
+      !best ||
+      (sameDir && !best.sameDir) ||
+      (sameDir === best.sameDir && depth < best.depth) ||
+      (sameDir === best.sameDir && depth === best.depth && exact && !best.exact)
+    ) {
+      best = { entry: fbd.entry, sameDir, depth, exact };
+    }
+  }
+  if (!best) return null;
+  return {
+    kind: 'zipEntry',
+    path: zipPath,
+    entry: best.entry,
+    name: baseName(best.entry),
+  };
+}
 
 async function chooseArchivePdf(
   ctx: CommandContext,
@@ -205,6 +269,20 @@ export function registerOcrFeature(
 
   const list: Command[] = [
     {
+      id: 'file.newOcrProject',
+      group: 'file',
+      labelKey: 'menu.file.newOcrProject',
+      tooltipKey: 'cmd.file.newOcrProject.tooltip',
+      descriptionKey: 'cmd.file.newOcrProject.description',
+      icon: 'id_file_new_ocr',
+      enabled: isConnected,
+      run: async (ctx) => {
+        const rpc = ctx.rpc;
+        if (!rpc || !(await files.confirmDiscardChanges(ctx))) return;
+        await OcrFileBridge.createNewProject(ctx);
+      },
+    },
+    {
       id: 'file.openOcrProject',
       group: 'file',
       labelKey: 'menu.file.openOcrProject',
@@ -251,14 +329,29 @@ export function registerOcrFeature(
         const path = paths[0];
         if (!path) return;
         let entry: string | undefined;
+        let companionFbd: OcrCompanionFbdCandidate | null = null;
+        let beginToken: string | undefined;
         try {
           const begun = await rpc.call('pdfImport.begin', { path });
+          beginToken = begun.token;
           if (begun.archive) {
             const chosen = await chooseArchivePdf(ctx, path, begun.archive.pdfs);
             if (!chosen) return;
             entry = chosen;
-          } else if (begun.token) {
-            await rpc.call('pdfImport.end', { token: begun.token }).catch(() => undefined);
+            companionFbd = findMatchingArchiveFbd(path, chosen, begun.archive.fbds ?? []);
+          }
+          if (!companionFbd) {
+            const beside = await rpc
+              .call('files.fbdBeside', { path })
+              .catch(() => ({ path: undefined }));
+            if (beside.path) {
+              companionFbd = {
+                kind: 'file',
+                path: beside.path,
+                entry: null,
+                name: baseName(beside.path),
+              };
+            }
           }
         } catch (error) {
           await ctx.dialogs.showMessage({
@@ -268,8 +361,21 @@ export function registerOcrFeature(
             testId: 'dialog-pdf-import-failed',
           });
           return;
+        } finally {
+          if (beginToken) {
+            await rpc.call('pdfImport.end', { token: beginToken }).catch(() => undefined);
+          }
         }
-        await OcrFileBridge.startFromPdf(ctx, { path, entry });
+        const started = await OcrFileBridge.startFromPdf(ctx, { path, entry });
+        if (started && companionFbd) {
+          const mod = await loadWorkspace();
+          await mod.applyCompanionFbdOrPdfMetadata(ctx, {
+            companionFbd,
+            pdfMetadata: null,
+            priorPageCount: 0,
+            priorDescriptionEdited: false,
+          });
+        }
       },
     },
     {
@@ -440,7 +546,7 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.manageTemplates',
       descriptionKey: 'tip.ocrEditor.templates',
       visible: inOcrMode,
-      enabled: inOcrMode,
+      enabled: hasOcrPages,
       run: async (ctx) => {
         const mod = await loadWorkspace();
         await mod.runManageTemplatesCommand(ctx);
@@ -543,6 +649,18 @@ export function registerOcrFeature(
       },
     },
     {
+      id: 'ocr.addPages',
+      group: 'tools',
+      labelKey: 'menu.ocr.addPages',
+      descriptionKey: 'tip.ocrEditor.addPages',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openAddPagesDialog(ctx, { kind: 'end' });
+      },
+    },
+    {
       id: 'ocr.insertPagesBefore',
       group: 'tools',
       labelKey: 'menu.ocr.insertPagesBefore',
@@ -550,10 +668,12 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const idx = ocr.project.pages.findIndex((p) => p.id === ocr.activePageId);
+        const pageNumber = idx >= 0 ? idx + 1 : 1;
         const mod = await loadWorkspace();
-        await mod.insertPagesFromFiles(ctx, pageId, 'before');
+        await mod.openAddPagesDialog(ctx, { kind: 'before', pageNumber });
       },
     },
     {
@@ -564,10 +684,12 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: hasActiveOcrPage,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const ocr = ctx.store.getState().ocrState;
+        if (!ocr?.activePageId) return;
+        const idx = ocr.project.pages.findIndex((p) => p.id === ocr.activePageId);
+        const pageNumber = idx >= 0 ? idx + 1 : ocr.project.pages.length;
         const mod = await loadWorkspace();
-        await mod.insertPagesFromFiles(ctx, pageId, 'after');
+        await mod.openAddPagesDialog(ctx, { kind: 'after', pageNumber });
       },
     },
     {
@@ -576,10 +698,9 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.insertPageClipboard',
       descriptionKey: 'tip.ocrEditor.insertPageClipboard',
       visible: inOcrMode,
-      enabled: hasActiveOcrPage,
+      enabled: inOcrMode,
       run: async (ctx) => {
-        const pageId = ctx.store.getState().ocrState?.activePageId;
-        if (!pageId) return;
+        const pageId = ctx.store.getState().ocrState?.activePageId ?? '';
         const mod = await loadWorkspace();
         await mod.insertPageFromClipboard(ctx, pageId, 'after');
       },
@@ -749,7 +870,7 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.toggleVerificationPane',
       descriptionKey: 'tip.ocrEditor.showPane',
       visible: inOcrMode,
-      enabled: inOcrMode,
+      enabled: hasOcrPages,
       checked: (ctx) => {
         const dock = ctx.store.getState().ocrState?.verificationDock;
         return dock !== undefined && dock !== 'hidden';

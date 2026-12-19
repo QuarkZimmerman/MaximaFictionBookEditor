@@ -70,6 +70,7 @@ import {
 import { isRunLocked, useAppState } from '@/model/store';
 import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
 
+import { OcrEmptyProjectState } from './OcrEmptyProjectState';
 import {
   OcrIconChevronLeft,
   OcrIconChevronRight,
@@ -278,6 +279,7 @@ export function OcrPageView() {
     [installedPacks],
   );
 
+  const hasPage = page !== null;
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
@@ -287,7 +289,8 @@ export function OcrPageView() {
     const observer = new ResizeObserver(measure);
     observer.observe(vp);
     return () => observer.disconnect();
-  }, []);
+    // Re-attach when transitioning between the 0-page empty state and an active page canvas.
+  }, [hasPage]);
 
   const effectiveScale = useMemo(() => {
     const natW = Math.max(1, naturalSize.width);
@@ -905,7 +908,15 @@ export function OcrPageView() {
         id="panel-page"
         role="tabpanel"
         data-testid="panel-page"
-      />
+      >
+        {ocrState ? (
+          <OcrEmptyProjectState
+            disabled={runLocked}
+            onAddPages={() => void services.commands.execute('ocr.addPages', ctx)}
+            onPasteClipboard={() => void services.commands.execute('ocr.insertPageClipboard', ctx)}
+          />
+        ) : null}
+      </div>
     );
   }
 

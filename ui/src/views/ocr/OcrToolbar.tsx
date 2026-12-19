@@ -22,6 +22,7 @@ import { setPageSkewDeg } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
 
 import {
+  OcrIconAddPages,
   OcrIconAutoLayout,
   OcrIconCleanup,
   OcrIconClear,
@@ -70,7 +71,7 @@ export function OcrToolbar() {
       aria-label={t('ocrEditor.modeLabel')}
       data-testid="ocr-toolbar"
     >
-      {/* Project Save */}
+      {/* Project Save & Add Pages */}
       <div className="mfbe-ocr-tb-stage">
         <div className="mfbe-ocr-tb-group">
           <button
@@ -83,6 +84,17 @@ export function OcrToolbar() {
           >
             <OcrIconSave />
             <span>{t('ocrEditor.toolbar.save')}</span>
+          </button>
+          <button
+            type="button"
+            className="mfbe-ocr-tb-btn"
+            data-testid="ocr-tb-add-pages"
+            disabled={runLocked || !services.commands.isEnabled('ocr.addPages', ctx)}
+            {...tip(t('tip.ocrEditor.addPages'))}
+            onClick={() => void services.commands.execute('ocr.addPages', ctx)}
+          >
+            <OcrIconAddPages />
+            <span>{t('ocrEditor.toolbar.addPages')}</span>
           </button>
         </div>
       </div>

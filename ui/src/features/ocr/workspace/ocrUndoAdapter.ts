@@ -181,6 +181,7 @@ export class OcrUndoController {
       return {
         ...prev,
         project: snapshot.project,
+        sourceFileName: snapshot.project.sourceFileName,
         activePageId: snapshot.activePageId,
         selectedPageIds: [...snapshot.selectedPageIds],
         selectedAreaId: snapshot.selectedAreaId,

@@ -227,8 +227,18 @@ export async function importPdf(
           .catch(() => null);
         if (extracted?.path) handoffFbdPath = extracted.path;
       }
+      // FR-012: when a ZIP-with-PDF had no archive-embedded .fbd, still offer a sibling
+      // `<zipStem>.fbd` sitting beside the archive on disk during Manual OCR handoff.
+      let siblingZipFbdPath: string | undefined;
+      if (run.entry !== undefined && !fbd && !handoffFbdPath) {
+        const beside = await rpc
+          .call('files.fbdBeside', { path: run.path })
+          .catch(() => ({ path: undefined }));
+        if (beside.path) siblingZipFbdPath = beside.path;
+      }
+      let started = false;
       try {
-        await OcrFileBridge.startFromPdf(ctx, {
+        started = await OcrFileBridge.startFromPdf(ctx, {
           path: run.entry ? originPath : run.path,
           entry: run.entry,
           fromPdfImportToken: token,
@@ -236,6 +246,14 @@ export async function importPdf(
         });
       } finally {
         await end();
+      }
+      if (started && siblingZipFbdPath) {
+        await OcrFileBridge.applyCompanionFbd(ctx, {
+          kind: 'file',
+          path: siblingZipFbdPath,
+          entry: null,
+          name: baseName(siblingZipFbdPath),
+        });
       }
       return;
     }

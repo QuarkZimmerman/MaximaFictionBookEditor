@@ -367,16 +367,24 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
           true,
         );
 
-        // Insert a 2-page PDF after Page 1 -> must show confirmation warning citing "2" pages!
+        // Insert a 2-page PDF after Page 1 via the unified Add Pages dialog (pre-set to After page 1);
+        // inline PDF inspection shows "2 pages" and imports directly on Add without a redundant popup.
         const twoPagePdf = path.join(spineWork, 'insert-two.pdf');
         writeSyntheticMultiPagePdf(twoPagePdf, 2);
-        await core.enqueueDialog('dialog.openFile', { paths: [twoPagePdf] });
         await pageRow(1).click({ button: 'right' });
         await page.getByTestId('ocr-page-context-menu-insertSubmenu').hover();
         await page.getByTestId('ocr-page-context-menu-insertSubmenu-insertAfter').click();
-        await expect(page.getByTestId('ocr-confirm-insert-pdf')).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId('ocr-confirm-insert-pdf')).toContainText('2');
-        await page.getByTestId('ocr-confirm-insert-pdf-button-yes').click();
+        await expect(page.getByTestId('ocr-add-pages-dialog')).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId('ocr-add-pages-placement')).toHaveValue('after');
+        await expect(page.getByTestId('ocr-add-pages-placement-page')).toHaveValue('1');
+        await core.enqueueDialog('dialog.openFile', { paths: [twoPagePdf] });
+        await page.getByTestId('ocr-add-pages-choose-files').click();
+        await expect(page.getByTestId('ocr-add-pages-row-0')).toContainText('2', {
+          timeout: 15_000,
+        });
+        await expect(page.getByTestId('ocr-add-pages-confirm')).toContainText('2');
+        await page.getByTestId('ocr-add-pages-confirm').click();
+        await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
         await expect(page.getByTestId('ocr-pages-count')).toContainText('12', { timeout: 20_000 });
 
         // Replace Page 1 image (which has 2 areas) -> confirms whether to clear areas -> click Yes.

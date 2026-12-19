@@ -1,5 +1,6 @@
-// Feature 025 (contracts/rpc-api.md §3–§6): Manual OCR Editor Mode JSON-RPC handlers and
-// authenticated loopback HTTP render route (`GET /ocr-project/:sessionId/render`).
+// Feature 025 (contracts/rpc-api.md §3–§6) & Feature 026 (contracts/rpc-api.md §1):
+// Manual OCR Editor Mode JSON-RPC handlers and authenticated loopback HTTP render route.
+#include "ocr_project/ocr_import_source_scanner.hpp"
 #include "ocr_project/ocr_project_session.hpp"
 #include "server/loopback_server.hpp"
 #include "server/services.hpp"
@@ -837,53 +838,55 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             save_view_state = ocr_project::ocr_project_view_state_from_json(params["viewState"]);
         }
 
-        const std::string job_id =
-            ctx.jobs.start([&services, session, target_utf8, override_project,
-                            save_view_state](rpc::JobControl& control) -> json {
-                if (override_project.has_value()) {
-                    session->update_project(*override_project);
-                }
-                ocr_project::OcrProjectDocument project = session->project_snapshot();
-                const std::string live_desc =
-                    pull_live_description_xml(services, session->doc_id(), &control);
-                if (!live_desc.empty()) {
-                    project.description_xml = live_desc;
-                }
-                const fs::path target_path = platform::path_from_utf8(target_utf8);
-                std::string err;
-                std::uint64_t bytes = 0;
-                const bool ok = ocr_project::save_ocr_project_archive(
-                    target_path, project, session->scratch_dir(), session->project_path(), err,
-                    bytes,
-                    [&control](std::uint64_t done, std::uint64_t total) {
-                        if (total > 0) {
-                            control.progress("save", static_cast<std::int64_t>(done),
-                                             static_cast<std::int64_t>(total));
-                        }
-                    },
-                    [&control]() { return control.cancelled(); });
-                if (!ok) {
-                    if (err == "cancelled" || control.cancelled()) {
-                        control.check_cancelled();
-                        throw rpc::RpcError(rpc::codes::kCancelled, "save cancelled");
+        const std::string job_id = ctx.jobs.start([&services, session, target_utf8,
+                                                   override_project, save_view_state](
+                                                      rpc::JobControl& control) -> json {
+            if (override_project.has_value()) {
+                session->update_project(*override_project);
+            }
+            ocr_project::OcrProjectDocument project = session->project_snapshot();
+            if (project.pages.empty()) {
+                throw save_failed("Cannot save an empty OCR project with no pages", target_utf8);
+            }
+            const std::string live_desc =
+                pull_live_description_xml(services, session->doc_id(), &control);
+            if (!live_desc.empty()) {
+                project.description_xml = live_desc;
+            }
+            const fs::path target_path = platform::path_from_utf8(target_utf8);
+            std::string err;
+            std::uint64_t bytes = 0;
+            const bool ok = ocr_project::save_ocr_project_archive(
+                target_path, project, session->scratch_dir(), session->project_path(), err, bytes,
+                [&control](std::uint64_t done, std::uint64_t total) {
+                    if (total > 0) {
+                        control.progress("save", static_cast<std::int64_t>(done),
+                                         static_cast<std::int64_t>(total));
                     }
-                    throw save_failed(err, target_utf8);
+                },
+                [&control]() { return control.cancelled(); });
+            if (!ok) {
+                if (err == "cancelled" || control.cancelled()) {
+                    control.check_cancelled();
+                    throw rpc::RpcError(rpc::codes::kCancelled, "save cancelled");
                 }
-                session->set_project_path(target_path);
-                const std::string abs_path = absolute_utf8(target_path);
-                on_loop_thread(
-                    services,
-                    [&services, abs_path, save_view_state]() -> int {
-                        services.recent.touch(abs_path);
-                        if (save_view_state.has_value() &&
-                            services.settings.get_bool("other.restorePosition", true)) {
-                            services.ocr_project_views.set(abs_path, *save_view_state);
-                        }
-                        return 0;
-                    },
-                    &control);
-                return json{{"path", abs_path}, {"bytes", bytes}};
-            });
+                throw save_failed(err, target_utf8);
+            }
+            session->set_project_path(target_path);
+            const std::string abs_path = absolute_utf8(target_path);
+            on_loop_thread(
+                services,
+                [&services, abs_path, save_view_state]() -> int {
+                    services.recent.touch(abs_path);
+                    if (save_view_state.has_value() &&
+                        services.settings.get_bool("other.restorePosition", true)) {
+                        services.ocr_project_views.set(abs_path, *save_view_state);
+                    }
+                    return 0;
+                },
+                &control);
+            return json{{"path", abs_path}, {"bytes", bytes}};
+        });
         return json{{"jobId", job_id}};
     });
 
@@ -1975,6 +1978,638 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 });
             return json{{"jobId", job_id}};
         });
+
+    // -------------------------------------------------------------------------
+    // Feature 026: Empty OCR Project, Folder/ZIP Source Scan, Batch Insert &
+    // Companion FBD / PDF Metadata Description Application
+    // (`ocrProject.{createEmpty,inspectImportSource,insertBatch,applyDescriptionSource}`)
+    // -------------------------------------------------------------------------
+    router.add_method("ocrProject.createEmpty", [&services](const json&, rpc::RpcContext& ctx) {
+        const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
+        const int jpeg_quality = services.conversion_policy().jpeg_quality;
+        const fs::path fonts_dir = services.resources_dir / "fonts";
+        const std::string owner_client = ctx.client_id;
+
+        const std::string job_id = ctx.jobs.start([&services, ocr_opts, jpeg_quality, fonts_dir,
+                                                   owner_client](rpc::JobControl& control) -> json {
+            control.check_cancelled();
+            services.ocr_projects.cleanup_stale_scratch(services.dirs.state);
+            const std::string session_id = services.ocr_projects.next_session_id();
+            const fs::path scratch_dir = services.dirs.state / "ocr-editor" / session_id;
+            std::error_code ec;
+            fs::create_directories(scratch_dir / "pages", ec);
+            auto remove_scratch = [&] {
+                std::error_code rm_ec;
+                fs::remove_all(scratch_dir, rm_ec);
+            };
+
+            auto worker = std::make_unique<ocr_project::OcrInteractiveWorker>(
+                fs::path{}, scratch_dir, fonts_dir, ocr_opts, jpeg_quality);
+            const auto started = worker->start();
+            if (!started.opened) {
+                remove_scratch();
+                throw worker_failed(started.error.empty() ? "failed to start OCR page worker"
+                                                          : started.error);
+            }
+            if (control.cancelled()) {
+                worker->stop();
+                remove_scratch();
+                control.check_cancelled();
+            }
+
+            ocr_project::OcrProjectDocument project;
+            project.schema_version = ocr_project::kProjectSchemaVersion;
+            project.source_file_name.clear();
+            project.source_page_count = 0;
+
+            auto [doc_id, synthetic_doc] = on_loop_thread(
+                services,
+                [&]() {
+                    return create_synthetic_ocr_document_on_loop(services, "", std::nullopt, "",
+                                                                 std::nullopt);
+                },
+                &control);
+            project.description_xml = extract_description_xml(synthetic_doc);
+            ocr_project::normalize_project(project);
+
+            auto session = std::make_shared<ocr_project::OcrProjectSession>(
+                session_id, doc_id, scratch_dir, std::nullopt, project, std::move(worker),
+                owner_client);
+            services.ocr_projects.add(session);
+
+            return json{{"sessionId", session_id},
+                        {"docId", doc_id},
+                        {"document", model::to_json(synthetic_doc)},
+                        {"project", ocr_project::to_json(project)}};
+        });
+        return json{{"jobId", job_id}};
+    });
+
+    router.add_method("ocrProject.inspectImportSource", [](const json& params,
+                                                           rpc::RpcContext& ctx) {
+        const std::string kind = rpc::params::string(params, "kind");
+        const auto path_opt = rpc::params::opt_string(params, "path");
+        const bool include_subfolders = rpc::params::boolean_or(params, "includeSubfolders", false);
+        const auto paths = rpc::params::string_array_or(params, "paths");
+        std::map<std::string, std::string> pdf_passwords;
+        if (params.contains("pdfPasswords") && params["pdfPasswords"].is_object()) {
+            for (const auto& [k, v] : params["pdfPasswords"].items()) {
+                if (v.is_string()) {
+                    pdf_passwords[k] = v.get<std::string>();
+                }
+            }
+        }
+
+        const std::string job_id = ctx.jobs.start([kind, path_opt, include_subfolders, paths,
+                                                   pdf_passwords](
+                                                      rpc::JobControl& control) -> json {
+            control.check_cancelled();
+            auto is_cancelled = [&control]() { return control.cancelled(); };
+            ocr_project::OcrImportScanResult scanned;
+            try {
+                if (kind == "folder") {
+                    if (!path_opt || path_opt->empty()) {
+                        throw rpc::invalid_params("path is required for folder scan");
+                    }
+                    scanned = ocr_project::scan_ocr_import_folder(
+                        platform::path_from_utf8(*path_opt), include_subfolders, is_cancelled);
+                } else if (kind == "zip") {
+                    if (!path_opt || path_opt->empty()) {
+                        throw rpc::invalid_params("path is required for zip scan");
+                    }
+                    scanned = ocr_project::scan_ocr_import_zip(platform::path_from_utf8(*path_opt),
+                                                               is_cancelled);
+                } else if (kind == "files") {
+                    if (paths.empty()) {
+                        throw rpc::invalid_params("paths must be non-empty for files scan");
+                    }
+                    std::vector<fs::path> file_paths;
+                    file_paths.reserve(paths.size());
+                    for (const auto& p : paths) {
+                        file_paths.push_back(platform::path_from_utf8(p));
+                    }
+                    scanned =
+                        ocr_project::scan_ocr_import_files(file_paths, pdf_passwords, is_cancelled);
+                } else {
+                    throw rpc::invalid_params("unsupported import source kind: " + kind);
+                }
+            } catch (const ocr_project::OcrImportScanError& err) {
+                if (err.reason == "cancelled") {
+                    throw rpc::RpcError(rpc::codes::kCancelled, err.what());
+                }
+                json data{{"detail", err.what()}, {"reason", err.reason}};
+                if (path_opt && !path_opt->empty()) {
+                    data["path"] = *path_opt;
+                }
+                throw rpc::RpcError(rpc::codes::kOcrProjectInvalid, err.what(), std::move(data));
+            }
+
+            json items_json = json::array();
+            for (const auto& item : scanned.items) {
+                json obj{
+                    {"id", item.id},
+                    {"kind", item.kind},
+                    {"sourceKind", item.source_kind},
+                    {"path", item.path},
+                    {"entry", item.source_kind == "zipEntry" ? json(item.entry) : json(nullptr)},
+                    {"name", item.name},
+                    {"relativePath", item.relative_path},
+                    {"extension", item.extension},
+                    {"mtimeMs", item.mtime_ms.has_value() ? json(*item.mtime_ms) : json(nullptr)},
+                    {"sizeBytes", item.size_bytes},
+                    {"pageCount",
+                     item.page_count.has_value() ? json(*item.page_count) : json(nullptr)},
+                    {"pdfMetadata", item.pdf_metadata.has_value()
+                                        ? json{{"title", item.pdf_metadata->title},
+                                               {"author", item.pdf_metadata->author},
+                                               {"subject", item.pdf_metadata->subject},
+                                               {"keywords", item.pdf_metadata->keywords},
+                                               {"lang", item.pdf_metadata->lang}}
+                                        : json(nullptr)},
+                    {"needsPassword", item.needs_password},
+                    {"wrongPassword", item.wrong_password},
+                    {"ownerPassword", item.owner_password},
+                };
+                items_json.push_back(std::move(obj));
+            }
+
+            json fbd_json = nullptr;
+            if (scanned.companion_fbd.has_value()) {
+                fbd_json = json{
+                    {"kind", scanned.companion_fbd->kind},
+                    {"path", scanned.companion_fbd->path},
+                    {"entry", scanned.companion_fbd->kind == "zipEntry"
+                                  ? json(scanned.companion_fbd->entry)
+                                  : json(nullptr)},
+                    {"name", scanned.companion_fbd->name},
+                };
+            }
+
+            return json{
+                {"sourceKind", scanned.source_kind},
+                {"sourcePath", scanned.source_path},
+                {"sourceLabel", scanned.source_label},
+                {"suggestedProjectName", scanned.suggested_project_name},
+                {"items", std::move(items_json)},
+                {"skippedCount", scanned.skipped_count},
+                {"gifRejectedName", scanned.gif_rejected_name.has_value()
+                                        ? json(*scanned.gif_rejected_name)
+                                        : json(nullptr)},
+                {"companionFbd", std::move(fbd_json)},
+            };
+        });
+        return json{{"jobId", job_id}};
+    });
+
+    router.add_method("ocrProject.insertBatch", [&services](const json& params,
+                                                            rpc::RpcContext& ctx) {
+        auto session = require_session(services, params);
+        if (!params.contains("items") || !params["items"].is_array() || params["items"].empty()) {
+            throw rpc::invalid_params("items must be a non-empty array");
+        }
+        struct BatchItem {
+            std::string kind;
+            std::string path;
+            std::optional<std::string> entry;
+            std::string display_name;
+            std::optional<std::string> password;
+        };
+        std::vector<BatchItem> items;
+        items.reserve(params["items"].size());
+        for (const auto& raw : params["items"]) {
+            if (!raw.is_object()) {
+                throw rpc::invalid_params("each item must be an object");
+            }
+            BatchItem it;
+            it.kind = raw.value("kind", std::string{});
+            it.path = raw.value("path", std::string{});
+            if (it.kind != "file" && it.kind != "zipEntry") {
+                throw rpc::invalid_params("item.kind must be 'file' or 'zipEntry'");
+            }
+            if (it.path.empty()) {
+                throw rpc::invalid_params("item.path is required");
+            }
+            if (raw.contains("entry") && raw["entry"].is_string()) {
+                it.entry = raw["entry"].get<std::string>();
+            }
+            if (it.kind == "zipEntry" && (!it.entry.has_value() || it.entry->empty())) {
+                throw rpc::invalid_params("item.entry is required for zipEntry items");
+            }
+            it.display_name = raw.value(
+                "displayName",
+                it.entry.has_value()
+                    ? *it.entry
+                    : platform::utf8_from_path(platform::path_from_utf8(it.path).filename()));
+            if (raw.contains("password") && raw["password"].is_string() &&
+                !raw["password"].get<std::string>().empty()) {
+                it.password = raw["password"].get<std::string>();
+            }
+            items.push_back(std::move(it));
+        }
+
+        const int insert_index = params.value("insertIndex", 0);
+        const auto suggested_source_name = rpc::params::opt_string(params, "suggestedSourceName");
+        const int import_dpi = resolve_ocr_import_dpi(services);
+        const int default_image_dpi = import_dpi > 0 ? import_dpi : 300;
+        const fs::path fonts_dir = services.resources_dir / "fonts";
+
+        const std::string job_id = ctx.jobs.start([session, items = std::move(items), insert_index,
+                                                   suggested_source_name, import_dpi,
+                                                   default_image_dpi,
+                                                   fonts_dir](rpc::JobControl& control) -> json {
+            constexpr std::uint64_t kMaxSingleZipEntryBytes = 256ull * 1024 * 1024;  // 256 MiB
+            constexpr std::uint64_t kMaxBatchZipExtractBytes = 2ull * 1024 * 1024 * 1024;  // 2 GiB
+            constexpr std::uint64_t kMaxZipCompressionRatio = 100;
+
+            std::vector<ocr_project::OcrLogicalPage> added;
+            std::vector<fs::path> created_scratch_files;
+            json skipped_errors = json::array();
+            std::map<std::string, archive::Listing> zip_cache;
+            std::uint64_t total_zip_bytes = 0;
+
+            auto rollback_created = [&]() {
+                for (const auto& f : created_scratch_files) {
+                    std::error_code rm_ec;
+                    fs::remove(f, rm_ec);
+                }
+                created_scratch_files.clear();
+            };
+
+            auto track_page_files = [&](const ocr_project::OcrLogicalPage& lp) {
+                if (!lp.image_entry.empty()) {
+                    created_scratch_files.push_back(session->scratch_dir() /
+                                                    platform::path_from_utf8(lp.image_entry));
+                }
+                if (!lp.text_entry.empty()) {
+                    created_scratch_files.push_back(session->scratch_dir() /
+                                                    platform::path_from_utf8(lp.text_entry));
+                }
+            };
+
+            const int total_items = static_cast<int>(items.size());
+            int done_items = 0;
+            control.progress("insertPages", 0, total_items);
+
+            for (const auto& item : items) {
+                if (control.cancelled()) {
+                    rollback_created();
+                    control.check_cancelled();
+                }
+
+                if (item.kind == "zipEntry") {
+                    if (ocr_project::is_unsafe_import_zip_entry_path(*item.entry)) {
+                        skipped_errors.push_back(
+                            json{{"name", item.display_name},
+                                 {"reason", "Unsafe archive entry path rejected"}});
+                        ++done_items;
+                        control.progress("insertPages", done_items, total_items);
+                        continue;
+                    }
+
+                    const fs::path zip_path = platform::path_from_utf8(item.path);
+                    auto cache_it = zip_cache.find(item.path);
+                    if (cache_it == zip_cache.end()) {
+                        try {
+                            cache_it = zip_cache.emplace(item.path, archive::list(zip_path)).first;
+                        } catch (const std::exception& e) {
+                            skipped_errors.push_back(
+                                json{{"name", item.display_name}, {"reason", e.what()}});
+                            ++done_items;
+                            control.progress("insertPages", done_items, total_items);
+                            continue;
+                        }
+                    }
+
+                    const auto& entries = cache_it->second.entries;
+                    const auto found = std::find_if(
+                        entries.begin(), entries.end(),
+                        [&](const archive::Entry& e) { return e.name == *item.entry; });
+                    if (found == entries.end() || found->directory || found->symlink) {
+                        skipped_errors.push_back(
+                            json{{"name", item.display_name},
+                                 {"reason", "Archive entry is missing or not a regular file"}});
+                        ++done_items;
+                        control.progress("insertPages", done_items, total_items);
+                        continue;
+                    }
+
+                    const std::uint64_t remaining_budget =
+                        total_zip_bytes >= kMaxBatchZipExtractBytes
+                            ? 0
+                            : (kMaxBatchZipExtractBytes - total_zip_bytes);
+                    const std::uint64_t entry_cap =
+                        std::min<std::uint64_t>(kMaxSingleZipEntryBytes, remaining_budget);
+
+                    const std::string tmp_rel =
+                        "cache/zip_import_" + ocr_project::generate_page_uuid() + ".bin";
+                    const fs::path tmp_path =
+                        session->scratch_dir() / platform::path_from_utf8(tmp_rel);
+
+                    std::uint64_t extracted_bytes = 0;
+                    try {
+                        extracted_bytes = archive::extract_entry_to_file(
+                            zip_path, *found, tmp_path, entry_cap, kMaxZipCompressionRatio);
+                    } catch (const std::exception& e) {
+                        std::error_code rm_ec;
+                        fs::remove(tmp_path, rm_ec);
+                        skipped_errors.push_back(
+                            json{{"name", item.display_name}, {"reason", e.what()}});
+                        ++done_items;
+                        control.progress("insertPages", done_items, total_items);
+                        continue;
+                    }
+                    total_zip_bytes += extracted_bytes;
+
+                    const json reply =
+                        session->worker().request(json{{"op", "import-image"},
+                                                       {"tempFile", tmp_rel},
+                                                       {"defaultDpi", default_image_dpi}},
+                                                  std::chrono::seconds(90));
+                    {
+                        std::error_code rm_ec;
+                        fs::remove(tmp_path, rm_ec);
+                    }
+                    if (!reply.value("ok", false) || !reply.contains("pages") ||
+                        !reply["pages"].is_array() || reply["pages"].empty()) {
+                        skipped_errors.push_back(
+                            json{{"name", item.display_name},
+                                 {"reason",
+                                  reply.value("message", std::string("failed to decode image"))}});
+                        ++done_items;
+                        control.progress("insertPages", done_items, total_items);
+                        continue;
+                    }
+                    for (const auto& page_j : reply["pages"]) {
+                        auto lp = page_from_worker_page_json(page_j);
+                        track_page_files(lp);
+                        added.push_back(std::move(lp));
+                    }
+                    ++done_items;
+                    control.progress("insertPages", done_items, total_items);
+                    continue;
+                }
+
+                // kind == "file"
+                const fs::path src = platform::path_from_utf8(item.path);
+                std::error_code ec;
+                if (!fs::is_regular_file(src, ec)) {
+                    skipped_errors.push_back(
+                        json{{"name", item.display_name}, {"reason", "File not found"}});
+                    ++done_items;
+                    control.progress("insertPages", done_items, total_items);
+                    continue;
+                }
+
+                if (file_looks_like_pdf(src)) {
+                    const auto imported = ocr_project::import_pdf_to_ocr_pages(
+                        src, session->scratch_dir(), fonts_dir, import_dpi, item.password,
+                        [&control, done_items, total_items](int p_done, int p_total) {
+                            if (total_items == 1 && p_total > 0) {
+                                control.progress("insertPages", p_done, p_total);
+                            } else {
+                                control.progress("insertPages", done_items, total_items);
+                            }
+                        },
+                        [&control]() { return control.cancelled(); });
+                    for (const auto& lp : imported.pages) {
+                        track_page_files(lp);
+                    }
+                    if (imported.cancelled || control.cancelled()) {
+                        rollback_created();
+                        control.check_cancelled();
+                        throw rpc::RpcError(rpc::codes::kCancelled, "insert cancelled");
+                    }
+                    if (!imported.ok) {
+                        // Remove any pages written before PDF failure.
+                        for (const auto& lp : imported.pages) {
+                            std::error_code rm_ec;
+                            if (!lp.image_entry.empty()) {
+                                fs::remove(session->scratch_dir() /
+                                               platform::path_from_utf8(lp.image_entry),
+                                           rm_ec);
+                            }
+                            if (!lp.text_entry.empty()) {
+                                fs::remove(session->scratch_dir() /
+                                               platform::path_from_utf8(lp.text_entry),
+                                           rm_ec);
+                            }
+                        }
+                        const std::string reason =
+                            imported.needs_password
+                                ? std::string("PDF requires a valid password")
+                                : (imported.error.empty() ? std::string("failed to import PDF")
+                                                          : imported.error);
+                        skipped_errors.push_back(
+                            json{{"name", item.display_name}, {"reason", reason}});
+                        ++done_items;
+                        control.progress("insertPages", done_items, total_items);
+                        continue;
+                    }
+                    for (const auto& lp : imported.pages) {
+                        added.push_back(lp);
+                    }
+                    ++done_items;
+                    control.progress("insertPages", done_items, total_items);
+                    continue;
+                }
+
+                const json reply =
+                    session->worker().request(json{{"op", "import-image"},
+                                                   {"sourcePath", item.path},
+                                                   {"defaultDpi", default_image_dpi}},
+                                              std::chrono::seconds(90));
+                if (!reply.value("ok", false) || !reply.contains("pages") ||
+                    !reply["pages"].is_array() || reply["pages"].empty()) {
+                    skipped_errors.push_back(json{
+                        {"name", item.display_name},
+                        {"reason", reply.value("message", std::string("failed to decode image"))}});
+                    ++done_items;
+                    control.progress("insertPages", done_items, total_items);
+                    continue;
+                }
+                for (const auto& page_j : reply["pages"]) {
+                    auto lp = page_from_worker_page_json(page_j);
+                    track_page_files(lp);
+                    added.push_back(std::move(lp));
+                }
+                ++done_items;
+                control.progress("insertPages", done_items, total_items);
+            }
+
+            if (control.cancelled()) {
+                rollback_created();
+                control.check_cancelled();
+            }
+
+            if (added.empty()) {
+                return json{{"inserted", false},
+                            {"insertedPages", json::array()},
+                            {"project", nullptr},
+                            {"skippedErrors", std::move(skipped_errors)}};
+            }
+
+            ocr_project::OcrProjectDocument project = session->project_snapshot();
+            const bool was_empty = project.pages.empty();
+            const std::size_t idx = static_cast<std::size_t>(
+                std::clamp(insert_index, 0, static_cast<int>(project.pages.size())));
+            project.pages.insert(project.pages.begin() + static_cast<std::ptrdiff_t>(idx),
+                                 added.begin(), added.end());
+            if (was_empty && project.source_file_name.empty() &&
+                suggested_source_name.has_value() && !suggested_source_name->empty()) {
+                project.source_file_name = *suggested_source_name;
+            }
+            ocr_project::normalize_project(project);
+            session->update_project(project);
+
+            json inserted_json = json::array();
+            for (const auto& p : added) {
+                inserted_json.push_back(ocr_project::to_json(p));
+            }
+            return json{{"inserted", true},
+                        {"insertedPages", std::move(inserted_json)},
+                        {"project", ocr_project::to_json(project)},
+                        {"skippedErrors", std::move(skipped_errors)}};
+        });
+        return json{{"jobId", job_id}};
+    });
+
+    router.add_method("ocrProject.applyDescriptionSource", [&services](const json& params,
+                                                                       rpc::RpcContext& ctx) {
+        auto session = require_session(services, params);
+        const std::string mode = rpc::params::string(params, "mode");
+        if (mode != "fbd" && mode != "pdfMetadata") {
+            throw rpc::invalid_params("mode must be 'fbd' or 'pdfMetadata'");
+        }
+
+        std::string fbd_kind;
+        std::string fbd_path;
+        std::optional<std::string> fbd_entry;
+        ocr_project::InteractivePdfMetadata pdf_meta;
+
+        if (mode == "fbd") {
+            const json& fbd = rpc::params::object_field(params, "fbd");
+            fbd_kind = rpc::params::string(fbd, "kind");
+            fbd_path = rpc::params::string(fbd, "path");
+            if (fbd_kind != "file" && fbd_kind != "zipEntry") {
+                throw rpc::invalid_params("fbd.kind must be 'file' or 'zipEntry'");
+            }
+            if (fbd_kind == "zipEntry") {
+                fbd_entry = rpc::params::string(fbd, "entry");
+            }
+        } else {
+            const json& meta = rpc::params::object_field(params, "pdfMetadata");
+            pdf_meta.title = meta.value("title", std::string{});
+            pdf_meta.author = meta.value("author", std::string{});
+            pdf_meta.subject = meta.value("subject", std::string{});
+            pdf_meta.keywords = meta.value("keywords", std::string{});
+            pdf_meta.lang = meta.value("lang", std::string{});
+        }
+
+        const std::string job_id = ctx.jobs.start([&services, session, mode, fbd_kind, fbd_path,
+                                                   fbd_entry,
+                                                   pdf_meta](rpc::JobControl& control) -> json {
+            control.check_cancelled();
+            constexpr std::uint64_t kMaxFbdBytes = 64ull * 1024 * 1024;  // 64 MiB
+
+            model::Description next_description;
+            if (mode == "fbd") {
+                fs::path read_path;
+                fs::path temp_fbd;
+                auto cleanup_temp = [&]() {
+                    if (!temp_fbd.empty()) {
+                        std::error_code rm_ec;
+                        fs::remove(temp_fbd, rm_ec);
+                    }
+                };
+                try {
+                    if (fbd_kind == "zipEntry") {
+                        if (ocr_project::is_unsafe_import_zip_entry_path(*fbd_entry)) {
+                            return json{{"ok", false}, {"error", "Unsafe FBD archive entry path"}};
+                        }
+                        const fs::path zip_p = platform::path_from_utf8(fbd_path);
+                        const archive::Listing listing = archive::list(zip_p);
+                        const auto found = std::find_if(
+                            listing.entries.begin(), listing.entries.end(),
+                            [&](const archive::Entry& e) { return e.name == *fbd_entry; });
+                        if (found == listing.entries.end() || found->directory || found->symlink) {
+                            return json{{"ok", false}, {"error", "Companion FBD entry not found"}};
+                        }
+                        temp_fbd = session->scratch_dir() / "cache" /
+                                   ("fbd_" + ocr_project::generate_page_uuid() + ".fbd");
+                        archive::extract_entry_to_file(zip_p, *found, temp_fbd, kMaxFbdBytes, 100);
+                        read_path = temp_fbd;
+                    } else {
+                        read_path = platform::path_from_utf8(fbd_path);
+                    }
+
+                    BinaryStore tmp_bin;
+                    model::NodeIdAllocator tmp_ids;
+                    fb2::ReadOptions ropts;
+                    ropts.compute_schema_hint = false;
+                    auto rr = fb2::read_file(read_path, tmp_bin, tmp_ids, ropts);
+                    next_description = std::move(rr.document.description);
+                    cleanup_temp();
+                } catch (const std::exception& e) {
+                    cleanup_temp();
+                    return json{{"ok", false}, {"error", e.what()}};
+                }
+            } else {
+                model::Document shell;
+                model::Person doc_author;
+                shell.description.documentInfo.authors.push_back(std::move(doc_author));
+                const std::string ui_lang =
+                    services.settings.get_string("view.uiLanguage", "system");
+                model::fill_in_document_details(shell, model::details_context_now(true, ui_lang));
+                if (!trim_copy(pdf_meta.title).empty()) {
+                    shell.description.titleInfo.bookTitle = trim_copy(pdf_meta.title);
+                }
+                if (!trim_copy(pdf_meta.author).empty()) {
+                    shell.description.titleInfo.authors.push_back(
+                        parse_author_name(pdf_meta.author));
+                }
+                if (!trim_copy(pdf_meta.keywords).empty()) {
+                    shell.description.titleInfo.keywords = trim_copy(pdf_meta.keywords);
+                }
+                if (!trim_copy(pdf_meta.lang).empty()) {
+                    shell.description.titleInfo.lang = lower_ascii(trim_copy(pdf_meta.lang));
+                }
+                next_description = std::move(shell.description);
+            }
+
+            // Cover belongs exclusively to OcrProjectDocument::cover in Manual OCR mode.
+            next_description.titleInfo.coverpage.clear();
+            if (next_description.srcTitleInfo.has_value()) {
+                next_description.srcTitleInfo->coverpage.clear();
+            }
+
+            auto updated_doc = on_loop_thread(
+                services,
+                [&services, doc_id = session->doc_id(),
+                 desc = std::move(next_description)]() mutable -> std::optional<model::Document> {
+                    auto* ds = services.documents.find(doc_id);
+                    if (ds == nullptr || !ds->snapshot.has_value()) {
+                        return std::nullopt;
+                    }
+                    ds->snapshot->description = std::move(desc);
+                    ds->snapshot->binaries.clear();
+                    return *ds->snapshot;
+                },
+                &control);
+
+            if (!updated_doc.has_value()) {
+                return json{{"ok", false}, {"error", "OCR description session is not active"}};
+            }
+
+            ocr_project::OcrProjectDocument project = session->project_snapshot();
+            project.description_xml = extract_description_xml(*updated_doc);
+            session->update_project(project);
+
+            return json{{"ok", true},
+                        {"document", model::to_json(*updated_doc)},
+                        {"project", ocr_project::to_json(project)}};
+        });
+        return json{{"jobId", job_id}};
+    });
 
     // -------------------------------------------------------------------------
     // Cross-Project Templates Library (`ocrTemplates.*`)
