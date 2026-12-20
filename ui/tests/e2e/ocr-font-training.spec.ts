@@ -506,7 +506,11 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-tb-area-recognize').click();
       const book2Verify = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
       await expect(book2Verify).toBeVisible({ timeout: 25_000 });
+      await expect
+        .poll(async () => (await book2Verify.inputValue()).trim().length, { timeout: 25_000 })
+        .toBeGreaterThan(0);
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('ocr-recognize-failed')).toHaveCount(0);
     } finally {
       await core
         .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })

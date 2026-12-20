@@ -535,7 +535,13 @@ TEST_CASE(
     const json rec_explicit =
         fx.run_job("ocrProject.recognizeArea",
                    {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    INFO("rec_explicit: " << rec_explicit.dump());
     REQUIRE(rec_explicit.contains("result"));
+    CHECK_FALSE(rec_explicit["result"].contains("languageIssue"));
+    REQUIRE(rec_explicit["result"].contains("recognition"));
+    REQUIRE(rec_explicit["result"]["recognition"].is_object());
+    CHECK(rec_explicit["result"]["recognition"].value("source", "") == "ocr");
+    CHECK(rec_explicit["result"]["recognition"].value("detectedLang", "") == "en");
 
     json proj_default = reloaded_proj;
     proj_default["defaultTrainedFontId"] = "pf_book";
@@ -546,15 +552,24 @@ TEST_CASE(
     const json rec_default =
         fx.run_job("ocrProject.recognizeArea",
                    {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    INFO("rec_default: " << rec_default.dump());
     REQUIRE(rec_default.contains("result"));
+    CHECK_FALSE(rec_default["result"].contains("languageIssue"));
+    REQUIRE(rec_default["result"].contains("recognition"));
+    REQUIRE(rec_default["result"]["recognition"].is_object());
+    CHECK(rec_default["result"]["recognition"].value("source", "") == "ocr");
+    CHECK(rec_default["result"]["recognition"].value("detectedLang", "") == "en");
 
     // Clear recognition so generateFb2 exercises on-the-fly project-font OCR.
     proj_default["pages"][0]["areas"][0]["recognition"] = nullptr;
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", proj_default}})
                 .contains("result"));
     const json gen_fb2 = fx.run_job("ocrProject.generateFb2", {{"sessionId", sid2}});
+    INFO("gen_fb2: " << gen_fb2.dump());
     REQUIRE(gen_fb2.contains("result"));
     CHECK_FALSE(gen_fb2["result"].value("docId", "").empty());
+    REQUIRE(gen_fb2["result"].contains("summary"));
+    CHECK(gen_fb2["result"]["summary"].value("areasRecognizedOnFly", 0) == 1);
 
     // T059/T060: Cyrillic case-insensitive duplicate font names fail syncState with 1139.
     json dup_cyr = proj_default;
@@ -597,7 +612,7 @@ TEST_CASE(
     REQUIRE(fast_err.contains("error"));
     CHECK(fast_err["error"].value("code", 0) == rpc::codes::kOcrPackNotTrainable);
 
-    // T059: Dangling / untrained "project:<fontId>" area references fall back safely without
+    // T059/T062: Dangling / untrained "project:<fontId>" area references fall back safely without
     // emitting a spurious languageIssue for "project:...".
     json dangling_proj = extra_fonts;
     dangling_proj["pages"][0]["areas"][0]["language"] = "project:pf_does_not_exist";
@@ -607,11 +622,29 @@ TEST_CASE(
     const json rec_dangling =
         fx.run_job("ocrProject.recognizeArea",
                    {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    INFO("rec_dangling: " << rec_dangling.dump());
     REQUIRE(rec_dangling.contains("result"));
-    if (rec_dangling["result"].contains("languageIssue") &&
-        rec_dangling["result"]["languageIssue"].is_object()) {
-        CHECK(rec_dangling["result"]["languageIssue"].value("code", "").rfind("project:", 0) != 0);
-    }
+    CHECK_FALSE(rec_dangling["result"].contains("languageIssue"));
+    REQUIRE(rec_dangling["result"].contains("recognition"));
+    REQUIRE(rec_dangling["result"]["recognition"].is_object());
+    CHECK(rec_dangling["result"]["recognition"].value("source", "") == "ocr");
+
+    // Untrained project font ("project:pf_fast", baseLanguage="deu") falls back to baseLanguage
+    // ("deu", which is disabled in settings) rather than reporting a spurious "project:pf_fast".
+    json untrained_proj = extra_fonts;
+    untrained_proj["defaultTrainedFontId"] = "";
+    untrained_proj["pages"][0]["areas"][0]["language"] = "project:pf_fast";
+    untrained_proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", untrained_proj}})
+                .contains("result"));
+    const json rec_untrained =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    INFO("rec_untrained: " << rec_untrained.dump());
+    REQUIRE(rec_untrained.contains("result"));
+    REQUIRE(rec_untrained["result"].contains("languageIssue"));
+    REQUIRE(rec_untrained["result"]["languageIssue"].is_object());
+    CHECK(rec_untrained["result"]["languageIssue"].value("code", "") == "deu");
 
     // T060: Verify saved .fb2ocr v3 ZIP uses DEFLATE (8) for fonts/*.traineddata and STORE (0)
     // for fonts/*/lines/*.png, and preserves raw compressed bytes across unchanged re-saves.
