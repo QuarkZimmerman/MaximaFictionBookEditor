@@ -3,6 +3,21 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.18 - unreleased
+
+### In short
+
+- Interactive multi-iteration OCR font training and custom project fonts inside Manual OCR mode
+- Export and install trained fonts for reuse across books in other projects
+- Actionable offline prompts for missing, disabled, and fast-only OCR language packs
+- Extended Scan Cleanup filters plus Global and Per-Project OCR word lists and substitution rules
+- Geometry-only Area Templates and .fb2ocr schema v3 with backward-compatible v2 loading
+
+### Added
+
+- **OCR Font Training, Accuracy Helpers, and Language Pack Prompts** (feature 027): work in
+  progress on branch `027-ocr-font-training`.
+
 ## 0.0.17 - 2026-12-20
 
 ### In short

@@ -82,6 +82,7 @@ ALLOWED: dict[str, str] = {
     "MIT-0": "",
     "BSD-2-Clause": "",
     "BSD-3-Clause": "",
+    "PCRE2-exception": "PCRE2 licence exception - permissive BSD-3-Clause exception, GPL-compatible",
     "BSD-style": "",
     "0BSD": "",
     "ISC": "",

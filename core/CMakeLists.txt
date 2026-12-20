@@ -11,6 +11,9 @@ find_package(unofficial-uwebsockets CONFIG REQUIRED)
 # OpenSSL (Linux/macOS), zlib and Threads are interface dependencies of the imported target;
 # the port pre-defines CURL_STATICLIB on the static triplets.
 find_package(CURL CONFIG REQUIRED)
+# Feature 027 (D2): PCRE2 (default-features: false, interpreter-only) for Unicode-safe,
+# backtracking-bounded post-OCR substitution regexes inside mfbe_core.
+find_package(pcre2 CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(JPEG REQUIRED)
 find_package(PNG REQUIRED)
@@ -106,6 +109,7 @@ target_link_libraries(mfbe_core
     sago::platform_folders
     unofficial::uwebsockets::uwebsockets
     CURL::libcurl
+    PCRE2::8BIT
     ZLIB::ZLIB
     JPEG::JPEG
     PNG::PNG
@@ -116,6 +120,8 @@ target_link_libraries(mfbe_core
     "${HUNSPELL_LIBRARY}")
 
 target_compile_definitions(mfbe_core
+  PRIVATE
+    PCRE2_CODE_UNIT_WIDTH=8
   PUBLIC
     $<$<BOOL:${MFBE_TEST_HOOKS}>:MFBE_TEST_HOOKS=1>
     MFBE_RESOURCES_SOURCE_DIR="${MFBE_RESOURCES_SOURCE_DIR}"
@@ -157,7 +163,7 @@ find_package(Leptonica CONFIG REQUIRED)
 find_package(Tesseract CONFIG REQUIRED)
 file(GLOB _mfbe_reader_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/pdf/reader/*.cpp")
 add_executable(mfbe-pdf-reader ${_mfbe_reader_sources})
-target_link_libraries(mfbe-pdf-reader PRIVATE mfbe::core PkgConfig::POPPLER Tesseract::libtesseract leptonica)
+target_link_libraries(mfbe-pdf-reader PRIVATE mfbe::core PkgConfig::POPPLER Tesseract::libtesseract_lstm_trainer Tesseract::libtesseract leptonica)
 target_include_directories(mfbe-pdf-reader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_target_properties(mfbe-pdf-reader PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

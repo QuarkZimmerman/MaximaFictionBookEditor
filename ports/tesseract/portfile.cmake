@@ -2,16 +2,18 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO tesseract-ocr/tesseract
     REF "${VERSION}"
-    SHA512 c1dd838f8c9cbba585d969c1c5edba52d1aa77dac2057775271f5bb8e22c0550f723d1de362e15263e2c540ae1175b08bff36c5a545dd5f84906c468036b4556
+    SHA512 127762c872744c567654937b6128330ba5615441a46ed538674bb5fa4a2769f2acd3e8f2515b037bbae30a3c9072fa325b948768250e18d631b67bd1b0238d82
     PATCHES
         fix_static_link_icu.patch
         fix-link-include-path.patch
         target-curl.diff
+        build-lstm-trainer.patch
 )
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES
         training-tools  BUILD_TRAINING_TOOLS
+        lstm-trainer    BUILD_LSTM_TRAINER
         curl            CMAKE_REQUIRE_FIND_PACKAGE_CURL
         libarchive      CMAKE_REQUIRE_FIND_PACKAGE_LibArchive
     INVERTED_FEATURES
@@ -117,5 +119,13 @@ file(INSTALL ${VIEWER_HEADER_FILES} DESTINATION "${CURRENT_PACKAGES_DIR}/include
 
 file(GLOB WORDREC_HEADER_FILES LIST_DIRECTORIES false "${SOURCE_PATH}/src/wordrec/*.h")
 file(INSTALL ${WORDREC_HEADER_FILES} DESTINATION "${CURRENT_PACKAGES_DIR}/include/tesseract/wordrec")
+
+if("lstm-trainer" IN_LIST FEATURES)
+    file(INSTALL
+        "${SOURCE_PATH}/src/training/common/ctc.h"
+        "${SOURCE_PATH}/src/training/common/networkbuilder.h"
+        "${SOURCE_PATH}/src/training/unicharset/lstmtrainer.h"
+        DESTINATION "${CURRENT_PACKAGES_DIR}/include/tesseract/training")
+endif()
 
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")

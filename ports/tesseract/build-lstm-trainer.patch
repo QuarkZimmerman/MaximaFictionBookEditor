@@ -1,0 +1,61 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -98,6 +98,7 @@
+ # see
+ # https://stackoverflow.com/questions/52653025/why-is-march-native-used-so-rarely
+ option(BUILD_TRAINING_TOOLS "Build training tools" ON)
++option(BUILD_LSTM_TRAINER "Build minimal zero-ICU LSTMTrainer static library" OFF)
+ option(BUILD_TESTS "Build tests" OFF)
+ option(USE_SYSTEM_GTEST "Use installed GoogleTest and GoogleMock for tests" OFF)
+ option(USE_SYSTEM_ICU "Use system ICU" OFF)
+@@ -976,6 +977,50 @@
+ if (MSVC AND BUILD_SHARED_LIBS)
+   install(FILES $<TARGET_PDB_FILE:libtesseract> DESTINATION bin OPTIONAL)
+ endif()
++if(BUILD_LSTM_TRAINER)
++  set(_mfbe_lstm_export_dir "${CMAKE_CURRENT_BINARY_DIR}/lstm_trainer_export")
++  file(MAKE_DIRECTORY "${_mfbe_lstm_export_dir}")
++  file(WRITE "${_mfbe_lstm_export_dir}/common_training_export.h"
++       "#pragma once\n#define TESS_COMMON_TRAINING_API\n")
++  file(WRITE "${_mfbe_lstm_export_dir}/unicharset_training_export.h"
++       "#pragma once\n#define TESS_UNICHARSET_TRAINING_API\n")
++  add_library(
++    libtesseract_lstm_trainer STATIC
++    src/training/common/ctc.cpp
++    src/training/common/networkbuilder.cpp
++    src/training/unicharset/lstmtrainer.cpp)
++  target_include_directories(
++    libtesseract_lstm_trainer
++    PRIVATE
++      "${_mfbe_lstm_export_dir}"
++      "${CMAKE_CURRENT_SOURCE_DIR}/src/training/common"
++      "${CMAKE_CURRENT_SOURCE_DIR}/src/training/unicharset"
++    INTERFACE
++      "$<INSTALL_INTERFACE:include/tesseract>"
++      "$<INSTALL_INTERFACE:include/tesseract/training>"
++      "$<INSTALL_INTERFACE:include/tesseract/arch>"
++      "$<INSTALL_INTERFACE:include/tesseract/ccmain>"
++      "$<INSTALL_INTERFACE:include/tesseract/ccstruct>"
++      "$<INSTALL_INTERFACE:include/tesseract/ccutil>"
++      "$<INSTALL_INTERFACE:include/tesseract/classify>"
++      "$<INSTALL_INTERFACE:include/tesseract/cutil>"
++      "$<INSTALL_INTERFACE:include/tesseract/dict>"
++      "$<INSTALL_INTERFACE:include/tesseract/lstm>"
++      "$<INSTALL_INTERFACE:include/tesseract/textord>"
++      "$<INSTALL_INTERFACE:include/tesseract/viewer>"
++      "$<INSTALL_INTERFACE:include/tesseract/wordrec>")
++  target_compile_definitions(
++    libtesseract_lstm_trainer
++    INTERFACE
++      TESS_COMMON_TRAINING_API=
++      TESS_UNICHARSET_TRAINING_API=)
++  target_link_libraries(libtesseract_lstm_trainer PUBLIC libtesseract)
++  install(
++    TARGETS libtesseract_lstm_trainer
++    EXPORT TesseractTargets
++    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
++    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
++endif()
+ install(
+   EXPORT TesseractTargets
+   NAMESPACE Tesseract::

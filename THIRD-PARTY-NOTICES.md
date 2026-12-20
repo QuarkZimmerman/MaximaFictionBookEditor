@@ -49,12 +49,13 @@ each copyright file) and in the npm registry; they are not repeated here.
 | nlohmann-json | 3.12.0 | MIT | `build/vcpkg_installed/<triplet>/share/nlohmann-json/copyright` |  |
 | openjpeg | 2.5.4 | BSD-2-Clause | `build/vcpkg_installed/<triplet>/share/openjpeg/copyright` | transitive dependency |
 | openssl | 3.6.5 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/openssl/copyright` | transitive dependency |
+| pcre2 | 10.50 | BSD-3-Clause WITH PCRE2-exception | `build/vcpkg_installed/<triplet>/share/pcre2/copyright` |  |
 | platform-folders | 4.3.0 | MIT | `build/vcpkg_installed/<triplet>/share/platform-folders/copyright` |  |
 | poppler | 26.4.0 | GPL-2.0-or-later | `build/vcpkg_installed/<triplet>/share/poppler/copyright` | copyleft: used under GPL-3.0 |
 | spdlog | 1.17.0 | MIT | `build/vcpkg_installed/<triplet>/share/spdlog/copyright` |  |
 | stb | 2026-08-02 | Unlicense AND MIT | `build/vcpkg_installed/<triplet>/share/stb/copyright` |  |
 | stduuid | 1.2.3 | MIT | `build/vcpkg_installed/<triplet>/share/stduuid/copyright` |  |
-| tesseract | 5.5.4 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/tesseract/copyright` |  |
+| tesseract | 5.5.6 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/tesseract/copyright` |  |
 | tiff | 4.7.2 | libtiff | `build/vcpkg_installed/<triplet>/share/tiff/copyright` |  |
 | usockets | 0.8.8 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/usockets/copyright` | transitive dependency |
 | uwebsockets | 20.81.0 | Apache-2.0 AND MIT | `build/vcpkg_installed/<triplet>/share/uwebsockets/copyright` |  |
@@ -335,6 +336,7 @@ ship with the Linux packages only (resources/certs/, refreshed by tools/refresh-
 | BSD-2-Clause AND libpng-2.0 | 1 |
 | BSD-3-Clause AND IJG | 1 |
 | BSD-3-Clause AND ISC AND curl | 1 |
+| BSD-3-Clause WITH PCRE2-exception | 1 |
 | BSD-style | 1 |
 | Bitstream-Vera | 1 |
 | CC0-1.0 | 1 |
