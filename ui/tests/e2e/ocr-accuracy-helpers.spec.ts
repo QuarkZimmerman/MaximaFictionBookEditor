@@ -106,6 +106,19 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
   });
 
+  test.afterEach(async ({ core }) => {
+    if (!core.hasCore) return;
+    await core.rpc('ocrAccuracy.saveGlobal', { words: [], rules: [] }).catch(() => {});
+    const listed = await core
+      .rpc<{ templates?: Array<{ id: string; name: string }> }>('ocrTemplates.list')
+      .catch(() => ({ templates: [] }));
+    for (const tpl of listed.templates ?? []) {
+      if (tpl.name === 'Geometry Only Layout') {
+        await core.rpc('ocrTemplates.delete', { id: tpl.id }).catch(() => {});
+      }
+    }
+  });
+
   test('Extended Scan Cleanup, Global + Project Accuracy Rules, Verification Pane shortcuts, Apply to Unedited, and Geometry-Only Templates', async ({
     core,
     page,

@@ -221,6 +221,10 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(page.getByTestId('menu-edit-undo')).toBeDisabled();
       await page.keyboard.press('Escape');
     } finally {
+      await core
+        .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
+        .catch(() => {});
+      await core.rpc('ocr.list').catch(() => {});
       rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -412,6 +416,10 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-tb-area-recognize').click();
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
     } finally {
+      await core
+        .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
+        .catch(() => {});
+      await core.rpc('ocr.list').catch(() => {});
       rmSync(tmp, { recursive: true, force: true });
     }
   });

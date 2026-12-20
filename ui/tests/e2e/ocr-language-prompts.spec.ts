@@ -10,7 +10,7 @@
  * - Automatic PDF OCR import staying strictly hands-off (zero language pack popups).
  */
 
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,7 +115,12 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
     page,
   }) => {
     const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-027-us3-'));
+    const customOcrDir = path.join(tmp, 'ocr');
+    mkdirSync(customOcrDir, { recursive: true });
     try {
+      await core.rpc('settings.set', {
+        patch: { ocr: { folder: customOcrDir, enabledLanguages: ['eng', 'rus'] } },
+      });
       const importableHeb = path.join(tmp, 'heb.traineddata');
       copyFileSync(path.join(BUNDLED_OCR, 'eng.traineddata'), importableHeb);
 
@@ -240,6 +245,10 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       await pdfImportDone(page, beforeAuto, 45_000);
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
     } finally {
+      await core
+        .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
+        .catch(() => {});
+      await core.rpc('ocr.list').catch(() => {});
       rmSync(tmp, { recursive: true, force: true });
     }
   });
