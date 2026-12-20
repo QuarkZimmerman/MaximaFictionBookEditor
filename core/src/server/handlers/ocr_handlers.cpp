@@ -118,6 +118,9 @@ void enable_language_and_broadcast(Services& services, rpc::RpcContext& ctx,
 void register_ocr_handlers(rpc::RpcRouter& router, Services& services) {
     router.add_method("ocr.report", [&services](const json&, rpc::RpcContext&) {
         services.refresh_layers();
+        // Refresh active Manual OCR workers so manually dropped or replaced packs in the OCR
+        // folder take effect immediately after Re-check / Refresh without restarting the session.
+        services.ocr_projects.notify_ocr_settings_changed(build_ocr_reader_options(services));
         const std::string custom = services.settings.get_string("ocr.folder");
         return ocr::to_json(ocr::build_catalog(services.layers, custom));
     });
@@ -239,8 +242,8 @@ void register_ocr_handlers(rpc::RpcRouter& router, Services& services) {
             }
         }
         std::string base_lang = language;
-        if (const auto us = base_lang.find('_'); us != std::string::npos && us > 0) {
-            base_lang.resize(us);
+        if (const auto sep = base_lang.find_first_of("_.-"); sep != std::string::npos && sep > 0) {
+            base_lang.resize(sep);
         }
         const auto res =
             ocr_project::apply_substitution_rules(sample_text, rules, language, base_lang);

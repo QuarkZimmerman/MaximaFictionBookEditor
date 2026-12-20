@@ -443,6 +443,27 @@ void InteractiveOcrEngine::clear_caches() {
 
 void InteractiveOcrEngine::reconfigure(OcrOptions options) {
     clear_caches();
+    // Clear previously staged `.traineddata` copies so mid-session imports/overrides (e.g.
+    // replacing a bundled fast pack with tessdata_best or reinstalling a custom font) are
+    // re-staged fresh instead of being skipped by stage_file()'s exists() check. Preserve
+    // `words_*.txt` staged by core handlers. Collect paths before removing to avoid mutating the
+    // directory while iterating.
+    const auto tess_dir = out_folder_ / "tessdata";
+    std::error_code ec;
+    if (std::filesystem::is_directory(tess_dir, ec)) {
+        std::vector<std::filesystem::path> stale;
+        for (const auto& entry : std::filesystem::directory_iterator(tess_dir, ec)) {
+            std::error_code item_ec;
+            if ((entry.is_regular_file(item_ec) || entry.is_symlink(item_ec)) &&
+                entry.path().extension() == ".traineddata") {
+                stale.push_back(entry.path());
+            }
+        }
+        for (const auto& p : stale) {
+            std::error_code rm_ec;
+            std::filesystem::remove(p, rm_ec);
+        }
+    }
     options_ = std::move(options);
     options_.enabled = true;
 }

@@ -193,7 +193,20 @@ void resolve_project_font_for_area(const ocr_project::OcrProjectDocument& projec
         }
     };
     if (effective_lang_out.rfind("project:", 0) == 0) {
-        resolve_font(effective_lang_out.substr(8));
+        const std::string fid = effective_lang_out.substr(8);
+        resolve_font(fid);
+        if (font_path_out.empty()) {
+            // Fall back cleanly if the referenced project font is missing or untrained so the
+            // worker never reports a spurious missing pack named "project:<fontId>".
+            std::string fallback = "auto";
+            for (const auto& f : project.trained_fonts) {
+                if (f.id == fid && !f.base_language.empty()) {
+                    fallback = f.base_language;
+                    break;
+                }
+            }
+            effective_lang_out = std::move(fallback);
+        }
     } else if ((effective_lang_out.empty() || effective_lang_out == "auto") &&
                !project.default_trained_font_id.empty()) {
         resolve_font(project.default_trained_font_id);
@@ -303,8 +316,9 @@ std::string resolve_area_user_words_path(const ocr_project::OcrGlobalAccuracyCon
         active_hint = effective_lang;
         if (base_hint.empty()) {
             base_hint = effective_lang;
-            if (const auto us = base_hint.find('_'); us != std::string::npos && us > 0) {
-                base_hint.resize(us);
+            if (const auto sep = base_hint.find_first_of("_.-");
+                sep != std::string::npos && sep > 0) {
+                base_hint.resize(sep);
             }
         }
     }
@@ -3693,91 +3707,92 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     {"report", ocr::to_json(report)}};
     });
 
-    router.add_method("ocrProject.applySubstitutionRules", [&services](const json& params,
-                                                                       rpc::RpcContext&) {
-        auto session = require_session(services, params);
-        std::set<std::string> filter_pages;
-        if (params.contains("pageIds") && params["pageIds"].is_array()) {
-            for (const auto& item : params["pageIds"]) {
-                if (item.is_string() && !item.get<std::string>().empty()) {
-                    filter_pages.insert(item.get<std::string>());
+    router.add_method(
+        "ocrProject.applySubstitutionRules", [&services](const json& params, rpc::RpcContext&) {
+            auto session = require_session(services, params);
+            std::set<std::string> filter_pages;
+            if (params.contains("pageIds") && params["pageIds"].is_array()) {
+                for (const auto& item : params["pageIds"]) {
+                    if (item.is_string() && !item.get<std::string>().empty()) {
+                        filter_pages.insert(item.get<std::string>());
+                    }
                 }
             }
-        }
-        std::set<std::string> filter_areas;
-        if (params.contains("areaIds") && params["areaIds"].is_array()) {
-            for (const auto& item : params["areaIds"]) {
-                if (item.is_string() && !item.get<std::string>().empty()) {
-                    filter_areas.insert(item.get<std::string>());
+            std::set<std::string> filter_areas;
+            if (params.contains("areaIds") && params["areaIds"].is_array()) {
+                for (const auto& item : params["areaIds"]) {
+                    if (item.is_string() && !item.get<std::string>().empty()) {
+                        filter_areas.insert(item.get<std::string>());
+                    }
                 }
             }
-        }
 
-        const auto global_acc = services.ocr_accuracy.load();
-        ocr_project::OcrProjectDocument project = session->project_snapshot();
+            const auto global_acc = services.ocr_accuracy.load();
+            ocr_project::OcrProjectDocument project = session->project_snapshot();
 
-        int updated_areas = 0;
-        int updated_pages = 0;
-        for (auto& page : project.pages) {
-            if (!filter_pages.empty() && filter_pages.count(page.id) == 0) {
-                continue;
-            }
-            bool page_changed = false;
-            for (auto& area : page.areas) {
-                if (area.type != "text" && area.type != "notes") {
+            int updated_areas = 0;
+            int updated_pages = 0;
+            for (auto& page : project.pages) {
+                if (!filter_pages.empty() && filter_pages.count(page.id) == 0) {
                     continue;
                 }
-                if (!filter_areas.empty() && filter_areas.count(area.id) == 0) {
-                    continue;
-                }
-                // Preserve user-edited recognized text untouched (FR-023).
-                if (!area.recognition.has_value() || area.recognition->user_edited) {
-                    continue;
-                }
-                std::string eff_lang;
-                std::string font_path;
-                std::string font_base;
-                resolve_project_font_for_area(project, session->scratch_dir(), area.language,
-                                              eff_lang, font_path, font_base);
-                std::string active_lang = eff_lang;
-                std::string base_lang = font_base;
-                if (active_lang.rfind("project:", 0) == 0) {
-                    active_lang = base_lang;
-                } else if (active_lang.empty() || active_lang == "auto") {
-                    // Map stored FB2 ISO detected_lang (e.g. "ru" -> "rus") when area is Auto.
-                    active_lang = area.recognition->detected_lang;
-                    for (const auto& kp : ocr::known_language_packs()) {
-                        if (kp.fb2_lang == active_lang) {
-                            active_lang = kp.code;
-                            base_lang = kp.code;
-                            break;
+                bool page_changed = false;
+                for (auto& area : page.areas) {
+                    if (area.type != "text" && area.type != "notes") {
+                        continue;
+                    }
+                    if (!filter_areas.empty() && filter_areas.count(area.id) == 0) {
+                        continue;
+                    }
+                    // Preserve user-edited recognized text untouched (FR-023).
+                    if (!area.recognition.has_value() || area.recognition->user_edited) {
+                        continue;
+                    }
+                    std::string eff_lang;
+                    std::string font_path;
+                    std::string font_base;
+                    resolve_project_font_for_area(project, session->scratch_dir(), area.language,
+                                                  eff_lang, font_path, font_base);
+                    std::string active_lang = eff_lang;
+                    std::string base_lang = font_base;
+                    if (active_lang.rfind("project:", 0) == 0) {
+                        active_lang = base_lang;
+                    } else if (active_lang.empty() || active_lang == "auto") {
+                        // Map stored FB2 ISO detected_lang (e.g. "ru" -> "rus") when area is Auto.
+                        active_lang = area.recognition->detected_lang;
+                        for (const auto& kp : ocr::known_language_packs()) {
+                            if (kp.fb2_lang == active_lang) {
+                                active_lang = kp.code;
+                                base_lang = kp.code;
+                                break;
+                            }
+                        }
+                    } else if (base_lang.empty()) {
+                        base_lang = active_lang;
+                        if (const auto sep = base_lang.find_first_of("_.-");
+                            sep != std::string::npos && sep > 0) {
+                            base_lang.resize(sep);
                         }
                     }
-                } else if (base_lang.empty()) {
-                    base_lang = active_lang;
-                    if (const auto us = base_lang.find('_'); us != std::string::npos && us > 0) {
-                        base_lang.resize(us);
+                    const std::string before = area.recognition->text;
+                    apply_effective_substitutions_to_recognition(
+                        *area.recognition, global_acc, project.accuracy, active_lang, base_lang);
+                    if (area.recognition->text != before) {
+                        ++updated_areas;
+                        page_changed = true;
                     }
                 }
-                const std::string before = area.recognition->text;
-                apply_effective_substitutions_to_recognition(
-                    *area.recognition, global_acc, project.accuracy, active_lang, base_lang);
-                if (area.recognition->text != before) {
-                    ++updated_areas;
-                    page_changed = true;
+                if (page_changed) {
+                    ++updated_pages;
                 }
             }
-            if (page_changed) {
-                ++updated_pages;
+            if (updated_areas > 0) {
+                session->update_project(project);
             }
-        }
-        if (updated_areas > 0) {
-            session->update_project(project);
-        }
-        return json{{"updatedAreas", updated_areas},
-                    {"updatedPages", updated_pages},
-                    {"project", ocr_project::to_json(project)}};
-    });
+            return json{{"updatedAreas", updated_areas},
+                        {"updatedPages", updated_pages},
+                        {"project", ocr_project::to_json(project)}};
+        });
 
     // -------------------------------------------------------------------------
     // Cross-Project Templates Library (`ocrTemplates.*`)

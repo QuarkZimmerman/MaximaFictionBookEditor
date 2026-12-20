@@ -619,6 +619,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
     // training line PNG snapshots (<= 4 MiB, PNG magic) declared in schema v3 archives.
     std::map<std::string, fs::path> extracted_fonts;
     std::map<std::string, fs::path> extracted_training_lines;
+    std::set<std::string> declared_font_entries;
     for (const auto& font : parsed.project.trained_fonts) {
         if (font.has_model && !font.model_entry.empty()) {
             if (has_unsafe_entry_name(font.model_entry) ||
@@ -627,6 +628,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
                 res.error = "project.xml declares unsafe trained font path: " + font.model_entry;
                 return res;
             }
+            declared_font_entries.insert(font.model_entry);
             const auto fit = by_name.find(font.model_entry);
             if (fit == by_name.end()) {
                 cleanup_extracted();
@@ -665,6 +667,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
                 res.error = "project.xml declares unsafe training line path: " + line.image_entry;
                 return res;
             }
+            declared_font_entries.insert(line.image_entry);
             const auto lit = by_name.find(line.image_entry);
             if (lit == by_name.end()) {
                 cleanup_extracted();
@@ -694,6 +697,17 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
                 return res;
             }
             extracted_training_lines[font.id + "/" + line.id] = dst_line;
+        }
+    }
+
+    // Reject any undeclared `fonts/` archive entry absent from project.xml.
+    for (const auto& [entry_name, rec] : by_name) {
+        (void)rec;
+        if (entry_name.rfind("fonts/", 0) == 0 && !entry_name.empty() && entry_name.back() != '/' &&
+            !declared_font_entries.contains(entry_name)) {
+            cleanup_extracted();
+            res.error = "archive contains undeclared fonts/ entry: " + entry_name;
+            return res;
         }
     }
 

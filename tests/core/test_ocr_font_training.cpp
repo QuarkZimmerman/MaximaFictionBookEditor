@@ -12,11 +12,13 @@
 #include <mfbe/images.hpp>
 #include <mfbe/ocr.hpp>
 #include <mfbe/ocr_project.hpp>
+#include <mfbe/streaming_zip_writer.hpp>
 #include <mfbe/utf8_paths.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -521,5 +523,300 @@ TEST_CASE(
     }
     CHECK(found_custom);
 
+    // T060: Recognize with explicit `"project:pf_book"` and via Project Default (`"auto"`), then
+    // verify `ocrProject.generateFb2` shares the project-font path cleanly.
+    const json reloaded_proj = applied2["result"]["project"];
+    const std::string area1_id = reloaded_proj["pages"][0]["areas"][0]["id"].get<std::string>();
+    json explicit_proj = reloaded_proj;
+    explicit_proj["pages"][0]["areas"][0]["language"] = "project:pf_book";
+    explicit_proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", explicit_proj}})
+                .contains("result"));
+    const json rec_explicit =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    REQUIRE(rec_explicit.contains("result"));
+
+    json proj_default = reloaded_proj;
+    proj_default["defaultTrainedFontId"] = "pf_book";
+    proj_default["pages"][0]["areas"][0]["language"] = "auto";
+    proj_default["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", proj_default}})
+                .contains("result"));
+    const json rec_default =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    REQUIRE(rec_default.contains("result"));
+
+    // Clear recognition so generateFb2 exercises on-the-fly project-font OCR.
+    proj_default["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", proj_default}})
+                .contains("result"));
+    const json gen_fb2 = fx.run_job("ocrProject.generateFb2", {{"sessionId", sid2}});
+    REQUIRE(gen_fb2.contains("result"));
+    CHECK_FALSE(gen_fb2["result"].value("docId", "").empty());
+
+    // T059/T060: Cyrillic case-insensitive duplicate font names fail syncState with 1139.
+    json dup_cyr = proj_default;
+    dup_cyr["trainedFonts"].push_back(
+        {{"id", "pf_cyr_1"}, {"name", "Шрифт"}, {"baseLanguage", "rus"}, {"hasModel", false}});
+    dup_cyr["trainedFonts"].push_back(
+        {{"id", "pf_cyr_2"}, {"name", "шрифт"}, {"baseLanguage", "rus"}, {"hasModel", false}});
+    const json cyr_err =
+        fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", dup_cyr}});
+    REQUIRE(cyr_err.contains("error"));
+    CHECK(cyr_err["error"].value("code", 0) == rpc::codes::kOcrFontNameConflict);
+
+    // T060: trainFont with < 10 confirmed lines returns 1140 kOcrTrainingInvalid, and fast-only
+    // base pack (`deu`) returns 1136 kOcrPackNotTrainable.
+    json extra_fonts = proj_default;
+    extra_fonts["trainedFonts"].push_back(
+        {{"id", "pf_few"}, {"name", "Few Lines"}, {"baseLanguage", "eng"}, {"hasModel", false}});
+    json fast_samples = json::array();
+    for (int i = 0; i < 10; ++i) {
+        fast_samples.push_back(reloaded_proj["trainedFonts"][0]["samples"][i]);
+    }
+    extra_fonts["trainedFonts"].push_back({{"id", "pf_fast"},
+                                           {"name", "Fast Pack Font"},
+                                           {"baseLanguage", "deu"},
+                                           {"hasModel", false},
+                                           {"samples", fast_samples}});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", extra_fonts}})
+                .contains("result"));
+    const json few_err = fx.run_job("ocrProject.trainFont", {{"sessionId", sid2},
+                                                             {"fontId", "pf_few"},
+                                                             {"startFrom", "base"},
+                                                             {"preset", "quick"}});
+    REQUIRE(few_err.contains("error"));
+    CHECK(few_err["error"].value("code", 0) == rpc::codes::kOcrTrainingInvalid);
+
+    const json fast_err = fx.run_job("ocrProject.trainFont", {{"sessionId", sid2},
+                                                              {"fontId", "pf_fast"},
+                                                              {"startFrom", "base"},
+                                                              {"preset", "quick"}});
+    REQUIRE(fast_err.contains("error"));
+    CHECK(fast_err["error"].value("code", 0) == rpc::codes::kOcrPackNotTrainable);
+
+    // T059: Dangling / untrained "project:<fontId>" area references fall back safely without
+    // emitting a spurious languageIssue for "project:...".
+    json dangling_proj = extra_fonts;
+    dangling_proj["pages"][0]["areas"][0]["language"] = "project:pf_does_not_exist";
+    dangling_proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", dangling_proj}})
+                .contains("result"));
+    const json rec_dangling =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    REQUIRE(rec_dangling.contains("result"));
+    if (rec_dangling["result"].contains("languageIssue") &&
+        rec_dangling["result"]["languageIssue"].is_object()) {
+        CHECK(rec_dangling["result"]["languageIssue"].value("code", "").rfind("project:", 0) != 0);
+    }
+
+    // T060: Verify saved .fb2ocr v3 ZIP uses DEFLATE (8) for fonts/*.traineddata and STORE (0)
+    // for fonts/*/lines/*.png, and preserves raw compressed bytes across unchanged re-saves.
+    auto read_cd = [](const fs::path& zip_path) {
+        std::ifstream in(zip_path, std::ios::binary);
+        REQUIRE(in.good());
+        return archive::read_source_central_directory(
+            in, fs::file_size(zip_path), platform::utf8_from_path(zip_path));
+    };
+    const auto cd1 = read_cd(v3_path);
+    bool saw_font_deflate = false;
+    bool saw_line_store = false;
+    std::uint32_t font_crc_before = 0;
+    for (const auto& rec : cd1) {
+        if (rec.raw_name == "fonts/pf_book.traineddata") {
+            CHECK(rec.method == 8);
+            saw_font_deflate = true;
+            font_crc_before = rec.crc32;
+        }
+        if (rec.raw_name.rfind("fonts/pf_book/lines/", 0) == 0 && rec.raw_name.ends_with(".png")) {
+            CHECK(rec.method == 0);
+            saw_line_store = true;
+        }
+    }
+    CHECK(saw_font_deflate);
+    CHECK(saw_line_store);
+    const fs::path resaved_path = work.path() / "resaved-v3.fb2ocr";
+    REQUIRE(fx.run_job("ocrProject.save",
+                       {{"sessionId", sid2}, {"path", platform::utf8_from_path(resaved_path)}})
+                .contains("result"));
+    const auto cd2 = read_cd(resaved_path);
+    std::uint32_t font_crc_cd2 = 0;
+    std::uint64_t font_comp_cd2 = 0;
+    for (const auto& rec : cd2) {
+        if (rec.raw_name == "fonts/pf_book.traineddata") {
+            CHECK(rec.method == 8);
+            CHECK(rec.crc32 != 0);
+            font_crc_cd2 = rec.crc32;
+            font_comp_cd2 = rec.compressed_size;
+        }
+    }
+    CHECK(font_crc_cd2 != 0);
+    // Saving a second time without modifying the model exercises CRC-verified raw pass-through.
+    const fs::path passthrough_path = work.path() / "resaved-v3-passthrough.fb2ocr";
+    REQUIRE(fx.run_job("ocrProject.save",
+                       {{"sessionId", sid2}, {"path", platform::utf8_from_path(passthrough_path)}})
+                .contains("result"));
+    const auto cd3 = read_cd(passthrough_path);
+    bool saw_passthrough_font = false;
+    for (const auto& rec : cd3) {
+        if (rec.raw_name == "fonts/pf_book.traineddata") {
+            CHECK(rec.method == 8);
+            CHECK(rec.crc32 == font_crc_cd2);
+            CHECK(rec.compressed_size == font_comp_cd2);
+            saw_passthrough_font = true;
+        }
+    }
+    CHECK(saw_passthrough_font);
+    (void)font_crc_before;
+
     fx.call("ocrProject.close", {{"sessionId", sid2}});
+}
+
+TEST_CASE("T055/T060: .fb2ocr v3 rejects undeclared fonts/ entries and corrupt font/line assets",
+          "[ocr][font-training][archive][027]") {
+    test::TempDir dir{"mfbe-ocr-v3-hostile"};
+    // Minimal 1x1 PNG bytes.
+    static constexpr unsigned char kTinyPng[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+        0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+        0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78,
+        0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d,
+        0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+    const std::string png_bytes(reinterpret_cast<const char*>(kTinyPng), sizeof(kTinyPng));
+
+    auto write_zip = [&](const fs::path& out,
+                         const std::vector<std::pair<std::string, std::string>>& entries) {
+        archive::StreamingZipWriter zw(out, platform::utf8_from_path(out));
+        for (const auto& [name, content] : entries) {
+            zw.write_memory_entry(name, false, content);
+        }
+        zw.finish();
+    };
+
+    const std::string base_v3_xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "source-name=\"doc.pdf\">\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "</fb2ocr-project>\n";
+
+    // 1. Undeclared fonts/ entry absent from project.xml must be rejected (T055).
+    const fs::path undeclared_zip = dir.path() / "undeclared-font.fb2ocr";
+    write_zip(undeclared_zip, {{"project.xml", base_v3_xml},
+                               {"pages/p1.png", png_bytes},
+                               {"fonts/sneaky.traineddata", "not-declared"}});
+    const auto res_undeclared =
+        open_ocr_project_archive(undeclared_zip, dir.path() / "out_undeclared");
+    CHECK_FALSE(res_undeclared.ok);
+    CHECK(res_undeclared.error.find("undeclared fonts/") != std::string::npos);
+
+    // 2. Corrupt embedded .traineddata must be rejected (T060).
+    const std::string bad_font_xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "source-name=\"doc.pdf\">\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "  <trained-fonts><font id=\"pf_bad\" name=\"Bad\" base-language=\"eng\" "
+        "model-entry=\"fonts/pf_bad.traineddata\" iteration=\"1\"/></trained-fonts>\n"
+        "</fb2ocr-project>\n";
+    const fs::path corrupt_font_zip = dir.path() / "corrupt-font.fb2ocr";
+    write_zip(corrupt_font_zip, {{"project.xml", bad_font_xml},
+                                 {"pages/p1.png", png_bytes},
+                                 {"fonts/pf_bad.traineddata", "CORRUPT_HEADER"}});
+    const auto res_bad_font = open_ocr_project_archive(corrupt_font_zip, dir.path() / "out_font");
+    CHECK_FALSE(res_bad_font.ok);
+
+    // 3. Non-PNG training line snapshot must be rejected (T060).
+    const std::string bad_line_xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "source-name=\"doc.pdf\">\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "  <trained-fonts><font id=\"pf_ln\" name=\"BadLine\" base-language=\"eng\">"
+        "<samples><line id=\"ln_1\" page-id=\"p1\" area-id=\"\" x=\"0\" y=\"0\" w=\"0.5\" "
+        "h=\"0.1\" image-entry=\"fonts/pf_ln/lines/ln_1.png\" status=\"confirmed\">"
+        "<text>abc</text></line></samples></font></trained-fonts>\n"
+        "</fb2ocr-project>\n";
+    const fs::path corrupt_line_zip = dir.path() / "corrupt-line.fb2ocr";
+    write_zip(corrupt_line_zip, {{"project.xml", bad_line_xml},
+                                 {"pages/p1.png", png_bytes},
+                                 {"fonts/pf_ln/lines/ln_1.png", "NOT_A_PNG"}});
+    const auto res_bad_line = open_ocr_project_archive(corrupt_line_zip, dir.path() / "out_line");
+    CHECK_FALSE(res_bad_line.ok);
+}
+
+TEST_CASE("T052: mid-session pack replacement clears staged tessdata and re-stages fresh pack",
+          "[ocr][font-training][rpc][027]") {
+    FontTrainingRpcFixture fx;
+    test::TempDir work{"mfbe-ocr-restage"};
+    const fs::path custom_ocr_dir = work.path() / "ocr";
+    fs::create_directories(custom_ocr_dir);
+
+    REQUIRE(fx.call("settings.set",
+                    {{"patch",
+                      {{"ocr",
+                        {{"folder", platform::utf8_from_path(custom_ocr_dir)},
+                         {"enabledLanguages", json::array({"eng", "rus"})}}}}}})
+                .contains("result"));
+
+    const json created = fx.run_job(
+        "ocrProject.createFromPdf",
+        {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    json proj = created["result"]["project"];
+    const std::string p1_id = proj["pages"][0]["id"].get<std::string>();
+    proj["pages"][0]["areas"] = json::array({
+        {{"id", "a_restage"},
+         {"type", "text"},
+         {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.9}, {"h", 0.4}}},
+         {"order", 1},
+         {"language", "eng"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // First recognize stages bundled compact fast-only `eng.traineddata` into worker scratch.
+    REQUIRE(fx.run_job("ocrProject.recognizeArea",
+                       {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_restage"}})
+                .contains("result"));
+
+    auto find_staged_eng = [&]() -> fs::path {
+        std::error_code ec;
+        for (const auto& entry : fs::recursive_directory_iterator(fx.data.path(), ec)) {
+            if (entry.is_regular_file(ec) && entry.path().filename() == "eng.traineddata" &&
+                entry.path().parent_path().filename() == "tessdata") {
+                return entry.path();
+            }
+        }
+        return {};
+    };
+
+    const fs::path staged_before = find_staged_eng();
+    REQUIRE_FALSE(staged_before.empty());
+    CHECK_FALSE(ocr::inspect_traineddata_capability(staged_before).trainable);
+
+    // Drop a freshly synthesized trainable `eng.traineddata` directly into custom_ocr_dir and call
+    // `ocr.report` (simulating manual folder placement + Re-check / Refresh).
+    synthesize_trainable_pack(bundled_ocr_pack("eng.traineddata"),
+                              custom_ocr_dir / "eng.traineddata");
+    const json rep = fx.call("ocr.report");
+    REQUIRE(rep.contains("result"));
+    CHECK_FALSE(fs::exists(staged_before));
+
+    // Re-recognize in the SAME live session -> staged tessdata must now contain the trainable pack!
+    const json rec2 = fx.run_job("ocrProject.recognizeArea",
+                                 {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_restage"}});
+    REQUIRE(rec2.contains("result"));
+    const fs::path staged_after = find_staged_eng();
+    REQUIRE_FALSE(staged_after.empty());
+    CHECK(ocr::inspect_traineddata_capability(staged_after).trainable);
+
+    fx.call("ocrProject.close", {{"sessionId", sid}});
 }

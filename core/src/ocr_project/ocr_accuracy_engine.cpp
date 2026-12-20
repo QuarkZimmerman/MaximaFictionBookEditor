@@ -41,6 +41,17 @@ std::string trim_copy(std::string_view s) {
     return std::string(s.substr(a, b - a));
 }
 
+bool code_matches_scope(std::string_view code, std::string_view scope) {
+    if (code == scope) {
+        return true;
+    }
+    if (code.size() > scope.size() && code.rfind(scope, 0) == 0) {
+        const char sep = code[scope.size()];
+        return sep == '_' || sep == '-' || sep == '.';
+    }
+    return false;
+}
+
 bool language_matches_scope(std::string_view scope, std::string_view active_language,
                             std::string_view base_language) {
     const std::string sc = lower_ascii(trim_copy(scope));
@@ -52,15 +63,11 @@ bool language_matches_scope(std::string_view scope, std::string_view active_lang
     if (act.empty() && base.empty()) {
         return true;
     }
-    if (!act.empty()) {
-        if (act == sc || act.rfind(sc + "_", 0) == 0) {
-            return true;
-        }
+    if (!act.empty() && code_matches_scope(act, sc)) {
+        return true;
     }
-    if (!base.empty()) {
-        if (base == sc || base.rfind(sc + "_", 0) == 0) {
-            return true;
-        }
+    if (!base.empty() && code_matches_scope(base, sc)) {
+        return true;
     }
     return false;
 }

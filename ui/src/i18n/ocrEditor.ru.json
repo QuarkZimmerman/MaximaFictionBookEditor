@@ -464,6 +464,8 @@
     },
     "errors": {
       "openFailed": "Не удалось открыть проект OCR «{{path}}»: {{reason}}",
+      "unsupportedNewerVersion": "Не удалось открыть проект OCR «{{path}}»: версия формата {{version}} новее поддерживаемой этой версией Maxima Fiction Book Editor (максимальная поддерживаемая версия — {{max}}). Обновите редактор, чтобы открыть этот проект.",
+      "unsupportedLegacyVersion": "Не удалось открыть проект OCR «{{path}}»: предварительная версия формата {{version}} больше не поддерживается.",
       "saveFailed": "Не удалось сохранить проект OCR «{{path}}»: {{reason}}",
       "recognizeFailed": "Ошибка распознавания: {{reason}}",
       "generateFailed": "Не удалось создать FB2: {{reason}}",

@@ -582,7 +582,7 @@ describe('T044 & T045 — OcrAccuracyDialog (Global & Project modes) and Verific
           id: 'gsr_conflict',
           find: 'rn',
           replace: 'm',
-          matchCase: false,
+          matchCase: true,
           regex: false,
           enabled: true,
           language: 'all',
@@ -591,7 +591,7 @@ describe('T044 & T045 — OcrAccuracyDialog (Global & Project modes) and Verific
           id: 'gsr_keep',
           find: ',,',
           replace: '„',
-          matchCase: false,
+          matchCase: true,
           regex: false,
           enabled: true,
           language: 'all',
@@ -702,8 +702,9 @@ describe('T044 & T045 — OcrAccuracyDialog (Global & Project modes) and Verific
         .getAttribute('data-overridden'),
     ).toBe('false');
 
-    // Add a project rule with same (find="rn", matchCase=false, regex=false) -> overrides gsr_conflict!
+    // Add a project rule with default matchCase=true (find="rn", regex=false) -> overrides gsr_conflict!
     await user.click(screen.getByTestId('ocr-accuracy-add-rule'));
+    expect(screen.getByTestId('ocr-accuracy-rule-case-0')).toBeChecked();
     await user.type(screen.getByTestId('ocr-accuracy-rule-find-0'), 'rn');
     await user.type(screen.getByTestId('ocr-accuracy-rule-replace-0'), 'n');
 

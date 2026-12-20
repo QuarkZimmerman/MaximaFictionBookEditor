@@ -42,7 +42,7 @@ PresetConfig preset_config(const std::string& preset) {
         return {150, 0.0005};
     }
     if (preset == "thorough") {
-        return {700, 0.0003};
+        return {600, 0.0003};
     }
     return {350, 0.0005};
 }

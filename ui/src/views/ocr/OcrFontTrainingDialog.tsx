@@ -399,7 +399,14 @@ export function OcrFontTrainingDialog({
       setValidationResult(null);
       setStartFromChoice('base');
     } catch (error) {
-      setErrorText(t('ocrTraining.trainer.errorForkFailed', { reason: errorDetail(error) }));
+      setErrorText(
+        t(
+          forkFromFontId
+            ? 'ocrTraining.trainer.errorForkFailed'
+            : 'ocrTraining.trainer.errorCreateFailed',
+          { reason: errorDetail(error) },
+        ),
+      );
     } finally {
       if (mountedRef.current) setBusyAction(null);
     }
@@ -608,6 +615,30 @@ export function OcrFontTrainingDialog({
           return { ...line, status: nextStatus };
         }),
       { label: t('ocrTraining.trainer.lineExcludeButton') },
+    );
+  };
+
+  const handleMoveLine = (lineId: string, delta: -1 | 1) => {
+    if (!activeFont) return;
+    workspace.updateFontSamples(
+      activeFont.id,
+      (prev) => {
+        const pos = prev.findIndex((line) => line.id === lineId);
+        const target = pos + delta;
+        if (pos < 0 || target < 0 || target >= prev.length) return prev;
+        const next = prev.slice();
+        const item = next[pos]!;
+        next[pos] = next[target]!;
+        next[target] = item;
+        return next;
+      },
+      {
+        label: t(
+          delta < 0
+            ? 'ocrTraining.trainer.lineMoveUpButton'
+            : 'ocrTraining.trainer.lineMoveDownButton',
+        ),
+      },
     );
   };
 
@@ -1664,6 +1695,39 @@ export function OcrFontTrainingDialog({
                               ) : null}
                             </div>
                             <div className="mfbe-ocr-training-line-actions">
+                              {(() => {
+                                const samplePos = activeFont.samples.findIndex(
+                                  (sample) => sample.id === line.id,
+                                );
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                                      disabled={busyAction !== null || samplePos <= 0}
+                                      data-testid={`ocr-training-line-up-${line.id}`}
+                                      {...tip(t('tip.ocrTraining.lineMoveUp'))}
+                                      onClick={() => handleMoveLine(line.id, -1)}
+                                    >
+                                      {t('ocrTraining.trainer.lineMoveUpButton')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                                      disabled={
+                                        busyAction !== null ||
+                                        samplePos < 0 ||
+                                        samplePos >= activeFont.samples.length - 1
+                                      }
+                                      data-testid={`ocr-training-line-down-${line.id}`}
+                                      {...tip(t('tip.ocrTraining.lineMoveDown'))}
+                                      onClick={() => handleMoveLine(line.id, 1)}
+                                    >
+                                      {t('ocrTraining.trainer.lineMoveDownButton')}
+                                    </button>
+                                  </>
+                                );
+                              })()}
                               <button
                                 type="button"
                                 className={`mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact${line.status === 'confirmed' ? ' mfbe-ocr-tb-btn-active' : ''}`}

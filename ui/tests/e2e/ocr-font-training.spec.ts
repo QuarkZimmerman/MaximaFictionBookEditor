@@ -220,6 +220,46 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('menu-edit').click();
       await expect(page.getByTestId('menu-edit-undo')).toBeDisabled();
       await page.keyboard.press('Escape');
+
+      // Opening a future unsupported v4 .fb2ocr archive fails with a localized version error
+      // naming both the file version (4) and maximum supported version (3).
+      const v4Xml = Buffer.from(
+        '<?xml version="1.0" encoding="utf-8"?>\n' +
+          '<fb2ocr-project version="4" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="future.pdf">\n' +
+          '  <pages>\n' +
+          '    <page id="p_v4_1" image="pages/p_v4_1.png" width="1" height="1" dpi="300"/>\n' +
+          '  </pages>\n' +
+          '</fb2ocr-project>\n',
+        'utf8',
+      );
+      const v4Path = path.join(tmp, 'future-v4.fb2ocr');
+      writeFileSync(
+        v4Path,
+        createMinimalStoreZip([
+          { name: 'project.xml', data: v4Xml },
+          { name: 'pages/p_v4_1.png', data: tinyPng },
+        ]),
+      );
+      await core.enqueueDialog('dialog.openFile', { paths: [v4Path] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+      const v4Discard = page
+        .getByRole('dialog')
+        .filter({ hasText: /Save changes to|Unsaved OCR Project/i });
+      if (
+        await v4Discard
+          .waitFor({ state: 'visible', timeout: 1200 })
+          .then(() => true)
+          .catch(() => false)
+      ) {
+        await v4Discard.getByRole('button', { name: /No|Discard/i }).click();
+      }
+      const errDlg = page.getByTestId('ocr-open-failed');
+      await expect(errDlg).toBeVisible({ timeout: 15_000 });
+      await expect(errDlg).toContainText('format version 4');
+      await expect(errDlg).toContainText('maximum supported version is 3');
+      await errDlg.getByRole('button', { name: 'OK' }).click();
+      await expect(errDlg).toBeHidden();
     } finally {
       await core
         .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
@@ -319,6 +359,18 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(verifyEditor).toHaveValue('Preserved recognized paragraph');
       await expect(page.locator('[data-project-font="true"]').first()).toContainText('Book Serif');
 
+      // In-session Undo reverts the applied trained font (`restoreFontModel`), and Redo restores it.
+      await page.getByTestId('menu-edit').click();
+      await expect(page.getByTestId('menu-edit-undo')).toBeEnabled();
+      await page.getByTestId('menu-edit-undo').click();
+      await expect(page.locator('[data-project-font="true"]')).toHaveCount(0, { timeout: 10_000 });
+      await page.getByTestId('menu-edit').click();
+      await expect(page.getByTestId('menu-edit-redo')).toBeEnabled();
+      await page.getByTestId('menu-edit-redo').click();
+      await expect(page.locator('[data-project-font="true"]').first()).toContainText('Book Serif', {
+        timeout: 10_000,
+      });
+
       // Save as .fb2ocr v3, close, reopen, and verify Iteration 2 continues from previous model.
       const v3Path = path.join(tmp, 'book-trained.fb2ocr');
       await core.enqueueDialog('dialog.saveFile', { path: v3Path });
@@ -380,6 +432,16 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await renameDlg.getByRole('button', { name: 'OK' }).click();
       await expect(page.getByTestId('ocr-trained-fonts-list')).toContainText('Book Serif v2');
 
+      // Export standalone .traineddata file (US2).
+      const exportedPath = path.join(tmp, 'exported-book-serif.traineddata');
+      await core.enqueueDialog('dialog.saveFile', { path: exportedPath });
+      await page.getByTestId('ocr-trained-fonts-export').click();
+      await expect
+        .poll(() => existsSync(exportedPath) && readFileSync(exportedPath).length > 1000, {
+          timeout: 15_000,
+        })
+        .toBe(true);
+
       // Install to OCR folder: accept default sanitized pack code in prompt dialog, then wait for
       // and dismiss the "Trained Font Installed" confirmation dialog.
       await page.getByTestId('ocr-trained-fonts-install').click();
@@ -392,6 +454,34 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(installedNotice).toBeHidden();
       await page.getByTestId('ocr-trained-fonts-close').click();
       await expect(mgr).toBeHidden();
+
+      // Select the text area on the reopened page, assign it explicitly to the project font, then
+      // delete the font from Manager -> verify affected area count confirmation, reassignment to
+      // base language (`eng`), and preserved text.
+      await page.getByTestId('ocr-tb-tool-select').click();
+      await page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first().click();
+      const areaLang = page.getByTestId('ocr-tb-area-lang');
+      await expect(areaLang).toBeVisible({ timeout: 10_000 });
+      const projectFontOptVal = await areaLang
+        .locator('option[value^="project:"]')
+        .first()
+        .getAttribute('value');
+      expect(projectFontOptVal).toBeTruthy();
+      await areaLang.selectOption(projectFontOptVal!);
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-manageTrainedFonts').click();
+      await expect(mgr).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('ocr-trained-fonts-delete').click();
+      const deleteConfirm = page.getByRole('dialog', { name: /Delete Project Font/ });
+      await expect(deleteConfirm).toBeVisible({ timeout: 10_000 });
+      await expect(deleteConfirm).toContainText('1 area');
+      await deleteConfirm.getByRole('button', { name: /Yes|OK/i }).click();
+      await expect(deleteConfirm).toBeHidden();
+      await expect(page.getByTestId('ocr-trained-fonts-empty')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('ocr-trained-fonts-close').click();
+      await expect(mgr).toBeHidden();
+      await expect(areaLang).toHaveValue('eng');
+      await expect(verifyEditor).toHaveValue('Preserved recognized paragraph');
 
       // Verify Settings > OCR shows `eng_book_serif` auto-enabled & trainable (`best`).
       await page.getByTestId('menu-tools').click();
@@ -414,6 +504,8 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-tb-area-lang').selectOption('eng_book_serif');
       await expect(page.getByTestId('ocr-tb-area-lang')).toHaveValue('eng_book_serif');
       await page.getByTestId('ocr-tb-area-recognize').click();
+      const book2Verify = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
+      await expect(book2Verify).toBeVisible({ timeout: 25_000 });
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
     } finally {
       await core

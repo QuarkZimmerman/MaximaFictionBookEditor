@@ -100,7 +100,7 @@ export function OcrAccuracyDialog({
         id: generateSubstitutionRuleId('psr', base.rules),
         find: prefillFind,
         replace: '',
-        matchCase: false,
+        matchCase: true,
         regex: false,
         enabled: true,
       };
@@ -443,7 +443,7 @@ export function OcrAccuracyDialog({
       id: generateSubstitutionRuleId(prefix, activeRules),
       find: '',
       replace: '',
-      matchCase: false,
+      matchCase: true,
       regex: false,
       enabled: true,
       ...(mode === 'global' ? { language: 'all' } : {}),
@@ -498,7 +498,17 @@ export function OcrAccuracyDialog({
         ),
       );
     } catch (error) {
-      handleRuleInvalidRpcError(error, [rule], 'ocrTraining.accuracy.errorSaveGlobalFailed');
+      if (error instanceof RpcError && error.code === RpcErrorCode.ocrRuleInvalid) {
+        const data = error.data as { detail?: string } | undefined;
+        const detail =
+          typeof data?.detail === 'string' && data.detail ? data.detail : error.message;
+        setInvalidRuleIds(new Set([rule.id]));
+        setErrorText(t('ocrTraining.accuracy.errorRuleInvalid', { row: index + 1, detail }));
+      } else {
+        setErrorText(
+          t('ocrTraining.accuracy.errorSaveGlobalFailed', { reason: errorDetail(error) }),
+        );
+      }
     } finally {
       setBusy(false);
     }

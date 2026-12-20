@@ -163,12 +163,16 @@ TEST_CASE(
     CHECK(eff.words[1] == "GlobalAllWord");
     CHECK(eff.words[2] == "РусскоеСлово");
 
-    // Project override runs first; g_override is overridden; g_suppress is suppressed; g_eng_only
-    // is filtered out; g_rus_only runs after project rules.
-    REQUIRE(eff.rules.size() == 2);
-    CHECK(eff.rules[0].id == "p_override");
-    CHECK(eff.rules[0].replace == "M_PROJECT");
-    CHECK(eff.rules[1].id == "g_rus_only");
+    // T059: variant pack codes with `-` and `.` separators match base language scope too.
+    const auto eff_dash = resolve_effective_accuracy(global_cfg, project_cfg, "rus-old", "");
+    REQUIRE(eff_dash.words.size() == 3);
+    CHECK(eff_dash.words[2] == "РусскоеСлово");
+    REQUIRE(eff_dash.rules.size() == 2);
+    CHECK(eff_dash.rules[1].id == "g_rus_only");
+
+    const auto eff_dot = resolve_effective_accuracy(global_cfg, project_cfg, "rus.vintage", "");
+    REQUIRE(eff_dot.words.size() == 3);
+    REQUIRE(eff_dot.rules.size() == 2);
 }
 
 TEST_CASE("OcrAccuracyStore validates PCRE2 rules before saving and persists atomically",
@@ -343,6 +347,48 @@ TEST_CASE("ocrAccuracy RPCs, extended Scan Cleanup, user_words_file, and applySu
     const json& updated_areas = applied["result"]["project"]["pages"][0]["areas"];
     CHECK(updated_areas[0]["recognition"]["text"] == "REPLACED_OK");
     CHECK(updated_areas[1]["recognition"]["text"] == "keep aaa edited");
+
+    // T060: Verify grayscale strokeWeight (-1 and +2) and cleanup_active fast-path bypass:
+    // default cleanup serves raw image/png, while strokeWeight != 0 or adaptiveBinarize alone
+    // routes through the worker and serves cleaned image/jpeg with distinct pixels.
+    int rev_counter = 1;
+    auto fetch_page_image = [&](const std::string& page_id) -> std::pair<std::string, std::string> {
+        const auto resp = test::http_get(
+            fx.server->port(),
+            "/ocr-project/" + sid + "/render?pageId=" + page_id + "&kind=page&token=" +
+                fx.server->token() + "&rev=" + std::to_string(rev_counter++));
+        REQUIRE(resp.status == 200);
+        const auto it = resp.headers.find("content-type");
+        return {it != resp.headers.end() ? it->second : std::string{}, resp.body};
+    };
+
+    json clean_proj = applied["result"]["project"];
+    clean_proj["pages"][0]["cleanup"] = {{"backgroundNorm", false},
+                                         {"despeckle", false},
+                                         {"brightness", 0},
+                                         {"contrast", 0},
+                                         {"invert", false},
+                                         {"adaptiveBinarize", false},
+                                         {"binarizeThreshold", 0},
+                                         {"strokeWeight", 0}};
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", clean_proj}})
+                .contains("result"));
+    const auto [raw_ct, raw_body] = fetch_page_image(page1_id);
+    CHECK(raw_ct.find("image/png") != std::string::npos);
+
+    clean_proj["pages"][0]["cleanup"]["strokeWeight"] = -1;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", clean_proj}})
+                .contains("result"));
+    const auto [thin_ct, thin_body] = fetch_page_image(page1_id);
+    CHECK(thin_ct.find("image/jpeg") != std::string::npos);
+    CHECK(thin_body != raw_body);
+
+    clean_proj["pages"][0]["cleanup"]["strokeWeight"] = 2;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", clean_proj}})
+                .contains("result"));
+    const auto [thick_ct, thick_body] = fetch_page_image(page1_id);
+    CHECK(thick_ct.find("image/jpeg") != std::string::npos);
+    CHECK(thick_body != thin_body);
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }

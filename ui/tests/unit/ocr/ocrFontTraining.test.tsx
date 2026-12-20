@@ -378,6 +378,18 @@ describe('OcrFontTrainingDialog (T028)', () => {
     );
     expect(document.activeElement).toBe(secondInput);
 
+    // Reorder training lines with Up / Down buttons (FR-003 / T057)
+    expect(screen.getByTestId('ocr-training-line-up-ln_forked_1')).toBeDisabled();
+    expect(screen.getByTestId('ocr-training-line-down-ln_ext_2')).toBeDisabled();
+    await user.click(screen.getByTestId('ocr-training-line-up-ln_ext_1'));
+    expect(
+      ctx.store.getState().ocrState!.project.trainedFonts?.[1]?.samples.map((s) => s.id),
+    ).toEqual(['ln_ext_1', 'ln_forked_1', 'ln_ext_2']);
+    await user.click(screen.getByTestId('ocr-training-line-down-ln_ext_1'));
+    expect(
+      ctx.store.getState().ocrState!.project.trainedFonts?.[1]?.samples.map((s) => s.id),
+    ).toEqual(['ln_forked_1', 'ln_ext_1', 'ln_ext_2']);
+
     // Exclude second line and verify Excluded filter
     await user.click(screen.getByTestId('ocr-training-line-exclude-ln_ext_2'));
     expect(screen.getByTestId('ocr-training-line-ln_ext_2')).toHaveAttribute(

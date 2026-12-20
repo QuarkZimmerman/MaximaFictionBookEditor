@@ -931,11 +931,24 @@ export async function openProject(ctx: CommandContext, path: string): Promise<bo
       if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
         return false;
       }
+      let openErrorText = ctx.t('ocrEditor.errors.openFailed', {
+        path,
+        reason: errorMessage(error),
+      });
+      if (error instanceof RpcError && error.code === RpcErrorCode.ocrProjectUnsupportedVersion) {
+        const data = error.data as { version?: number; maxSupportedVersion?: number } | undefined;
+        const version = typeof data?.version === 'number' ? data.version : undefined;
+        const max =
+          typeof data?.maxSupportedVersion === 'number' ? data.maxSupportedVersion : undefined;
+        if (version !== undefined && max !== undefined) {
+          openErrorText =
+            version > max
+              ? ctx.t('ocrEditor.errors.unsupportedNewerVersion', { path, version, max })
+              : ctx.t('ocrEditor.errors.unsupportedLegacyVersion', { path, version });
+        }
+      }
       await ctx.dialogs.showMessage({
-        text: ctx.t('ocrEditor.errors.openFailed', {
-          path,
-          reason: errorMessage(error),
-        }),
+        text: openErrorText,
         caption: ctx.t('dialog.error.caption'),
         icon: 'error',
         testId: 'ocr-open-failed',

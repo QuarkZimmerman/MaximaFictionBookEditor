@@ -458,6 +458,8 @@
     },
     "errors": {
       "openFailed": "Could not open OCR project \"{{path}}\": {{reason}}",
+      "unsupportedNewerVersion": "Could not open OCR project \"{{path}}\": format version {{version}} is newer than this version of Maxima Fiction Book Editor supports (maximum supported version is {{max}}). Update the editor to open this project.",
+      "unsupportedLegacyVersion": "Could not open OCR project \"{{path}}\": pre-release format version {{version}} is no longer supported.",
       "saveFailed": "Could not save OCR project \"{{path}}\": {{reason}}",
       "recognizeFailed": "Recognition failed: {{reason}}",
       "generateFailed": "Could not generate FB2: {{reason}}",

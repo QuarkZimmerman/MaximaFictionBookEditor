@@ -28,7 +28,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     advances), and exclude noisy lines while tracking live readiness (`10` lines minimum, `30+`
     recommended) and base-pack `unicharset` unsupported-character warnings.
   - **Responsive Training Progress & Before/After Validation**: displays a CPU-only duration notice
-    with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`700`) presets, streams live
+    with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`600`) presets, streams live
     `Step X / Y (%)`, elapsed time, ETA, and Character Error Rate (CER) on a held-out evaluation
     split, supports *Stop & Keep Best So Far* and immediate *Cancel* (`< 5 s`), presents a
     Before-vs-After validation table (with degradation warnings) before applying, supports

@@ -1,5 +1,6 @@
 // Feature 025: JSON serialization/deserialization and invariant normalization for
 // OcrProjectDocument, OcrLogicalPage, OcrPageArea, and OcrAreaRecognition (data-model.md §1).
+#include <mfbe/case_fold.hpp>
 #include <mfbe/ocr_project.hpp>
 
 #include <algorithm>
@@ -769,7 +770,7 @@ bool validate_project_font_names(const OcrProjectDocument& doc, std::string& err
             error_out = "project trained font name must not be empty";
             return false;
         }
-        const std::string key = fold_ascii_copy(trimmed);
+        const std::string key = mfbe::text::fold_case(trimmed);
         if (!folded_names.insert(key).second) {
             error_out = "duplicate project trained font name: " + trimmed;
             return false;
@@ -1078,6 +1079,7 @@ void normalize_project(OcrProjectDocument& doc) {
     // Normalize project trained fonts, default font binding, and accuracy profile (schema v3).
     std::set<std::string> used_font_ids;
     std::set<std::string> fonts_with_models;
+    std::map<std::string, std::string> font_base_by_id;
     for (auto& font : doc.trained_fonts) {
         if (!is_safe_id_token(font.id) || !used_font_ids.insert(font.id).second) {
             do {
@@ -1089,6 +1091,7 @@ void normalize_project(OcrProjectDocument& doc) {
         if (font.base_language.empty()) {
             font.base_language = "eng";
         }
+        font_base_by_id[font.id] = font.base_language;
         if (font.has_model) {
             if (!is_safe_archive_entry(font.model_entry) ||
                 font.model_entry.rfind("fonts/", 0) != 0) {
@@ -1152,6 +1155,19 @@ void normalize_project(OcrProjectDocument& doc) {
     if (!doc.default_trained_font_id.empty() &&
         !fonts_with_models.contains(doc.default_trained_font_id)) {
         doc.default_trained_font_id.clear();
+    }
+    for (auto& page : doc.pages) {
+        for (auto& a : page.areas) {
+            if (a.language.rfind("project:", 0) == 0) {
+                const std::string fid = a.language.substr(8);
+                if (!fonts_with_models.contains(fid)) {
+                    const auto bit = font_base_by_id.find(fid);
+                    a.language = (bit != font_base_by_id.end() && !bit->second.empty())
+                                     ? bit->second
+                                     : std::string("auto");
+                }
+            }
+        }
     }
     normalize_project_accuracy(doc.accuracy);
 

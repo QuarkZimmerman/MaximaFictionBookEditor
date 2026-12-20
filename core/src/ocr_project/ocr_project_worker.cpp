@@ -518,7 +518,27 @@ void OcrInteractiveWorker::set_ocr_config(const pdf_import::ReaderOcrOptions& oc
     std::lock_guard<std::mutex> lock(mutex_);
     ocr_options_ = ocr_options;
     ocr_options_.enabled = true;
+    auto purge_staged_traineddata = [&] {
+        const auto tess_dir = scratch_dir_ / "tessdata";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(tess_dir, ec)) {
+            return;
+        }
+        std::vector<std::filesystem::path> stale;
+        for (const auto& entry : std::filesystem::directory_iterator(tess_dir, ec)) {
+            std::error_code item_ec;
+            if ((entry.is_regular_file(item_ec) || entry.is_symlink(item_ec)) &&
+                entry.path().extension() == ".traineddata") {
+                stale.push_back(entry.path());
+            }
+        }
+        for (const auto& p : stale) {
+            std::error_code rm_ec;
+            std::filesystem::remove(p, rm_ec);
+        }
+    };
     if (!proc_ || stopped_) {
+        purge_staged_traineddata();
         return;
     }
     json dirs = json::array();
@@ -537,6 +557,7 @@ void OcrInteractiveWorker::set_ocr_config(const pdf_import::ReaderOcrOptions& oc
         proc_->kill();
         proc_.reset();
     }
+    purge_staged_traineddata();
 }
 
 void OcrInteractiveWorker::kill_worker() {

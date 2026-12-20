@@ -199,12 +199,15 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       await expect(page.getByTestId('ocr-tb-save')).toBeDisabled({ timeout: 15_000 });
 
       // Remove imported `heb.traineddata` from user OCR dir by pointing to empty custom folder +
-      // switching to another uninstalled code via project file or disabling `deu` before reopen.
+      // switching to `deu` on TWO areas so reopening & Recognize All proves multi-area batch
+      // deduplication (prompt appears strictly ONCE for both areas).
+      await langSelect.selectOption('deu');
+      await drawTextArea(page, 0.06, 0.5, 0.92, 0.9);
       await langSelect.selectOption('deu');
       await page.getByTestId('ocr-tb-save').click();
       await expect(page.getByTestId('ocr-tb-save')).toBeDisabled({ timeout: 15_000 });
 
-      // Disable `deu` in settings so reopening `savedPath` has a disabled area language.
+      // Disable `deu` in settings so reopening `savedPath` has two disabled-language areas.
       await core.rpc('settings.set', { patch: { ocr: { enabledLanguages: ['eng', 'rus'] } } });
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-new').click();
@@ -212,7 +215,7 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
         timeout: 15_000,
       });
 
-      // Reopen via File -> Open: must NOT open a modal language dialog, must show warning badge.
+      // Reopen via File -> Open: must NOT open a modal language dialog, must show warning badges.
       await core.enqueueDialog('dialog.openFile', { paths: [savedPath] });
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-open').click();
@@ -220,21 +223,58 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
         timeout: 20_000,
       });
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
-      await expect(page.getByTestId('ocr-area-lang-warning').first()).toBeVisible({
+      await expect(page.getByTestId('ocr-area-lang-warning')).toHaveCount(2, {
         timeout: 10_000,
       });
 
-      // Clicking Recognize All triggers the disabled prompt ONCE and Cancel exits cleanly.
+      // Clicking Recognize All triggers the disabled prompt ONCE for both areas (batch dedup)
+      // and Cancel exits cleanly without a second prompt.
       await page.getByTestId('ocr-verify-recognize-all').click();
       await expect(prompt).toBeVisible({ timeout: 10_000 });
       await expect(prompt).toHaveAttribute('data-mode', 'disabled');
       await expect(prompt).toHaveAttribute('data-code', 'deu');
+      await expect(prompt).toContainText('2 areas');
       await page.getByTestId('ocr-lang-prompt-cancel').click();
       await expect(prompt).toBeHidden();
+      await page.waitForTimeout(300);
+      await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
 
-      // Close Manual OCR mode back to FB2 mode.
+      // 6b. Starting Font Training validation on bundled fast-only `eng` opens the `notTrainable`
+      // language pack prompt with clickable `tessdata_best` link.
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-trainFont').click();
+      const trainerDlg = page.getByTestId('ocr-font-training-dialog');
+      await expect(trainerDlg).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('ocr-training-new-font-name').fill('Fast Base Test');
+      await page.getByTestId('ocr-training-new-font-base-lang').selectOption('eng');
+      await page.getByTestId('ocr-training-create-confirm').click();
+      await page.getByTestId('ocr-training-validate-btn').click();
+      await expect(prompt).toBeVisible({ timeout: 15_000 });
+      await expect(prompt).toHaveAttribute('data-mode', 'notTrainable');
+      await expect(prompt).toHaveAttribute('data-code', 'eng');
+      await expect(page.getByTestId('ocr-lang-prompt-download-link')).toHaveAttribute(
+        'href',
+        'https://github.com/tesseract-ocr/tessdata_best',
+      );
+      await page.getByTestId('ocr-lang-prompt-cancel').click();
+      await expect(prompt).toBeHidden();
+      await page.getByTestId('ocr-training-close-btn').click();
+      await expect(trainerDlg).toBeHidden();
+
+      // Close Manual OCR mode back to FB2 mode (discard unsaved font creation if prompted).
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-new').click();
+      const discardDlg = page
+        .getByRole('dialog')
+        .filter({ hasText: /Save changes to|Unsaved OCR Project/i });
+      if (
+        await discardDlg
+          .waitFor({ state: 'visible', timeout: 1200 })
+          .then(() => true)
+          .catch(() => false)
+      ) {
+        await discardDlg.getByRole('button', { name: /No|Discard/i }).click();
+      }
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });
