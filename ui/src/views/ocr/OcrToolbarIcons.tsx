@@ -237,3 +237,13 @@ export function OcrIconInfo({ className }: IconProps) {
     </SvgIcon>
   );
 }
+
+export function OcrIconTrainFont({ className }: IconProps) {
+  return (
+    <SvgIcon className={className}>
+      <path d="M3 13 6.5 3.5 10 13" />
+      <path d="M4.2 10h4.6" />
+      <path d="M12.2 3.2v3.6M10.4 5h3.6" />
+    </SvgIcon>
+  );
+}

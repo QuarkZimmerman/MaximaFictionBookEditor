@@ -27,12 +27,12 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr std::uint64_t kMaxArchiveBytes = 2ull * 1024 * 1024 * 1024;  // 2 GiB
-constexpr std::uint64_t kMaxProjectXmlBytes = 128ull * 1024 * 1024;    // 128 MiB
-constexpr std::uint64_t kMaxPageTextJsonBytes = 64ull * 1024 * 1024;   // 64 MiB
-constexpr std::uint64_t kMaxTrainedFontBytes = 64ull * 1024 * 1024;    // 64 MiB
-constexpr std::uint64_t kMaxTrainingLinePngBytes = 4ull * 1024 * 1024; // 4 MiB
-constexpr std::uint64_t kZipBombCheckFloor = 1ull * 1024 * 1024;       // 1 MiB
+constexpr std::uint64_t kMaxArchiveBytes = 2ull * 1024 * 1024 * 1024;   // 2 GiB
+constexpr std::uint64_t kMaxProjectXmlBytes = 128ull * 1024 * 1024;     // 128 MiB
+constexpr std::uint64_t kMaxPageTextJsonBytes = 64ull * 1024 * 1024;    // 64 MiB
+constexpr std::uint64_t kMaxTrainedFontBytes = 64ull * 1024 * 1024;     // 64 MiB
+constexpr std::uint64_t kMaxTrainingLinePngBytes = 4ull * 1024 * 1024;  // 4 MiB
+constexpr std::uint64_t kZipBombCheckFloor = 1ull * 1024 * 1024;        // 1 MiB
 constexpr std::uint64_t kMaxCompressionRatio = 100;
 constexpr std::size_t kStreamChunkBytes = 64 * 1024;
 
@@ -652,8 +652,8 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
             if (const std::string td_err = ocr::validate_traineddata_file(dst_font);
                 !td_err.empty()) {
                 cleanup_extracted();
-                res.error = "embedded trained font is invalid (" + td_err + "): " +
-                            font.model_entry;
+                res.error =
+                    "embedded trained font is invalid (" + td_err + "): " + font.model_entry;
                 return res;
             }
             extracted_fonts[font.id] = dst_font;

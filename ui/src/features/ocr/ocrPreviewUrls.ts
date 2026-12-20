@@ -52,3 +52,28 @@ export function ocrRenderUrl(
   }
   return `${baseUrl}ocr-project/${encodeURIComponent(sessionId)}/render?${params.toString()}`;
 }
+
+/**
+ * Builds an authenticated loopback HTTP URL for `GET /ocr-project/:sessionId/training-line/:fontId/:lineId`
+ * (feature 027, contracts/rpc-api.md §5). Keeps grayscale PNG line snapshots off JSON-RPC.
+ */
+export function ocrTrainingLineUrl(
+  sessionId: string,
+  fontId: string,
+  lineId: string,
+  rev?: number,
+  baseUrl?: string,
+): string {
+  const root = baseUrl ?? import.meta.env.BASE_URL ?? '/';
+  const params = new URLSearchParams();
+  const token = resolveToken();
+  if (token) {
+    params.set('token', token);
+  }
+  if (rev !== undefined && Number.isFinite(rev)) {
+    params.set('rev', String(Math.max(0, Math.trunc(rev))));
+  }
+  const query = params.toString();
+  const path = `${root}ocr-project/${encodeURIComponent(sessionId)}/training-line/${encodeURIComponent(fontId)}/${encodeURIComponent(lineId)}`;
+  return query ? `${path}?${query}` : path;
+}

@@ -240,8 +240,10 @@ PixPtr apply_scan_cleanup(Pix* pix, const ocr_project::OcrScanCleanup& cleanup) 
         return nullptr;
     }
     PixPtr current(pixClone(pix));
+    const int stroke_weight = std::clamp(cleanup.stroke_weight, -2, 2);
     if (!cleanup.invert && !cleanup.background_norm && !cleanup.despeckle &&
-        cleanup.brightness == 0 && cleanup.contrast == 0) {
+        cleanup.brightness == 0 && cleanup.contrast == 0 && !cleanup.adaptive_binarize &&
+        stroke_weight == 0) {
         return current;
     }
 
@@ -279,6 +281,72 @@ PixPtr apply_scan_cleanup(Pix* pix, const ocr_project::OcrScanCleanup& cleanup) 
             apply_brightness_contrast_lut(current.get(), cleanup.brightness, cleanup.contrast);
         if (adjusted) {
             current = std::move(adjusted);
+        }
+    }
+
+    if (cleanup.adaptive_binarize) {
+        PixPtr gray;
+        if (pixGetDepth(current.get()) == 8 && pixGetColormap(current.get()) == nullptr) {
+            gray.reset(pixClone(current.get()));
+        } else {
+            gray.reset(pixConvertTo8(current.get(), 0));
+            if (gray) {
+                copy_resolution(gray.get(), current.get());
+            }
+        }
+        if (gray) {
+            const int w = pixGetWidth(gray.get());
+            const int h = pixGetHeight(gray.get());
+            if (w >= 8 && h >= 8) {
+                const int whsize = std::clamp(std::min(w, h) / 6, 2, 15);
+                const int nx = std::clamp(w / std::max(1, 2 * whsize + 4), 1, 4);
+                const int ny = std::clamp(h / std::max(1, 2 * whsize + 4), 1, 4);
+                const int thresh = std::clamp(cleanup.binarize_threshold, -50, 50);
+                const float factor = static_cast<float>(
+                    std::clamp(0.325 - static_cast<double>(thresh) * 0.0045, 0.10, 0.55));
+                Pix* bin_raw = nullptr;
+                if (pixSauvolaBinarizeTiled(gray.get(), whsize, factor, nx, ny, nullptr,
+                                            &bin_raw) == 0 &&
+                    bin_raw != nullptr) {
+                    PixPtr bin(bin_raw);
+                    copy_resolution(bin.get(), current.get());
+                    if (stroke_weight != 0) {
+                        const int sz = (std::abs(stroke_weight) == 1) ? 2 : 3;
+                        PixPtr morph(stroke_weight > 0 ? pixDilateBrick(nullptr, bin.get(), sz, sz)
+                                                       : pixErodeBrick(nullptr, bin.get(), sz, sz));
+                        if (morph) {
+                            copy_resolution(morph.get(), bin.get());
+                            bin = std::move(morph);
+                        }
+                    }
+                    PixPtr gray_out(pixConvert1To8(nullptr, bin.get(), 255, 0));
+                    if (gray_out) {
+                        copy_resolution(gray_out.get(), current.get());
+                        current = std::move(gray_out);
+                    }
+                }
+            }
+        }
+    } else if (stroke_weight != 0) {
+        PixPtr gray;
+        if (pixGetDepth(current.get()) == 8 && pixGetColormap(current.get()) == nullptr) {
+            gray.reset(pixClone(current.get()));
+        } else {
+            gray.reset(pixConvertTo8(current.get(), 0));
+            if (gray) {
+                copy_resolution(gray.get(), current.get());
+            }
+        }
+        if (gray && pixGetWidth(gray.get()) >= 4 && pixGetHeight(gray.get()) >= 4) {
+            const int sz = (std::abs(stroke_weight) == 1) ? 2 : 3;
+            // On 8-bit grayscale (0=black ink, 255=white paper), morphological erosion expands
+            // dark strokes while dilation thins them.
+            PixPtr morph(stroke_weight > 0 ? pixErodeGray(gray.get(), sz, sz)
+                                           : pixDilateGray(gray.get(), sz, sz));
+            if (morph) {
+                copy_resolution(morph.get(), current.get());
+                current = std::move(morph);
+            }
         }
     }
 

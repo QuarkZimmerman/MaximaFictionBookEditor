@@ -589,6 +589,30 @@
   font-size: 90%;
 }
 
+.mfbe-settings-ocr-precision {
+  padding: 0 5px;
+  border: 1px solid var(--mfbe-color-border-strong, #707070);
+  border-radius: 3px;
+  font-size: 88%;
+  white-space: nowrap;
+}
+
+.mfbe-settings-ocr-precision-best {
+  border-color: var(--status-ok, #107c10);
+  color: var(--status-ok, #107c10);
+}
+
+.mfbe-settings-ocr-precision-fast {
+  border-color: var(--mfbe-color-border-strong, #707070);
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+}
+
+.mfbe-settings-ocr-precision-legacy,
+.mfbe-settings-ocr-precision-unknown {
+  border-color: var(--mfbe-color-warning, #9a6700);
+  color: var(--mfbe-color-warning, #9a6700);
+}
+
 /* Maxima Library integration page (feature 021) */
 
 .mfbe-settings-inline {

@@ -76,15 +76,6 @@ void normalize_template(OcrAreaTemplate& tpl) {
         a.rect.y = clamp_d(a.rect.y, 0.0, 0.995);
         a.rect.w = clamp_d(a.rect.w, 0.005, 1.0 - a.rect.x);
         a.rect.h = clamp_d(a.rect.h, 0.005, 1.0 - a.rect.y);
-        if (a.type != "text") {
-            a.section_title = false;
-        }
-        if (a.type != "image") {
-            a.apply_page_cleanup = false;
-        }
-        if (a.type == "image" || a.type == "ignored" || a.language.empty()) {
-            a.language = "auto";
-        }
     }
 }
 
@@ -138,10 +129,7 @@ json to_json(const OcrAreaTemplate& tpl) {
     for (const auto& a : tpl.areas) {
         areas.push_back(
             json{{"type", a.type},
-                 {"rect", {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}},
-                 {"language", a.language},
-                 {"sectionTitle", a.section_title},
-                 {"applyPageCleanup", a.apply_page_cleanup}});
+                 {"rect", {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}}});
     }
     return json{{"id", tpl.id},
                 {"name", tpl.name},
@@ -171,9 +159,7 @@ OcrAreaTemplate template_from_json(const json& j) {
                 a.rect.w = r.value("w", 0.0);
                 a.rect.h = r.value("h", 0.0);
             }
-            a.language = item.value("language", std::string("auto"));
-            a.section_title = item.value("sectionTitle", false);
-            a.apply_page_cleanup = item.value("applyPageCleanup", false);
+            // Legacy fields (language, sectionTitle, applyPageCleanup) are intentionally ignored.
             tpl.areas.push_back(std::move(a));
         }
     }

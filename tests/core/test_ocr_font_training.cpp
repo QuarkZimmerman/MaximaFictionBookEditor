@@ -1,0 +1,525 @@
+// Feature 027 (T031, T035): Integration tests for Custom Font Training, .fb2ocr v3 format,
+// v2 backward-compatibility upgrade signal, >v3 rejection (1129), line extraction, unicharset
+// validation, real LSTMTrainer execution (train, stop-best, cancel, Iteration 2 continuation),
+// in-session Undo (restoreFontModel), and Export / Install to OCR Folder.
+#include "pdf/import/reader_process.hpp"
+#include "test_support.hpp"
+#include "ws_test_client.hpp"
+
+#include <mfbe/archive.hpp>
+#include <mfbe/atomic_file.hpp>
+#include <mfbe/core_server.hpp>
+#include <mfbe/images.hpp>
+#include <mfbe/ocr.hpp>
+#include <mfbe/ocr_project.hpp>
+#include <mfbe/utf8_paths.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using namespace mfbe;
+using namespace mfbe::ocr_project;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path ocr_fixture(const std::string& name) {
+    return fs::path(MFBE_TEST_FIXTURES_DIR) / "pdf" / "ocr" / name;
+}
+
+fs::path bundled_ocr_pack(const std::string& filename) {
+    return fs::path(MFBE_RESOURCES_SOURCE_DIR) / "ocr" / filename;
+}
+
+// Synthesizes a tiny genuine full-precision float `.traineddata` offline using the test hook in
+// `mfbe-pdf-reader`, inheriting the bundled English unicharset/recoder.
+void synthesize_trainable_pack(const fs::path& base_pack, const fs::path& output_pack) {
+    const fs::path reader = pdf_import::find_reader();
+    REQUIRE_FALSE(reader.empty());
+    pdf_import::ReaderOptions opts;
+    opts.reader = reader;
+    opts.folder = output_pack;
+    opts.max_memory_mb = 512;
+    opts.silence_timeout = std::chrono::seconds(30);
+    opts.extra_args = {"--test-make-trainable-model", platform::utf8_from_path(base_pack)};
+    std::string err;
+    auto proc = pdf_import::ReaderProcess::start(opts, err);
+    REQUIRE(proc != nullptr);
+    std::string line;
+    bool created = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!proc->next_event(line, std::chrono::milliseconds(100))) {
+            if (proc->end() != pdf_import::ReaderEnd::running) {
+                break;
+            }
+            continue;
+        }
+        const auto ev = json::parse(line, nullptr, false);
+        if (ev.is_object() && ev.value("event", "") == "created") {
+            created = true;
+            break;
+        }
+    }
+    proc->kill();
+    REQUIRE(created);
+    REQUIRE(fs::is_regular_file(output_pack));
+}
+
+struct FontTrainingRpcFixture {
+    test::TempDir data{"mfbe-ocr-train-rpc"};
+    CoreServerOptions options;
+    std::unique_ptr<CoreServer> server;
+    test::WsClient ws;
+
+    FontTrainingRpcFixture() {
+        options.data_dir = platform::utf8_from_path(data.path());
+        options.test_hooks = true;
+        server = CoreServer::start(options);
+        REQUIRE(ws.open(server->port(), "/rpc?token=" + server->token()) == 101);
+    }
+
+    json call(const std::string& method, const json& params = json::object()) {
+        return ws.call(method, params, 30000);
+    }
+
+    json run_job(const std::string& method, const json& params = json::object(),
+                 std::vector<json>* progress_out = nullptr) {
+        const json resp = call(method, params);
+        if (resp.contains("error")) {
+            return resp;
+        }
+        REQUIRE(resp.contains("result"));
+        if (!resp["result"].contains("jobId")) {
+            return resp;
+        }
+        const std::string job_id = resp["result"]["jobId"].get<std::string>();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (std::size_t i = 0; i < ws.inbox.size(); ++i) {
+                const std::string m = ws.inbox[i].value("method", "");
+                if (m == "job.progress" && ws.inbox[i]["params"]["jobId"] == job_id) {
+                    if (progress_out != nullptr) {
+                        progress_out->push_back(ws.inbox[i]["params"]);
+                    }
+                    ws.inbox.erase(ws.inbox.begin() + static_cast<std::ptrdiff_t>(i));
+                    --i;
+                    continue;
+                }
+                if ((m == "job.done" || m == "job.failed") &&
+                    ws.inbox[i]["params"]["jobId"] == job_id) {
+                    json out = ws.inbox[i]["params"];
+                    ws.inbox.erase(ws.inbox.begin() + static_cast<std::ptrdiff_t>(i));
+                    return out;
+                }
+            }
+            const auto msg = ws.receive_json(10000);
+            REQUIRE(msg.has_value());
+            const std::string m = msg->value("method", "");
+            if (m == "job.progress" && (*msg)["params"]["jobId"] == job_id) {
+                if (progress_out != nullptr) {
+                    progress_out->push_back((*msg)["params"]);
+                }
+                continue;
+            }
+            if ((m == "job.done" || m == "job.failed") && (*msg)["params"]["jobId"] == job_id) {
+                return (*msg)["params"];
+            }
+            ws.inbox.push_back(*msg);
+        }
+        FAIL("timed out waiting for job " << job_id);
+        return json::object();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("fb2ocr schema v2 backward-compat upgrade signal and version > 3 rejection (1129)",
+          "[ocr][training][rpc][027]") {
+    FontTrainingRpcFixture fx;
+    test::TempDir io_dir{"mfbe-ocr-schema-v"};
+
+    images::Bitmap bmp;
+    bmp.width = 48;
+    bmp.height = 48;
+    bmp.rgba.assign(48 * 48 * 4, 240);
+    const std::string png = images::encode_ocr_page_png(bmp, 300);
+
+    // 1. Hand-crafted schema v2 .fb2ocr opens cleanly and flags upgradedFromOlderFormat = true.
+    const std::string v2_xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<fb2ocr-project version=\"2\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "source-name=\"legacy.pdf\">\n"
+        "  <pages>\n"
+        "    <page id=\"p_legacy_1\" image=\"pages/p_legacy_1.png\" width=\"48\" height=\"48\" "
+        "dpi=\"300\"/>\n"
+        "  </pages>\n"
+        "</fb2ocr-project>\n";
+    const fs::path v2_path = io_dir.path() / "legacy_v2.fb2ocr";
+    atomic_file::write_atomic(v2_path,
+                              archive::zip_entries({{"project.xml", v2_xml, false, false},
+                                                    {"pages/p_legacy_1.png", png, false, false}}));
+
+    const json opened_v2 =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v2_path)}});
+    INFO("opened_v2: " << opened_v2.dump());
+    REQUIRE(opened_v2.contains("result"));
+    CHECK(opened_v2["result"].value("opened", false));
+    CHECK(opened_v2["result"].value("loadedSchemaVersion", 0) == 2);
+    CHECK(opened_v2["result"].value("upgradedFromOlderFormat", false));
+    CHECK(opened_v2["result"]["project"].value("schemaVersion", 0) == 3);
+    fx.call("ocrProject.close", {{"sessionId", opened_v2["result"]["sessionId"]}});
+
+    // 2. Future schema v4 .fb2ocr fails cleanly with 1129 carrying {version: 4,
+    // maxSupportedVersion: 3}.
+    const std::string v4_xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<fb2ocr-project version=\"4\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "source-name=\"future.pdf\">\n"
+        "  <pages/>\n"
+        "</fb2ocr-project>\n";
+    const fs::path v4_path = io_dir.path() / "future_v4.fb2ocr";
+    atomic_file::write_atomic(v4_path,
+                              archive::zip_entries({{"project.xml", v4_xml, false, false}}));
+
+    const json opened_v4 =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v4_path)}});
+    REQUIRE(opened_v4.contains("error"));
+    CHECK(opened_v4["error"].value("code", 0) == rpc::codes::kOcrProjectUnsupportedVersion);
+    CHECK(opened_v4["error"]["data"].value("version", 0) == 4);
+    CHECK(opened_v4["error"]["data"].value("maxSupportedVersion", 0) == 3);
+}
+
+TEST_CASE(
+    "Custom font training full lifecycle: extract, validate, train, stop-best, cancel, "
+    "Iteration 2, v3 save/reopen, Undo, export & install",
+    "[ocr][training][rpc][027]") {
+    const fs::path bundled_eng = bundled_ocr_pack("eng.traineddata");
+    REQUIRE(fs::is_regular_file(bundled_eng));
+    // Bundled fast pack must be detected as non-trainable.
+    const auto fast_cap = ocr::inspect_traineddata_capability(bundled_eng);
+    CHECK_FALSE(fast_cap.trainable);
+
+    test::TempDir work{"mfbe-ocr-train-e2e"};
+    const fs::path custom_ocr_dir = work.path() / "user_ocr";
+    fs::create_directories(custom_ocr_dir);
+    const fs::path trainable_eng = custom_ocr_dir / "eng.traineddata";
+    synthesize_trainable_pack(bundled_eng, trainable_eng);
+
+    const auto best_cap = ocr::inspect_traineddata_capability(trainable_eng);
+    CHECK(best_cap.model_precision == "best");
+    CHECK(best_cap.trainable);
+
+    FontTrainingRpcFixture fx;
+    // Point OCR custom folder at our temp dir containing the float trainable `eng.traineddata`.
+    REQUIRE(fx.call("settings.set", {{"patch",
+                                      {{"ocr",
+                                        {{"folder", platform::utf8_from_path(custom_ocr_dir)},
+                                         {"enabledLanguages", {"eng"}}}}}}})
+                .contains("result"));
+
+    // 1. Open scanned PDF into Manual OCR project.
+    const json created =
+        fx.run_job("ocrProject.createFromPdf",
+                   {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    json project = created["result"]["project"];
+    const std::string page1_id = project["pages"][0]["id"].get<std::string>();
+
+    project["pages"][0]["areas"] = json::array({
+        {{"id", "a_text"},
+         {"type", "text"},
+         {"rect", {{"x", 0.03}, {"y", 0.03}, {"w", 0.94}, {"h", 0.94}}},
+         {"order", 1},
+         {"language", "auto"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    project["trainedFonts"] = json::array({
+        {{"id", "pf_book"},
+         {"name", "Book Serif"},
+         {"baseLanguage", "eng"},
+         {"modelEntry", ""},
+         {"hasModel", false},
+         {"iteration", 0},
+         {"baselineCer", 0.0},
+         {"trainedCer", 0.0},
+         {"samples", json::array()},
+         {"history", json::array()}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
+                .contains("result"));
+
+    // 2. Extract training lines from the text area + verify HTTP serving (401 unauth, 200 auth).
+    const json extracted =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_book"},
+                    {"targets", json::array({{{"pageId", page1_id}, {"areaId", "a_text"}}})},
+                    {"prefillRawOcr", true}});
+    REQUIRE(extracted.contains("result"));
+    REQUIRE(extracted["result"]["lines"].is_array());
+    REQUIRE_FALSE(extracted["result"]["lines"].empty());
+
+    json samples = extracted["result"]["lines"];
+    const std::string first_line_id = samples[0]["id"].get<std::string>();
+    const std::string line_url = "/ocr-project/" + sid + "/training-line/pf_book/" + first_line_id;
+    CHECK(test::http_request(fx.server->port(), "GET", line_url).status == 401);
+    const auto authed_line =
+        test::http_get(fx.server->port(), line_url + "?token=" + fx.server->token());
+    CHECK(authed_line.status == 200);
+    CHECK(authed_line.body.size() > 64);
+
+    // 3. Ensure at least 12 confirmed training lines by adding manual line crops if needed.
+    for (int k = 0; samples.size() < 12 && k < 15; ++k) {
+        const double y = 0.06 + static_cast<double>(k) * 0.06;
+        const json cropped =
+            fx.run_job("ocrProject.cropTrainingLine",
+                       {{"sessionId", sid},
+                        {"fontId", "pf_book"},
+                        {"lineId", "ln_man_" + std::to_string(k + 1)},
+                        {"pageId", page1_id},
+                        {"rect", {{"x", 0.05}, {"y", std::min(0.85, y)}, {"w", 0.85}, {"h", 0.05}}},
+                        {"prefillRawOcr", false}});
+        REQUIRE(cropped.contains("result"));
+        samples.push_back(cropped["result"]["line"]);
+    }
+    REQUIRE(samples.size() >= 12);
+
+    // Put an unsupported character (`ѣ`) in sample 0 first to test unicharset validation.
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        samples[i]["text"] = (i == 0) ? "Hello ѣ world" : ("Sample line " + std::to_string(i + 1));
+        samples[i]["status"] = "confirmed";
+    }
+    project["trainedFonts"][0]["samples"] = samples;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
+                .contains("result"));
+
+    const json val_unsupported =
+        fx.run_job("ocrProject.validateTraining",
+                   {{"sessionId", sid}, {"fontId", "pf_book"}, {"startFrom", "base"}});
+    REQUIRE(val_unsupported.contains("result"));
+    CHECK(val_unsupported["result"].value("ok", false));
+    CHECK(val_unsupported["result"].value("baseStatus", "") == "trainable");
+    CHECK(val_unsupported["result"].value("confirmedCount", 0) >= 12);
+    REQUIRE(val_unsupported["result"]["unsupportedChars"].is_array());
+    CHECK_FALSE(val_unsupported["result"]["unsupportedChars"].empty());
+
+    // Replace sample 0 with valid ASCII English text and verify zero unsupported chars.
+    samples[0]["text"] = "Sample line 0";
+    project["trainedFonts"][0]["samples"] = samples;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
+                .contains("result"));
+
+    const json val_clean =
+        fx.run_job("ocrProject.validateTraining",
+                   {{"sessionId", sid}, {"fontId", "pf_book"}, {"startFrom", "base"}});
+    REQUIRE(val_clean.contains("result"));
+    CHECK(val_clean["result"]["unsupportedChars"].empty());
+
+    // 4. Test forkTrainingLines into a second font.
+    const json forked =
+        fx.call("ocrProject.forkTrainingLines",
+                {{"sessionId", sid}, {"sourceFontId", "pf_book"}, {"targetFontId", "pf_italic"}});
+    REQUIRE(forked.contains("result"));
+    CHECK(forked["result"]["lines"].size() == samples.size());
+
+    // 5. Run Iteration 1 real LSTMTrainer training (maxSteps=6 under test hooks) & collect
+    // progress.
+    std::vector<json> progress_events;
+    const json train1 = fx.run_job("ocrProject.trainFont",
+                                   {{"sessionId", sid},
+                                    {"fontId", "pf_book"},
+                                    {"startFrom", "base"},
+                                    {"preset", "quick"},
+                                    {"maxSteps", 6}},
+                                   &progress_events);
+    REQUIRE(train1.contains("result"));
+    CHECK_FALSE(train1["result"].value("candidateId", "").empty());
+    CHECK(train1["result"].value("stepsRun", 0) == 6);
+    CHECK(train1["result"].value("evalLines", 0) >= 2);
+    CHECK_FALSE(progress_events.empty());
+
+    // Apply trained font + set as Project Default.
+    const std::string cand1 = train1["result"]["candidateId"].get<std::string>();
+    const json applied1 = fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                                  {"fontId", "pf_book"},
+                                                                  {"candidateId", cand1},
+                                                                  {"setAsDefault", true}});
+    REQUIRE(applied1.contains("result"));
+    CHECK(applied1["result"]["project"].value("defaultTrainedFontId", "") == "pf_book");
+    CHECK(applied1["result"]["project"]["trainedFonts"][0].value("hasModel", false));
+    CHECK(applied1["result"]["project"]["trainedFonts"][0].value("iteration", 0) == 1);
+    const std::string prev_rev = applied1["result"].value("previousRevisionToken", "");
+    const std::string cur_rev = applied1["result"].value("currentRevisionToken", "");
+    CHECK(prev_rev == "__none__");
+    CHECK_FALSE(cur_rev.empty());
+
+    // 6. Test in-session Undo/Redo model file restoration via restoreFontModel.
+    REQUIRE(fx.call("ocrProject.restoreFontModel",
+                    {{"sessionId", sid}, {"fontId", "pf_book"}, {"revisionToken", prev_rev}})
+                .contains("result"));
+    REQUIRE(fx.call("ocrProject.restoreFontModel",
+                    {{"sessionId", sid}, {"fontId", "pf_book"}, {"revisionToken", cur_rev}})
+                .contains("result"));
+
+    // 7. Save .fb2ocr v3, close, reopen, verify full-precision model & line snapshots round-trip,
+    // and run Iteration 2 continuing from previous (`startFrom: "previous"`).
+    const fs::path v3_path = work.path() / "trained_v3.fb2ocr";
+    const json saved_v3 =
+        fx.run_job("ocrProject.save", {{"sessionId", sid},
+                                       {"path", platform::utf8_from_path(v3_path)},
+                                       {"project", applied1["result"]["project"]}});
+    REQUIRE(saved_v3.contains("result"));
+    REQUIRE(fs::is_regular_file(v3_path));
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+
+    const json reopened =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v3_path)}});
+    REQUIRE(reopened.contains("result"));
+    CHECK(reopened["result"].value("loadedSchemaVersion", 0) == 3);
+    CHECK_FALSE(reopened["result"].value("upgradedFromOlderFormat", true));
+    const std::string sid2 = reopened["result"]["sessionId"].get<std::string>();
+    CHECK(reopened["result"]["project"]["trainedFonts"][0].value("hasModel", false));
+    CHECK(reopened["result"]["project"]["trainedFonts"][0].value("iteration", 0) == 1);
+
+    // Iteration 2 from saved full-precision model.
+    const json train2 = fx.run_job("ocrProject.trainFont", {{"sessionId", sid2},
+                                                            {"fontId", "pf_book"},
+                                                            {"startFrom", "previous"},
+                                                            {"preset", "quick"},
+                                                            {"maxSteps", 4}});
+    REQUIRE(train2.contains("result"));
+    CHECK(train2["result"].value("stepsRun", 0) == 4);
+    const json applied2 =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid2},
+                                                {"fontId", "pf_book"},
+                                                {"candidateId", train2["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied2.contains("result"));
+    CHECK(applied2["result"]["project"]["trainedFonts"][0].value("iteration", 0) == 2);
+
+    // 8. Test stopTrainFont (stop-best) and job.cancel (< 5 s teardown).
+    const json start_stop = fx.call("ocrProject.trainFont", {{"sessionId", sid2},
+                                                             {"fontId", "pf_book"},
+                                                             {"startFrom", "previous"},
+                                                             {"preset", "quick"},
+                                                             {"maxSteps", 200}});
+    REQUIRE(start_stop.contains("result"));
+    const std::string stop_job_id = start_stop["result"]["jobId"].get<std::string>();
+    // Send stop-best once training starts.
+    const auto stop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    bool sent_stop = false;
+    bool saw_stop_done = false;
+    while (std::chrono::steady_clock::now() < stop_deadline) {
+        const auto msg = fx.ws.receive_json(5000);
+        REQUIRE(msg.has_value());
+        const std::string m = msg->value("method", "");
+        if (!sent_stop && m == "job.progress" && (*msg)["params"]["jobId"] == stop_job_id &&
+            (*msg)["params"].value("done", 0) >= 1) {
+            const json stop_ack =
+                fx.call("ocrProject.stopTrainFont", {{"sessionId", sid2}, {"jobId", stop_job_id}});
+            CHECK(stop_ack["result"].value("accepted", false));
+            sent_stop = true;
+        }
+        if (m == "job.done" && (*msg)["params"]["jobId"] == stop_job_id) {
+            CHECK((*msg)["params"]["result"].value("stoppedEarly", false));
+            CHECK((*msg)["params"]["result"].value("stepsRun", 999) < 200);
+            fx.call(
+                "ocrProject.discardTrainedFont",
+                {{"sessionId", sid2}, {"candidateId", (*msg)["params"]["result"]["candidateId"]}});
+            saw_stop_done = true;
+            break;
+        }
+    }
+    CHECK(saw_stop_done);
+
+    const json start_cancel = fx.call("ocrProject.trainFont", {{"sessionId", sid2},
+                                                               {"fontId", "pf_book"},
+                                                               {"startFrom", "previous"},
+                                                               {"preset", "quick"},
+                                                               {"maxSteps", 200}});
+    REQUIRE(start_cancel.contains("result"));
+    const std::string cancel_job_id = start_cancel["result"]["jobId"].get<std::string>();
+    const auto cancel_t0 = std::chrono::steady_clock::now();
+    REQUIRE(fx.call("job.cancel", {{"jobId", cancel_job_id}}).contains("result"));
+    bool saw_cancelled = false;
+    while (std::chrono::steady_clock::now() - cancel_t0 < std::chrono::seconds(10)) {
+        const auto msg = fx.ws.receive_json(5000);
+        REQUIRE(msg.has_value());
+        if (msg->value("method", "") == "job.failed" &&
+            (*msg)["params"]["jobId"] == cancel_job_id) {
+            CHECK((*msg)["params"]["error"].value("code", 0) == rpc::codes::kCancelled);
+            saw_cancelled = true;
+            break;
+        }
+    }
+    const auto cancel_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now() - cancel_t0)
+                               .count();
+    CHECK(saw_cancelled);
+    CHECK(cancel_ms < 5000);
+
+    // 9. US2 (T035): Export trained font & Install to OCR Folder (with overwrite check, trainable
+    // verification, <base>_* language inheritance, and auto-enable).
+    const fs::path exported_path = work.path() / "exported" / "eng_book_serif.traineddata";
+    const json exported = fx.call("ocrProject.exportTrainedFont",
+                                  {{"sessionId", sid2},
+                                   {"fontId", "pf_book"},
+                                   {"targetPath", platform::utf8_from_path(exported_path)}});
+    REQUIRE(exported.contains("result"));
+    CHECK(exported["result"].value("sizeBytes", 0ULL) > 1000ULL);
+    REQUIRE(fs::is_regular_file(exported_path));
+    CHECK(ocr::inspect_traineddata_capability(exported_path).trainable);
+
+    const json installed = fx.call("ocrProject.installTrainedFont", {{"sessionId", sid2},
+                                                                     {"fontId", "pf_book"},
+                                                                     {"packCode", "eng_book_serif"},
+                                                                     {"overwrite", false}});
+    REQUIRE(installed.contains("result"));
+    CHECK(installed["result"].value("code", "") == "eng_book_serif");
+    const fs::path installed_file =
+        platform::path_from_utf8(installed["result"].value("installedPath", ""));
+    REQUIRE(fs::is_regular_file(installed_file));
+    CHECK(installed_file.parent_path() == custom_ocr_dir);
+    CHECK(ocr::inspect_traineddata_capability(installed_file).trainable);
+    CHECK(ocr::language_info_for_code("eng_book_serif").fb2_lang == "en");
+    CHECK(ocr::language_info_for_code("eng_book_serif").script == "latin");
+
+    // Re-installing without overwrite returns 1137 kOcrPackExists.
+    const json dup_install =
+        fx.call("ocrProject.installTrainedFont", {{"sessionId", sid2},
+                                                  {"fontId", "pf_book"},
+                                                  {"packCode", "eng_book_serif"},
+                                                  {"overwrite", false}});
+    REQUIRE(dup_install.contains("error"));
+    CHECK(dup_install["error"].value("code", 0) == rpc::codes::kOcrPackExists);
+
+    // Re-installing with overwrite: true succeeds cleanly.
+    const json forced_install =
+        fx.call("ocrProject.installTrainedFont", {{"sessionId", sid2},
+                                                  {"fontId", "pf_book"},
+                                                  {"packCode", "eng_book_serif"},
+                                                  {"overwrite", true}});
+    REQUIRE(forced_install.contains("result"));
+
+    // Verify auto-enabled in settings.
+    const json settings_after = fx.call("settings.get");
+    const auto& enabled_langs = settings_after["result"]["ocr"]["enabledLanguages"];
+    bool found_custom = false;
+    for (const auto& item : enabled_langs) {
+        if (item.is_string() && item.get<std::string>() == "eng_book_serif") {
+            found_custom = true;
+            break;
+        }
+    }
+    CHECK(found_custom);
+
+    fx.call("ocrProject.close", {{"sessionId", sid2}});
+}

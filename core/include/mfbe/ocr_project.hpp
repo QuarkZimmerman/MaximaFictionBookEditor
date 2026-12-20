@@ -136,22 +136,22 @@ struct OcrCoverTarget {
 };
 
 struct OcrTrainingSampleLine {
-    std::string id;           // unique line ID within font ("ln_...")
-    std::string page_id;      // optional source page UUID
-    std::string area_id;      // optional source area ID
-    NormalizedRect rect{};    // normalized crop box in page space [0..1]
-    std::string image_entry;  // archive path "fonts/<font-id>/lines/<line-id>.png" (STORE)
-    std::string text;         // UTF-8 single-line ground truth
-    std::string raw_ocr_text; // initial raw OCR guess (no substitutions)
+    std::string id;                  // unique line ID within font ("ln_...")
+    std::string page_id;             // optional source page UUID
+    std::string area_id;             // optional source area ID
+    NormalizedRect rect{};           // normalized crop box in page space [0..1]
+    std::string image_entry;         // archive path "fonts/<font-id>/lines/<line-id>.png" (STORE)
+    std::string text;                // UTF-8 single-line ground truth
+    std::string raw_ocr_text;        // initial raw OCR guess (no substitutions)
     std::string status = "pending";  // "pending" | "confirmed" | "excluded"
     bool manual_crop = false;
 };
 
 struct OcrTrainingIterationRecord {
     int iteration = 1;
-    std::string timestamp;               // ISO-8601 UTC
-    std::string started_from = "base";   // "base" | "previous"
-    std::string preset = "standard";     // "quick" | "standard" | "thorough"
+    std::string timestamp;              // ISO-8601 UTC
+    std::string started_from = "base";  // "base" | "previous"
+    std::string preset = "standard";    // "quick" | "standard" | "thorough"
     int steps_run = 0;
     int train_lines = 0;
     int eval_lines = 0;
@@ -253,7 +253,8 @@ struct ArchiveOpenResult {
     std::map<std::string, std::filesystem::path> extracted_texts;
     // Maps font.id -> extracted .traineddata path (`<extract_dir>/fonts/<font-id>.traineddata`).
     std::map<std::string, std::filesystem::path> extracted_fonts;
-    // Maps "<font-id>/<line-id>" -> extracted line PNG (`<extract_dir>/fonts/<font-id>/lines/<line-id>.png`).
+    // Maps "<font-id>/<line-id>" -> extracted line PNG
+    // (`<extract_dir>/fonts/<font-id>/lines/<line-id>.png`).
     std::map<std::string, std::filesystem::path> extracted_training_lines;
     std::string error;
 };

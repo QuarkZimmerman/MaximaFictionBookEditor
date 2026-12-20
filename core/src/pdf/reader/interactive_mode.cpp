@@ -65,6 +65,9 @@ ocr_project::OcrScanCleanup parse_cleanup(const json& req) {
         cl.brightness = std::clamp(jcl.value("brightness", 0), -50, 50);
         cl.contrast = std::clamp(jcl.value("contrast", 0), -50, 50);
         cl.invert = jcl.value("invert", false);
+        cl.adaptive_binarize = jcl.value("adaptiveBinarize", false);
+        cl.binarize_threshold = std::clamp(jcl.value("binarizeThreshold", 0), -50, 50);
+        cl.stroke_weight = std::clamp(jcl.value("strokeWeight", 0), -2, 2);
     }
     return cl;
 }

@@ -19,7 +19,6 @@ import type { OcrPageScope, TemplateApplyMode } from '@/features/ocr/workspace/o
 import { RpcError, type RpcClient } from '@/rpc/client';
 import type {
   OcrAreaTemplate,
-  OcrLanguagePack,
   OcrLogicalPage,
   OcrPageAreaType,
   OcrTemplateArea,
@@ -33,7 +32,6 @@ const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignor
 export interface OcrTemplatesDialogProps {
   rpc: RpcClient;
   dialogs: Dialogs;
-  installedPacks: readonly OcrLanguagePack[];
   activePage: OcrLogicalPage | null;
   activePageNumber: number;
   totalPages: number;
@@ -64,7 +62,7 @@ function roundPct(normalized: number): number {
 
 function cloneTemplateAreas(areas: readonly OcrTemplateArea[]): OcrTemplateArea[] {
   return areas.map((a) => ({
-    ...a,
+    type: a.type,
     rect: { ...a.rect },
   }));
 }
@@ -72,7 +70,6 @@ function cloneTemplateAreas(areas: readonly OcrTemplateArea[]): OcrTemplateArea[
 export function OcrTemplatesDialog({
   rpc,
   dialogs,
-  installedPacks,
   activePage,
   activePageNumber,
   totalPages,
@@ -201,16 +198,10 @@ export function OcrTemplatesDialog({
   const persistDraftChanges = async (): Promise<OcrAreaTemplate | null> => {
     if (!selectedTemplate || draftAreas.length === 0) return null;
     setErrorText(null);
-    const normalizedAreas: OcrTemplateArea[] = draftAreas.map((area) => {
-      const isTextual = area.type === 'text' || area.type === 'notes';
-      return {
-        type: area.type,
-        rect: clampRect(area.rect),
-        language: isTextual ? area.language.trim() || 'auto' : '',
-        sectionTitle: area.type === 'text' ? Boolean(area.sectionTitle) : false,
-        applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
-      };
-    });
+    const normalizedAreas: OcrTemplateArea[] = draftAreas.map((area) => ({
+      type: area.type,
+      rect: clampRect(area.rect),
+    }));
     const payload: OcrAreaTemplate = {
       ...selectedTemplate,
       areas: normalizedAreas,
@@ -278,19 +269,25 @@ export function OcrTemplatesDialog({
     setDraftAreas((prev) =>
       prev.map((item, idx) => {
         if (idx !== index) return item;
-        const nextType = patch.type ?? item.type;
-        const isTextual = nextType === 'text' || nextType === 'notes';
         return {
-          ...item,
-          ...patch,
-          type: nextType,
-          language: isTextual ? (patch.language ?? item.language) || 'auto' : '',
-          sectionTitle: nextType === 'text' ? (patch.sectionTitle ?? item.sectionTitle) : false,
-          applyPageCleanup:
-            nextType === 'image' ? (patch.applyPageCleanup ?? item.applyPageCleanup) : false,
+          type: patch.type ?? item.type,
+          rect: patch.rect ? clampRect(patch.rect) : item.rect,
         };
       }),
     );
+    setDirty(true);
+  };
+
+  const handleMoveArea = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    setDraftAreas((prev) => {
+      if (target < 0 || target >= prev.length) return prev;
+      const next = prev.slice();
+      const [moved] = next.splice(index, 1);
+      if (!moved) return prev;
+      next.splice(target, 0, moved);
+      return next;
+    });
     setDirty(true);
   };
 
@@ -323,9 +320,6 @@ export function OcrTemplatesDialog({
       {
         type: 'text',
         rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.2 },
-        language: 'auto',
-        sectionTitle: false,
-        applyPageCleanup: false,
       },
     ]);
     setDirty(true);
@@ -516,9 +510,6 @@ export function OcrTemplatesDialog({
                   <thead>
                     <tr>
                       <th>{t('ocrEditor.templatesDialog.colType')}</th>
-                      <th>{t('ocrEditor.templatesDialog.colLang')}</th>
-                      <th>{t('ocrEditor.templatesDialog.colTitle')}</th>
-                      <th>{t('ocrEditor.toolbar.cleanup')}</th>
                       <th>{t('ocrEditor.templatesDialog.colX')}</th>
                       <th>{t('ocrEditor.templatesDialog.colY')}</th>
                       <th>{t('ocrEditor.templatesDialog.colW')}</th>
@@ -527,140 +518,103 @@ export function OcrTemplatesDialog({
                     </tr>
                   </thead>
                   <tbody>
-                    {draftAreas.map((area, idx) => {
-                      const isTextual = area.type === 'text' || area.type === 'notes';
-                      const langMissing =
-                        isTextual &&
-                        area.language !== '' &&
-                        area.language !== 'auto' &&
-                        !installedPacks.some((p) => p.code === area.language);
-                      return (
-                        <tr key={idx} data-testid={`ocr-tpl-area-row-${idx}`}>
-                          <td>
-                            <select
-                              className="mfbe-ocr-tb-select"
-                              value={area.type}
-                              data-testid={`ocr-tpl-area-type-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) =>
-                                updateDraftArea(idx, {
-                                  type: event.target.value as OcrPageAreaType,
-                                })
-                              }
+                    {draftAreas.map((area, idx) => (
+                      <tr key={idx} data-testid={`ocr-tpl-area-row-${idx}`}>
+                        <td>
+                          <select
+                            className="mfbe-ocr-tb-select"
+                            value={area.type}
+                            data-testid={`ocr-tpl-area-type-${idx}`}
+                            {...tip(t('tip.ocrEditor.templateField'))}
+                            onChange={(event) =>
+                              updateDraftArea(idx, {
+                                type: event.target.value as OcrPageAreaType,
+                              })
+                            }
+                          >
+                            {AREA_TYPES.map((typeOption) => (
+                              <option key={typeOption} value={typeOption}>
+                                {t(`ocrEditor.area.types.${typeOption}`)}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            className="mfbe-ocr-pct-input"
+                            min={0}
+                            max={99.5}
+                            step={0.5}
+                            value={roundPct(area.rect.x)}
+                            data-testid={`ocr-tpl-area-x-${idx}`}
+                            {...tip(t('tip.ocrEditor.templateField'))}
+                            onChange={(event) => updateDraftPercent(idx, 'x', event.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            className="mfbe-ocr-pct-input"
+                            min={0}
+                            max={99.5}
+                            step={0.5}
+                            value={roundPct(area.rect.y)}
+                            data-testid={`ocr-tpl-area-y-${idx}`}
+                            {...tip(t('tip.ocrEditor.templateField'))}
+                            onChange={(event) => updateDraftPercent(idx, 'y', event.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            className="mfbe-ocr-pct-input"
+                            min={0.5}
+                            max={100}
+                            step={0.5}
+                            value={roundPct(area.rect.w)}
+                            data-testid={`ocr-tpl-area-w-${idx}`}
+                            {...tip(t('tip.ocrEditor.templateField'))}
+                            onChange={(event) => updateDraftPercent(idx, 'w', event.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            className="mfbe-ocr-pct-input"
+                            min={0.5}
+                            max={100}
+                            step={0.5}
+                            value={roundPct(area.rect.h)}
+                            data-testid={`ocr-tpl-area-h-${idx}`}
+                            {...tip(t('tip.ocrEditor.templateField'))}
+                            onChange={(event) => updateDraftPercent(idx, 'h', event.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <div className="mfbe-ocr-tpl-row-actions">
+                            <button
+                              type="button"
+                              className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                              disabled={idx === 0}
+                              aria-label={t('ocrEditor.templatesDialog.moveUp')}
+                              data-testid={`ocr-tpl-area-up-${idx}`}
+                              {...tip(t('tip.ocrEditor.templateMoveUp'))}
+                              onClick={() => handleMoveArea(idx, -1)}
                             >
-                              {AREA_TYPES.map((typeOption) => (
-                                <option key={typeOption} value={typeOption}>
-                                  {t(`ocrEditor.area.types.${typeOption}`)}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              className="mfbe-ocr-tb-select"
-                              disabled={!isTextual}
-                              value={isTextual ? area.language || 'auto' : 'auto'}
-                              data-testid={`ocr-tpl-area-lang-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) =>
-                                updateDraftArea(idx, { language: event.target.value })
-                              }
+                              {'↑'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                              disabled={idx === draftAreas.length - 1}
+                              aria-label={t('ocrEditor.templatesDialog.moveDown')}
+                              data-testid={`ocr-tpl-area-down-${idx}`}
+                              {...tip(t('tip.ocrEditor.templateMoveDown'))}
+                              onClick={() => handleMoveArea(idx, 1)}
                             >
-                              <option value="auto">{t('ocrEditor.area.languageAuto')}</option>
-                              {installedPacks.map((pack) => {
-                                const name = t(`ocr.languages.${pack.code}`, {
-                                  defaultValue: pack.code.toUpperCase(),
-                                });
-                                return (
-                                  <option key={pack.code} value={pack.code}>
-                                    {`${name} (${pack.code})`}
-                                  </option>
-                                );
-                              })}
-                              {langMissing ? (
-                                <option value={area.language}>
-                                  {t('ocrEditor.area.languageMissing', { code: area.language })}
-                                </option>
-                              ) : null}
-                            </select>
-                          </td>
-                          <td className="mfbe-ocr-tpl-cell-center">
-                            <input
-                              type="checkbox"
-                              disabled={area.type !== 'text'}
-                              checked={area.type === 'text' && area.sectionTitle}
-                              data-testid={`ocr-tpl-area-title-${idx}`}
-                              {...tip(t('tip.ocrEditor.sectionTitle'))}
-                              onChange={(event) =>
-                                updateDraftArea(idx, { sectionTitle: event.target.checked })
-                              }
-                            />
-                          </td>
-                          <td className="mfbe-ocr-tpl-cell-center">
-                            <input
-                              type="checkbox"
-                              disabled={area.type !== 'image'}
-                              checked={area.type === 'image' && area.applyPageCleanup}
-                              data-testid={`ocr-tpl-area-cleanup-${idx}`}
-                              {...tip(t('tip.ocrEditor.cleanupToggle'))}
-                              onChange={(event) =>
-                                updateDraftArea(idx, { applyPageCleanup: event.target.checked })
-                              }
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="mfbe-ocr-pct-input"
-                              min={0}
-                              max={99.5}
-                              step={0.5}
-                              value={roundPct(area.rect.x)}
-                              data-testid={`ocr-tpl-area-x-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) => updateDraftPercent(idx, 'x', event.target.value)}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="mfbe-ocr-pct-input"
-                              min={0}
-                              max={99.5}
-                              step={0.5}
-                              value={roundPct(area.rect.y)}
-                              data-testid={`ocr-tpl-area-y-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) => updateDraftPercent(idx, 'y', event.target.value)}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="mfbe-ocr-pct-input"
-                              min={0.5}
-                              max={100}
-                              step={0.5}
-                              value={roundPct(area.rect.w)}
-                              data-testid={`ocr-tpl-area-w-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) => updateDraftPercent(idx, 'w', event.target.value)}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              className="mfbe-ocr-pct-input"
-                              min={0.5}
-                              max={100}
-                              step={0.5}
-                              value={roundPct(area.rect.h)}
-                              data-testid={`ocr-tpl-area-h-${idx}`}
-                              {...tip(t('tip.ocrEditor.templateField'))}
-                              onChange={(event) => updateDraftPercent(idx, 'h', event.target.value)}
-                            />
-                          </td>
-                          <td>
+                              {'↓'}
+                            </button>
                             <button
                               type="button"
                               className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
@@ -671,10 +625,10 @@ export function OcrTemplatesDialog({
                             >
                               {t('ocrEditor.templatesDialog.removeArea')}
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

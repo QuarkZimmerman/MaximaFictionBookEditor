@@ -18,11 +18,11 @@ struct OcrWordEntry {
 };
 
 struct OcrSubstitutionRule {
-    std::string id;                // stable unique id ("sr_<hex>")
-    std::string find;              // required non-empty pattern
-    std::string replace;           // replacement text ($0..$9 supported when regex == true)
+    std::string id;       // stable unique id ("sr_<hex>")
+    std::string find;     // required non-empty pattern
+    std::string replace;  // replacement text ($0..$9 supported when regex == true)
     bool match_case = true;
-    bool regex = false;            // plain text by default
+    bool regex = false;  // plain text by default
     bool enabled = true;
     std::string language = "all";  // Global rules only ("all" or base/pack code)
 };
@@ -78,7 +78,8 @@ std::vector<OcrRuleValidationError> validate_substitution_rules(
     const std::vector<OcrSubstitutionRule>& rules);
 
 // Deterministic merger (data-model.md §4): Project rules run first; Project overrides Global on
-// identical (find, matchCase, regex); Global words/rules filter by language ("all", exact, or base).
+// identical (find, matchCase, regex); Global words/rules filter by language ("all", exact, or
+// base).
 OcrEffectiveAccuracy resolve_effective_accuracy(const OcrGlobalAccuracyConfig& global_cfg,
                                                 const OcrProjectAccuracyConfig& project_cfg,
                                                 std::string_view active_language,

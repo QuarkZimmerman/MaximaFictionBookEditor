@@ -4,7 +4,8 @@
  *
  * Lives exclusively inside the lazy `ocr-editor` chunk (`src/views/ocr/`). Exposes non-destructive
  * toggles and sliders for Background normalization, Despeckle, Brightness (`-50..+50`), Contrast
- * (`-50..+50`), Invert, Apply to Scope, and Reset Cleanup.
+ * (`-50..+50`), Invert, Sauvola Adaptive Binarization + Threshold (`-50..+50`), Stroke Weight
+ * (`-2..+2`), Apply to Scope, and Reset Cleanup.
  */
 
 import { useTranslation } from 'react-i18next';
@@ -73,7 +74,19 @@ export function OcrScanCleanupPopover({
     brightness: 0,
     contrast: 0,
     invert: false,
+    adaptiveBinarize: false,
+    binarizeThreshold: 0,
+    strokeWeight: 0,
   };
+  const adaptiveBinarize = Boolean(cleanup.adaptiveBinarize);
+  const binarizeThreshold = cleanup.binarizeThreshold ?? 0;
+  const strokeWeight = cleanup.strokeWeight ?? 0;
+  const strokeWeightLabel =
+    strokeWeight < 0
+      ? t('ocrEditor.cleanupPopover.strokeWeightThinVal', { value: strokeWeight })
+      : strokeWeight > 0
+        ? t('ocrEditor.cleanupPopover.strokeWeightThickenVal', { value: `+${strokeWeight}` })
+        : t('ocrEditor.cleanupPopover.strokeWeightNormalVal');
 
   return (
     <Dialog
@@ -177,6 +190,86 @@ export function OcrScanCleanupPopover({
               }
             }}
           />
+        </label>
+      </div>
+
+      <div className="mfbe-ocr-dialog-section mfbe-ocr-dialog-divider">
+        <label
+          className="mfbe-ocr-checkbox-row"
+          {...tip(t('tip.ocrEditor.cleanupAdaptiveBinarize'))}
+        >
+          <input
+            type="checkbox"
+            disabled={runLocked || !page}
+            checked={adaptiveBinarize}
+            data-testid="ocr-cleanup-adaptive-binarize"
+            {...tip(t('tip.ocrEditor.cleanupAdaptiveBinarize'))}
+            onChange={(event) => {
+              if (page) {
+                onChangeCleanup(page.id, { adaptiveBinarize: event.target.checked }, true);
+              }
+            }}
+          />
+          <span>{t('ocrEditor.cleanupPopover.adaptiveBinarize')}</span>
+        </label>
+
+        <label
+          className={`mfbe-ocr-slider-row${!adaptiveBinarize ? ' mfbe-ocr-row-disabled' : ''}`}
+          {...tip(t('tip.ocrEditor.cleanupBinarizeThreshold'))}
+        >
+          <span className="mfbe-ocr-slider-header">
+            <span>{t('ocrEditor.cleanupPopover.binarizeThreshold')}</span>
+            <span
+              className="mfbe-ocr-slider-value"
+              data-testid="ocr-cleanup-binarize-threshold-val"
+            >
+              {binarizeThreshold}
+            </span>
+          </span>
+          <input
+            type="range"
+            min={-50}
+            max={50}
+            step={1}
+            disabled={runLocked || !page || !adaptiveBinarize}
+            value={binarizeThreshold}
+            data-testid="ocr-cleanup-binarize-threshold"
+            {...tip(t('tip.ocrEditor.cleanupBinarizeThreshold'))}
+            onChange={(event) => {
+              if (page) {
+                onChangeCleanup(page.id, { binarizeThreshold: Number(event.target.value) }, false);
+              }
+            }}
+          />
+        </label>
+
+        <label className="mfbe-ocr-slider-row" {...tip(t('tip.ocrEditor.cleanupStrokeWeight'))}>
+          <span className="mfbe-ocr-slider-header">
+            <span>{t('ocrEditor.cleanupPopover.strokeWeight')}</span>
+            <span className="mfbe-ocr-slider-value" data-testid="ocr-cleanup-stroke-weight-val">
+              {strokeWeightLabel}
+            </span>
+          </span>
+          <input
+            type="range"
+            min={-2}
+            max={2}
+            step={1}
+            disabled={runLocked || !page}
+            value={strokeWeight}
+            data-testid="ocr-cleanup-stroke-weight"
+            {...tip(t('tip.ocrEditor.cleanupStrokeWeight'))}
+            onChange={(event) => {
+              if (page) {
+                onChangeCleanup(page.id, { strokeWeight: Number(event.target.value) }, false);
+              }
+            }}
+          />
+          <span className="mfbe-ocr-slider-scale" aria-hidden="true">
+            <span>{t('ocrEditor.cleanupPopover.strokeWeightThin')}</span>
+            <span>{t('ocrEditor.cleanupPopover.strokeWeightNormal')}</span>
+            <span>{t('ocrEditor.cleanupPopover.strokeWeightThicken')}</span>
+          </span>
         </label>
       </div>
     </Dialog>

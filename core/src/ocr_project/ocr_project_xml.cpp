@@ -210,8 +210,8 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                    "\" base-language=\"" +
                    xml::escape_attribute(sanitize_xml10(font.base_language)) + "\"";
             if (font.has_model && !font.model_entry.empty()) {
-                out += " model-entry=\"" +
-                       xml::escape_attribute(sanitize_xml10(font.model_entry)) + "\"";
+                out += " model-entry=\"" + xml::escape_attribute(sanitize_xml10(font.model_entry)) +
+                       "\"";
             }
             out += " iteration=\"" + std::to_string(font.iteration) + "\" baseline-cer=\"" +
                    fmt_double(font.baseline_cer) + "\" trained-cer=\"" +
@@ -222,25 +222,24 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                     out += "        <line id=\"" + xml::escape_attribute(sanitize_xml10(line.id)) +
                            "\"";
                     if (!line.page_id.empty()) {
-                        out += " page-id=\"" +
-                               xml::escape_attribute(sanitize_xml10(line.page_id)) + "\"";
+                        out += " page-id=\"" + xml::escape_attribute(sanitize_xml10(line.page_id)) +
+                               "\"";
                     }
                     if (!line.area_id.empty()) {
-                        out += " area-id=\"" +
-                               xml::escape_attribute(sanitize_xml10(line.area_id)) + "\"";
+                        out += " area-id=\"" + xml::escape_attribute(sanitize_xml10(line.area_id)) +
+                               "\"";
                     }
-                    out += " x=\"" + fmt_double(line.rect.x) + "\" y=\"" +
-                           fmt_double(line.rect.y) + "\" w=\"" + fmt_double(line.rect.w) +
-                           "\" h=\"" + fmt_double(line.rect.h) + "\" image-entry=\"" +
-                           xml::escape_attribute(sanitize_xml10(line.image_entry)) + "\" status=\"" +
-                           xml::escape_attribute(line.status) + "\" manual-crop=\"" +
-                           bool_str(line.manual_crop) + "\">\n";
+                    out += " x=\"" + fmt_double(line.rect.x) + "\" y=\"" + fmt_double(line.rect.y) +
+                           "\" w=\"" + fmt_double(line.rect.w) + "\" h=\"" +
+                           fmt_double(line.rect.h) + "\" image-entry=\"" +
+                           xml::escape_attribute(sanitize_xml10(line.image_entry)) +
+                           "\" status=\"" + xml::escape_attribute(line.status) +
+                           "\" manual-crop=\"" + bool_str(line.manual_crop) + "\">\n";
                     out += "          <text>" + xml::escape_text(sanitize_xml10(line.text)) +
                            "</text>\n";
                     if (!line.raw_ocr_text.empty()) {
                         out += "          <raw-ocr>" +
-                               xml::escape_text(sanitize_xml10(line.raw_ocr_text)) +
-                               "</raw-ocr>\n";
+                               xml::escape_text(sanitize_xml10(line.raw_ocr_text)) + "</raw-ocr>\n";
                     }
                     out += "        </line>\n";
                 }
@@ -276,8 +275,8 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
         if (!doc.accuracy.suppressed_global_rule_ids.empty()) {
             out += "    <suppressed-global-rules>\n";
             for (const auto& rid : doc.accuracy.suppressed_global_rule_ids) {
-                out += "      <rule-ref id=\"" + xml::escape_attribute(sanitize_xml10(rid)) +
-                       "\"/>\n";
+                out +=
+                    "      <rule-ref id=\"" + xml::escape_attribute(sanitize_xml10(rid)) + "\"/>\n";
             }
             out += "    </suppressed-global-rules>\n";
         }
@@ -295,8 +294,8 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                        "\" match-case=\"" + bool_str(rule.match_case) + "\" regex=\"" +
                        bool_str(rule.regex) + "\" enabled=\"" + bool_str(rule.enabled) + "\">\n";
                 out += "        <find>" + escape_text_preserving_lf(rule.find) + "</find>\n";
-                out += "        <replace>" + escape_text_preserving_lf(rule.replace) +
-                       "</replace>\n";
+                out +=
+                    "        <replace>" + escape_text_preserving_lf(rule.replace) + "</replace>\n";
                 out += "      </rule>\n";
             }
             out += "    </substitutions>\n";
@@ -568,8 +567,7 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                 doc.trained_fonts.push_back(std::move(font));
             }
         } else if (name_eq(child->name, "accuracy")) {
-            doc.accuracy.include_global_words =
-                get_attr_bool(child, "include-global-words", true);
+            doc.accuracy.include_global_words = get_attr_bool(child, "include-global-words", true);
             doc.accuracy.apply_global_rules = get_attr_bool(child, "apply-global-rules", true);
             for (xmlNodePtr ac = child->children; ac != nullptr; ac = ac->next) {
                 if (ac->type != XML_ELEMENT_NODE) {
@@ -668,8 +666,7 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                         page.cleanup.invert = get_attr_bool(pc, "invert", false);
                         page.cleanup.adaptive_binarize =
                             get_attr_bool(pc, "adaptive-binarize", false);
-                        page.cleanup.binarize_threshold =
-                            get_attr_int(pc, "binarize-threshold", 0);
+                        page.cleanup.binarize_threshold = get_attr_int(pc, "binarize-threshold", 0);
                         page.cleanup.stroke_weight = get_attr_int(pc, "stroke-weight", 0);
                     } else if (name_eq(pc->name, "areas")) {
                         for (xmlNodePtr an = pc->children; an != nullptr; an = an->next) {

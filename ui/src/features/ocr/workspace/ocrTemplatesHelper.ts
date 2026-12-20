@@ -155,7 +155,8 @@ function createAreaIdAllocator(project: OcrProjectDocument): () => string {
  * - Zero `templateId` or back-reference properties on pages or areas.
  * - Always skips `ignored` pages and full-page Cover (`cover.kind === 'page'`).
  * - Fresh unique area IDs, fresh cloned `NormalizedRect`, `recognition: null`.
- * - Enforces all type-specific invariants (`sectionTitle`, `language`, `applyPageCleanup`, `order`).
+ * - Templates store geometry and type only (feature 027, FR-012): applied `text`/`notes` areas
+ *   always start as `language: 'auto'`, `sectionTitle: false`, `applyPageCleanup: false`.
  * - In `'replace'` mode, clears `project.cover` if a covered `image` area was on a replaced page.
  */
 export function applyTemplateToPages(
@@ -194,9 +195,9 @@ export function applyTemplateToPages(
           h: tplArea.rect.h,
         }),
         order: 0,
-        language: isTextual ? tplArea.language.trim() || 'auto' : '',
-        sectionTitle: tplArea.type === 'text' ? Boolean(tplArea.sectionTitle) : false,
-        applyPageCleanup: tplArea.type === 'image' ? Boolean(tplArea.applyPageCleanup) : false,
+        language: isTextual ? 'auto' : '',
+        sectionTitle: false,
+        applyPageCleanup: false,
         recognition: null,
       };
     });
@@ -232,23 +233,17 @@ export function applyTemplateToPages(
   };
 }
 
-/** Captures a logical page's current areas into a detached `OcrAreaTemplate` payload. */
+/** Captures a logical page's current areas into a geometry-only detached `OcrAreaTemplate`. */
 export function captureTemplateFromPage(
   page: OcrLogicalPage,
   name: string,
   id: string,
 ): OcrAreaTemplate {
   const ordered = reindexReadingOrder(page.areas);
-  const areas: OcrTemplateArea[] = ordered.map((area) => {
-    const isTextual = area.type === 'text' || area.type === 'notes';
-    return {
-      type: area.type,
-      rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
-      language: isTextual ? area.language.trim() || 'auto' : '',
-      sectionTitle: area.type === 'text' ? Boolean(area.sectionTitle) : false,
-      applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
-    };
-  });
+  const areas: OcrTemplateArea[] = ordered.map((area) => ({
+    type: area.type,
+    rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
+  }));
   return {
     id,
     name: name.trim(),

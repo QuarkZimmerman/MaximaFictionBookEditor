@@ -24,6 +24,7 @@
 #include <mfbe/images.hpp>
 #include <mfbe/keyboard_layout_provider.hpp>
 #include <mfbe/maxima_lookup_service.hpp>
+#include <mfbe/ocr_accuracy.hpp>
 #include <mfbe/ocr_project_view_state.hpp>
 #include <mfbe/ocr_templates.hpp>
 #include <mfbe/platform.hpp>
@@ -177,6 +178,7 @@ struct Services {
     // and external per-project view state (`ocr-project-views.json`).
     ocr_project::OcrProjectRegistry ocr_projects;
     ocr_project::OcrTemplatesStore ocr_templates;
+    ocr_project::OcrAccuracyStore ocr_accuracy;
     ocr_project::OcrProjectViewStateStore ocr_project_views;
 
     rpc::Notifier& notifier;

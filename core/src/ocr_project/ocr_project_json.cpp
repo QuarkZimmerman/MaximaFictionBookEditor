@@ -441,7 +441,8 @@ OcrLogicalPage page_from_json(const json& j) {
 }
 
 json to_json(const OcrWordEntry& entry) {
-    return json{{"word", entry.word}, {"language", entry.language.empty() ? "all" : entry.language}};
+    return json{{"word", entry.word},
+                {"language", entry.language.empty() ? "all" : entry.language}};
 }
 
 OcrWordEntry word_entry_from_json(const json& j) {
@@ -463,12 +464,9 @@ OcrWordEntry word_entry_from_json(const json& j) {
 }
 
 json to_json(const OcrSubstitutionRule& rule, bool include_language) {
-    json j{{"id", rule.id},
-           {"find", rule.find},
-           {"replace", rule.replace},
-           {"matchCase", rule.match_case},
-           {"regex", rule.regex},
-           {"enabled", rule.enabled}};
+    json j{{"id", rule.id},           {"find", rule.find},
+           {"replace", rule.replace}, {"matchCase", rule.match_case},
+           {"regex", rule.regex},     {"enabled", rule.enabled}};
     if (include_language) {
         j["language"] = rule.language.empty() ? "all" : rule.language;
     }
@@ -682,14 +680,10 @@ OcrTrainingSampleLine training_sample_line_from_json(const json& j) {
 }
 
 json to_json(const OcrTrainingIterationRecord& rec) {
-    return json{{"iteration", rec.iteration},
-                {"timestamp", rec.timestamp},
-                {"startedFrom", rec.started_from},
-                {"preset", rec.preset},
-                {"stepsRun", rec.steps_run},
-                {"trainLines", rec.train_lines},
-                {"evalLines", rec.eval_lines},
-                {"baselineCer", rec.baseline_cer},
+    return json{{"iteration", rec.iteration},      {"timestamp", rec.timestamp},
+                {"startedFrom", rec.started_from}, {"preset", rec.preset},
+                {"stepsRun", rec.steps_run},       {"trainLines", rec.train_lines},
+                {"evalLines", rec.eval_lines},     {"baselineCer", rec.baseline_cer},
                 {"trainedCer", rec.trained_cer}};
 }
 

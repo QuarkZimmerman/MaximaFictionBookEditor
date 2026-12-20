@@ -39,7 +39,12 @@ export {
   isCommandVisibleOutsideOcrMode,
   isOcrMenuVisible,
 } from './ocrModePolicy';
-export { ocrRenderUrl, type OcrRenderKind, type OcrRenderUrlOptions } from './ocrPreviewUrls';
+export {
+  ocrRenderUrl,
+  ocrTrainingLineUrl,
+  type OcrRenderKind,
+  type OcrRenderUrlOptions,
+} from './ocrPreviewUrls';
 export {
   addOcrAiAreaRef,
   clearOcrAiAreaRefs,
@@ -136,10 +141,7 @@ export const OcrFileBridge: OcrFileBridgeApi = {
   },
   async confirmDiscard(ctx) {
     const state = ctx.store.getState();
-    if (
-      state.editorMode !== 'ocr' ||
-      (!state.ocrState?.modified && !state.ocrState?.descriptionUserEdited && !state.modified)
-    ) {
+    if (state.editorMode !== 'ocr') {
       return true;
     }
     const mod = await loadWorkspace();

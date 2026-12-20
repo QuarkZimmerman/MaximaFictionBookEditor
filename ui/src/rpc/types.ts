@@ -944,6 +944,14 @@ export interface JobProgress {
     areaId: string;
     recognition: OcrAreaRecognition;
   };
+  /** Feature 027 (contracts/rpc-api.md §4.4): live font-training metrics from `ocrProject.trainFont`. */
+  percent?: number;
+  elapsedMs?: number;
+  etaMs?: number;
+  trainCer?: number;
+  evalCer?: number;
+  bestEvalCer?: number;
+  hasBest?: boolean;
 }
 
 export interface WordsEntry {
@@ -2886,7 +2894,11 @@ export interface RpcMethods {
       candidateId: string;
       setAsDefault?: boolean;
     };
-    result: { project: OcrProjectDocument; previousRevisionToken?: string | null };
+    result: {
+      project: OcrProjectDocument;
+      previousRevisionToken?: string | null;
+      currentRevisionToken?: string | null;
+    };
   };
   'ocrProject.discardTrainedFont': {
     params: { sessionId: string; candidateId: string };
@@ -3167,9 +3179,6 @@ export interface OcrProjectDocument {
 export interface OcrTemplateArea {
   type: OcrPageAreaType;
   rect: NormalizedRect;
-  language: string;
-  sectionTitle: boolean;
-  applyPageCleanup: boolean;
 }
 
 export interface OcrAreaTemplate {

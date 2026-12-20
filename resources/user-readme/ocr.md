@@ -9,10 +9,10 @@ You can also place a higher-accuracy (`tessdata_best`) file with the same name a
 (for example `rus.traineddata` or `eng.traineddata`) here: a file in this folder (or in your custom
 OCR folder in *Settings > OCR*) overrides the bundled fast model without modifying the program folder.
 
-Download additional or higher-accuracy language packs from the official Tesseract repositories:
-- Overview and guide: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
-- Higher accuracy (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
-- Fast compact packs (`tessdata_fast`): <https://github.com/tesseract-ocr/tessdata_fast>
+Download additional or higher-accuracy language packs from the official Tesseract `tessdata_best` repository (required for Font Training and highest OCR accuracy):
+- Recommended high-accuracy & trainable packs (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
+- Overview and language codes: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
+- Compact fast-only packs (`tessdata_fast`, not trainable): <https://github.com/tesseract-ocr/tessdata_fast>
 
 Press *Apply* in *Settings > OCR* to pick up new or replaced files immediately without restarting.
 
@@ -26,10 +26,10 @@ Press *Apply* in *Settings > OCR* to pick up new or replaced files immediately w
 выбранной вами пользовательской папки OCR в «Настройки > OCR») автоматически заменит встроенную
 быструю модель, не изменяя папку программы.
 
-Скачать дополнительные или более точные языковые пакеты можно из официальных репозиториев Tesseract:
-- Обзор и описание: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
-- Повышенная точность (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
-- Быстрые компактные пакеты (`tessdata_fast`): <https://github.com/tesseract-ocr/tessdata_fast>
+Скачать дополнительные или более точные языковые пакеты можно из официального репозитория Tesseract `tessdata_best` (требуется для обучения шрифтов и максимальной точности OCR):
+- Рекомендуемые точные и обучаемые пакеты (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
+- Обзор и коды языков: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
+- Компактные быстрые пакеты (`tessdata_fast`, без обучения): <https://github.com/tesseract-ocr/tessdata_fast>
 
 Нажмите «Применить» в «Настройки > OCR», чтобы новые или обновлённые файлы подхватились сразу без
 перезапуска.
@@ -44,10 +44,10 @@ Press *Apply* in *Settings > OCR* to pick up new or replaced files immediately w
 вибраної вами власної теки OCR у «Налаштування > OCR») автоматично замінить вбудовану швидку модель,
 не змінюючи теку програми.
 
-Завантажити додаткові або точніші мовні пакети можна з офіційних репозиторіїв Tesseract:
-- Огляд і довідка: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
-- Підвищена точність (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
-- Швидкі компактні пакети (`tessdata_fast`): <https://github.com/tesseract-ocr/tessdata_fast>
+Завантажити додаткові або точніші мовні пакети можна з офіційного репозиторію Tesseract `tessdata_best` (потрібен для навчання шрифтів і найвищої точності OCR):
+- Рекомендовані точні та придатні для навчання пакети (`tessdata_best`): <https://github.com/tesseract-ocr/tessdata_best>
+- Огляд і коди мов: <https://tesseract-ocr.github.io/tessdoc/Data-Files.html>
+- Компактні швидкі пакети (`tessdata_fast`, без навчання): <https://github.com/tesseract-ocr/tessdata_fast>
 
 Натисніть «Застосувати» в «Налаштування > OCR», щоб нові або оновлені файли запрацювали одразу без
 перезапуску.

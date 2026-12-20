@@ -15,8 +15,69 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### Added
 
-- **OCR Font Training, Accuracy Helpers, and Language Pack Prompts** (feature 027): work in
-  progress on branch `027-ocr-font-training`.
+- **Interactive Multi-Iteration OCR Font Training** (feature 027) adds a dedicated top-level
+  *Training* menu in Manual OCR mode (hidden in FB2 and Package modes) backed by Tesseract 5.5.6's
+  offline LSTM fine-tuning engine (`mfbe-pdf-reader --train-font`):
+  - **Multiple Named Project Trained Fonts**: create, rename, switch, and delete custom fonts per
+    `.fb2ocr` project (e.g. *Body Serif*, *Italics*, *Headings*), fork training lines from an
+    existing font without re-cropping, and designate any trained font as the **Project Default**
+    (`Auto (<Font Name>)`) without modifying already-recognized area text.
+  - **Cropped Line-by-Line Training Workflow**: extract cleaned-up 8-bit grayscale line PNG
+    snapshots from any page area — even when initial OCR fails completely — adjust or add manual
+    line crops, transcribe or correct lines in a keyboard-first editor (`Enter` confirms and
+    advances), and exclude noisy lines while tracking live readiness (`10` lines minimum, `30+`
+    recommended) and base-pack `unicharset` unsupported-character warnings.
+  - **Responsive Training Progress & Before/After Validation**: displays a CPU-only duration notice
+    with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`700`) presets, streams live
+    `Step X / Y (%)`, elapsed time, ETA, and Character Error Rate (CER) on a held-out evaluation
+    split, supports *Stop & Keep Best So Far* and immediate *Cancel* (`< 5 s`), presents a
+    Before-vs-After validation table (with degradation warnings) before applying, supports
+    in-session Undo/Redo of applied iterations, and saves full-precision trainable `.traineddata`
+    models plus line snapshots inside `.fb2ocr` schema v3 so users can refine fonts across multiple
+    iterations after reopening a project.
+  - **Export & Cross-Book Reuse**: export any trained project font to a standalone
+    `<base>_<name>.traineddata` file or install it directly into the configured user/custom OCR
+    folder (with overwrite confirmation, automatic catalog refresh, auto-enable in *Settings ->
+    OCR*, and `<base>_*` FB2 language/script inheritance) for immediate recognition and further
+    training in other books.
+- **Actionable Missing, Disabled, and Fast-Only Language Pack Prompts**:
+  - *Settings -> OCR* and the bundled OCR documentation now point to `tessdata_best`
+    (https://github.com/tesseract-ocr/tessdata_best), display per-pack capability badges
+    (trainable high-accuracy vs compact fast-only vs legacy), and include a live **Refresh**
+    button.
+  - Manual OCR area language pickers list installed packs alongside a separated *Not installed*
+    section of standard Tesseract languages; selecting or recognizing an uninstalled, disabled, or
+    fast-only pack opens an actionable dialog with a clickable `tessdata_best` link, **Import
+    `.traineddata`…** (validating and atomically copying into the user/custom OCR folder), **Open
+    OCR Folder**, **Re-check**, one-click **Enable**, and `Auto`-mode **Continue with enabled
+    languages**. Batch recognition prompts at most once per language per run, opening saved
+    projects with missing/disabled packs stays non-modal with amber warning badges, and Automatic
+    PDF OCR import remains strictly silent and unattended.
+- **Zero-Training OCR Accuracy Helpers**:
+  - **Extended Scan Cleanup Filters**: adds non-destructive Sauvola **Adaptive Binarization**,
+    **Threshold** (`-50..+50`), and discrete **Stroke Weight** (`-2..+2` thin/thicken) controls
+    with live preview, Apply to Scope, and Reset in Manual OCR mode.
+  - **Global & Per-Project OCR Word Lists and PCRE2 Substitution Rules**: manage book-specific
+    vocabularies (passed to Tesseract at init time via `user_words_file`) and ordered plain-text or
+    backtracking-bounded PCRE2 10.50 Unicode regex post-OCR substitution rules in *Training ->
+    Project / Global Word List & Substitution Rules…* with optional language scoping on Global
+    entries, Project-overrides-Global precedence, per-rule suppression, live *Test rules* preview,
+    Verification Pane right-click quick-add shortcuts, and *Apply Substitution Rules to Unedited
+    Areas* preserving manually edited text.
+
+### Changed
+
+- **Geometry-Only Area Templates**: Area Templates now save and apply area rectangles and types
+  (`Text`, `Notes`, `Image`, `Ignored`) only — ignoring legacy `language`, `sectionTitle`, and
+  `applyPageCleanup` metadata on load and creating applied text/notes areas as `Auto`.
+- **`.fb2ocr` Schema v3 with Backward-Compatible v2 Upgrade**: upgraded the `.fb2ocr` archive
+  schema to v3 (storing trained models with DEFLATE and line PNG snapshots uncompressed with STORE,
+  both using CRC-verified raw pass-through on unchanged re-saves). Opening older v2 projects loads
+  seamlessly and marks the project modified (Save enabled, no undo entry) so it can be saved in v3;
+  opening newer future versions (`> 3`) reports a clear unsupported-version error.
+- **Upgraded Third-Party OCR Libraries**: upgraded Tesseract from `5.5.4` to `5.5.6` (with zero-ICU
+  `libtesseract_lstm_trainer` linked exclusively into `mfbe-pdf-reader`) and added PCRE2 `10.50`
+  (interpreter-only) in `mfbe_core`.
 
 ## 0.0.17 - 2026-12-20
 

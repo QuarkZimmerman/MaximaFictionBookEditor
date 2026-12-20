@@ -7,6 +7,8 @@
 #include "pdf/reader/reader.hpp"
 #include "pdf/reader/scan_preprocess.hpp"
 
+#include <mfbe/atomic_file.hpp>
+#include <mfbe/images.hpp>
 #include <mfbe/ocr.hpp>
 #include <mfbe/utf8_paths.hpp>
 
@@ -16,8 +18,11 @@
 #include <allheaders.h>
 #include <cctype>
 #include <cmath>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string_view>
 #include <tesseract/baseapi.h>
 #include <tesseract/publictypes.h>
@@ -105,7 +110,8 @@ bool starts_with_letter_not_upper_ascii(const std::string& s) {
 std::unique_ptr<tesseract::TessBaseAPI> init_tess_api(const std::filesystem::path& tessdata_dir,
                                                       const std::string& lang_spec,
                                                       tesseract::OcrEngineMode oem,
-                                                      tesseract::PageSegMode psm) {
+                                                      tesseract::PageSegMode psm,
+                                                      const std::string& user_words_file = {}) {
     auto api = std::make_unique<tesseract::TessBaseAPI>();
 #ifdef _WIN32
     api->SetVariable("debug_file", "NUL");
@@ -113,7 +119,17 @@ std::unique_ptr<tesseract::TessBaseAPI> init_tess_api(const std::filesystem::pat
     api->SetVariable("debug_file", "/dev/null");
 #endif
     const std::string dir = platform::utf8_from_path(tessdata_dir);
-    if (api->Init(dir.c_str(), lang_spec.c_str(), oem) != 0) {
+    int rc = 0;
+    if (!user_words_file.empty()) {
+        // Dict::LoadLSTM reads user_words_file only when supplied at TessBaseAPI::Init time.
+        std::vector<std::string> vars_vec = {"user_words_file"};
+        std::vector<std::string> vars_values = {user_words_file};
+        rc = api->Init(dir.c_str(), lang_spec.c_str(), oem, nullptr, 0, &vars_vec, &vars_values,
+                       false);
+    } else {
+        rc = api->Init(dir.c_str(), lang_spec.c_str(), oem);
+    }
+    if (rc != 0) {
         return nullptr;
     }
     api->SetPageSegMode(psm);
@@ -420,6 +436,7 @@ InteractiveOcrEngine::~InteractiveOcrEngine() {
 
 void InteractiveOcrEngine::clear_caches() {
     api_lru_.clear();
+    staged_project_fonts_.clear();
     osd_api_.reset();
     runtime_.reset();
 }
@@ -465,12 +482,64 @@ bool InteractiveOcrEngine::ensure_initialized() {
     return runtime_->initialize();
 }
 
-tesseract::TessBaseAPI* InteractiveOcrEngine::get_or_create_api(const std::string& lang_spec) {
+std::string InteractiveOcrEngine::stage_project_font(const std::string& project_font_path) {
+    if (project_font_path.empty() || !ensure_initialized() || !runtime_) {
+        return {};
+    }
+    const std::filesystem::path src = platform::path_from_utf8(project_font_path);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(src, ec)) {
+        return {};
+    }
+    const auto sz = std::filesystem::file_size(src, ec);
+    const auto mtime = std::filesystem::last_write_time(src, ec);
+    const std::uint64_t stamp =
+        (ec ? 0ull : static_cast<std::uint64_t>(sz)) ^
+        (static_cast<std::uint64_t>(mtime.time_since_epoch().count()) * 1315423911ull);
+
+    const auto hash_val = std::hash<std::string>{}(project_font_path);
+    std::ostringstream oss;
+    oss << "mfbe_pf_" << std::hex << hash_val << "_" << stamp;
+    const std::string staged_code = oss.str();
+
+    const auto it = staged_project_fonts_.find(project_font_path);
+    if (it != staged_project_fonts_.end() && it->second.second == stamp) {
+        const std::filesystem::path existing =
+            runtime_->tessdata_dir() / platform::path_from_utf8(it->second.first + ".traineddata");
+        if (std::filesystem::is_regular_file(existing, ec)) {
+            return it->second.first;
+        }
+    }
+
+    const std::filesystem::path dst =
+        runtime_->tessdata_dir() / platform::path_from_utf8(staged_code + ".traineddata");
+    try {
+        const std::string bytes = atomic_file::read_file(src);
+        atomic_file::write_atomic(dst, bytes);
+    } catch (...) {
+        return {};
+    }
+    // Evict any prior revision of the same project font path from disk and LRU.
+    if (it != staged_project_fonts_.end() && it->second.first != staged_code) {
+        const std::string old_code = it->second.first;
+        std::filesystem::remove(
+            runtime_->tessdata_dir() / platform::path_from_utf8(old_code + ".traineddata"), ec);
+        api_lru_.remove_if([&](const auto& entry) {
+            return entry.first.rfind(old_code + "|", 0) == 0 || entry.first == old_code;
+        });
+    }
+    staged_project_fonts_[project_font_path] = {staged_code, stamp};
+    return staged_code;
+}
+
+tesseract::TessBaseAPI* InteractiveOcrEngine::get_or_create_api(
+    const std::string& lang_spec, const std::string& user_words_file) {
     if (!ensure_initialized() || !runtime_) {
         return nullptr;
     }
+    const std::string cache_key = lang_spec + "|" + user_words_file;
     for (auto it = api_lru_.begin(); it != api_lru_.end(); ++it) {
-        if (it->first == lang_spec) {
+        if (it->first == cache_key) {
             if (it != api_lru_.begin()) {
                 api_lru_.splice(api_lru_.begin(), api_lru_, it);
             }
@@ -478,16 +547,16 @@ tesseract::TessBaseAPI* InteractiveOcrEngine::get_or_create_api(const std::strin
         }
     }
     auto api = init_tess_api(runtime_->tessdata_dir(), lang_spec, tesseract::OEM_LSTM_ONLY,
-                             tesseract::PSM_AUTO);
+                             tesseract::PSM_AUTO, user_words_file);
     if (!api) {
         // Fallback to OEM_DEFAULT in case a legacy-only pack is selected.
         api = init_tess_api(runtime_->tessdata_dir(), lang_spec, tesseract::OEM_DEFAULT,
-                            tesseract::PSM_AUTO);
+                            tesseract::PSM_AUTO, user_words_file);
     }
     if (!api) {
         return nullptr;
     }
-    api_lru_.emplace_front(lang_spec, std::move(api));
+    api_lru_.emplace_front(cache_key, std::move(api));
     while (api_lru_.size() > kMaxCachedApis) {
         api_lru_.pop_back();
     }
@@ -640,13 +709,22 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     Pix* transformed_gray_pix, int dpi, const ocr_project::NormalizedRect& rect,
     const std::vector<ocr_project::NormalizedRect>& ignored_masks,
     const std::string& requested_language) {
+    InteractiveRecognizeOptions opts;
+    opts.requested_language = requested_language;
+    return recognize_area(transformed_gray_pix, dpi, rect, ignored_masks, opts);
+}
+
+InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
+    Pix* transformed_gray_pix, int dpi, const ocr_project::NormalizedRect& rect,
+    const std::vector<ocr_project::NormalizedRect>& ignored_masks,
+    const InteractiveRecognizeOptions& opts) {
     InteractiveRecognizeResult res;
     if (transformed_gray_pix == nullptr) {
         res.error_code = "renderFailed";
         res.error_message = "Page image could not be rendered";
         return res;
     }
-    if (!ensure_initialized() || !runtime_ || runtime_->active_packs().empty()) {
+    if (!ensure_initialized() || !runtime_) {
         res.error_code = "ocrNoLanguages";
         res.error_message = "No OCR language packs are installed";
         return res;
@@ -666,61 +744,102 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     }
     mask_ignored_regions_white(crop.get(), rect, ignored_masks);
 
-    // Build candidate pack list: explicit language -> strictly that pack; "auto" -> enabled
-    // languages from Settings (or all installed packs if settings list is empty).
-    std::vector<std::string> candidates;
-    const bool is_auto = requested_language.empty() || requested_language == "auto";
-    if (!is_auto) {
-        const auto& staged = runtime_->active_packs();
-        if (std::find(staged.begin(), staged.end(), requested_language) == staged.end()) {
-            res.error_code = "ocrLanguageMissing";
-            res.error_message =
-                "Requested OCR language pack is not installed: " + requested_language;
+    // 1. Project-local trained font path (FR-012): stage into ASCII-safe worker tessdata and run.
+    if (!opts.project_font_path.empty()) {
+        const std::string staged_code = stage_project_font(opts.project_font_path);
+        if (staged_code.empty()) {
+            res.error_code = "ocrInitFailed";
+            res.error_message = "Failed to stage project trained font: " + opts.project_font_path;
             return res;
         }
-        candidates.push_back(requested_language);
-    } else {
-        const auto& staged = runtime_->active_packs();
-        for (const std::string& lang : options_.languages) {
-            if (std::find(staged.begin(), staged.end(), lang) != staged.end()) {
-                candidates.push_back(lang);
-            }
-        }
-        if (candidates.empty()) {
-            candidates = staged;
-        }
-    }
-
-    if (candidates.empty()) {
-        res.error_code = "ocrNoLanguages";
-        res.error_message = "No OCR language packs available";
-        return res;
-    }
-
-    // If single candidate or explicit language, run directly once.
-    if (!is_auto || candidates.size() == 1) {
-        auto* api = get_or_create_api(candidates.front());
+        auto* api = get_or_create_api(staged_code, opts.user_words_file);
         if (api == nullptr) {
             res.error_code = "ocrInitFailed";
-            res.error_message = "Failed to initialize Tesseract for " + candidates.front();
+            res.error_message = "Failed to initialize Tesseract for project trained font";
             return res;
         }
         AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        const std::string base_lang =
+            opts.project_font_base_lang.empty() ? "eng" : opts.project_font_base_lang;
         res.ok = true;
         res.text = std::move(pass.text);
-        res.detected_lang = ocr::language_info_for_code(candidates.front()).fb2_lang;
+        res.detected_lang = ocr::language_info_for_code(base_lang).fb2_lang;
+        res.used_pack = opts.requested_language;
+        res.used_base_lang = base_lang;
         res.mean_conf = pass.mean_conf;
         res.uncertain_words = std::move(pass.uncertain_words);
         return res;
     }
 
-    // Auto mode across multiple enabled packs: probe candidate packs and pick the highest scorer.
-    AreaPassOutput best_pass;
-    std::string best_pack = candidates.front();
-    OcrCandidateScore best_score;
-    bool have_best = false;
+    const auto& staged = runtime_->active_packs();
+    const std::vector<std::string>& enabled_list =
+        opts.enabled_languages.empty() ? options_.languages : opts.enabled_languages;
 
-    // Optional OSD script hint to prioritize matching script packs first.
+    auto is_in_list = [](const std::vector<std::string>& list, const std::string& code) {
+        return std::find(list.begin(), list.end(), code) != list.end();
+    };
+
+    const bool is_auto = opts.requested_language.empty() || opts.requested_language == "auto";
+    if (!is_auto) {
+        // Explicit language: emit structured languageIssue instead of crashing or silently falling
+        // back.
+        if (!is_in_list(staged, opts.requested_language)) {
+            res.ok = true;
+            res.language_issue = InteractiveLanguageIssue{
+                "missing",
+                "explicit",
+                opts.requested_language,
+                ocr::language_info_for_code(opts.requested_language).script,
+                {opts.requested_language},
+            };
+            return res;
+        }
+        if (!enabled_list.empty() && !is_in_list(enabled_list, opts.requested_language)) {
+            res.ok = true;
+            res.language_issue = InteractiveLanguageIssue{
+                "disabled",
+                "explicit",
+                opts.requested_language,
+                ocr::language_info_for_code(opts.requested_language).script,
+                {opts.requested_language},
+            };
+            return res;
+        }
+        auto* api = get_or_create_api(opts.requested_language, opts.user_words_file);
+        if (api == nullptr) {
+            res.error_code = "ocrInitFailed";
+            res.error_message = "Failed to initialize Tesseract for " + opts.requested_language;
+            return res;
+        }
+        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        res.ok = true;
+        res.text = std::move(pass.text);
+        res.detected_lang = ocr::language_info_for_code(opts.requested_language).fb2_lang;
+        res.used_pack = opts.requested_language;
+        res.used_base_lang = opts.requested_language;
+        res.mean_conf = pass.mean_conf;
+        res.uncertain_words = std::move(pass.uncertain_words);
+        return res;
+    }
+
+    // Auto mode: intersect enabled languages with installed packs.
+    if (staged.empty()) {
+        res.error_code = "ocrNoLanguages";
+        res.error_message = "No OCR language packs are installed";
+        return res;
+    }
+    std::vector<std::string> candidates;
+    for (const std::string& lang : enabled_list) {
+        if (is_in_list(staged, lang)) {
+            candidates.push_back(lang);
+        }
+    }
+    if (candidates.empty()) {
+        candidates = staged;
+    }
+
+    // Run OSD script detection before single-candidate shortcut so Auto mode catches pages whose
+    // script has no enabled language pack (FR-015, FR-016).
     std::string osd_script;
     if (auto* osd = get_or_create_osd_api()) {
         osd->SetImage(crop.get());
@@ -732,7 +851,8 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         }
         osd->Clear();
     }
-    if (!osd_script.empty()) {
+
+    if (!osd_script.empty() && osd_script != "other") {
         std::vector<std::string> script_matches;
         for (const auto& c : candidates) {
             if (ocr::language_info_for_code(c).script == osd_script) {
@@ -741,11 +861,56 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         }
         if (!script_matches.empty()) {
             candidates = std::move(script_matches);
+        } else if (!opts.ignore_detected_script_mismatch) {
+            std::vector<std::string> disabled_matches;
+            for (const auto& p : staged) {
+                if (!is_in_list(candidates, p) &&
+                    ocr::language_info_for_code(p).script == osd_script) {
+                    disabled_matches.push_back(p);
+                }
+            }
+            if (!disabled_matches.empty()) {
+                res.ok = true;
+                res.language_issue = InteractiveLanguageIssue{
+                    "disabled", "auto", disabled_matches.front(), osd_script, disabled_matches};
+                return res;
+            }
+            const auto suggested = ocr::suggested_packs_for_script(osd_script);
+            if (!suggested.empty()) {
+                res.ok = true;
+                res.language_issue = InteractiveLanguageIssue{"missing", "auto", suggested.front(),
+                                                              osd_script, suggested};
+                return res;
+            }
         }
     }
 
+    if (candidates.size() == 1) {
+        auto* api = get_or_create_api(candidates.front(), opts.user_words_file);
+        if (api == nullptr) {
+            res.error_code = "ocrInitFailed";
+            res.error_message = "Failed to initialize Tesseract for " + candidates.front();
+            return res;
+        }
+        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        res.ok = true;
+        res.text = std::move(pass.text);
+        res.detected_lang = ocr::language_info_for_code(candidates.front()).fb2_lang;
+        res.used_pack = candidates.front();
+        res.used_base_lang = candidates.front();
+        res.mean_conf = pass.mean_conf;
+        res.uncertain_words = std::move(pass.uncertain_words);
+        return res;
+    }
+
+    // Auto mode across multiple enabled packs: probe candidate packs and pick the highest scorer.
+    AreaPassOutput best_pass;
+    std::string best_pack = candidates.front();
+    OcrCandidateScore best_score;
+    bool have_best = false;
+
     for (const std::string& cand : candidates) {
-        auto* api = get_or_create_api(cand);
+        auto* api = get_or_create_api(cand, opts.user_words_file);
         if (api == nullptr) {
             continue;
         }
@@ -774,6 +939,8 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     res.ok = true;
     res.text = std::move(best_pass.text);
     res.detected_lang = ocr::language_info_for_code(best_pack).fb2_lang;
+    res.used_pack = best_pack;
+    res.used_base_lang = best_pack;
     res.mean_conf = best_pass.mean_conf;
     res.uncertain_words = std::move(best_pass.uncertain_words);
     return res;
@@ -944,6 +1111,310 @@ std::string InteractiveOcrEngine::guess_text_language(const std::string& text) c
     }
     const std::string best = detect_same_script_pack(text, script_packs);
     return best.empty() ? std::string{} : ocr::language_info_for_code(best).fb2_lang;
+}
+
+namespace {
+
+bool write_gray8_pix_png(Pix* gray_pix, int dpi, const std::filesystem::path& dst, int& width_out,
+                         int& height_out, std::string& error_out) {
+    if (gray_pix == nullptr) {
+        error_out = "null line image";
+        return false;
+    }
+    PixPtr gray8(pixGetDepth(gray_pix) == 8 && pixGetColormap(gray_pix) == nullptr
+                     ? pixClone(gray_pix)
+                     : pixConvertTo8(gray_pix, 0));
+    if (!gray8) {
+        error_out = "failed converting line image to 8-bit grayscale";
+        return false;
+    }
+    const int w = pixGetWidth(gray8.get());
+    const int h = pixGetHeight(gray8.get());
+    if (w <= 0 || h <= 0) {
+        error_out = "empty line image";
+        return false;
+    }
+    images::Bitmap bmp;
+    bmp.width = w;
+    bmp.height = h;
+    bmp.has_alpha = false;
+    bmp.rgba.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4);
+    const l_uint32* data = pixGetData(gray8.get());
+    const int wpl = pixGetWpl(gray8.get());
+    for (int y = 0; y < h; ++y) {
+        const l_uint32* row = data + static_cast<std::size_t>(y) * wpl;
+        for (int x = 0; x < w; ++x) {
+            const auto v = static_cast<std::uint8_t>(GET_DATA_BYTE(row, x));
+            std::uint8_t* px =
+                &bmp.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + x) * 4];
+            px[0] = v;
+            px[1] = v;
+            px[2] = v;
+            px[3] = 255;
+        }
+    }
+    try {
+        const std::string png = images::encode_ocr_page_png(bmp, std::clamp(dpi, 72, 600));
+        std::error_code ec;
+        if (!dst.parent_path().empty()) {
+            std::filesystem::create_directories(dst.parent_path(), ec);
+        }
+        atomic_file::write_atomic(dst, png);
+        width_out = w;
+        height_out = h;
+        return true;
+    } catch (const std::exception& e) {
+        error_out = e.what();
+        return false;
+    }
+}
+
+std::string sanitize_single_line_text(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size());
+    bool prev_space = true;
+    for (char ch : raw) {
+        if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ') {
+            if (!prev_space) {
+                out.push_back(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push_back(ch);
+            prev_space = false;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string InteractiveOcrEngine::prefill_raw_single_line(
+    Pix* line_gray_pix, int dpi, const std::string& prefill_language,
+    const std::string& prefill_project_font_path) {
+    if (line_gray_pix == nullptr) {
+        return {};
+    }
+    if (prefill_project_font_path.empty() &&
+        (prefill_language.empty() || prefill_language == "none")) {
+        return {};
+    }
+    if (!ensure_initialized()) {
+        return {};
+    }
+    std::string lang_spec;
+    if (!prefill_project_font_path.empty()) {
+        lang_spec = stage_project_font(prefill_project_font_path);
+    } else if (prefill_language == "auto") {
+        const auto& available = runtime_->active_packs();
+        for (const auto& lang : options_.languages) {
+            if (std::find(available.begin(), available.end(), lang) != available.end()) {
+                lang_spec = lang;
+                break;
+            }
+        }
+        if (lang_spec.empty() && !available.empty()) {
+            lang_spec = available.front();
+        }
+    } else {
+        const auto& available = runtime_->active_packs();
+        if (std::find(available.begin(), available.end(), prefill_language) != available.end()) {
+            lang_spec = prefill_language;
+        }
+    }
+    if (lang_spec.empty()) {
+        return {};
+    }
+    // Always run raw recognition without user_words_file or post-OCR substitutions so training
+    // prefills reflect true model output on the cropped line.
+    tesseract::TessBaseAPI* api = get_or_create_api(lang_spec, /*user_words_file=*/{});
+    if (api == nullptr) {
+        return {};
+    }
+    const auto prev_psm = api->GetPageSegMode();
+    api->SetPageSegMode(tesseract::PSM_SINGLE_LINE);
+    api->SetImage(line_gray_pix);
+    api->SetSourceResolution(std::clamp(dpi, 72, 600));
+    std::unique_ptr<char[]> raw(api->GetUTF8Text());
+    api->Clear();
+    api->SetPageSegMode(prev_psm);
+    if (!raw) {
+        return {};
+    }
+    return sanitize_single_line_text(raw.get());
+}
+
+std::vector<InteractiveExtractedLine> InteractiveOcrEngine::extract_training_lines(
+    Pix* transformed_gray_pix, int dpi, const ocr_project::NormalizedRect& area_rect,
+    const std::vector<ocr_project::NormalizedRect>& ignored_masks,
+    const std::filesystem::path& scratch_root, const std::string& out_dir_rel,
+    const std::string& line_id_prefix, const std::string& prefill_language,
+    const std::string& prefill_project_font_path) {
+    std::vector<InteractiveExtractedLine> out;
+    if (transformed_gray_pix == nullptr) {
+        return out;
+    }
+    PixPtr crop = clip_normalized_rect(transformed_gray_pix, area_rect);
+    if (!crop) {
+        return out;
+    }
+    if (pixGetDepth(crop.get()) != 8 || pixGetColormap(crop.get()) != nullptr) {
+        crop.reset(pixConvertTo8(crop.get(), 0));
+        if (!crop) {
+            return out;
+        }
+    }
+    mask_ignored_regions_white(crop.get(), area_rect, ignored_masks);
+
+    const int cw = pixGetWidth(crop.get());
+    const int ch = pixGetHeight(crop.get());
+    if (cw < 4 || ch < 4) {
+        return out;
+    }
+
+    struct RawBox {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+    };
+    std::vector<RawBox> boxes;
+
+    tesseract::TessBaseAPI layout_api;
+    layout_api.InitForAnalysePage();
+    layout_api.SetPageSegMode(tesseract::PSM_AUTO_ONLY);
+    layout_api.SetImage(crop.get());
+    layout_api.SetSourceResolution(std::clamp(dpi, 72, 600));
+    Boxa* line_boxes = layout_api.GetTextlines(/*raw_image=*/true, /*raw_padding=*/6,
+                                               /*pixa=*/nullptr, /*blockids=*/nullptr,
+                                               /*paraids=*/nullptr);
+    if (line_boxes != nullptr) {
+        const int n = boxaGetCount(line_boxes);
+        boxes.reserve(static_cast<std::size_t>(std::max(0, n)));
+        for (int i = 0; i < n; ++i) {
+            l_int32 bx = 0, by = 0, bw = 0, bh = 0;
+            if (boxaGetBoxGeometry(line_boxes, i, &bx, &by, &bw, &bh) != 0) {
+                continue;
+            }
+            const int x0 = std::clamp(static_cast<int>(bx), 0, cw - 1);
+            const int y0 = std::clamp(static_cast<int>(by), 0, ch - 1);
+            const int x1 = std::clamp(static_cast<int>(bx + bw), x0, cw);
+            const int y1 = std::clamp(static_cast<int>(by + bh), y0, ch);
+            const int w = x1 - x0;
+            const int h = y1 - y0;
+            if (w < 8 || h < 8) {
+                continue;
+            }
+            boxes.push_back(RawBox{x0, y0, w, h});
+        }
+        boxaDestroy(&line_boxes);
+    }
+    layout_api.End();
+
+    // If layout segmentation finds no line boxes (e.g. a very short or exotic single-line crop)
+    // yet dark ink is visible, emit the whole crop as a single editable training line so users
+    // can still transcribe unreadable scripts manually.
+    if (boxes.empty() && region_has_visible_content(crop.get(), 0, 0, cw, ch)) {
+        boxes.push_back(RawBox{0, 0, cw, ch});
+    }
+
+    std::stable_sort(boxes.begin(), boxes.end(), [](const RawBox& a, const RawBox& b) {
+        const int tol = std::max(4, std::min(a.h, b.h) / 2);
+        if (std::abs(a.y - b.y) > tol) {
+            return a.y < b.y;
+        }
+        return a.x < b.x;
+    });
+
+    std::string rel_dir = out_dir_rel;
+    while (!rel_dir.empty() && rel_dir.back() == '/') {
+        rel_dir.pop_back();
+    }
+
+    int seq = 0;
+    for (const auto& b : boxes) {
+        BOX* clip_box = boxCreate(b.x, b.y, b.w, b.h);
+        PixPtr line_pix(pixClipRectangle(crop.get(), clip_box, nullptr));
+        boxDestroy(&clip_box);
+        if (!line_pix) {
+            continue;
+        }
+        ++seq;
+        const std::string line_id = line_id_prefix + std::to_string(seq);
+        const std::string rel_file =
+            rel_dir.empty() ? (line_id + ".png") : (rel_dir + "/" + line_id + ".png");
+        const std::filesystem::path dst = scratch_root / platform::path_from_utf8(rel_file);
+        int out_w = 0;
+        int out_h = 0;
+        std::string write_err;
+        if (!write_gray8_pix_png(line_pix.get(), dpi, dst, out_w, out_h, write_err)) {
+            continue;
+        }
+
+        InteractiveExtractedLine line;
+        line.id = line_id;
+        line.image_file = rel_file;
+        line.rect.x = std::clamp(
+            area_rect.x + (static_cast<double>(b.x) / static_cast<double>(cw)) * area_rect.w, 0.0,
+            0.995);
+        line.rect.y = std::clamp(
+            area_rect.y + (static_cast<double>(b.y) / static_cast<double>(ch)) * area_rect.h, 0.0,
+            0.995);
+        line.rect.w = std::clamp((static_cast<double>(b.w) / static_cast<double>(cw)) * area_rect.w,
+                                 0.005, 1.0 - line.rect.x);
+        line.rect.h = std::clamp((static_cast<double>(b.h) / static_cast<double>(ch)) * area_rect.h,
+                                 0.005, 1.0 - line.rect.y);
+        line.width_px = out_w;
+        line.height_px = out_h;
+        line.raw_ocr_text = prefill_raw_single_line(line_pix.get(), dpi, prefill_language,
+                                                    prefill_project_font_path);
+        out.push_back(std::move(line));
+    }
+    return out;
+}
+
+bool InteractiveOcrEngine::crop_training_line(
+    Pix* transformed_gray_pix, int dpi, const ocr_project::NormalizedRect& line_rect,
+    const std::vector<ocr_project::NormalizedRect>& ignored_masks,
+    const std::filesystem::path& scratch_root, const std::string& out_file_rel,
+    const std::string& line_id, const std::string& prefill_language,
+    const std::string& prefill_project_font_path, InteractiveExtractedLine& out_line,
+    std::string& error_out) {
+    if (transformed_gray_pix == nullptr) {
+        error_out = "null page image";
+        return false;
+    }
+    PixPtr crop = clip_normalized_rect(transformed_gray_pix, line_rect);
+    if (!crop) {
+        error_out = "failed clipping manual training line rectangle";
+        return false;
+    }
+    if (pixGetDepth(crop.get()) != 8 || pixGetColormap(crop.get()) != nullptr) {
+        crop.reset(pixConvertTo8(crop.get(), 0));
+        if (!crop) {
+            error_out = "failed converting manual line crop to grayscale";
+            return false;
+        }
+    }
+    mask_ignored_regions_white(crop.get(), line_rect, ignored_masks);
+
+    const std::filesystem::path dst = scratch_root / platform::path_from_utf8(out_file_rel);
+    int out_w = 0;
+    int out_h = 0;
+    if (!write_gray8_pix_png(crop.get(), dpi, dst, out_w, out_h, error_out)) {
+        return false;
+    }
+    out_line.id = line_id;
+    out_line.image_file = out_file_rel;
+    out_line.rect = line_rect;
+    out_line.width_px = out_w;
+    out_line.height_px = out_h;
+    out_line.raw_ocr_text =
+        prefill_raw_single_line(crop.get(), dpi, prefill_language, prefill_project_font_path);
+    return true;
 }
 
 }  // namespace mfbe::pdf_reader

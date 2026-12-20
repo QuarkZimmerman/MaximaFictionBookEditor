@@ -1,0 +1,418 @@
+/**
+ * Feature 027 (T032, T036; US1 & US2): Headless Playwright E2E journey for Custom Font Training,
+ * Multi-Iteration Continuation, `.fb2ocr` v3 Persistence, Older v2 Dirty-on-Open, and Cross-Book
+ * Export/Install Reuse against real `mfbe-core` and real `mfbe-pdf-reader --train-font`.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import type { Page } from '@playwright/test';
+
+import { expect, test, type CoreHandle } from './fixtures/core';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const BUNDLED_OCR = path.join(ROOT, 'resources', 'ocr');
+const OCR_PDFS = path.join(ROOT, 'tests', 'fixtures', 'pdf', 'ocr');
+const ocrPdf = (name: string): string => path.join(OCR_PDFS, name);
+
+function findReaderBinary(): string {
+  const exe = process.platform === 'win32' ? 'mfbe-pdf-reader.exe' : 'mfbe-pdf-reader';
+  const candidates = [
+    process.env.MFBE_PDF_READER,
+    process.env.MFBE_CORE_BIN ? path.join(path.dirname(process.env.MFBE_CORE_BIN), exe) : '',
+    path.join(ROOT, 'build', 'linux-core-release', 'bin', exe),
+    path.join(ROOT, 'build', 'linux-release', 'bin', exe),
+  ].filter((p): p is string => Boolean(p));
+  for (const cand of candidates) {
+    if (existsSync(cand)) return cand;
+  }
+  throw new Error(`mfbe-pdf-reader binary not found (tried ${candidates.join(', ')})`);
+}
+
+function synthesizeTrainableEng(outPath: string): void {
+  const reader = findReaderBinary();
+  const baseEng = path.join(BUNDLED_OCR, 'eng.traineddata');
+  execFileSync(reader, ['--test-make-trainable-model', baseEng, '--out', outPath], {
+    stdio: 'pipe',
+    timeout: 30_000,
+  });
+}
+
+// Builds a minimal uncompressed ZIP archive (STORE) holding project.xml + pages/p1.png for testing
+// backward-compatible schema v2 loading (dirty-on-open with Save enabled and empty Undo stack).
+function createMinimalStoreZip(entries: Array<{ name: string; data: Buffer }>): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer): number => {
+    let c = 0xffffffff;
+    for (const byte of buf) {
+      c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const crc = crc32(entry.data);
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(entry.data.length, 18);
+    local.writeUInt32LE(entry.data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    locals.push(local, entry.data);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(entry.data.length, 20);
+    central.writeUInt32LE(entry.data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centrals.push(central);
+
+    offset += local.length + entry.data.length;
+  }
+
+  const centralDir = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralDir, eocd]);
+}
+
+async function waitForPageImageLoaded(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        page.getByTestId('ocr-page-image').evaluate((el) => {
+          const img = el as unknown as { complete: boolean; naturalWidth: number };
+          return img.complete && img.naturalWidth > 0;
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+}
+
+async function openPdfInManualOcr(core: CoreHandle, page: Page, filePath: string): Promise<void> {
+  await core.enqueueDialog('dialog.openFile', { paths: [filePath] });
+  await page.getByTestId('menu-file').click({ timeout: 15_000 });
+  await page.getByTestId('menu-file-import').hover({ timeout: 15_000 });
+  await page.getByTestId('menu-file-import-importPdfManualOcr').click({ timeout: 15_000 });
+
+  const saveDialog = page
+    .getByRole('dialog')
+    .filter({ hasText: /Save changes to|has unsaved changes/ });
+  const asked = await saveDialog
+    .waitFor({ state: 'visible', timeout: 2000 })
+    .then(() => true)
+    .catch(() => false);
+  if (asked) {
+    await saveDialog.getByRole('button', { name: 'No' }).click({ timeout: 10_000 });
+  }
+
+  await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
+  await waitForPageImageLoaded(page);
+}
+
+async function drawTextArea(
+  page: Page,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): Promise<void> {
+  await page.getByTestId('ocr-tb-fit-page').click();
+  await page.getByTestId('ocr-tb-tool-text').click();
+  await waitForPageImageLoaded(page);
+  const canvas = page.getByTestId('ocr-page-canvas');
+  const box = await canvas.boundingBox();
+  if (!box || box.width < 20 || box.height < 20) {
+    throw new Error(`OCR page canvas has invalid box: ${JSON.stringify(box)}`);
+  }
+  await page.mouse.move(box.x + box.width * x1, box.y + box.height * y1);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * x2, box.y + box.height * y2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('[data-testid^="ocr-area-"][data-area-id]').first()).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
+test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, and cross-book reuse', () => {
+  test.beforeEach(async ({ core }) => {
+    test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
+  });
+
+  test('Opening schema v2 .fb2ocr marks project dirty with Save enabled and empty Undo stack', async ({
+    core,
+    page,
+  }) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-027-v2-'));
+    try {
+      // Minimal valid 1x1 PNG pixel.
+      const tinyPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      const v2Xml = Buffer.from(
+        '<?xml version="1.0" encoding="utf-8"?>\n' +
+          '<fb2ocr-project version="2" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="legacy.pdf">\n' +
+          '  <pages>\n' +
+          '    <page id="p_v2_1" image="pages/p_v2_1.png" width="1" height="1" dpi="300"/>\n' +
+          '  </pages>\n' +
+          '</fb2ocr-project>\n',
+        'utf8',
+      );
+      const v2Path = path.join(tmp, 'legacy-v2.fb2ocr');
+      writeFileSync(
+        v2Path,
+        createMinimalStoreZip([
+          { name: 'project.xml', data: v2Xml },
+          { name: 'pages/p_v2_1.png', data: tinyPng },
+        ]),
+      );
+
+      await core.openApp(page);
+      // Training menu must stay hidden in FB2 mode.
+      await expect(page.getByTestId('menu-training')).toHaveCount(0);
+
+      await core.enqueueDialog('dialog.openFile', { paths: [v2Path] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+
+      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+        timeout: 20_000,
+      });
+      // Training menu is visible in Manual OCR mode.
+      await expect(page.getByTestId('menu-training')).toBeVisible();
+      // Save button is enabled immediately for older-format upgrade.
+      await expect(page.getByTestId('ocr-tb-save')).toBeEnabled();
+      // Undo has NO entry for the format upgrade.
+      await page.getByTestId('menu-edit').click();
+      await expect(page.getByTestId('menu-edit-undo')).toBeDisabled();
+      await page.keyboard.press('Escape');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Trains custom font across 2 iterations, preserves existing recognized text, saves/reopens v3, installs to OCR folder, and reuses in a second book', async ({
+    core,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-027-train-'));
+    try {
+      const customOcrDir = path.join(tmp, 'ocr');
+      mkdirSync(customOcrDir, { recursive: true });
+      const trainableEng = path.join(customOcrDir, 'eng.traineddata');
+      synthesizeTrainableEng(trainableEng);
+
+      await core.rpc('settings.set', {
+        patch: { ocr: { folder: customOcrDir, enabledLanguages: ['rus', 'eng'] } },
+      });
+
+      await core.openApp(page);
+      await openPdfInManualOcr(core, page, ocrPdf('scan-bilingual-ru-en.pdf'));
+      await drawTextArea(page, 0.04, 0.04, 0.94, 0.94);
+
+      // Recognize the area first (with bundled `rus`) and edit text manually so we can assert
+      // Project Default does NOT overwrite existing recognized text. Leave area on `auto` so
+      // setting Project Default displays `Auto (Book Serif)` on it.
+      await page.getByTestId('ocr-tb-area-recognize').click();
+      const verifyEditor = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
+      await expect(verifyEditor).toBeVisible({ timeout: 20_000 });
+      await expect
+        .poll(async () => (await verifyEditor.inputValue()).trim().length, { timeout: 20_000 })
+        .toBeGreaterThan(0);
+      await verifyEditor.fill('Preserved recognized paragraph');
+
+      // Open Train Custom Font dialog from the Training menu.
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-trainFont').click();
+      const dlg = page.getByTestId('ocr-font-training-dialog');
+      await expect(dlg).toBeVisible({ timeout: 15_000 });
+
+      // Create new custom project font "Book Serif" based on trainable `eng`.
+      // When a project has 0 fonts yet, the inline creator form opens automatically.
+      const nameInput = page.getByTestId('ocr-training-new-font-name');
+      if (!(await nameInput.isVisible())) {
+        await page.getByTestId('ocr-training-new-font-btn').click();
+      }
+      await nameInput.fill('Book Serif');
+      await page.getByTestId('ocr-training-new-font-base-lang').selectOption('eng');
+      await page.getByTestId('ocr-training-create-confirm').click();
+      await expect(page.getByTestId('ocr-training-font-select')).toBeVisible();
+
+      // Extract text lines from the selected area.
+      await page.getByTestId('ocr-training-extract-btn').click();
+      await expect(page.locator('[data-testid^="ocr-training-line-input-"]').first()).toBeVisible({
+        timeout: 15_000,
+      });
+
+      // Ensure at least 10 lines by clicking "+ Manual crop" if fewer than 10 were extracted.
+      const lineInputs = page.locator('[data-testid^="ocr-training-line-input-"]');
+      while ((await lineInputs.count()) < 10) {
+        const beforeCount = await lineInputs.count();
+        await page.getByTestId('ocr-training-add-manual-btn').click();
+        await expect
+          .poll(async () => lineInputs.count(), { timeout: 10_000 })
+          .toBeGreaterThan(beforeCount);
+      }
+
+      // Fill clean English ground truth and press Enter to confirm each line (10+ confirmed).
+      const totalLines = await lineInputs.count();
+      for (let i = 0; i < Math.min(totalLines, 12); i++) {
+        const input = lineInputs.nth(i);
+        await input.fill(`Training line sample ${i + 1}`);
+        await input.press('Enter');
+      }
+
+      // CPU warning visible; select Quick preset and start Iteration 1.
+      await expect(page.getByTestId('ocr-training-cpu-warning')).toBeVisible();
+      await page.getByTestId('ocr-training-preset').selectOption('quick');
+      await page.getByTestId('ocr-training-start-btn').click();
+
+      // Modal progress view appears, then finishes into Before-vs-After Review.
+      await expect(page.getByTestId('ocr-font-training-review')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('ocr-training-review-samples')).toBeVisible();
+
+      // Check "Set as Project Default" and Keep & Apply (dialog closes cleanly upon apply).
+      await page.getByTestId('ocr-training-review-set-default').check();
+      await page.getByTestId('ocr-training-review-apply').click();
+      await expect(dlg).toBeHidden({ timeout: 10_000 });
+
+      // Existing recognized text MUST stay untouched while area badge shows Auto (Book Serif).
+      await expect(verifyEditor).toHaveValue('Preserved recognized paragraph');
+      await expect(page.locator('[data-project-font="true"]').first()).toContainText('Book Serif');
+
+      // Save as .fb2ocr v3, close, reopen, and verify Iteration 2 continues from previous model.
+      const v3Path = path.join(tmp, 'book-trained.fb2ocr');
+      await core.enqueueDialog('dialog.saveFile', { path: v3Path });
+      await page.getByTestId('ocr-tb-save').click();
+      await expect(page.getByTestId('ocr-tb-save')).toBeDisabled({ timeout: 15_000 });
+      expect(existsSync(v3Path)).toBe(true);
+      expect(readFileSync(v3Path).length).toBeGreaterThan(1000);
+
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-new').click();
+      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
+        timeout: 15_000,
+      });
+
+      await core.enqueueDialog('dialog.openFile', { paths: [v3Path] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+        timeout: 20_000,
+      });
+
+      // Open Trainer again -> Iteration 1 appears in history & Start from previous is enabled.
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-trainFont').click();
+      await expect(dlg).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-training-history-table').locator('tbody tr')).toHaveCount(
+        1,
+        { timeout: 10_000 },
+      );
+      await expect(page.getByTestId('ocr-training-start-previous')).toBeEnabled();
+      await page.getByTestId('ocr-training-start-previous').check();
+      await page.getByTestId('ocr-training-preset').selectOption('quick');
+      await page.getByTestId('ocr-training-start-btn').click();
+      await expect(page.getByTestId('ocr-font-training-review')).toBeVisible({ timeout: 60_000 });
+      await page.getByTestId('ocr-training-review-apply').click();
+      await expect(dlg).toBeHidden({ timeout: 10_000 });
+
+      // Verify Iteration 2 appears in history table.
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-trainFont').click();
+      await expect(dlg).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-training-history-table').locator('tbody tr')).toHaveCount(
+        2,
+        { timeout: 10_000 },
+      );
+      await page.getByTestId('ocr-training-close-btn').click();
+      await expect(dlg).toBeHidden();
+
+      // Open Project Trained Fonts manager -> Rename -> Install to OCR folder (US2).
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-manageTrainedFonts').click();
+      const mgr = page.getByTestId('ocr-trained-fonts-dialog');
+      await expect(mgr).toBeVisible({ timeout: 15_000 });
+
+      await page.getByTestId('ocr-trained-fonts-rename').click();
+      const renameDlg = page.getByTestId('ocr-trained-font-rename-input');
+      await expect(renameDlg).toBeVisible({ timeout: 10_000 });
+      await renameDlg.locator('input').fill('Book Serif v2');
+      await renameDlg.getByRole('button', { name: 'OK' }).click();
+      await expect(page.getByTestId('ocr-trained-fonts-list')).toContainText('Book Serif v2');
+
+      // Install to OCR folder: accept default sanitized pack code in prompt dialog, then wait for
+      // and dismiss the "Trained Font Installed" confirmation dialog.
+      await page.getByTestId('ocr-trained-fonts-install').click();
+      const installPrompt = page.getByRole('dialog').last();
+      await installPrompt.locator('input').fill('eng_book_serif');
+      await installPrompt.getByRole('button', { name: 'OK' }).click();
+      const installedNotice = page.getByRole('dialog', { name: /Trained Font Installed/ });
+      await expect(installedNotice).toBeVisible({ timeout: 15_000 });
+      await installedNotice.getByRole('button', { name: 'OK' }).click();
+      await expect(installedNotice).toBeHidden();
+      await page.getByTestId('ocr-trained-fonts-close').click();
+      await expect(mgr).toBeHidden();
+
+      // Verify Settings > OCR shows `eng_book_serif` auto-enabled & trainable (`best`).
+      await page.getByTestId('menu-tools').click();
+      await page.getByTestId('menu-tools-settings').click();
+      await expect(page.getByTestId('dialog-settings')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('settings-tab-ocr').click();
+      await expect(page.getByTestId('settings-ocr-lang-eng_book_serif')).toBeChecked({
+        timeout: 10_000,
+      });
+      await expect(page.getByTestId('settings-ocr-precision-eng_book_serif')).toHaveAttribute(
+        'data-precision',
+        'best',
+      );
+      await page.getByTestId('dialog-settings-button-cancel').click();
+      await expect(page.getByTestId('dialog-settings')).toBeHidden();
+
+      // Open a SECOND Manual OCR project and recognize a page using the installed custom pack!
+      await openPdfInManualOcr(core, page, ocrPdf('clean-ocr-layer.pdf'));
+      await drawTextArea(page, 0.05, 0.05, 0.9, 0.45);
+      await page.getByTestId('ocr-tb-area-lang').selectOption('eng_book_serif');
+      await expect(page.getByTestId('ocr-tb-area-lang')).toHaveValue('eng_book_serif');
+      await page.getByTestId('ocr-tb-area-recognize').click();
+      await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

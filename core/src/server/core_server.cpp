@@ -155,6 +155,7 @@ Services::Services(CoreServerOptions opts, platform::Dirs dirs_, fs::path resour
       hotkeys(dirs.config / "hotkeys.json"),
       layers(resources::Roots{}),
       ocr_templates(dirs.config),
+      ocr_accuracy(dirs.config),
       ocr_project_views(dirs.config / "ocr-project-views.json"),
       notifier(notifier_),
       jobs(notifier_),

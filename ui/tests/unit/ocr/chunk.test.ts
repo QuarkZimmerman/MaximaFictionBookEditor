@@ -29,8 +29,10 @@ describe('the ocr-editor chunk rule (feature 025, D4)', () => {
   it('captures features/ocr/workspace and views/ocr, keeping static seams in index and choice dialog in pdf-import', () => {
     for (const file of [
       path.join(OCR_FEATURE, 'workspace', 'ocrWorkspaceCommands.ts'),
+      path.join(OCR_FEATURE, 'workspace', 'ocrAccuracyHelpers.ts'),
       path.join(OCR_FEATURE, 'workspace', 'ocrAreaGeometry.ts'),
       path.join(OCR_FEATURE, 'workspace', 'ocrUndoAdapter.ts'),
+      path.join(OCR_VIEWS, 'OcrAccuracyDialog.tsx'),
       path.join(OCR_VIEWS, 'OcrPagesSidebar.tsx'),
       path.join(OCR_VIEWS, 'OcrPageView.tsx'),
       path.join(OCR_VIEWS, 'OcrToolbar.tsx'),
@@ -131,9 +133,11 @@ describe('the ocr-editor production build', () => {
     expect(ocrSource).toContain('ocr-pages-sidebar');
     expect(ocrSource).toContain('ocr-page-canvas');
     expect(ocrSource).toContain('ocr-toolbar');
+    expect(ocrSource).toContain('ocr-accuracy-dialog');
     expect(indexSource).not.toContain('ocr-pages-sidebar');
     expect(indexSource).not.toContain('ocr-page-canvas');
     expect(indexSource).not.toContain('ocr-toolbar');
+    expect(indexSource).not.toContain('ocr-accuracy-dialog');
 
     // OcrModeChoiceDialog lives in pdf-import, not in index-*.js or ocr-editor-*.js
     expect(pdfImportSource).toContain('ocr-mode-choice-dialog');

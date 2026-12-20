@@ -26,12 +26,27 @@ export interface OcrUndoSnapshot {
   modified: boolean;
 }
 
+export interface OcrFontModelRevisionPair {
+  fontId: string;
+  /** Scratch revision token restored on Undo (`'__none__'` removes the Iteration 1 model). */
+  beforeRevisionToken?: string | null;
+  /** Scratch revision token restored on Redo. */
+  afterRevisionToken?: string | null;
+}
+
+export interface OcrFontModelRestoreRequest {
+  fontId: string;
+  revisionToken: string;
+}
+
 interface OcrHistoryEntry {
   before: OcrUndoSnapshot;
   after: OcrUndoSnapshot;
   /** Page IDs whose visual render changed (rotation/split/crop/cleanup/cover) and need cache-busting on replay. */
   bumpedPages: readonly string[];
   coalesceKey?: string;
+  /** Feature 027 (FR-008): active `.traineddata` scratch tokens restored on Undo/Redo. */
+  fontModelRevision?: OcrFontModelRevisionPair;
   timestamp: number;
 }
 
@@ -41,7 +56,9 @@ export class OcrUndoController {
   private readonly past: OcrHistoryEntry[] = [];
   private readonly future: OcrHistoryEntry[] = [];
   private sessionId: string | null = null;
-  private onReplayCallback: ((bumpedPages: readonly string[]) => void) | null = null;
+  private onReplayCallback:
+    | ((bumpedPages: readonly string[], fontModelRestore?: OcrFontModelRestoreRequest) => void)
+    | null = null;
   private readonly unregisterAdapter: () => void;
   private readonly unsubscribeStore: () => void;
 
@@ -72,8 +89,12 @@ export class OcrUndoController {
     });
   }
 
-  /** Registers a callback invoked after undo/redo restores a snapshot (e.g., to schedule `ocrProject.syncState`). */
-  setReplayHandler(handler: ((bumpedPages: readonly string[]) => void) | null): void {
+  /** Registers a callback invoked after undo/redo restores a snapshot (e.g., to schedule `ocrProject.syncState` and `restoreFontModel`). */
+  setReplayHandler(
+    handler:
+      | ((bumpedPages: readonly string[], fontModelRestore?: OcrFontModelRestoreRequest) => void)
+      | null,
+  ): void {
     this.onReplayCallback = handler;
   }
 
@@ -97,6 +118,7 @@ export class OcrUndoController {
     after: OcrUndoSnapshot,
     bumpedPages: readonly string[] = [],
     coalesceKey?: string,
+    fontModelRevision?: OcrFontModelRevisionPair,
   ): void {
     if (this.undo.isReplaying) return;
     const now = Date.now();
@@ -105,7 +127,9 @@ export class OcrUndoController {
     // only while the coordinator's top entry is still our own ungrouped `'page'` step.
     if (
       coalesceKey &&
+      !fontModelRevision &&
       top &&
+      !top.fontModelRevision &&
       top.coalesceKey === coalesceKey &&
       now - top.timestamp < COALESCE_WINDOW_MS &&
       this.future.length === 0 &&
@@ -124,6 +148,7 @@ export class OcrUndoController {
       after,
       bumpedPages: [...bumpedPages],
       coalesceKey,
+      ...(fontModelRevision ? { fontModelRevision } : {}),
       timestamp: now,
     };
     this.past.push(entry);
@@ -148,7 +173,14 @@ export class OcrUndoController {
   private stepUndo(): boolean {
     const entry = this.past.pop();
     if (!entry) return false;
-    this.applySnapshot(entry.before, entry.bumpedPages);
+    const restore =
+      entry.fontModelRevision && entry.fontModelRevision.beforeRevisionToken
+        ? {
+            fontId: entry.fontModelRevision.fontId,
+            revisionToken: entry.fontModelRevision.beforeRevisionToken,
+          }
+        : undefined;
+    this.applySnapshot(entry.before, entry.bumpedPages, restore);
     this.future.push(entry);
     return true;
   }
@@ -156,12 +188,23 @@ export class OcrUndoController {
   private stepRedo(): boolean {
     const entry = this.future.pop();
     if (!entry) return false;
-    this.applySnapshot(entry.after, entry.bumpedPages);
+    const restore =
+      entry.fontModelRevision && entry.fontModelRevision.afterRevisionToken
+        ? {
+            fontId: entry.fontModelRevision.fontId,
+            revisionToken: entry.fontModelRevision.afterRevisionToken,
+          }
+        : undefined;
+    this.applySnapshot(entry.after, entry.bumpedPages, restore);
     this.past.push(entry);
     return true;
   }
 
-  private applySnapshot(snapshot: OcrUndoSnapshot, bumpedPages: readonly string[]): void {
+  private applySnapshot(
+    snapshot: OcrUndoSnapshot,
+    bumpedPages: readonly string[],
+    fontModelRestore?: OcrFontModelRestoreRequest,
+  ): void {
     actions.updateOcrState(this.store, (prev) => {
       const nextRev = { ...prev.renderRevisionByPage };
       for (const page of snapshot.project.pages) {
@@ -190,7 +233,7 @@ export class OcrUndoController {
         renderRevisionByPage: nextRev,
       };
     });
-    this.onReplayCallback?.(bumpedPages);
+    this.onReplayCallback?.(bumpedPages, fontModelRestore);
   }
 }
 

@@ -26,6 +26,7 @@ import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { addOcrAiAreaRef, requestOcrAiPrompt } from '@/features/ocr/ocrAiChannel';
+import { ocrLanguageDisplayName } from '@/features/ocr/ocrLanguageDisplay';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
@@ -36,6 +37,11 @@ import {
   resizeRect,
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
+import {
+  getDefaultProjectTrainedFont,
+  projectFontLanguageCode,
+  resolveAreaLanguageBadge,
+} from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import {
   addAreaWithCoverGuard,
   clearAreasForPageIds,
@@ -50,6 +56,7 @@ import {
   reorderArea,
   runCutScopeAction,
   selectArea,
+  selectAreaLanguageWithPrompt,
   setActiveTool,
   setAreaAsCover,
   setAreaLanguage,
@@ -64,7 +71,7 @@ import {
   toggleIgnorePages,
   unsetCover,
   updateAreaRect,
-  useInstalledOcrPacks,
+  useOcrCatalog,
   zoomBy,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
@@ -209,7 +216,7 @@ type DragInteraction =
     };
 
 export function OcrPageView() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const services = useAppServices();
   const ctx = useCommandContext();
   const ocrState = useAppState((s) => s.ocrState, services.store);
@@ -218,7 +225,12 @@ export function OcrPageView() {
     (s) => s.settings?.ai?.mode !== undefined && s.settings.ai.mode !== 'disabled',
     services.store,
   );
-  const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
+  const enabledLanguages = useAppState((s) => s.settings?.ocr?.enabledLanguages, services.store);
+  const {
+    packs: installedPacks,
+    knownPacks,
+    loaded: catalogLoaded,
+  } = useOcrCatalog(services.rpc, services.store);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -278,6 +290,47 @@ export function OcrPageView() {
     () => new Set(installedPacks.map((pack) => pack.code)),
     [installedPacks],
   );
+  const enabledCodeSet = useMemo(
+    () => (enabledLanguages ? new Set(enabledLanguages) : null),
+    [enabledLanguages],
+  );
+  const enabledInstalledPacks = useMemo(
+    () =>
+      enabledCodeSet
+        ? installedPacks.filter((pack) => enabledCodeSet.has(pack.code))
+        : installedPacks,
+    [enabledCodeSet, installedPacks],
+  );
+  const disabledInstalledPacks = useMemo(
+    () => (enabledCodeSet ? installedPacks.filter((pack) => !enabledCodeSet.has(pack.code)) : []),
+    [enabledCodeSet, installedPacks],
+  );
+  const uninstalledKnownPacks = useMemo(
+    () =>
+      knownPacks
+        .filter((kp) => !installedCodeSet.has(kp.code))
+        .map((kp) => ({
+          ...kp,
+          displayName: ocrLanguageDisplayName(t, i18n, kp.code, kp.fb2Lang),
+        }))
+        .sort((a, b) => a.displayName.localeCompare(b.displayName, i18n.language || 'en')),
+    [i18n, installedCodeSet, knownPacks, t],
+  );
+  const uninstalledCodeSet = useMemo(
+    () => new Set(uninstalledKnownPacks.map((kp) => kp.code)),
+    [uninstalledKnownPacks],
+  );
+  const selectableProjectFonts = useMemo(
+    () => (ocrState?.project.trainedFonts ?? []).filter((font) => font.hasModel),
+    [ocrState?.project.trainedFonts],
+  );
+  const defaultTrainedFont = useMemo(
+    () => getDefaultProjectTrainedFont(ocrState?.project),
+    [ocrState?.project],
+  );
+  const autoLanguageLabel = defaultTrainedFont
+    ? t('ocrTraining.area.languageAutoDefaultFont', { name: defaultTrainedFont.name })
+    : t('ocrEditor.area.languageAuto');
 
   const hasPage = page !== null;
   useEffect(() => {
@@ -735,24 +788,92 @@ export function OcrPageView() {
       const langItems: PopupMenuItem[] = [
         {
           id: 'auto',
-          label: t('ocrEditor.area.languageAuto'),
+          label: autoLanguageLabel,
           checked: !menuArea.language || menuArea.language === 'auto',
           enabled: !runLocked,
           run: () => setAreaLanguage(ctx, page.id, menuArea.id, 'auto'),
         },
-        ...installedPacks.map((pack) => {
-          const name = t(`ocr.languages.${pack.code}`, {
-            defaultValue: pack.code.toUpperCase(),
-          });
-          return {
-            id: pack.code,
-            label: `${name} (${pack.code})`,
-            checked: menuArea.language === pack.code,
-            enabled: !runLocked,
-            run: () => setAreaLanguage(ctx, page.id, menuArea.id, pack.code),
-          };
-        }),
       ];
+      if (selectableProjectFonts.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-project-fonts',
+            label: t('ocrTraining.picker.projectFontsGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...selectableProjectFonts.map((font) => {
+            const ref = projectFontLanguageCode(font.id);
+            return {
+              id: ref,
+              label: t('ocrTraining.picker.projectFontOption', {
+                name: font.name,
+                base: font.baseLanguage,
+              }),
+              checked: menuArea.language === ref,
+              enabled: !runLocked,
+              run: () => setAreaLanguage(ctx, page.id, menuArea.id, ref),
+            };
+          }),
+        );
+      }
+      if (enabledInstalledPacks.length > 0) {
+        if (selectableProjectFonts.length > 0) {
+          langItems.push('separator');
+        }
+        langItems.push(
+          ...enabledInstalledPacks.map((pack) => {
+            const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+            return {
+              id: pack.code,
+              label: `${name} (${pack.code})`,
+              checked: menuArea.language === pack.code,
+              enabled: !runLocked,
+              run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, pack.code),
+            };
+          }),
+        );
+      }
+      if (disabledInstalledPacks.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-disabled',
+            label: t('ocrTraining.picker.disabledGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...disabledInstalledPacks.map((pack) => {
+            const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+            return {
+              id: pack.code,
+              label: t('ocrTraining.picker.disabledOption', { name, code: pack.code }),
+              checked: menuArea.language === pack.code,
+              enabled: !runLocked,
+              run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, pack.code),
+            };
+          }),
+        );
+      }
+      if (uninstalledKnownPacks.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-not-installed',
+            label: t('ocrTraining.picker.notInstalledGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...uninstalledKnownPacks.map((kp) => ({
+            id: kp.code,
+            label: `${kp.displayName} (${kp.code})`,
+            checked: menuArea.language === kp.code,
+            enabled: !runLocked,
+            run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, kp.code),
+          })),
+        );
+      }
       items.push({
         id: 'language',
         label: t('ocrEditor.area.context.languageSubmenu'),
@@ -825,16 +946,21 @@ export function OcrPageView() {
     return items;
   }, [
     aiEnabled,
+    autoLanguageLabel,
     cover,
     ctx,
-    installedPacks,
+    disabledInstalledPacks,
+    enabledInstalledPacks,
+    i18n,
     menuArea,
     nonIgnoredCount,
     page,
     runLocked,
+    selectableProjectFonts,
     services.commands,
     services.store,
     t,
+    uninstalledKnownPacks,
   ]);
 
   const canvasContextMenuItems = useMemo<PopupMenuItem[]>(() => {
@@ -939,12 +1065,14 @@ export function OcrPageView() {
     cover.pageId === page.id &&
     cover.areaId === selectedArea.id,
   );
-  const selectedLangMissing = Boolean(
+  const selectedLangUnknown = Boolean(
     selectedIsTextual &&
     selectedArea &&
     selectedArea.language !== '' &&
     selectedArea.language !== 'auto' &&
-    !installedPacks.some((pack) => pack.code === selectedArea.language),
+    !selectedArea.language.startsWith('project:') &&
+    !installedCodeSet.has(selectedArea.language) &&
+    !uninstalledCodeSet.has(selectedArea.language),
   );
 
   const hintKey = !hasPageAreas
@@ -1337,21 +1465,73 @@ export function OcrPageView() {
                     value={selectedArea.language || 'auto'}
                     {...tip(t('tip.ocrEditor.areaLanguage'))}
                     onChange={(event) =>
-                      setAreaLanguage(ctx, page.id, selectedArea.id, event.target.value)
+                      void selectAreaLanguageWithPrompt(
+                        ctx,
+                        page.id,
+                        selectedArea.id,
+                        event.target.value,
+                      )
                     }
                   >
-                    <option value="auto">{t('ocrEditor.area.languageAuto')}</option>
-                    {installedPacks.map((pack) => {
-                      const name = t(`ocr.languages.${pack.code}`, {
-                        defaultValue: pack.code.toUpperCase(),
-                      });
-                      return (
-                        <option key={pack.code} value={pack.code}>
-                          {`${name} (${pack.code})`}
-                        </option>
-                      );
-                    })}
-                    {selectedLangMissing ? (
+                    <option value="auto">{autoLanguageLabel}</option>
+                    {selectableProjectFonts.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.projectFontsGroup')}
+                        data-testid="ocr-lang-group-project-fonts"
+                      >
+                        {selectableProjectFonts.map((font) => (
+                          <option key={font.id} value={projectFontLanguageCode(font.id)}>
+                            {t('ocrTraining.picker.projectFontOption', {
+                              name: font.name,
+                              base: font.baseLanguage,
+                            })}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {enabledInstalledPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.installedGroup')}
+                        data-testid="ocr-lang-group-installed"
+                      >
+                        {enabledInstalledPacks.map((pack) => {
+                          const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+                          return (
+                            <option key={pack.code} value={pack.code}>
+                              {`${name} (${pack.code})`}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ) : null}
+                    {disabledInstalledPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.disabledGroup')}
+                        data-testid="ocr-lang-group-disabled"
+                      >
+                        {disabledInstalledPacks.map((pack) => {
+                          const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+                          return (
+                            <option key={pack.code} value={pack.code}>
+                              {t('ocrTraining.picker.disabledOption', { name, code: pack.code })}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ) : null}
+                    {uninstalledKnownPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.notInstalledGroup')}
+                        data-testid="ocr-lang-group-not-installed"
+                      >
+                        {uninstalledKnownPacks.map((kp) => (
+                          <option key={kp.code} value={kp.code}>
+                            {`${kp.displayName} (${kp.code})`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {selectedLangUnknown ? (
                       <option value={selectedArea.language}>
                         {t('ocrEditor.area.languageMissing', { code: selectedArea.language })}
                       </option>
@@ -1592,19 +1772,32 @@ export function OcrPageView() {
                       ? drag.preview
                       : area.rect;
                   const isTextual = area.type === 'text' || area.type === 'notes';
-                  const langMissing =
+                  const hasExplicitPack =
                     isTextual &&
                     area.language !== '' &&
                     area.language !== 'auto' &&
-                    installedPacks.length > 0 &&
-                    !installedCodeSet.has(area.language);
-                  const langBadge = !isTextual
-                    ? null
-                    : !area.language || area.language === 'auto'
-                      ? t('ocrEditor.area.languageAuto')
-                      : langMissing
-                        ? t('ocrEditor.area.languageMissing', { code: area.language })
-                        : area.language;
+                    !area.language.startsWith('project:');
+                  const langMissing =
+                    hasExplicitPack && catalogLoaded && !installedCodeSet.has(area.language);
+                  const langDisabled =
+                    hasExplicitPack &&
+                    installedCodeSet.has(area.language) &&
+                    enabledCodeSet !== null &&
+                    !enabledCodeSet.has(area.language);
+                  const langIssueKind: 'missing' | 'disabled' | null = langMissing
+                    ? 'missing'
+                    : langDisabled
+                      ? 'disabled'
+                      : null;
+                  const langBadgeInfo = isTextual
+                    ? resolveAreaLanguageBadge(
+                        t,
+                        ocrState.project,
+                        area.language,
+                        langIssueKind,
+                        false,
+                      )
+                    : null;
 
                   return (
                     <div
@@ -1643,12 +1836,33 @@ export function OcrPageView() {
                         <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
                           {t(`ocrEditor.area.types.${area.type}`)}
                         </span>
-                        {langBadge ? (
+                        {langBadgeInfo ? (
                           <span
-                            className={`mfbe-ocr-badge${langMissing ? ' mfbe-ocr-badge-warn' : ''}`}
+                            className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
                             data-testid={`ocr-area-lang-${area.id}`}
+                            data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
                           >
-                            {langBadge}
+                            {langBadgeInfo.label}
+                          </span>
+                        ) : null}
+                        {langIssueKind ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-warn"
+                            data-testid="ocr-area-lang-warning"
+                            data-area-id={area.id}
+                            data-issue={langIssueKind}
+                            title={t(
+                              langIssueKind === 'missing'
+                                ? 'tip.ocrTraining.areaLangMissingWarning'
+                                : 'tip.ocrTraining.areaLangDisabledWarning',
+                              { code: area.language },
+                            )}
+                          >
+                            {t(
+                              langIssueKind === 'missing'
+                                ? 'ocrTraining.area.warningMissing'
+                                : 'ocrTraining.area.warningDisabled',
+                            )}
                           </span>
                         ) : null}
                         {area.type === 'text' && area.sectionTitle ? (

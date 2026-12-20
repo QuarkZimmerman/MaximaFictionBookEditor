@@ -34,6 +34,7 @@ import {
   OcrIconSave,
   OcrIconSplit,
   OcrIconTemplates,
+  OcrIconTrainFont,
 } from './OcrToolbarIcons';
 import './ocrWorkspace.css';
 
@@ -251,6 +252,17 @@ export function OcrToolbar() {
           >
             <OcrIconRecognize />
             <span>{t('ocrEditor.toolbar.recognizeOp')}</span>
+          </button>
+          <button
+            type="button"
+            className="mfbe-ocr-tb-btn"
+            data-testid="ocr-tb-train-font"
+            disabled={runLocked || !page}
+            {...tip(t('tip.ocrTraining.trainFont'))}
+            onClick={() => void services.commands.execute('ocr.trainFont', ctx)}
+          >
+            <OcrIconTrainFont />
+            <span>{t('ocrTraining.toolbar.trainFontOp')}</span>
           </button>
         </div>
       </div>
