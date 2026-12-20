@@ -1,0 +1,21 @@
+{
+  "menu": {
+    "training": {
+      "caption": "Trai&ning",
+      "trainFont": "&Train Custom Font…",
+      "manageFonts": "Project Trained &Fonts…",
+      "projectAccuracy": "Project &Word List and Substitution Rules…",
+      "globalAccuracy": "&Global Word List and Substitution Rules…",
+      "applySubstitutions": "&Apply Substitution Rules to Unedited Areas"
+    }
+  },
+  "tip": {
+    "ocrTraining": {
+      "trainFont": "Open the interactive font trainer to fine-tune OCR on sample text lines from this book.",
+      "manageFonts": "Manage, rename, export, install, or set the default custom trained font for this project.",
+      "projectAccuracy": "Configure custom vocabulary words and deterministic post-OCR substitution rules for this project.",
+      "globalAccuracy": "Configure shared OCR vocabulary words and substitution rules used across all Manual OCR projects.",
+      "applySubstitutions": "Apply active substitution rules to all already-recognized areas that have not been manually edited."
+    }
+  }
+}

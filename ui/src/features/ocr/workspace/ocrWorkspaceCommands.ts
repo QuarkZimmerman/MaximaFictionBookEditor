@@ -691,6 +691,7 @@ async function enterOcrSession(
       : never;
     project: OcrProjectDocument;
     viewState?: OcrProjectViewState | null;
+    upgradedFromOlderFormat?: boolean;
   },
   projectPath: string | null,
   fb2TreeWasVisible: boolean,
@@ -700,6 +701,7 @@ async function enterOcrSession(
   ctx.undo.clear();
 
   const loaded = loadedDocument(opened.document);
+  const upgradedDirty = Boolean(opened.upgradedFromOlderFormat);
   const ocrState = createOcrUiState({
     sessionId: opened.sessionId,
     docId: opened.docId,
@@ -709,6 +711,7 @@ async function enterOcrSession(
     defaultPageView: ctx.store.getState().settings?.ocr?.defaultPageView,
     restoredViewState: projectPath ? (opened.viewState ?? null) : null,
     descriptionUserEdited: Boolean(projectPath) && hasNonEmptyOcrDescription(loaded),
+    initialDirty: upgradedDirty,
   });
 
   ctx.store.setState({
@@ -726,7 +729,9 @@ async function enterOcrSession(
     },
   });
   actions.setDocument(ctx.store, loaded);
-  actions.setModified(ctx.store, false);
+  // Older `.fb2ocr` versions open marked modified (Save enabled, no undo entry) so users can save
+  // directly into the latest format (FR-011).
+  actions.setModified(ctx.store, upgradedDirty);
 
   resetSyncChannel(ctx.store, opened.sessionId, opened.project, loaded);
   resetViewStateChannel(ctx.store, ctx.rpc);
@@ -3362,15 +3367,17 @@ export async function recognizeArea(
         },
       },
     );
+    const recognition = result.recognition;
+    if (!recognition) {
+      return false;
+    }
     commitProjectEdit(
       ctx,
       (project) => {
         const idx = project.pages.findIndex((p) => p.id === pageId);
         if (idx < 0) return null;
         const p = project.pages[idx]!;
-        const areas = p.areas.map((a) =>
-          a.id === areaId ? { ...a, recognition: result.recognition } : a,
-        );
+        const areas = p.areas.map((a) => (a.id === areaId ? { ...a, recognition } : a));
         const pages = project.pages.slice();
         pages[idx] = { ...p, areas };
         return { ...project, pages };
@@ -4653,3 +4660,13 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
     });
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Feature 027: Training Menu Command Entry Points (implemented in US1 & US4) */
+/* -------------------------------------------------------------------------- */
+
+export async function openFontTrainingCommand(_ctx: CommandContext): Promise<void> {}
+export async function openTrainedFontsCommand(_ctx: CommandContext): Promise<void> {}
+export async function openProjectAccuracyCommand(_ctx: CommandContext): Promise<void> {}
+export async function openGlobalAccuracyCommand(_ctx: CommandContext): Promise<void> {}
+export async function applySubstitutionRulesCommand(_ctx: CommandContext): Promise<void> {}

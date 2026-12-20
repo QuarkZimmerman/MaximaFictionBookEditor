@@ -892,6 +892,67 @@ export function registerOcrFeature(
         await mod.runGenerateFb2Command(ctx);
       },
     },
+    // Feature 027: Dedicated top-level Training menu commands (Manual OCR mode only)
+    {
+      id: 'ocr.trainFont',
+      group: 'tools',
+      labelKey: 'menu.training.trainFont',
+      descriptionKey: 'tip.ocrTraining.trainFont',
+      visible: inOcrMode,
+      enabled: hasOcrPages,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openFontTrainingCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.manageTrainedFonts',
+      group: 'tools',
+      labelKey: 'menu.training.manageFonts',
+      descriptionKey: 'tip.ocrTraining.manageFonts',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openTrainedFontsCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.projectAccuracy',
+      group: 'tools',
+      labelKey: 'menu.training.projectAccuracy',
+      descriptionKey: 'tip.ocrTraining.projectAccuracy',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openProjectAccuracyCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.globalAccuracy',
+      group: 'tools',
+      labelKey: 'menu.training.globalAccuracy',
+      descriptionKey: 'tip.ocrTraining.globalAccuracy',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openGlobalAccuracyCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.applySubstitutions',
+      group: 'tools',
+      labelKey: 'menu.training.applySubstitutions',
+      descriptionKey: 'tip.ocrTraining.applySubstitutions',
+      visible: inOcrMode,
+      enabled: (ctx) => inOcrMode(ctx) && hasRecognizableOcrAreas(ctx.store.getState().ocrState),
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.applySubstitutionRulesCommand(ctx);
+      },
+    },
   ];
 
   for (const command of list) commands.replace(command);

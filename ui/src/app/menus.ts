@@ -335,6 +335,19 @@ export const MAIN_MENU: readonly MenuSpec[] = [
     ],
   },
   {
+    id: 'training',
+    labelKey: 'menu.training.caption',
+    visible: isOcrMenuVisible,
+    items: [
+      cmd('ocr.trainFont'),
+      cmd('ocr.manageTrainedFonts'),
+      sep,
+      cmd('ocr.projectAccuracy'),
+      cmd('ocr.globalAccuracy'),
+      cmd('ocr.applySubstitutions'),
+    ],
+  },
+  {
     id: 'help',
     labelKey: 'menu.help.caption',
     items: [cmd('help.checkVersion'), cmd('help.about')],

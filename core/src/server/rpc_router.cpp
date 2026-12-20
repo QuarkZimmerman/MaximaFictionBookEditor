@@ -116,6 +116,22 @@ const char* error_name(int code) {
             return "ocrProjectSaveFailed";
         case codes::kOcrTemplateError:
             return "ocrTemplateError";
+        case codes::kOcrPackInvalid:
+            return "ocrPackInvalid";
+        case codes::kOcrPackNotTrainable:
+            return "ocrPackNotTrainable";
+        case codes::kOcrPackExists:
+            return "ocrPackExists";
+        case codes::kOcrFontNotFound:
+            return "ocrFontNotFound";
+        case codes::kOcrFontNameConflict:
+            return "ocrFontNameConflict";
+        case codes::kOcrTrainingInvalid:
+            return "ocrTrainingInvalid";
+        case codes::kOcrTrainingFailed:
+            return "ocrTrainingFailed";
+        case codes::kOcrRuleInvalid:
+            return "ocrRuleInvalid";
         default:
             return "";
     }

@@ -141,7 +141,10 @@ json cleanup_req_json(const ocr_project::OcrScanCleanup& cl) {
                 {"despeckle", cl.despeckle},
                 {"brightness", cl.brightness},
                 {"contrast", cl.contrast},
-                {"invert", cl.invert}};
+                {"invert", cl.invert},
+                {"adaptiveBinarize", cl.adaptive_binarize},
+                {"binarizeThreshold", cl.binarize_threshold},
+                {"strokeWeight", cl.stroke_weight}};
 }
 
 json ignored_masks_for_page(const ocr_project::OcrLogicalPage& page) {
@@ -735,11 +738,19 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             if (!opened.ok) {
                 remove_scratch();
                 if (opened.unsupported_version) {
-                    throw rpc::RpcError(rpc::codes::kOcrProjectUnsupportedVersion, opened.error,
-                                        json{{"path", path_utf8}});
+                    throw rpc::RpcError(
+                        rpc::codes::kOcrProjectUnsupportedVersion, opened.error,
+                        json{{"path", path_utf8},
+                             {"version", opened.loaded_schema_version},
+                             {"maxSupportedVersion", ocr_project::kProjectSchemaVersion}});
                 }
                 throw project_invalid(opened.error, path_utf8);
             }
+
+            const int loaded_schema_version = opened.loaded_schema_version;
+            const bool upgraded_from_older =
+                loaded_schema_version > 0 &&
+                loaded_schema_version < ocr_project::kProjectSchemaVersion;
 
             control.check_cancelled();
             auto worker = std::make_unique<ocr_project::OcrInteractiveWorker>(
@@ -752,6 +763,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             }
 
             ocr_project::OcrProjectDocument project = opened.project;
+            project.schema_version = ocr_project::kProjectSchemaVersion;
             ocr_project::normalize_project(project);
 
             const std::string abs_path = absolute_utf8(archive_path);
@@ -780,6 +792,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 {"sessionId", session_id},
                 {"docId", doc_id},
                 {"projectPath", abs_path},
+                {"loadedSchemaVersion", loaded_schema_version},
+                {"upgradedFromOlderFormat", upgraded_from_older},
                 {"document", model::to_json(synthetic_doc)},
                 {"project", ocr_project::to_json(project)},
                 {"viewState", remembered_view.has_value() ? ocr_project::to_json(*remembered_view)
@@ -794,7 +808,12 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
     router.add_method("ocrProject.syncState", [&services](const json& params, rpc::RpcContext&) {
         auto session = require_session(services, params);
         const json& proj_json = rpc::params::object_field(params, "project");
-        session->update_project(ocr_project::project_from_json(proj_json));
+        const ocr_project::OcrProjectDocument next_proj = ocr_project::project_from_json(proj_json);
+        std::string font_err;
+        if (!ocr_project::validate_project_font_names(next_proj, font_err)) {
+            throw rpc::RpcError(rpc::codes::kOcrFontNameConflict, font_err);
+        }
+        session->update_project(next_proj);
         if (params.contains("document") && params["document"].is_object()) {
             try {
                 model::Document synced = model::document_from_json(params["document"]);

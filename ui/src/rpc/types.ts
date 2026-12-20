@@ -135,6 +135,15 @@ export const RpcErrorCode = {
   ocrProjectWorkerFailed: 1132,
   ocrProjectSaveFailed: 1133,
   ocrTemplateError: 1134,
+  /** Feature 027: OCR font training, pack import, and accuracy rule errors. */
+  ocrPackInvalid: 1135,
+  ocrPackNotTrainable: 1136,
+  ocrPackExists: 1137,
+  ocrFontNotFound: 1138,
+  ocrFontNameConflict: 1139,
+  ocrTrainingInvalid: 1140,
+  ocrTrainingFailed: 1141,
+  ocrRuleInvalid: 1142,
   spellDictionaryUnavailable: 1020,
   scriptNotFound: 1030,
   scriptInvalidManifest: 1031,
@@ -643,7 +652,17 @@ export interface PassedOverItem {
   detail?: string;
 }
 
-/** Feature 020 (data-model.md §2.1): an installed OCR language pack discovered across layers. */
+/** Feature 027 (data-model.md §1): Tesseract model precision / trainability classification. */
+export type OcrModelPrecision = 'best' | 'fast' | 'legacy' | 'unknown';
+
+/** Feature 027 (data-model.md §1): canonical Tesseract language pack entry for "Not installed" pickers. */
+export interface KnownLanguagePack {
+  code: string;
+  fb2Lang: string;
+  script: string;
+}
+
+/** Feature 020 / 027 (data-model.md §2.1): an installed OCR language pack discovered across layers. */
 export interface OcrLanguagePack {
   code: string;
   fb2Lang: string;
@@ -653,6 +672,10 @@ export interface OcrLanguagePack {
   sizeBytes: number;
   overridesBundled: boolean;
   bundled: boolean;
+  /** Feature 027: binary TF_INT_MODE precision classification. */
+  modelPrecision?: OcrModelPrecision;
+  /** Feature 027: true iff modelPrecision === 'best' (float trainable LSTM). */
+  trainable?: boolean;
 }
 
 /** Feature 020 (data-model.md §2.2): an unusable file or folder issue in a user OCR layer. */
@@ -663,15 +686,26 @@ export interface OcrPassedOver {
     'empty' | 'corrupt' | 'unreadable' | 'unsupportedFile' | 'missingFolder' | 'unreadableFolder';
 }
 
-/** Feature 020 (data-model.md §2.3): live catalog report returned by `ocr.report`. */
+/** Feature 020 / 027 (data-model.md §2.3): live catalog report returned by `ocr.report`. */
 export interface OcrCatalogReport {
   packs: OcrLanguagePack[];
+  knownPacks?: KnownLanguagePack[];
   osdAvailable: boolean;
   osdLayer: 'settings' | 'user' | 'portable' | 'bundled' | null;
   activeFolder: string;
   customFolder: string;
   customFolderIssue: 'missing' | 'unreadable' | null;
   passedOver: OcrPassedOver[];
+}
+
+/** Feature 027 (contracts/rpc-api.md §2.2): result of `ocr.importPack`. */
+export interface OcrImportPackResult {
+  code: string;
+  installedPath: string;
+  modelPrecision: OcrModelPrecision;
+  trainable: boolean;
+  enabled: boolean;
+  report: OcrCatalogReport;
 }
 
 /** Feature 020 / 025 (contracts/rpc-api.md §4 / §2.2): optional OCR configuration passed on `pdfImport.inspect`. */
@@ -2118,6 +2152,33 @@ export interface RpcMethods {
   'resources.openOcrFolder': { params: void; result: { path: string } };
   /** Feature 020: rebuilds and returns the layered OCR language pack catalog and diagnostics. */
   'ocr.report': { params: Record<string, never> | void; result: OcrCatalogReport };
+  /** Feature 027 (contracts/rpc-api.md §2.2): validate & atomically install .traineddata pack. */
+  'ocr.importPack': {
+    params: {
+      sourcePath: string;
+      targetCode?: string;
+      requireTrainable?: boolean;
+      overwrite?: boolean;
+    };
+    result: OcrImportPackResult;
+  };
+  /** Feature 027 (contracts/rpc-api.md §3): Global OCR Word List & PCRE2 Substitution Rules. */
+  'ocrAccuracy.getGlobal': {
+    params: Record<string, never> | void;
+    result: OcrGlobalAccuracyConfig;
+  };
+  'ocrAccuracy.saveGlobal': {
+    params: { words: OcrWordEntry[]; rules: OcrSubstitutionRule[] };
+    result: OcrGlobalAccuracyConfig;
+  };
+  'ocrAccuracy.testRules': {
+    params: { sampleText: string; rules: OcrSubstitutionRule[]; language?: string };
+    result: {
+      outputText: string;
+      appliedCount: number;
+      ruleErrors: OcrRuleValidationError[];
+    };
+  };
 
   // §3.7 settings / hotkeys
   'settings.get': { params: void; result: Settings };
@@ -2641,16 +2702,33 @@ export interface RpcMethods {
     result: MaybeJob<{ pages: { pageId: string; areas: OcrPageArea[] }[] }>;
   };
   'ocrProject.recognizeArea': {
-    params: { sessionId: string; pageId: string; areaId: string };
-    result: MaybeJob<{ pageId: string; areaId: string; recognition: OcrAreaRecognition }>;
+    params: {
+      sessionId: string;
+      pageId: string;
+      areaId: string;
+      ignoreDetectedScriptMismatch?: boolean;
+    };
+    result: MaybeJob<{
+      pageId: string;
+      areaId: string;
+      recognition?: OcrAreaRecognition;
+      languageIssue?: OcrLanguageIssue;
+    }>;
   };
   'ocrProject.recognizeScope': {
     params: {
       sessionId: string;
       targets: { pageId: string; areaId: string }[];
       overwriteExisting?: boolean;
+      ignoreDetectedScriptMismatch?: boolean;
+      skipLanguageCodes?: string[];
     };
-    result: MaybeJob<{ recognized: number; failed: number; cancelled: boolean }>;
+    result: MaybeJob<{
+      recognized: number;
+      failed: number;
+      cancelled: boolean;
+      languageIssue?: OcrLanguageIssue;
+    }>;
   };
   'ocrProject.extractEmbeddedText': {
     params: { sessionId: string; pageId: string; areaId: string; previewOnly?: boolean };
@@ -2759,6 +2837,77 @@ export interface RpcMethods {
         };
     result: MaybeJob<OcrApplyDescriptionSourceResult>;
   };
+  /** Feature 027 (contracts/rpc-api.md §4): Font training, export/install, and substitutions. */
+  'ocrProject.extractTrainingLines': {
+    params: {
+      sessionId: string;
+      fontId: string;
+      targets: { pageId: string; areaId: string }[];
+      prefillRawOcr?: boolean;
+    };
+    result: MaybeJob<{ lines: OcrTrainingSampleLine[] }>;
+  };
+  'ocrProject.cropTrainingLine': {
+    params: {
+      sessionId: string;
+      fontId: string;
+      lineId: string;
+      pageId: string;
+      rect: NormalizedRect;
+      prefillRawOcr?: boolean;
+    };
+    result: MaybeJob<{ line: OcrTrainingSampleLine }>;
+  };
+  'ocrProject.forkTrainingLines': {
+    params: { sessionId: string; sourceFontId: string; targetFontId: string };
+    result: { lines: OcrTrainingSampleLine[] };
+  };
+  'ocrProject.validateTraining': {
+    params: { sessionId: string; fontId: string; startFrom: 'base' | 'previous' };
+    result: MaybeJob<OcrValidateTrainingResult>;
+  };
+  'ocrProject.trainFont': {
+    params: {
+      sessionId: string;
+      fontId: string;
+      startFrom: 'base' | 'previous';
+      preset: OcrTrainingPreset;
+    };
+    result: MaybeJob<OcrTrainFontResult>;
+  };
+  'ocrProject.stopTrainFont': {
+    params: { sessionId: string; jobId: string };
+    result: { accepted: boolean };
+  };
+  'ocrProject.applyTrainedFont': {
+    params: {
+      sessionId: string;
+      fontId: string;
+      candidateId: string;
+      setAsDefault?: boolean;
+    };
+    result: { project: OcrProjectDocument; previousRevisionToken?: string | null };
+  };
+  'ocrProject.discardTrainedFont': {
+    params: { sessionId: string; candidateId: string };
+    result: { ok: true };
+  };
+  'ocrProject.restoreFontModel': {
+    params: { sessionId: string; fontId: string; revisionToken: string };
+    result: { ok: true };
+  };
+  'ocrProject.exportTrainedFont': {
+    params: { sessionId: string; fontId: string; targetPath: string };
+    result: { path: string; sizeBytes: number };
+  };
+  'ocrProject.installTrainedFont': {
+    params: { sessionId: string; fontId: string; packCode: string; overwrite?: boolean };
+    result: { code: string; installedPath: string; report: OcrCatalogReport };
+  };
+  'ocrProject.applySubstitutionRules': {
+    params: { sessionId: string; pageIds?: string[]; areaIds?: string[] };
+    result: { updatedAreas: number; updatedPages: number; project: OcrProjectDocument };
+  };
   'ocrTemplates.list': {
     params: Record<string, never> | void;
     result: { templates: OcrAreaTemplate[] };
@@ -2817,6 +2966,12 @@ export interface OcrScanCleanup {
   brightness: number;
   contrast: number;
   invert: boolean;
+  /** Feature 027 (FR-021): Sauvola adaptive binarization toggle. */
+  adaptiveBinarize?: boolean;
+  /** Feature 027 (FR-021): Sauvola sensitivity (-50..+50, default 0). */
+  binarizeThreshold?: number;
+  /** Feature 027 (FR-021): discrete stroke weight (-2..+2, default 0). */
+  strokeWeight?: number;
 }
 
 export interface OcrUncertainWord {
@@ -2882,14 +3037,131 @@ export interface OcrCoverTarget {
   applyPageCleanup: boolean;
 }
 
+export type OcrTrainingSampleStatus = 'pending' | 'confirmed' | 'excluded';
+export type OcrTrainingPreset = 'quick' | 'standard' | 'thorough';
+
+export interface OcrTrainingSampleLine {
+  id: string;
+  pageId: string;
+  areaId: string;
+  rect: NormalizedRect;
+  imageEntry: string;
+  text: string;
+  rawOcrText: string;
+  status: OcrTrainingSampleStatus;
+  manualCrop: boolean;
+}
+
+export interface OcrTrainingIterationRecord {
+  iteration: number;
+  timestamp: string;
+  startedFrom: 'base' | 'previous';
+  preset: OcrTrainingPreset;
+  stepsRun: number;
+  trainLines: number;
+  evalLines: number;
+  baselineCer: number;
+  trainedCer: number;
+}
+
+export interface OcrProjectTrainedFont {
+  id: string;
+  name: string;
+  baseLanguage: string;
+  modelEntry: string;
+  hasModel: boolean;
+  iteration: number;
+  baselineCer: number;
+  trainedCer: number;
+  samples: OcrTrainingSampleLine[];
+  history: OcrTrainingIterationRecord[];
+}
+
+export interface OcrWordEntry {
+  word: string;
+  language: string;
+}
+
+export interface OcrSubstitutionRule {
+  id: string;
+  find: string;
+  replace: string;
+  matchCase: boolean;
+  regex: boolean;
+  enabled: boolean;
+  language?: string;
+}
+
+export interface OcrGlobalAccuracyConfig {
+  version: number;
+  words: OcrWordEntry[];
+  rules: OcrSubstitutionRule[];
+}
+
+export interface OcrProjectAccuracyConfig {
+  includeGlobalWords: boolean;
+  applyGlobalRules: boolean;
+  suppressedGlobalRuleIds: string[];
+  words: string[];
+  rules: OcrSubstitutionRule[];
+}
+
+export interface OcrRuleValidationError {
+  ruleId: string;
+  index?: number;
+  message: string;
+}
+
+export interface OcrLanguageIssue {
+  kind: 'missing' | 'disabled';
+  source: 'explicit' | 'auto';
+  code: string;
+  detectedScript?: string;
+  candidateCodes?: string[];
+  affectedAreas?: number;
+}
+
+export interface OcrValidateTrainingResult {
+  ok: boolean;
+  baseStatus: 'trainable' | 'notTrainable' | 'missing' | 'disabled';
+  baseLanguage: string;
+  confirmedCount: number;
+  trainCount: number;
+  evalCount: number;
+  unsupportedChars: string[];
+}
+
+export interface OcrTrainEvalSample {
+  id: string;
+  truth: string;
+  before: string;
+  after: string;
+}
+
+export interface OcrTrainFontResult {
+  candidateId: string;
+  fontId: string;
+  stoppedEarly: boolean;
+  stepsRun: number;
+  trainLines: number;
+  evalLines: number;
+  baselineCer: number;
+  trainedCer: number;
+  degraded: boolean;
+  evalSamples: OcrTrainEvalSample[];
+}
+
 export interface OcrProjectDocument {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   sourceFileName: string;
   sourcePageCount: number;
   sources?: OcrProjectSource[];
   pages: OcrLogicalPage[];
   cover: OcrCoverTarget | null;
   descriptionXml: string;
+  trainedFonts?: OcrProjectTrainedFont[];
+  defaultTrainedFontId?: string;
+  accuracy?: OcrProjectAccuracyConfig;
 }
 
 export interface OcrTemplateArea {
@@ -2947,6 +3219,8 @@ export interface OcrProjectViewState {
 
 export interface OcrProjectOpenOpened extends OcrProjectCreateFromPdfOpened {
   projectPath: string;
+  loadedSchemaVersion?: number;
+  upgradedFromOlderFormat?: boolean;
   viewState?: OcrProjectViewState | null;
 }
 

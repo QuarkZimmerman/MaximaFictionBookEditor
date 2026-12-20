@@ -25,6 +25,8 @@ inline constexpr int kApiVersion = 1;
 // feature 025 = 23 (Interactive Manual OCR Editor mode:
 // specs/025-manual-ocr-editor/contracts/rpc-api.md),
 // feature 026 = 24 (Manual OCR import from folder or ZIP archive + companion FBD description:
-// specs/026-ocr-folder-zip-import/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 24;
+// specs/026-ocr-folder-zip-import/contracts/rpc-api.md),
+// feature 027 = 25 (OCR Font Training, Accuracy Helpers, and Language Pack Prompts:
+// specs/027-ocr-font-training/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 25;
 }  // namespace mfbe::version

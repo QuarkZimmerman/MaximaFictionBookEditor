@@ -129,6 +129,15 @@ inline constexpr int kOcrProjectPasswordRequired = 1131;
 inline constexpr int kOcrProjectWorkerFailed = 1132;
 inline constexpr int kOcrProjectSaveFailed = 1133;
 inline constexpr int kOcrTemplateError = 1134;
+// Feature 027 (ocr.importPack, ocrAccuracy.*, ocrProject.* training): font training & accuracy.
+inline constexpr int kOcrPackInvalid = 1135;
+inline constexpr int kOcrPackNotTrainable = 1136;
+inline constexpr int kOcrPackExists = 1137;
+inline constexpr int kOcrFontNotFound = 1138;
+inline constexpr int kOcrFontNameConflict = 1139;
+inline constexpr int kOcrTrainingInvalid = 1140;
+inline constexpr int kOcrTrainingFailed = 1141;
+inline constexpr int kOcrRuleInvalid = 1142;
 // Feature 005 (ai.*): the target cannot be resolved to a service the call may contact -
 // {reason: disabled | unknownService | emptyAddress | noModel | noAgreement, id?, service?}.
 inline constexpr int kAiNoService = 1200;

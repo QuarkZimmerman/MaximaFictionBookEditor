@@ -6,7 +6,9 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <random>
 #include <set>
+#include <sstream>
 #include <string_view>
 
 namespace mfbe::ocr_project {
@@ -78,6 +80,94 @@ bool valid_area_type(const std::string& t) {
 
 bool valid_rec_source(const std::string& s) {
     return s == "ocr" || s == "embedded" || s == "manual";
+}
+
+bool valid_sample_status(const std::string& s) {
+    return s == "pending" || s == "confirmed" || s == "excluded";
+}
+
+bool valid_started_from(const std::string& s) {
+    return s == "base" || s == "previous";
+}
+
+bool valid_training_preset(const std::string& s) {
+    return s == "quick" || s == "standard" || s == "thorough";
+}
+
+std::string trim_copy(std::string_view s) {
+    std::size_t a = 0;
+    std::size_t b = s.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(s[a])) != 0) {
+        ++a;
+    }
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1])) != 0) {
+        --b;
+    }
+    return std::string(s.substr(a, b - a));
+}
+
+std::string strip_newlines(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '\r' || c == '\n') {
+            out.push_back(' ');
+        } else {
+            out.push_back(c);
+        }
+    }
+    return trim_copy(out);
+}
+
+std::string fold_ascii_copy(std::string_view s) {
+    std::string out = trim_copy(s);
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+bool is_safe_id_token(std::string_view s) {
+    if (s.empty() || s.size() > 64) {
+        return false;
+    }
+    for (char c : s) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) == 0 && c != '_' && c != '-') {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string make_prefixed_id(const char* prefix) {
+    std::random_device rd;
+    std::ostringstream oss;
+    oss << prefix << std::hex << rd();
+    return oss.str();
+}
+
+// Clamps UTF-8 byte string to at most `max_codepoints` Unicode scalar values without splitting a
+// multi-byte UTF-8 sequence.
+std::string truncate_utf8_chars(std::string_view s, std::size_t max_codepoints) {
+    std::size_t count = 0;
+    std::size_t i = 0;
+    while (i < s.size() && count < max_codepoints) {
+        const unsigned char b = static_cast<unsigned char>(s[i]);
+        std::size_t step = 1;
+        if ((b & 0xE0u) == 0xC0u) {
+            step = 2;
+        } else if ((b & 0xF0u) == 0xE0u) {
+            step = 3;
+        } else if ((b & 0xF8u) == 0xF0u) {
+            step = 4;
+        }
+        if (i + step > s.size()) {
+            break;
+        }
+        i += step;
+        ++count;
+    }
+    return std::string(s.substr(0, i));
 }
 
 bool is_safe_archive_entry(std::string_view name) {
@@ -287,7 +377,10 @@ json to_json(const OcrLogicalPage& page) {
           {"despeckle", page.cleanup.despeckle},
           {"brightness", page.cleanup.brightness},
           {"contrast", page.cleanup.contrast},
-          {"invert", page.cleanup.invert}}},
+          {"invert", page.cleanup.invert},
+          {"adaptiveBinarize", page.cleanup.adaptive_binarize},
+          {"binarizeThreshold", page.cleanup.binarize_threshold},
+          {"strokeWeight", page.cleanup.stroke_weight}}},
         {"ignored", page.ignored},
         {"hasEmbeddedText", page.has_embedded_text},
         {"areas", std::move(areas)},
@@ -331,6 +424,9 @@ OcrLogicalPage page_from_json(const json& j) {
         p.cleanup.brightness = cl.value("brightness", 0);
         p.cleanup.contrast = cl.value("contrast", 0);
         p.cleanup.invert = cl.value("invert", false);
+        p.cleanup.adaptive_binarize = cl.value("adaptiveBinarize", false);
+        p.cleanup.binarize_threshold = cl.value("binarizeThreshold", 0);
+        p.cleanup.stroke_weight = cl.value("strokeWeight", 0);
     }
     p.ignored = j.value("ignored", false);
     p.has_embedded_text = j.value("hasEmbeddedText", false);
@@ -342,6 +438,350 @@ OcrLogicalPage page_from_json(const json& j) {
         }
     }
     return p;
+}
+
+json to_json(const OcrWordEntry& entry) {
+    return json{{"word", entry.word}, {"language", entry.language.empty() ? "all" : entry.language}};
+}
+
+OcrWordEntry word_entry_from_json(const json& j) {
+    OcrWordEntry e;
+    if (j.is_string()) {
+        e.word = strip_newlines(j.get<std::string>());
+        e.language = "all";
+        return e;
+    }
+    if (!j.is_object()) {
+        return e;
+    }
+    e.word = strip_newlines(j.value("word", std::string{}));
+    e.language = trim_copy(j.value("language", std::string("all")));
+    if (e.language.empty()) {
+        e.language = "all";
+    }
+    return e;
+}
+
+json to_json(const OcrSubstitutionRule& rule, bool include_language) {
+    json j{{"id", rule.id},
+           {"find", rule.find},
+           {"replace", rule.replace},
+           {"matchCase", rule.match_case},
+           {"regex", rule.regex},
+           {"enabled", rule.enabled}};
+    if (include_language) {
+        j["language"] = rule.language.empty() ? "all" : rule.language;
+    }
+    return j;
+}
+
+OcrSubstitutionRule substitution_rule_from_json(const json& j) {
+    OcrSubstitutionRule r;
+    if (!j.is_object()) {
+        return r;
+    }
+    r.id = trim_copy(j.value("id", std::string{}));
+    r.find = j.value("find", std::string{});
+    r.replace = j.value("replace", std::string{});
+    r.match_case = j.value("matchCase", true);
+    r.regex = j.value("regex", false);
+    r.enabled = j.value("enabled", true);
+    r.language = trim_copy(j.value("language", std::string("all")));
+    if (r.language.empty()) {
+        r.language = "all";
+    }
+    return r;
+}
+
+json to_json(const OcrGlobalAccuracyConfig& cfg) {
+    json words = json::array();
+    for (const auto& w : cfg.words) {
+        words.push_back(to_json(w));
+    }
+    json rules = json::array();
+    for (const auto& r : cfg.rules) {
+        rules.push_back(to_json(r, /*include_language=*/true));
+    }
+    return json{{"version", cfg.version <= 0 ? 1 : cfg.version},
+                {"words", std::move(words)},
+                {"rules", std::move(rules)}};
+}
+
+OcrGlobalAccuracyConfig global_accuracy_from_json(const json& j) {
+    OcrGlobalAccuracyConfig cfg;
+    if (!j.is_object()) {
+        return cfg;
+    }
+    cfg.version = j.value("version", 1);
+    if (j.contains("words") && j["words"].is_array()) {
+        for (const auto& item : j["words"]) {
+            OcrWordEntry w = word_entry_from_json(item);
+            if (!w.word.empty()) {
+                cfg.words.push_back(std::move(w));
+            }
+        }
+    }
+    if (j.contains("rules") && j["rules"].is_array()) {
+        for (const auto& item : j["rules"]) {
+            if (item.is_object()) {
+                cfg.rules.push_back(substitution_rule_from_json(item));
+            }
+        }
+    }
+    normalize_global_accuracy(cfg);
+    return cfg;
+}
+
+json to_json(const OcrProjectAccuracyConfig& cfg) {
+    json rules = json::array();
+    for (const auto& r : cfg.rules) {
+        rules.push_back(to_json(r, /*include_language=*/false));
+    }
+    return json{{"includeGlobalWords", cfg.include_global_words},
+                {"applyGlobalRules", cfg.apply_global_rules},
+                {"suppressedGlobalRuleIds", cfg.suppressed_global_rule_ids},
+                {"words", cfg.words},
+                {"rules", std::move(rules)}};
+}
+
+OcrProjectAccuracyConfig project_accuracy_from_json(const json& j) {
+    OcrProjectAccuracyConfig cfg;
+    if (!j.is_object()) {
+        return cfg;
+    }
+    cfg.include_global_words = j.value("includeGlobalWords", true);
+    cfg.apply_global_rules = j.value("applyGlobalRules", true);
+    if (j.contains("suppressedGlobalRuleIds") && j["suppressedGlobalRuleIds"].is_array()) {
+        for (const auto& item : j["suppressedGlobalRuleIds"]) {
+            if (item.is_string()) {
+                std::string id = trim_copy(item.get<std::string>());
+                if (!id.empty()) {
+                    cfg.suppressed_global_rule_ids.push_back(std::move(id));
+                }
+            }
+        }
+    }
+    if (j.contains("words") && j["words"].is_array()) {
+        for (const auto& item : j["words"]) {
+            if (item.is_string()) {
+                std::string w = strip_newlines(item.get<std::string>());
+                if (!w.empty()) {
+                    cfg.words.push_back(std::move(w));
+                }
+            }
+        }
+    }
+    if (j.contains("rules") && j["rules"].is_array()) {
+        for (const auto& item : j["rules"]) {
+            if (item.is_object()) {
+                cfg.rules.push_back(substitution_rule_from_json(item));
+            }
+        }
+    }
+    normalize_project_accuracy(cfg);
+    return cfg;
+}
+
+void normalize_global_accuracy(OcrGlobalAccuracyConfig& cfg) {
+    cfg.version = 1;
+    std::vector<OcrWordEntry> clean_words;
+    std::set<std::pair<std::string, std::string>> seen_words;
+    for (auto& w : cfg.words) {
+        w.word = strip_newlines(w.word);
+        w.language = fold_ascii_copy(w.language);
+        if (w.language.empty()) {
+            w.language = "all";
+        }
+        if (w.word.empty()) {
+            continue;
+        }
+        if (seen_words.emplace(w.word, w.language).second) {
+            clean_words.push_back(std::move(w));
+        }
+    }
+    cfg.words = std::move(clean_words);
+
+    std::set<std::string> seen_ids;
+    for (auto& r : cfg.rules) {
+        r.language = fold_ascii_copy(r.language);
+        if (r.language.empty()) {
+            r.language = "all";
+        }
+        if (!is_safe_id_token(r.id) || !seen_ids.insert(r.id).second) {
+            do {
+                r.id = make_prefixed_id("sr_");
+            } while (!seen_ids.insert(r.id).second);
+        }
+    }
+}
+
+void normalize_project_accuracy(OcrProjectAccuracyConfig& cfg) {
+    std::vector<std::string> clean_sup;
+    std::set<std::string> seen_sup;
+    for (auto& id : cfg.suppressed_global_rule_ids) {
+        id = trim_copy(id);
+        if (!id.empty() && seen_sup.insert(id).second) {
+            clean_sup.push_back(std::move(id));
+        }
+    }
+    cfg.suppressed_global_rule_ids = std::move(clean_sup);
+
+    std::vector<std::string> clean_words;
+    std::set<std::string> seen_words;
+    for (auto& w : cfg.words) {
+        w = strip_newlines(w);
+        if (!w.empty() && seen_words.insert(w).second) {
+            clean_words.push_back(std::move(w));
+        }
+    }
+    cfg.words = std::move(clean_words);
+
+    std::set<std::string> seen_ids;
+    for (auto& r : cfg.rules) {
+        r.language = "all";
+        if (!is_safe_id_token(r.id) || !seen_ids.insert(r.id).second) {
+            do {
+                r.id = make_prefixed_id("sr_");
+            } while (!seen_ids.insert(r.id).second);
+        }
+    }
+}
+
+json to_json(const OcrTrainingSampleLine& line) {
+    return json{{"id", line.id},
+                {"pageId", line.page_id},
+                {"areaId", line.area_id},
+                {"rect", rect_to_json(line.rect)},
+                {"imageEntry", line.image_entry},
+                {"text", line.text},
+                {"rawOcrText", line.raw_ocr_text},
+                {"status", line.status},
+                {"manualCrop", line.manual_crop}};
+}
+
+OcrTrainingSampleLine training_sample_line_from_json(const json& j) {
+    OcrTrainingSampleLine line;
+    if (!j.is_object()) {
+        return line;
+    }
+    line.id = trim_copy(j.value("id", std::string{}));
+    line.page_id = trim_copy(j.value("pageId", std::string{}));
+    line.area_id = trim_copy(j.value("areaId", std::string{}));
+    if (j.contains("rect")) {
+        line.rect = rect_from_json(j["rect"]);
+    }
+    line.image_entry = j.value("imageEntry", std::string{});
+    line.text = strip_newlines(j.value("text", std::string{}));
+    line.raw_ocr_text = strip_newlines(j.value("rawOcrText", std::string{}));
+    line.status = j.value("status", std::string("pending"));
+    if (!valid_sample_status(line.status)) {
+        line.status = "pending";
+    }
+    line.manual_crop = j.value("manualCrop", false);
+    return line;
+}
+
+json to_json(const OcrTrainingIterationRecord& rec) {
+    return json{{"iteration", rec.iteration},
+                {"timestamp", rec.timestamp},
+                {"startedFrom", rec.started_from},
+                {"preset", rec.preset},
+                {"stepsRun", rec.steps_run},
+                {"trainLines", rec.train_lines},
+                {"evalLines", rec.eval_lines},
+                {"baselineCer", rec.baseline_cer},
+                {"trainedCer", rec.trained_cer}};
+}
+
+OcrTrainingIterationRecord training_iteration_from_json(const json& j) {
+    OcrTrainingIterationRecord rec;
+    if (!j.is_object()) {
+        return rec;
+    }
+    rec.iteration = std::max(1, j.value("iteration", 1));
+    rec.timestamp = j.value("timestamp", std::string{});
+    rec.started_from = j.value("startedFrom", std::string("base"));
+    if (!valid_started_from(rec.started_from)) {
+        rec.started_from = "base";
+    }
+    rec.preset = j.value("preset", std::string("standard"));
+    if (!valid_training_preset(rec.preset)) {
+        rec.preset = "standard";
+    }
+    rec.steps_run = std::max(0, j.value("stepsRun", 0));
+    rec.train_lines = std::max(0, j.value("trainLines", 0));
+    rec.eval_lines = std::max(0, j.value("evalLines", 0));
+    rec.baseline_cer = j.value("baselineCer", -1.0);
+    rec.trained_cer = j.value("trainedCer", -1.0);
+    return rec;
+}
+
+json to_json(const OcrProjectTrainedFont& font) {
+    json samples = json::array();
+    for (const auto& s : font.samples) {
+        samples.push_back(to_json(s));
+    }
+    json history = json::array();
+    for (const auto& h : font.history) {
+        history.push_back(to_json(h));
+    }
+    return json{{"id", font.id},
+                {"name", font.name},
+                {"baseLanguage", font.base_language},
+                {"modelEntry", font.model_entry},
+                {"hasModel", font.has_model},
+                {"iteration", font.iteration},
+                {"baselineCer", font.baseline_cer},
+                {"trainedCer", font.trained_cer},
+                {"samples", std::move(samples)},
+                {"history", std::move(history)}};
+}
+
+OcrProjectTrainedFont trained_font_from_json(const json& j) {
+    OcrProjectTrainedFont font;
+    if (!j.is_object()) {
+        return font;
+    }
+    font.id = trim_copy(j.value("id", std::string{}));
+    font.name = trim_copy(j.value("name", std::string{}));
+    font.base_language = trim_copy(j.value("baseLanguage", std::string{}));
+    font.model_entry = j.value("modelEntry", std::string{});
+    font.has_model = j.value("hasModel", !font.model_entry.empty());
+    font.iteration = std::max(0, j.value("iteration", 0));
+    font.baseline_cer = j.value("baselineCer", -1.0);
+    font.trained_cer = j.value("trainedCer", -1.0);
+    if (j.contains("samples") && j["samples"].is_array()) {
+        for (const auto& item : j["samples"]) {
+            if (item.is_object()) {
+                font.samples.push_back(training_sample_line_from_json(item));
+            }
+        }
+    }
+    if (j.contains("history") && j["history"].is_array()) {
+        for (const auto& item : j["history"]) {
+            if (item.is_object()) {
+                font.history.push_back(training_iteration_from_json(item));
+            }
+        }
+    }
+    return font;
+}
+
+bool validate_project_font_names(const OcrProjectDocument& doc, std::string& error_out) {
+    std::set<std::string> folded_names;
+    for (const auto& font : doc.trained_fonts) {
+        const std::string trimmed = trim_copy(font.name);
+        if (trimmed.empty()) {
+            error_out = "project trained font name must not be empty";
+            return false;
+        }
+        const std::string key = fold_ascii_copy(trimmed);
+        if (!folded_names.insert(key).second) {
+            error_out = "duplicate project trained font name: " + trimmed;
+            return false;
+        }
+    }
+    return true;
 }
 
 json to_json(const OcrProjectDocument& doc) {
@@ -362,13 +802,20 @@ json to_json(const OcrProjectDocument& doc) {
                                     : json(nullptr)},
                      {"applyPageCleanup", doc.cover->apply_page_cleanup}};
     }
+    json trained_fonts = json::array();
+    for (const auto& f : doc.trained_fonts) {
+        trained_fonts.push_back(to_json(f));
+    }
     return json{{"schemaVersion", doc.schema_version},
                 {"sourceFileName", doc.source_file_name},
                 {"sourcePageCount", doc.source_page_count},
                 {"sources", std::move(sources)},
                 {"pages", std::move(pages)},
                 {"cover", std::move(cover)},
-                {"descriptionXml", doc.description_xml}};
+                {"descriptionXml", doc.description_xml},
+                {"trainedFonts", std::move(trained_fonts)},
+                {"defaultTrainedFontId", doc.default_trained_font_id},
+                {"accuracy", to_json(doc.accuracy)}};
 }
 
 OcrProjectDocument project_from_json(const json& j) {
@@ -405,6 +852,17 @@ OcrProjectDocument project_from_json(const json& j) {
         doc.cover = std::move(cov);
     }
     doc.description_xml = j.value("descriptionXml", std::string{});
+    if (j.contains("trainedFonts") && j["trainedFonts"].is_array()) {
+        for (const auto& item : j["trainedFonts"]) {
+            if (item.is_object()) {
+                doc.trained_fonts.push_back(trained_font_from_json(item));
+            }
+        }
+    }
+    doc.default_trained_font_id = trim_copy(j.value("defaultTrainedFontId", std::string{}));
+    if (j.contains("accuracy") && j["accuracy"].is_object()) {
+        doc.accuracy = project_accuracy_from_json(j["accuracy"]);
+    }
     normalize_project(doc);
     return doc;
 }
@@ -469,6 +927,8 @@ void normalize_project(OcrProjectDocument& doc) {
             page.transform.crop = normalize_crop(page.transform.crop);
             page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
             page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
+            page.cleanup.binarize_threshold = std::clamp(page.cleanup.binarize_threshold, -50, 50);
+            page.cleanup.stroke_weight = std::clamp(page.cleanup.stroke_weight, -2, 2);
         }
     } else {
         // Legacy v1 normalization (kept for parsing v1 project.xml cleanly).
@@ -556,6 +1016,8 @@ void normalize_project(OcrProjectDocument& doc) {
             page.transform.crop = normalize_crop(page.transform.crop);
             page.cleanup.brightness = std::clamp(page.cleanup.brightness, -50, 50);
             page.cleanup.contrast = std::clamp(page.cleanup.contrast, -50, 50);
+            page.cleanup.binarize_threshold = std::clamp(page.cleanup.binarize_threshold, -50, 50);
+            page.cleanup.stroke_weight = std::clamp(page.cleanup.stroke_weight, -2, 2);
         }
     }
 
@@ -618,6 +1080,86 @@ void normalize_project(OcrProjectDocument& doc) {
             page.areas[idx].order = k++;
         }
     }
+
+    // Normalize project trained fonts, default font binding, and accuracy profile (schema v3).
+    std::set<std::string> used_font_ids;
+    std::set<std::string> fonts_with_models;
+    for (auto& font : doc.trained_fonts) {
+        if (!is_safe_id_token(font.id) || !used_font_ids.insert(font.id).second) {
+            do {
+                font.id = make_prefixed_id("pf_");
+            } while (!used_font_ids.insert(font.id).second);
+        }
+        font.name = truncate_utf8_chars(trim_copy(font.name), 64);
+        font.base_language = trim_copy(font.base_language);
+        if (font.base_language.empty()) {
+            font.base_language = "eng";
+        }
+        if (font.has_model) {
+            if (!is_safe_archive_entry(font.model_entry) ||
+                font.model_entry.rfind("fonts/", 0) != 0) {
+                font.model_entry = "fonts/" + font.id + ".traineddata";
+            }
+            fonts_with_models.insert(font.id);
+        } else {
+            font.model_entry.clear();
+        }
+        font.iteration = std::max(0, font.iteration);
+        if (!std::isfinite(font.baseline_cer) || font.baseline_cer < 0.0) {
+            font.baseline_cer = -1.0;
+        } else {
+            font.baseline_cer = std::clamp(font.baseline_cer, 0.0, 100.0);
+        }
+        if (!std::isfinite(font.trained_cer) || font.trained_cer < 0.0) {
+            font.trained_cer = -1.0;
+        } else {
+            font.trained_cer = std::clamp(font.trained_cer, 0.0, 100.0);
+        }
+        std::set<std::string> used_line_ids;
+        int next_line_num = 1;
+        for (auto& line : font.samples) {
+            if (!is_safe_id_token(line.id) || !used_line_ids.insert(line.id).second) {
+                std::string cand;
+                do {
+                    cand = "ln_" + std::to_string(next_line_num++);
+                } while (!used_line_ids.insert(cand).second);
+                line.id = std::move(cand);
+            }
+            line.rect = normalize_rect(line.rect);
+            if (!is_safe_archive_entry(line.image_entry) ||
+                line.image_entry.rfind("fonts/", 0) != 0) {
+                line.image_entry = "fonts/" + font.id + "/lines/" + line.id + ".png";
+            }
+            line.text = strip_newlines(line.text);
+            line.raw_ocr_text = strip_newlines(line.raw_ocr_text);
+            if (!valid_sample_status(line.status)) {
+                line.status = "pending";
+            }
+        }
+        for (auto& h : font.history) {
+            h.iteration = std::max(1, h.iteration);
+            if (!valid_started_from(h.started_from)) {
+                h.started_from = "base";
+            }
+            if (!valid_training_preset(h.preset)) {
+                h.preset = "standard";
+            }
+            h.steps_run = std::max(0, h.steps_run);
+            h.train_lines = std::max(0, h.train_lines);
+            h.eval_lines = std::max(0, h.eval_lines);
+            h.baseline_cer = std::isfinite(h.baseline_cer) && h.baseline_cer >= 0.0
+                                 ? std::clamp(h.baseline_cer, 0.0, 100.0)
+                                 : -1.0;
+            h.trained_cer = std::isfinite(h.trained_cer) && h.trained_cer >= 0.0
+                                ? std::clamp(h.trained_cer, 0.0, 100.0)
+                                : -1.0;
+        }
+    }
+    if (!doc.default_trained_font_id.empty() &&
+        !fonts_with_models.contains(doc.default_trained_font_id)) {
+        doc.default_trained_font_id.clear();
+    }
+    normalize_project_accuracy(doc.accuracy);
 
     // Enforce Cover target invariants: referenced page/image area must exist.
     if (doc.cover.has_value()) {

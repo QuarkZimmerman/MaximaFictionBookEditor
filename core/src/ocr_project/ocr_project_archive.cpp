@@ -3,6 +3,7 @@
 // atomic streaming writer with zero-copy 64 KiB raw pass-through for unchanged embedded sources.
 #include <mfbe/archive.hpp>
 #include <mfbe/atomic_file.hpp>
+#include <mfbe/ocr.hpp>
 #include <mfbe/ocr_project.hpp>
 #include <mfbe/streaming_zip_writer.hpp>
 #include <mfbe/utf8_paths.hpp>
@@ -29,6 +30,8 @@ namespace fs = std::filesystem;
 constexpr std::uint64_t kMaxArchiveBytes = 2ull * 1024 * 1024 * 1024;  // 2 GiB
 constexpr std::uint64_t kMaxProjectXmlBytes = 128ull * 1024 * 1024;    // 128 MiB
 constexpr std::uint64_t kMaxPageTextJsonBytes = 64ull * 1024 * 1024;   // 64 MiB
+constexpr std::uint64_t kMaxTrainedFontBytes = 64ull * 1024 * 1024;    // 64 MiB
+constexpr std::uint64_t kMaxTrainingLinePngBytes = 4ull * 1024 * 1024; // 4 MiB
 constexpr std::uint64_t kZipBombCheckFloor = 1ull * 1024 * 1024;       // 1 MiB
 constexpr std::uint64_t kMaxCompressionRatio = 100;
 constexpr std::size_t kStreamChunkBytes = 64 * 1024;
@@ -67,6 +70,50 @@ bool is_page_png_entry_path(std::string_view name) {
     }
     return name.substr(0, kPrefix.size()) == kPrefix &&
            name.substr(name.size() - kSuffix.size()) == kSuffix && name.back() != '/';
+}
+
+bool is_font_model_entry_path(std::string_view name) {
+    constexpr std::string_view kPrefix = "fonts/";
+    constexpr std::string_view kSuffix = ".traineddata";
+    if (name.size() <= kPrefix.size() + kSuffix.size()) {
+        return false;
+    }
+    return name.substr(0, kPrefix.size()) == kPrefix &&
+           name.substr(name.size() - kSuffix.size()) == kSuffix && name.back() != '/';
+}
+
+bool is_training_line_png_entry_path(std::string_view name) {
+    constexpr std::string_view kPrefix = "fonts/";
+    constexpr std::string_view kSuffix = ".png";
+    if (name.size() <= kPrefix.size() + kSuffix.size()) {
+        return false;
+    }
+    return name.substr(0, kPrefix.size()) == kPrefix &&
+           name.substr(name.size() - kSuffix.size()) == kSuffix && name.back() != '/';
+}
+
+// Verifies whether an on-disk asset matches a previous archive record's size and CRC-32 so
+// zero-copy raw pass-through never reuses stale bytes after an in-place font update (Iteration 2+).
+bool file_matches_zip_record(const fs::path& file_path, const archive::SourceCdRecord& rec) {
+    std::error_code ec;
+    const auto sz = fs::file_size(file_path, ec);
+    if (ec || static_cast<std::uint64_t>(sz) != rec.uncompressed_size) {
+        return false;
+    }
+    std::ifstream in(file_path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    uLong crc = ::crc32(0L, Z_NULL, 0);
+    std::array<char, kStreamChunkBytes> buf{};
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const auto got = static_cast<std::size_t>(std::max<std::streamsize>(0, in.gcount()));
+        if (got > 0) {
+            crc = ::crc32(crc, reinterpret_cast<const Bytef*>(buf.data()), static_cast<uInt>(got));
+        }
+    }
+    return static_cast<std::uint32_t>(crc) == rec.crc32;
 }
 
 bool is_source_entry_path(std::string_view name) {
@@ -466,6 +513,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
     }
 
     XmlParseResult parsed = parse_project_xml(xml_bytes);
+    res.loaded_schema_version = parsed.loaded_schema_version;
     if (!parsed.ok) {
         res.unsupported_version = parsed.unsupported_version;
         res.error = parsed.error;
@@ -567,10 +615,94 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
         }
     }
 
+    // Extract project trained fonts (<= 64 MiB, validated TessdataManager header) and lightweight
+    // training line PNG snapshots (<= 4 MiB, PNG magic) declared in schema v3 archives.
+    std::map<std::string, fs::path> extracted_fonts;
+    std::map<std::string, fs::path> extracted_training_lines;
+    for (const auto& font : parsed.project.trained_fonts) {
+        if (font.has_model && !font.model_entry.empty()) {
+            if (has_unsafe_entry_name(font.model_entry) ||
+                !is_font_model_entry_path(font.model_entry)) {
+                cleanup_extracted();
+                res.error = "project.xml declares unsafe trained font path: " + font.model_entry;
+                return res;
+            }
+            const auto fit = by_name.find(font.model_entry);
+            if (fit == by_name.end()) {
+                cleanup_extracted();
+                res.error = "archive is missing trained font entry: " + font.model_entry;
+                return res;
+            }
+            const archive::SourceCdRecord* frec = fit->second;
+            if (frec->uncompressed_size > kMaxTrainedFontBytes ||
+                total_extracted > kMaxArchiveBytes - frec->uncompressed_size) {
+                cleanup_extracted();
+                res.error = "trained font entry exceeds size limit: " + font.model_entry;
+                return res;
+            }
+            total_extracted += frec->uncompressed_size;
+            const fs::path dst_font = extract_dir / platform::path_from_utf8(font.model_entry);
+            if (!stream_extract_entry_to_file(archive_path, *frec, dst_font, kMaxTrainedFontBytes,
+                                              extract_err)) {
+                cleanup_extracted();
+                res.error = extract_err;
+                return res;
+            }
+            created_files.push_back(dst_font);
+            if (const std::string td_err = ocr::validate_traineddata_file(dst_font);
+                !td_err.empty()) {
+                cleanup_extracted();
+                res.error = "embedded trained font is invalid (" + td_err + "): " +
+                            font.model_entry;
+                return res;
+            }
+            extracted_fonts[font.id] = dst_font;
+        }
+        for (const auto& line : font.samples) {
+            if (has_unsafe_entry_name(line.image_entry) ||
+                !is_training_line_png_entry_path(line.image_entry)) {
+                cleanup_extracted();
+                res.error = "project.xml declares unsafe training line path: " + line.image_entry;
+                return res;
+            }
+            const auto lit = by_name.find(line.image_entry);
+            if (lit == by_name.end()) {
+                cleanup_extracted();
+                res.error = "archive is missing training line image: " + line.image_entry;
+                return res;
+            }
+            const archive::SourceCdRecord* lrec = lit->second;
+            if (lrec->uncompressed_size > kMaxTrainingLinePngBytes ||
+                total_extracted > kMaxArchiveBytes - lrec->uncompressed_size) {
+                cleanup_extracted();
+                res.error = "training line image exceeds 4 MiB limit: " + line.image_entry;
+                return res;
+            }
+            total_extracted += lrec->uncompressed_size;
+            const fs::path dst_line = extract_dir / platform::path_from_utf8(line.image_entry);
+            if (!stream_extract_entry_to_file(archive_path, *lrec, dst_line,
+                                              kMaxTrainingLinePngBytes, extract_err)) {
+                cleanup_extracted();
+                res.error = extract_err;
+                return res;
+            }
+            created_files.push_back(dst_line);
+            std::string magic_err;
+            if (!validate_source_magic(dst_line, "image/png", magic_err)) {
+                cleanup_extracted();
+                res.error = magic_err;
+                return res;
+            }
+            extracted_training_lines[font.id + "/" + line.id] = dst_line;
+        }
+    }
+
     res.ok = true;
     res.project = std::move(parsed.project);
     res.extracted_pages = std::move(extracted_pages);
     res.extracted_texts = std::move(extracted_texts);
+    res.extracted_fonts = std::move(extracted_fonts);
+    res.extracted_training_lines = std::move(extracted_training_lines);
     return res;
 }
 
@@ -598,10 +730,11 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
         return false;
     }
 
-    // Index STORE entries in `previous_archive_path` (if available) for zero-copy 64 KiB raw
-    // pass-through. Safe because every page image_entry UUID is immutable once written.
+    // Index STORE (method 0) and DEFLATE (method 8) entries in `previous_archive_path` for
+    // zero-copy 64 KiB raw pass-through on unchanged pages, training lines, and .traineddata files.
     std::ifstream prev_stream;
     std::map<std::string, archive::SourceCdRecord> prev_stored_records;
+    std::map<std::string, archive::SourceCdRecord> prev_deflated_records;
     if (previous_archive_path.has_value()) {
         std::error_code ec;
         const auto sz = fs::file_size(*previous_archive_path, ec);
@@ -613,17 +746,22 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
                         prev_stream, static_cast<std::uint64_t>(sz),
                         platform::utf8_from_path(*previous_archive_path));
                     for (const auto& r : recs) {
-                        if (r.method == 0 && (r.flags & 0x0001u) == 0 &&
-                            !has_unsafe_entry_name(r.raw_name)) {
+                        if ((r.flags & 0x0001u) != 0 || has_unsafe_entry_name(r.raw_name)) {
+                            continue;
+                        }
+                        if (r.method == 0) {
                             prev_stored_records[r.raw_name] = r;
+                        } else if (r.method == 8) {
+                            prev_deflated_records[r.raw_name] = r;
                         }
                     }
                 } catch (...) {
                     prev_stored_records.clear();
+                    prev_deflated_records.clear();
                 }
             }
         }
-        if (prev_stored_records.empty() && prev_stream.is_open()) {
+        if (prev_stored_records.empty() && prev_deflated_records.empty() && prev_stream.is_open()) {
             prev_stream.close();
         }
     }
@@ -698,6 +836,77 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
             txt_plan.disk_path = disk;
             total_bytes += static_cast<std::uint64_t>(file_sz);
             plans.push_back(std::move(txt_plan));
+        }
+    }
+
+    // 3. Project trained fonts (DEFLATE with CRC-verified raw pass-through) and line PNGs (STORE).
+    for (const auto& font : project.trained_fonts) {
+        if (font.has_model && !font.model_entry.empty()) {
+            const fs::path disk = assets_root / platform::path_from_utf8(font.model_entry);
+            std::error_code ec;
+            const bool disk_exists = fs::is_regular_file(disk, ec);
+            const auto prev_it = prev_deflated_records.find(font.model_entry);
+            WritePlan font_plan;
+            font_plan.target_entry = font.model_entry;
+            font_plan.deflate = true;
+            if (prev_it != prev_deflated_records.end() &&
+                (!disk_exists || file_matches_zip_record(disk, prev_it->second))) {
+                font_plan.raw_rec = &prev_it->second;
+                total_bytes += prev_it->second.compressed_size;
+                uses_prev_stream = true;
+            } else if (disk_exists) {
+                const auto file_sz = fs::file_size(disk, ec);
+                if (ec) {
+                    if (prev_stream.is_open()) {
+                        prev_stream.close();
+                    }
+                    error_out = "cannot read trained font size: " + font.model_entry;
+                    return false;
+                }
+                font_plan.disk_path = disk;
+                total_bytes += static_cast<std::uint64_t>(file_sz);
+            } else {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "trained font file is unavailable on disk: " + font.model_entry;
+                return false;
+            }
+            plans.push_back(std::move(font_plan));
+        }
+
+        for (const auto& line : font.samples) {
+            const fs::path disk = assets_root / platform::path_from_utf8(line.image_entry);
+            std::error_code ec;
+            const bool disk_exists = fs::is_regular_file(disk, ec);
+            const auto prev_it = prev_stored_records.find(line.image_entry);
+            WritePlan line_plan;
+            line_plan.target_entry = line.image_entry;
+            line_plan.deflate = false;
+            if (prev_it != prev_stored_records.end() &&
+                (!disk_exists || file_matches_zip_record(disk, prev_it->second))) {
+                line_plan.raw_rec = &prev_it->second;
+                total_bytes += prev_it->second.compressed_size;
+                uses_prev_stream = true;
+            } else if (disk_exists) {
+                const auto file_sz = fs::file_size(disk, ec);
+                if (ec) {
+                    if (prev_stream.is_open()) {
+                        prev_stream.close();
+                    }
+                    error_out = "cannot read training line image size: " + line.image_entry;
+                    return false;
+                }
+                line_plan.disk_path = disk;
+                total_bytes += static_cast<std::uint64_t>(file_sz);
+            } else {
+                if (prev_stream.is_open()) {
+                    prev_stream.close();
+                }
+                error_out = "training line image is unavailable on disk: " + line.image_entry;
+                return false;
+            }
+            plans.push_back(std::move(line_plan));
         }
     }
 

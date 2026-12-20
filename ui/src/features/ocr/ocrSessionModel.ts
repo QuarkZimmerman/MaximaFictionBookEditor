@@ -68,6 +68,8 @@ export interface CreateOcrUiStateParams {
   defaultPageView?: OcrDefaultPageView;
   restoredViewState?: OcrProjectViewState | null;
   descriptionUserEdited?: boolean;
+  /** Feature 027 (FR-011): mark project modified immediately without undo when upgraded from v2. */
+  initialDirty?: boolean;
 }
 
 export function defaultOcrToolForPage(page: OcrLogicalPage | null): OcrTool {
@@ -120,7 +122,7 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     docId: params.docId,
     projectPath: params.projectPath ?? null,
     sourceFileName: params.project.sourceFileName,
-    modified: false,
+    modified: Boolean(params.initialDirty),
     project: params.project,
     activePageId: initialPageId,
     selectedPageIds: initialPageId ? [initialPageId] : [],
@@ -220,7 +222,9 @@ export function hasActiveOcrCleanup(cleanup: OcrScanCleanup | undefined | null):
     cleanup.despeckle ||
     cleanup.invert ||
     cleanup.brightness !== 0 ||
-    cleanup.contrast !== 0
+    cleanup.contrast !== 0 ||
+    Boolean(cleanup.adaptiveBinarize) ||
+    (cleanup.strokeWeight ?? 0) !== 0
   );
 }
 

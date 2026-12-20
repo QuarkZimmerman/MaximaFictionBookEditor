@@ -245,6 +245,17 @@
       ]
     },
     {
+      "menu": "training",
+      "items": [
+        "ocr.trainFont",
+        "ocr.manageTrainedFonts",
+        "---",
+        "ocr.projectAccuracy",
+        "ocr.globalAccuracy",
+        "ocr.applySubstitutions"
+      ]
+    },
+    {
       "menu": "help",
       "items": [
         "help.checkVersion",

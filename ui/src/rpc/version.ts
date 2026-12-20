@@ -7,7 +7,10 @@
 export const RPC_API_VERSION = 1;
 /**
  * Additive contract revision within RPC_API_VERSION (`app.info().apiMinor`; absent = 0). The
- * revision this UI was written for (24 since feature 026: `ocrProject.createEmpty`,
+ * revision this UI was written for (25 since feature 027: `ocr.importPack`, `ocrAccuracy.*`,
+ * `ocrProject.*` font training/export/install/fork/substitutions, `ocr.report` precision/knownPacks,
+ * `ocrProject.open` `loadedSchemaVersion`/`upgradedFromOlderFormat`, and errors `1135`–`1142`;
+ * 24 since feature 026: `ocrProject.createEmpty`,
  * `ocrProject.inspectImportSource`, `ocrProject.insertBatch`, `ocrProject.applyDescriptionSource`;
  * 23 since feature 025: `ocrProject.*`, `ocrTemplates.*`,
  * `pdfImport.read` `stopBeforeOcr`, `pdfImport.decideOcr`, `doc.open` `ocrProjectDetected`,
@@ -53,4 +56,4 @@ export const RPC_API_VERSION = 1;
  * and requires >= 5 since feature 006 (`AI_REQUIRED_API_MINOR` in `ui/src/ai/index.ts`; 4
  * before).
  */
-export const RPC_API_MINOR = 24;
+export const RPC_API_MINOR = 25;
