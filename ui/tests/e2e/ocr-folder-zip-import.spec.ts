@@ -970,144 +970,153 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
     }
   });
 
-  test('Convergence (T042–T044, T046): mid-import cancellation rollback, ZIP-with-PDF sibling .fbd on Import PDF Manual OCR handoff, non-empty PDF metadata guard, and keyboard-only Add Pages workflow', async ({
-    core,
-    page,
-  }) => {
-    test.setTimeout(180_000);
-    const work = mkdtempSync(path.join(tmpdir(), 'mfbe-e2e-026-conv-'));
-    try {
-      const kbDir = path.join(work, 'kb-scans');
-      mkdirSync(kbDir, { recursive: true });
-      writeFileSync(path.join(kbDir, 'p_1.png'), makeMinimalPng(100, 60));
-      writeFileSync(path.join(kbDir, 'p_2.png'), makeMinimalPng(110, 60));
-      writeFileSync(path.join(kbDir, 'p_3.png'), makeMinimalPng(120, 60));
+  test(
+    'Convergence (T042–T044, T046): mid-import cancellation rollback, ZIP-with-PDF sibling .fbd on Import PDF Manual OCR handoff, non-empty PDF metadata guard, and keyboard-only Add Pages workflow',
+    { tag: '@platform' },
+    async ({ core, page }) => {
+      test.setTimeout(180_000);
+      const work = mkdtempSync(path.join(tmpdir(), 'mfbe-e2e-026-conv-'));
+      try {
+        const kbDir = path.join(work, 'kb-scans');
+        mkdirSync(kbDir, { recursive: true });
+        writeFileSync(path.join(kbDir, 'p_1.png'), makeMinimalPng(100, 60));
+        writeFileSync(path.join(kbDir, 'p_2.png'), makeMinimalPng(110, 60));
+        writeFileSync(path.join(kbDir, 'p_3.png'), makeMinimalPng(120, 60));
 
-      const bigPdf = path.join(work, 'cancel-120p.pdf');
-      writeSyntheticPdf(bigPdf, 120);
+        const bigPdf = path.join(work, 'cancel-120p.pdf');
+        writeSyntheticPdf(bigPdf, 120);
 
-      const metaPdf = path.join(work, 'secondary-meta.pdf');
-      writeSyntheticPdf(metaPdf, 1, 'Secondary PDF Title');
+        const metaPdf = path.join(work, 'secondary-meta.pdf');
+        writeSyntheticPdf(metaPdf, 1, 'Secondary PDF Title');
 
-      const zipWithScanPdf = path.join(work, 'ScanVolume.zip');
-      writeFileSync(
-        zipWithScanPdf,
-        makeZipArchive([
-          {
-            name: 'inside/scan.pdf',
-            data: readFileSync(ocrPdfFixture('scan-bilingual-ru-en.pdf')),
+        const zipWithScanPdf = path.join(work, 'ScanVolume.zip');
+        writeFileSync(
+          zipWithScanPdf,
+          makeZipArchive([
+            {
+              name: 'inside/scan.pdf',
+              data: readFileSync(ocrPdfFixture('scan-bilingual-ru-en.pdf')),
+            },
+          ]),
+        );
+        writeFileSync(
+          path.join(work, 'scanvolume.fbd'),
+          makeFbdXml('Sibling ZIP FBD Title', 'Lem', 'en'),
+        );
+
+        await core.rpc('settings.set', {
+          patch: {
+            imports: { pdf: { useOcr: true } },
+            ocr: { folder: '', autoDetect: true, enabledLanguages: ['eng', 'rus'] },
           },
-        ]),
-      );
-      writeFileSync(
-        path.join(work, 'scanvolume.fbd'),
-        makeFbdXml('Sibling ZIP FBD Title', 'Lem', 'en'),
-      );
+        });
+        await core.openApp(page);
+        await waitForStartupDocument(page);
 
-      await core.rpc('settings.set', {
-        patch: {
-          imports: { pdf: { useOcr: true } },
-          ocr: { folder: '', autoDetect: true, enabledLanguages: ['eng', 'rus'] },
-        },
-      });
-      await core.openApp(page);
-      await waitForStartupDocument(page);
+        // 1. T046: Keyboard-only workflow in OcrAddPagesDialog (initial focus, Enter to choose
+        // folder, keyboard sort change, Space to uncheck row 0, Enter to confirm, Escape to cancel).
+        await startNewOcrProjectViaMenu(page);
+        await expect(page.getByTestId('ocr-add-pages-choose-folder')).toBeFocused();
+        await core.enqueueDialog('dialog.pickFolder', { path: kbDir });
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('ocr-add-pages-row-2')).toBeVisible({ timeout: 15_000 });
 
-      // 1. T046: Keyboard-only workflow in OcrAddPagesDialog (initial focus, Enter to choose
-      // folder, keyboard sort change, Space to uncheck row 0, Enter to confirm, Escape to cancel).
-      await startNewOcrProjectViaMenu(page);
-      await expect(page.getByTestId('ocr-add-pages-choose-folder')).toBeFocused();
-      await core.enqueueDialog('dialog.pickFolder', { path: kbDir });
-      await page.keyboard.press('Enter');
-      await expect(page.getByTestId('ocr-add-pages-row-2')).toBeVisible({ timeout: 15_000 });
+        // Type-ahead key 'd' selects "Descending" on a focused <select> across Linux, Windows, and
+        // macOS Chromium (on macOS, ArrowDown opens the native popup menu instead of changing value).
+        await page.getByTestId('ocr-add-pages-sort-dir').focus();
+        await page.keyboard.press('d');
+        await expect(page.getByTestId('ocr-add-pages-sort-dir')).toHaveValue('desc');
+        await expect(page.getByTestId('ocr-add-pages-row-0')).toHaveAttribute(
+          'data-item-name',
+          'p_3.png',
+        );
 
-      await page.getByTestId('ocr-add-pages-sort-dir').focus();
-      await page.keyboard.press('ArrowDown');
-      await expect(page.getByTestId('ocr-add-pages-sort-dir')).toHaveValue('desc');
+        await page.getByTestId('ocr-add-pages-check-0').focus();
+        await page.keyboard.press('Space');
+        await expect(page.getByTestId('ocr-add-pages-confirm')).toContainText('2');
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('2', { timeout: 20_000 });
 
-      await page.getByTestId('ocr-add-pages-check-0').focus();
-      await page.keyboard.press('Space');
-      await expect(page.getByTestId('ocr-add-pages-confirm')).toContainText('2');
-      await page.keyboard.press('Enter');
-      await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('2', { timeout: 20_000 });
+        // Escape cancels Add Pages cleanly via keyboard alone.
+        await page.getByTestId('ocr-tb-add-pages').click();
+        await expect(page.getByTestId('ocr-add-pages-dialog')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('2');
 
-      // Escape cancels Add Pages cleanly via keyboard alone.
-      await page.getByTestId('ocr-tb-add-pages').click();
-      await expect(page.getByTestId('ocr-add-pages-dialog')).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('ocr-add-pages-dialog')).toHaveCount(0);
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('2');
+        // 2. T044: Non-empty project with untouched blank Description still prompts before applying
+        // PDF document metadata (never overwrites silently on non-empty projects).
+        await page.getByTestId('ocr-tb-add-pages').click();
+        await core.enqueueDialog('dialog.openFile', { paths: [metaPdf] });
+        await page.getByTestId('ocr-add-pages-choose-files').click();
+        await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
+        await page.getByTestId('ocr-add-pages-confirm').click();
+        await expect(page.getByTestId('ocr-import-pdf-meta-confirm')).toBeVisible({
+          timeout: 20_000,
+        });
+        await page.getByTestId('ocr-import-pdf-meta-confirm-button-no').click();
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('3');
+        await page.getByTestId('view-description').click();
+        await expect(page.getByTestId('description-book-title')).toHaveValue('');
+        await page.getByTestId('view-page').click();
 
-      // 2. T044: Non-empty project with untouched blank Description still prompts before applying
-      // PDF document metadata (never overwrites silently on non-empty projects).
-      await page.getByTestId('ocr-tb-add-pages').click();
-      await core.enqueueDialog('dialog.openFile', { paths: [metaPdf] });
-      await page.getByTestId('ocr-add-pages-choose-files').click();
-      await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
-      await page.getByTestId('ocr-add-pages-confirm').click();
-      await expect(page.getByTestId('ocr-import-pdf-meta-confirm')).toBeVisible({
-        timeout: 20_000,
-      });
-      await page.getByTestId('ocr-import-pdf-meta-confirm-button-no').click();
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('3');
-      await page.getByTestId('view-description').click();
-      await expect(page.getByTestId('description-book-title')).toHaveValue('');
-      await page.getByTestId('view-page').click();
-
-      // 3. T042: Mid-import cancellation on a large 120-page PDF batch leaves the 3-page project
-      // untouched and cleans up temporary scratch PNGs atomically.
-      const countScratchPngs = (): number => {
-        if (!core.dataDir) return -1;
-        const ocrRoot = path.join(core.dataDir, 'ocr-editor');
-        if (!existsSync(ocrRoot)) return 0;
-        let total = 0;
-        for (const sess of readdirSync(ocrRoot)) {
-          const pagesDir = path.join(ocrRoot, sess, 'pages');
-          if (existsSync(pagesDir)) {
-            total += readdirSync(pagesDir).filter((f) => f.endsWith('.png')).length;
+        // 3. T042: Mid-import cancellation on a large 120-page PDF batch leaves the 3-page project
+        // untouched and cleans up temporary scratch PNGs atomically.
+        const countScratchPngs = (): number => {
+          if (!core.dataDir) return -1;
+          const ocrRoot = path.join(core.dataDir, 'ocr-editor');
+          if (!existsSync(ocrRoot)) return 0;
+          let total = 0;
+          for (const sess of readdirSync(ocrRoot)) {
+            const pagesDir = path.join(ocrRoot, sess, 'pages');
+            if (existsSync(pagesDir)) {
+              total += readdirSync(pagesDir).filter((f) => f.endsWith('.png')).length;
+            }
           }
-        }
-        return total;
-      };
-      const scratchBeforeCancel = countScratchPngs();
-      expect(scratchBeforeCancel).toBe(3);
+          return total;
+        };
+        const scratchBeforeCancel = countScratchPngs();
+        expect(scratchBeforeCancel).toBe(3);
 
-      await page.getByTestId('ocr-tb-add-pages').click();
-      await core.enqueueDialog('dialog.openFile', { paths: [bigPdf] });
-      await page.getByTestId('ocr-add-pages-choose-files').click();
-      await expect(page.getByTestId('ocr-add-pages-confirm')).toContainText('120', {
-        timeout: 20_000,
-      });
-      await page.getByTestId('ocr-add-pages-confirm').click();
-      await expect(page.getByTestId('modal-job-cancel')).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId('modal-job-cancel').click();
-      await expect(page.getByTestId('modal-job-cancel')).toHaveCount(0, { timeout: 25_000 });
-      await expect(page.getByTestId('ocr-pages-count')).toContainText('3');
-      await expect.poll(countScratchPngs, { timeout: 15_000 }).toBe(3);
+        await page.getByTestId('ocr-tb-add-pages').click();
+        await core.enqueueDialog('dialog.openFile', { paths: [bigPdf] });
+        await page.getByTestId('ocr-add-pages-choose-files').click();
+        await expect(page.getByTestId('ocr-add-pages-confirm')).toContainText('120', {
+          timeout: 20_000,
+        });
+        await page.getByTestId('ocr-add-pages-confirm').click();
+        await expect(page.getByTestId('modal-job-cancel')).toBeVisible({ timeout: 15_000 });
+        await page.getByTestId('modal-job-cancel').click();
+        await expect(page.getByTestId('modal-job-cancel')).toHaveCount(0, { timeout: 25_000 });
+        await expect(page.getByTestId('ocr-pages-count')).toContainText('3');
+        await expect.poll(countScratchPngs, { timeout: 15_000 }).toBe(3);
 
-      // 4. T043: File -> Import -> PDF File... on a ZIP-with-PDF with NO embedded .fbd but a
-      // sibling `<zipStem>.fbd` on disk offers the sibling .fbd on Manual OCR handoff.
-      await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
-      await expect(page.getByTestId('ocr-save-changes-prompt')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('ocr-save-changes-prompt-button-no').click();
-      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
-        timeout: 15_000,
-      });
+        // 4. T043: File -> Import -> PDF File... on a ZIP-with-PDF with NO embedded .fbd but a
+        // sibling `<zipStem>.fbd` on disk offers the sibling .fbd on Manual OCR handoff.
+        await page.getByTestId('menu-file').click();
+        await page.getByTestId('menu-file-new').click();
+        await expect(page.getByTestId('ocr-save-changes-prompt')).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId('ocr-save-changes-prompt-button-no').click();
+        await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
+          timeout: 15_000,
+        });
 
-      await importPdfViaMenu(core, page, zipWithScanPdf, { useOcr: true });
-      await expect(page.getByTestId('ocr-mode-choice-dialog')).toBeVisible({ timeout: 25_000 });
-      await page.getByTestId('ocr-choice-manual').click();
-      await expect(page.getByTestId('ocr-import-fbd-confirm')).toBeVisible({ timeout: 30_000 });
-      await page.getByTestId('ocr-import-fbd-confirm-button-yes').click();
-      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr');
-      await page.getByTestId('view-description').click();
-      await expect(page.getByTestId('description-book-title')).toHaveValue('Sibling ZIP FBD Title');
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  });
+        await importPdfViaMenu(core, page, zipWithScanPdf, { useOcr: true });
+        await expect(page.getByTestId('ocr-mode-choice-dialog')).toBeVisible({ timeout: 25_000 });
+        await page.getByTestId('ocr-choice-manual').click();
+        await expect(page.getByTestId('ocr-import-fbd-confirm')).toBeVisible({ timeout: 30_000 });
+        await page.getByTestId('ocr-import-fbd-confirm-button-yes').click();
+        await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr');
+        await page.getByTestId('view-description').click();
+        await expect(page.getByTestId('description-book-title')).toHaveValue(
+          'Sibling ZIP FBD Title',
+        );
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    },
+  );
 
   test(
     'SC-002: 200-image folder & ZIP scan completes in < 2 s and client-side re-sort completes in < 100 ms',
