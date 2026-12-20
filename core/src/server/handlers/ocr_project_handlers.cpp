@@ -3015,6 +3015,9 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             throw rpc::invalid_params("invalid fontId");
         }
         const bool prefill_raw = rpc::params::boolean_or(params, "prefillRawOcr", true);
+        const bool allow_draft = rpc::params::boolean_or(params, "allowDraft", false);
+        const std::string fallback_prefill_lang =
+            rpc::params::string_or(params, "prefillLanguage", "");
         struct TargetSpec {
             std::string page_id;
             std::string area_id;
@@ -3036,7 +3039,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         }
 
         const std::string job_id =
-            ctx.jobs.start([session, font_id, prefill_raw,
+            ctx.jobs.start([session, font_id, prefill_raw, allow_draft, fallback_prefill_lang,
                             targets = std::move(targets)](rpc::JobControl& control) -> json {
                 const auto snap = session->project_snapshot();
                 const ocr_project::OcrProjectTrainedFont* font_ptr = nullptr;
@@ -3046,7 +3049,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                         break;
                     }
                 }
-                if (font_ptr == nullptr) {
+                if (font_ptr == nullptr && !allow_draft) {
                     throw rpc::RpcError(rpc::codes::kOcrFontNotFound,
                                         "Project trained font not found: " + font_id,
                                         json{{"fontId", font_id}});
@@ -3055,7 +3058,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                 std::string prefill_lang;
                 std::string prefill_font_path;
                 if (prefill_raw) {
-                    if (font_ptr->has_model && !font_ptr->model_entry.empty()) {
+                    if (font_ptr != nullptr && font_ptr->has_model &&
+                        !font_ptr->model_entry.empty()) {
                         const fs::path p = session->scratch_dir() /
                                            platform::path_from_utf8(font_ptr->model_entry);
                         std::error_code ec;
@@ -3064,7 +3068,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                         }
                     }
                     if (prefill_font_path.empty()) {
-                        prefill_lang = font_ptr->base_language;
+                        prefill_lang =
+                            font_ptr != nullptr ? font_ptr->base_language : fallback_prefill_lang;
                     }
                 }
 
@@ -3159,9 +3164,13 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         rect.w = std::clamp(jrect.value("w", 0.0), 0.005, 1.0 - rect.x);
         rect.h = std::clamp(jrect.value("h", 0.0), 0.005, 1.0 - rect.y);
         const bool prefill_raw = rpc::params::boolean_or(params, "prefillRawOcr", false);
+        const bool allow_draft = rpc::params::boolean_or(params, "allowDraft", false);
+        const std::string fallback_prefill_lang =
+            rpc::params::string_or(params, "prefillLanguage", "");
 
         const std::string job_id = ctx.jobs.start([session, font_id, line_id, page_id, rect,
-                                                   prefill_raw](rpc::JobControl& control) -> json {
+                                                   prefill_raw, allow_draft, fallback_prefill_lang](
+                                                      rpc::JobControl& control) -> json {
             control.check_cancelled();
             const auto snap = session->project_snapshot();
             const ocr_project::OcrProjectTrainedFont* font_ptr = nullptr;
@@ -3171,7 +3180,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     break;
                 }
             }
-            if (font_ptr == nullptr) {
+            if (font_ptr == nullptr && !allow_draft) {
                 throw rpc::RpcError(rpc::codes::kOcrFontNotFound,
                                     "Project trained font not found: " + font_id,
                                     json{{"fontId", font_id}});
@@ -3183,7 +3192,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             std::string prefill_lang;
             std::string prefill_font_path;
             if (prefill_raw) {
-                if (font_ptr->has_model && !font_ptr->model_entry.empty()) {
+                if (font_ptr != nullptr && font_ptr->has_model && !font_ptr->model_entry.empty()) {
                     const fs::path p =
                         session->scratch_dir() / platform::path_from_utf8(font_ptr->model_entry);
                     std::error_code ec;
@@ -3192,7 +3201,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     }
                 }
                 if (prefill_font_path.empty()) {
-                    prefill_lang = font_ptr->base_language;
+                    prefill_lang =
+                        font_ptr != nullptr ? font_ptr->base_language : fallback_prefill_lang;
                 }
             }
             const std::string out_file_rel = "fonts/" + font_id + "/lines/" + line_id + ".png";

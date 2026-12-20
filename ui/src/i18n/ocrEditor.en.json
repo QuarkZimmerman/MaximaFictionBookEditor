@@ -4,7 +4,7 @@
       "openOcrProject": "Open O&CR Project...",
       "importPdfManualOcr": "PDF File (Ma&nual OCR)...",
       "newOcr": "New Manual OCR...",
-      "newOcrProject": "New &Manual OCR Project..."
+      "newOcrProject": "&Manual OCR Project..."
     },
     "view": {
       "page": "&Page",
@@ -12,6 +12,11 @@
     },
     "ocr": {
       "caption": "&OCR",
+      "subTools": "&Drawing Tools",
+      "subRecognition": "&Recognition",
+      "subAreasTemplates": "&Areas and Templates",
+      "subPageTransforms": "Page &Transforms",
+      "subPages": "&Pages",
       "toolSelect": "&Select Area",
       "toolDrawText": "Draw &Text Area",
       "toolDrawNotes": "Draw &Notes Area",
@@ -46,8 +51,8 @@
       "toggleIgnorePage": "Ignore / Unignore Page",
       "markPageAsImage": "Mark Entire Page as Image",
       "toggleCover": "Set / Unset Cover",
-      "nextUncertainWord": "Next Uncertain Word",
-      "toggleVerificationPane": "Verification Pane",
+      "nextUncertainWord": "Ne&xt Uncertain Word",
+      "toggleVerificationPane": "&Verification Pane",
       "generateFb2": "Generate &FB2..."
     }
   },
@@ -603,16 +608,16 @@
       "showPane": "Show the Recognized Text verification pane to read, spellcheck, and edit recognized text for areas on the current page.",
       "togglePane": "Show or hide the Recognized Text verification pane for viewing, spellchecking, and editing recognized area text.",
       "pageThumbnail": "Click to open this page (Ctrl/Shift-click for multi-select; drag to reorder). Right-click to insert, reorder, replace, extract, copy, delete, split, or set Cover.",
-      "markPageAsImage": "Replace this page's layout with a single full-page Image area (asks confirmation if existing areas or full-page Cover would be cleared).",
+      "markPageAsImage": "Replace this page's layout with a single full-page Image area for body illustrations (not needed for pages already set as Cover).",
       "setAreaCover": "Use this selected Image area as the FB2 book cover (replaces any previous cover in the project).",
-      "setPageCover": "Use this entire page as the FB2 book cover (asks confirmation to clear any existing areas on this page first).",
-      "unsetCover": "Remove the current book cover assignment without deleting the page or area.",
+      "setPageCover": "Turn this entire page into a full-page Cover image for the FB2 book (asks confirmation to clear any existing areas first).",
+      "unsetCover": "Remove the current book cover assignment without deleting the page or image area.",
       "recognizeSelectedArea": "Run offline OCR on this single Text or Notes area now (prompts before overwriting manually edited text).",
       "recognizeAllPending": "Run offline OCR on all {{count}} unrecognized or stale non-edited Text/Notes area(s) on this page, preserving manually edited areas.",
       "recognizeAllPendingNone": "Run offline OCR on all unrecognized or stale non-edited Text/Notes areas on this page.",
       "deleteArea": "Delete the selected area from the current page (Del key; can be undone with Edit -> Undo).",
       "cleanupActive": "Non-destructive scan cleanup filters are active on this page. Click to adjust filters or apply them to more pages.",
-      "applyCleanupImage": "Apply this page's scan cleanup filters when cropping this Image area into FB2 (off by default to preserve original illustrations).",
+      "applyCleanupImage": "Apply this page's Scan Cleanup filters (despeckle, auto-levels, contrast, binarization) to this illustration when exporting FB2. Leave off to keep original scan colors and detail.",
       "applyCleanupCover": "Apply this page's scan cleanup filters when rendering this full-page Cover into FB2 (off by default to preserve original cover artwork).",
       "cutSplitLr": "Physically split the current page at the vertical guideline into two independent pages ordered left-to-right (requires no existing areas on this page).",
       "cutSplitRl": "Physically split the current page at the vertical guideline into two independent pages ordered right-to-left (requires no existing areas on this page).",

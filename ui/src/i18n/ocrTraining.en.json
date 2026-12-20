@@ -1,7 +1,7 @@
 {
   "menu": {
     "training": {
-      "caption": "Trai&ning",
+      "caption": "OCR Trai&ning",
       "trainFont": "&Train Custom Font…",
       "manageFonts": "Project Trained &Fonts…",
       "projectAccuracy": "Project &Word List and Substitution Rules…",
@@ -237,7 +237,20 @@
       "errorApplyFailed": "Could not apply trained font: {{reason}}",
       "errorCreateFailed": "Could not create project font: {{reason}}",
       "errorForkFailed": "Could not fork training lines: {{reason}}",
-      "errorNotEnoughConfirmed": "Confirm at least {{min}} non-empty training lines before starting training."
+      "errorNotEnoughConfirmed": "Confirm at least {{min}} non-empty training lines before starting training.",
+      "defaultFontNamePattern": "{{language}} Font {{index}}",
+      "newFontDraftBadge": "New font (created on training)",
+      "confirmCreateFontCaption": "Create New Project Font",
+      "confirmCreateFontText": "Project font \"{{name}}\" does not exist yet. Create it now and start training?",
+      "confirmCreateForValidateText": "Project font \"{{name}}\" does not exist yet. Create it now to validate the training dataset?",
+      "langSearchPlaceholder": "Type language name or code…",
+      "langNoMatches": "No matching languages found.",
+      "areaFocusTitle": "Training from Page {{page}}, Area #{{order}}",
+      "areaFocusToggleMore": "Add lines from another area or page…",
+      "areaFocusHideMore": "Hide extra source picker",
+      "areaFocusNeedMoreHint": "This area provided fewer than {{min}} lines. Expand below to add lines from another area or page.",
+      "fontDropdownAria": "Existing project fonts",
+      "langDropdownAria": "Base language packs"
     },
     "accuracy": {
       "projectTitle": "Project Word List and Substitution Rules",
@@ -322,6 +335,11 @@
   "tip": {
     "ocrTraining": {
       "trainFont": "Open the interactive font trainer to fine-tune OCR on sample text lines from this book.",
+      "trainAreaFont": "Fine-tune a project font using text lines from this area (additive to existing font samples).",
+      "fontCombobox": "Choose an existing project font or type a new name (new fonts are created automatically after confirmation when you start training).",
+      "fontDropdownToggle": "Show or hide existing fonts in this project.",
+      "langSearch": "Type a language name or 3-letter ISO code to filter and select the base language pack.",
+      "areaFocusToggleMore": "Show or hide the page and area selector to pull additional training lines from other areas.",
       "manageFonts": "Manage, rename, export, install, or set the default custom trained font for this project.",
       "projectAccuracy": "Configure custom vocabulary words and deterministic post-OCR substitution rules for this project.",
       "globalAccuracy": "Configure shared OCR vocabulary words and substitution rules used across all Manual OCR projects.",

@@ -2852,6 +2852,8 @@ export interface RpcMethods {
       fontId: string;
       targets: { pageId: string; areaId: string }[];
       prefillRawOcr?: boolean;
+      allowDraft?: boolean;
+      prefillLanguage?: string;
     };
     result: MaybeJob<{ lines: OcrTrainingSampleLine[] }>;
   };
@@ -2863,6 +2865,8 @@ export interface RpcMethods {
       pageId: string;
       rect: NormalizedRect;
       prefillRawOcr?: boolean;
+      allowDraft?: boolean;
+      prefillLanguage?: string;
     };
     result: MaybeJob<{ line: OcrTrainingSampleLine }>;
   };

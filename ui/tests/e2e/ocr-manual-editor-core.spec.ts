@@ -234,7 +234,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
 
     // Exit Manual OCR cleanly back to FB2 mode.
     await page.getByTestId('menu-file').click();
-    await page.getByTestId('menu-file-new').click();
+    await page.getByTestId('menu-file-newMenu').hover();
+    await page.getByTestId('menu-file-newMenu-new').click();
     await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
       timeout: 15_000,
     });
@@ -396,7 +397,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
 
       // Leave OCR mode into FB2 mode.
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });
@@ -420,7 +422,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
 
       // Also verify *File -> Open OCR Project...* works identically.
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });
@@ -578,14 +581,16 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     await expect(areaBoxes).toHaveCount(1);
     await expect(areaBoxes.first()).toHaveAttribute('data-area-type', 'image');
 
-    // 4. Set Page as Cover confirms before clearing the full-page Image area, then sets full-page Cover.
+    // 4. Set Page as Cover promotes an existing full-page Image directly to Cover without clearing
+    // confirmation, keeps the single full-page Cover image area, and hides Mark Entire Page as Image.
     await firstPageItem.click({ button: 'right' });
     await page.getByTestId('ocr-page-context-menu-cover').click();
-    await expect(page.getByTestId('ocr-cover-clear-confirm')).toBeVisible();
-    await page.getByTestId('ocr-cover-clear-confirm').getByRole('button', { name: 'Yes' }).click();
     await expect(page.getByTestId('ocr-cover-clear-confirm')).toHaveCount(0);
-    await expect(areaBoxes).toHaveCount(0);
-    await expect(page.getByTestId('ocr-page-full-cover-badge')).toBeVisible();
+    await expect(areaBoxes).toHaveCount(1);
+    await expect(areaBoxes.first()).toHaveAttribute('data-area-type', 'image');
+    await expect(page.locator('[data-testid^="ocr-area-cover-badge-"]').first()).toBeVisible();
+    await expect(page.getByTestId('ocr-tb-mark-page-image')).toHaveCount(0);
+    await expect(page.getByTestId('ocr-tb-area-cleanup')).toHaveCount(0);
 
     // 5. Switch to page 2, draw two Text areas over printed lines, and recognize both at once via Verification Recognize All.
     await page.getByTestId('ocr-tb-next-page').click();

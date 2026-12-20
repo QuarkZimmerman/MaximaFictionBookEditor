@@ -53,7 +53,7 @@ editor no longer needs to match the original (requester decision, constitution 3
 | `ui/src/scripting/ReportWindow.tsx` | the report window of `mfbe.ui.report` (feature 007) | HTML in a frame that runs no script and loads nothing; Copy, Save as… |
 | `scripts/` | bundled user scripts | installed into the package — never put tooling here |
 | `tools/` | developer tooling | never shipped |
-| `resources/` | schema, genres, dictionaries, `ocr/` (10 bundled `tessdata_fast` packs, `osd.traineddata`, Apache-2.0 notice; `user-readme/ocr.md`), symbols, templates, messages, the AI service list `ai-services.json`, `certs/` (the Mozilla CA bundle + notice, Linux packages only) | installed |
+| `resources/` | schema, genres, dictionaries, `ocr/` (10 bundled `tessdata_best` packs, `osd.traineddata`, Apache-2.0 notice; `user-readme/ocr.md`), symbols, templates, messages, the AI service list `ai-services.json`, `certs/` (the Mozilla CA bundle + notice, Linux packages only) | installed |
 | `tests/` | Catch2 tests, fixtures, corpus tooling, benchmarks | |
 | `packaging/` | WiX / AppImage / deb-rpm / macOS | |
 

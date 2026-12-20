@@ -27,7 +27,8 @@ async function openEditor(browser: Browser, args: string[], dataDir: string) {
 
 async function expectInEffect(page: Page): Promise<void> {
   await page.getByTestId('menu-file').click();
-  await page.getByTestId('menu-file-new').click();
+  await page.getByTestId('menu-file-newMenu').hover();
+  await page.getByTestId('menu-file-newMenu-new').click();
   await expect(page.getByTestId('body-editor')).toContainText('USER TEMPLATE MARKER');
   await page.getByTestId('view-description').click();
   await page.getByTestId('description-genre-add').click();

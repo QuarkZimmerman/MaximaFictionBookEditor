@@ -10,7 +10,7 @@
  * - Automatic PDF OCR import staying strictly hands-off (zero language pack popups).
  */
 
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,6 +105,21 @@ async function drawTextArea(
   return newId;
 }
 
+function synthesizeFastFlaggedPack(srcPack: string, dstPack: string): void {
+  const buf = Buffer.from(readFileSync(srcPack));
+  const count = buf.readInt32LE(0);
+  let lstmEnd = buf.length;
+  for (let i = 18; i < count; i += 1) {
+    const off = Number(buf.readBigInt64LE(4 + i * 8));
+    if (off >= 0) {
+      lstmEnd = off;
+      break;
+    }
+  }
+  buf[lstmEnd - 28] = buf[lstmEnd - 28]! | 1;
+  writeFileSync(dstPack, buf);
+}
+
 test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings > OCR', () => {
   test.beforeEach(async ({ core }) => {
     test.skip(!core.hasCore, 'needs mfbe-core (MFBE_CORE_BIN)');
@@ -123,6 +138,12 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       });
       const importableHeb = path.join(tmp, 'heb.traineddata');
       copyFileSync(path.join(BUNDLED_OCR, 'eng.traineddata'), importableHeb);
+      // Place a fast-flagged external `cat.traineddata` in the user OCR folder to exercise the
+      // `notTrainable` Font Training guard while all 10 bundled languages ship as `tessdata_best`.
+      synthesizeFastFlaggedPack(
+        path.join(BUNDLED_OCR, 'eng.traineddata'),
+        path.join(customOcrDir, 'cat.traineddata'),
+      );
 
       await core.openApp(page);
 
@@ -136,6 +157,10 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
         'https://github.com/tesseract-ocr/tessdata_best',
       );
       await expect(page.getByTestId('settings-ocr-precision-eng')).toHaveAttribute(
+        'data-precision',
+        'best',
+      );
+      await expect(page.getByTestId('settings-ocr-precision-cat')).toHaveAttribute(
         'data-precision',
         'fast',
       );
@@ -210,7 +235,8 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       // Disable `deu` in settings so reopening `savedPath` has two disabled-language areas.
       await core.rpc('settings.set', { patch: { ocr: { enabledLanguages: ['eng', 'rus'] } } });
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });
@@ -239,19 +265,24 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       await page.waitForTimeout(300);
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
 
-      // 6b. Starting Font Training validation on bundled fast-only `eng` opens the `notTrainable`
-      // language pack prompt with clickable `tessdata_best` link.
+      // 6b. Starting Font Training validation on an external fast-only `cat` pack opens the
+      // `notTrainable` language pack prompt with clickable `tessdata_best` link.
       await page.getByTestId('menu-training').click();
       await page.getByTestId('menu-training-trainFont').click();
       const trainerDlg = page.getByTestId('ocr-font-training-dialog');
       await expect(trainerDlg).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId('ocr-training-new-font-name').fill('Fast Base Test');
-      await page.getByTestId('ocr-training-new-font-base-lang').selectOption('eng');
-      await page.getByTestId('ocr-training-create-confirm').click();
+      await page.getByTestId('ocr-training-font-input').fill('Fast Base Test');
+      const baseLangInput = page.getByTestId('ocr-training-base-lang-input');
+      await baseLangInput.click();
+      await baseLangInput.fill('cat');
+      await page.getByTestId('ocr-training-base-lang-option-cat').click();
       await page.getByTestId('ocr-training-validate-btn').click();
+      const createConfirm = page.getByTestId('ocr-training-create-confirm-dialog');
+      await expect(createConfirm).toBeVisible({ timeout: 10_000 });
+      await createConfirm.getByRole('button', { name: /Yes/i }).click();
       await expect(prompt).toBeVisible({ timeout: 15_000 });
       await expect(prompt).toHaveAttribute('data-mode', 'notTrainable');
-      await expect(prompt).toHaveAttribute('data-code', 'eng');
+      await expect(prompt).toHaveAttribute('data-code', 'cat');
       await expect(page.getByTestId('ocr-lang-prompt-download-link')).toHaveAttribute(
         'href',
         'https://github.com/tesseract-ocr/tessdata_best',
@@ -263,7 +294,8 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
 
       // Close Manual OCR mode back to FB2 mode (discard unsaved font creation if prompted).
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       const discardDlg = page
         .getByRole('dialog')
         .filter({ hasText: /Save changes to|Unsaved OCR Project/i });

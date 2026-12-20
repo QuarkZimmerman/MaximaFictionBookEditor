@@ -29,6 +29,7 @@ import { tip } from '@/app/tooltips';
 import { addOcrAiAreaRef, requestOcrAiPrompt } from '@/features/ocr/ocrAiChannel';
 import { activeOcrPage, countOcrUncertainWords } from '@/features/ocr/ocrSessionModel';
 import { extractVerificationWordTarget } from '@/features/ocr/workspace/ocrAccuracyHelpers';
+import { isPageFullCover } from '@/features/ocr/workspace/ocrAreaGeometry';
 import { resolveAreaLanguageBadge } from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import {
   addWordToProjectWordList,
@@ -655,6 +656,24 @@ function VerificationCard({
                 : 'ocrEditor.verification.recognizeNow',
             )}
           </button>
+          <button
+            type="button"
+            className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+            disabled={runLocked}
+            data-testid={`ocr-verify-train-font-${area.id}`}
+            {...tip(t('tip.ocrTraining.trainAreaFont'))}
+            onClick={(event) => {
+              event.stopPropagation();
+              selectArea(services.store, area.id);
+              void openFontTrainingCommand(ctx, {
+                initialPageId: pageId,
+                initialAreaId: area.id,
+                mode: 'area',
+              });
+            }}
+          >
+            {t('ocrTraining.verification.trainFont')}
+          </button>
           {aiEnabled ? (
             <button
               type="button"
@@ -841,8 +860,7 @@ export function OcrVerificationPane() {
   const page = activeOcrPage(ocrState);
   const dock = ocrState?.verificationDock ?? 'hidden';
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
-  const fullCoverPageId =
-    ocrState?.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
+  const fullCoverPageId = page && isPageFullCover(page, ocrState?.project.cover) ? page.id : null;
 
   const installedCodeSet = useMemo(
     () => new Set(installedPacks.map((pack) => pack.code)),
@@ -1011,21 +1029,6 @@ export function OcrVerificationPane() {
           onClick={() => jumpToNextUncertainWord(ctx)}
         >
           {t('ocrEditor.verification.nextUncertain')}
-        </button>
-        <button
-          type="button"
-          className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
-          disabled={runLocked || !page}
-          data-testid="ocr-verify-train-font"
-          {...tip(t('tip.ocrTraining.trainFont'))}
-          onClick={() =>
-            void openFontTrainingCommand(ctx, {
-              initialPageId: page.id,
-              initialAreaId: selectedAreaId ?? undefined,
-            })
-          }
-        >
-          {t('ocrTraining.verification.trainFont')}
         </button>
       </div>
 

@@ -820,7 +820,28 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.markPageAsImage',
       descriptionKey: 'tip.ocrEditor.markPageAsImage',
       visible: inOcrMode,
-      enabled: hasActiveOcrPage,
+      enabled: (ctx) => {
+        if (!hasActiveOcrPage(ctx)) return false;
+        const ocr = ctx.store.getState().ocrState;
+        const page = activeOcrPage(ocr);
+        const cover = ocr?.project.cover;
+        if (!page || !cover || cover.pageId !== page.id) return true;
+        if (cover.kind === 'page') return false;
+        if (cover.kind === 'area' && page.areas.length === 1) {
+          const only = page.areas[0]!;
+          if (
+            only.id === cover.areaId &&
+            only.type === 'image' &&
+            only.rect.x <= 0.001 &&
+            only.rect.y <= 0.001 &&
+            only.rect.w >= 0.999 &&
+            only.rect.h >= 0.999
+          ) {
+            return false;
+          }
+        }
+        return true;
+      },
       run: async (ctx) => {
         const ocr = ctx.store.getState().ocrState;
         if (!ocr?.activePageId) return;
@@ -838,6 +859,7 @@ export function registerOcrFeature(
       checked: (ctx) => {
         const ocr = ctx.store.getState().ocrState;
         if (!ocr?.project.cover) return false;
+        const page = activeOcrPage(ocr);
         const area = selectedOcrArea(ocr);
         if (area?.type === 'image') {
           return (
@@ -846,7 +868,20 @@ export function registerOcrFeature(
             ocr.project.cover.areaId === area.id
           );
         }
-        return ocr.project.cover.kind === 'page' && ocr.project.cover.pageId === ocr.activePageId;
+        if (ocr.project.cover.pageId !== ocr.activePageId) return false;
+        if (ocr.project.cover.kind === 'page') return true;
+        if (ocr.project.cover.kind === 'area' && page && page.areas.length === 1) {
+          const only = page.areas[0]!;
+          return (
+            only.id === ocr.project.cover.areaId &&
+            only.type === 'image' &&
+            only.rect.x <= 0.001 &&
+            only.rect.y <= 0.001 &&
+            only.rect.w >= 0.999 &&
+            only.rect.h >= 0.999
+          );
+        }
+        return false;
       },
       run: async (ctx) => {
         const mod = await loadWorkspace();

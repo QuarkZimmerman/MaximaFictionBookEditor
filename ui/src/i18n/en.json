@@ -94,7 +94,8 @@
   "menu": {
     "file": {
       "caption": "&File",
-      "new": "&New",
+      "newSubmenu": "&New",
+      "new": "&FB2 Document",
       "open": "&Open...",
       "save": "&Save",
       "saveAs": "Save &As...",

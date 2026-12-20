@@ -149,13 +149,40 @@ export function snapshotOcrViewState(state: OcrEditorUiState): OcrProjectViewSta
   };
 }
 
+/**
+ * Returns the logical page ID of a full-page cover — either the unified representation (a single
+ * full-page `image` area marked as `cover.kind === 'area'`) or a legacy `.fb2ocr` `cover.kind === 'page'`.
+ */
+export function fullCoverPageIdOf(project: OcrProjectDocument | null | undefined): string | null {
+  const cover = project?.cover;
+  if (!project || !cover) return null;
+  if (cover.kind === 'page') return cover.pageId;
+  if (cover.kind === 'area' && cover.areaId) {
+    const page = project.pages.find((p) => p.id === cover.pageId);
+    if (page && page.areas.length === 1) {
+      const only = page.areas[0]!;
+      if (
+        only.id === cover.areaId &&
+        only.type === 'image' &&
+        only.rect.x <= 0.001 &&
+        only.rect.y <= 0.001 &&
+        only.rect.w >= 0.999 &&
+        only.rect.h >= 0.999
+      ) {
+        return cover.pageId;
+      }
+    }
+  }
+  return null;
+}
+
 /** Drops AI area references whose page/area disappeared or changed away from Text/Notes. */
 export function pruneOcrAiAreaRefs(
   project: OcrProjectDocument,
   refs: readonly OcrAiAreaRef[],
 ): OcrAiAreaRef[] {
   if (refs.length === 0) return [];
-  const fullCoverId = project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const fullCoverId = fullCoverPageIdOf(project);
   const kept: OcrAiAreaRef[] = [];
   for (const ref of refs) {
     const page = project.pages.find((p) => p.id === ref.pageId);
@@ -188,7 +215,7 @@ export function hasAnyOcrAreas(state: OcrEditorUiState | null): boolean {
 
 export function hasRecognizableOcrAreas(state: OcrEditorUiState | null): boolean {
   if (!state) return false;
-  const fullCoverPageId = state.project.cover?.kind === 'page' ? state.project.cover.pageId : null;
+  const fullCoverPageId = fullCoverPageIdOf(state.project);
   return state.project.pages.some(
     (page) =>
       !page.ignored &&
@@ -199,7 +226,7 @@ export function hasRecognizableOcrAreas(state: OcrEditorUiState | null): boolean
 
 export function countOcrUncertainWords(state: OcrEditorUiState | null): number {
   if (!state) return 0;
-  const fullCoverPageId = state.project.cover?.kind === 'page' ? state.project.cover.pageId : null;
+  const fullCoverPageId = fullCoverPageIdOf(state.project);
   let total = 0;
   for (const page of state.project.pages) {
     if (page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) continue;

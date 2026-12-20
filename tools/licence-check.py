@@ -825,17 +825,18 @@ def collect_data(problems: list[str]) -> list[Component]:
         "compiled into mfbe-core as core/src/text/single_byte_tables.inc (generated from "
         "third_party/whatwg-encoding/ by tools/encodings/make-tables.py)",
     )
-    # Feature 020 (PD1): bundled Tesseract OCR language packs (10 European/Slavic starter packs +
-    # osd.traineddata), read at run time by mfbe-pdf-reader and not combined into the program.
+    # Feature 020 / Feature 027: bundled Tesseract OCR language packs (10 high-accuracy
+    # tessdata_best European/Slavic packs + osd.traineddata), read at run time by mfbe-pdf-reader
+    # and not combined into the program.
     ocr_dir = REPO / "resources" / "ocr"
-    ocr_fast_commit = read_commit(ocr_dir / "SOURCES.txt", r"tessdata_fast commit:\s*([0-9a-f]{7,40})")
+    ocr_best_commit = read_commit(ocr_dir / "SOURCES.txt", r"tessdata_best commit:\s*([0-9a-f]{7,40})")
     ocr_osd_commit = read_commit(ocr_dir / "SOURCES.txt", r"tessdata commit:\s*([0-9a-f]{7,40})")
     ocr_packs = component(
-        "Tesseract OCR language packs (tessdata_fast: eng, rus, ukr, deu, fra, spa, ita, por, pol, bel; tessdata: osd)",
-        f"tessdata_fast {ocr_fast_commit}, tessdata {ocr_osd_commit}",
+        "Tesseract OCR language packs (tessdata_best: eng, rus, ukr, deu, fra, spa, ita, por, pol, bel; tessdata: osd)",
+        f"tessdata_best {ocr_best_commit}, tessdata {ocr_osd_commit}",
         "Apache-2.0",
         ocr_dir / "LICENSE.txt",
-        "read at run time by mfbe-pdf-reader for offline PDF OCR (aggregate, GPLv3 section 5); "
+        "read at run time by mfbe-pdf-reader for offline PDF OCR and font training (aggregate, GPLv3 section 5); "
         "installed as share/mfbe/resources/ocr/ with LICENSE.txt",
         group="aggregate",
     )

@@ -300,24 +300,23 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
         .toBeGreaterThan(0);
       await verifyEditor.fill('Preserved recognized paragraph');
 
-      // Open Train Custom Font dialog from the Training menu.
+      // Open Train Custom Font dialog from the OCR Training menu (full mode).
       await page.getByTestId('menu-training').click();
       await page.getByTestId('menu-training-trainFont').click();
       const dlg = page.getByTestId('ocr-font-training-dialog');
       await expect(dlg).toBeVisible({ timeout: 15_000 });
 
-      // Create new custom project font "Book Serif" based on trainable `eng`.
-      // When a project has 0 fonts yet, the inline creator form opens automatically.
-      const nameInput = page.getByTestId('ocr-training-new-font-name');
-      if (!(await nameInput.isVisible())) {
-        await page.getByTestId('ocr-training-new-font-btn').click();
-      }
-      await nameInput.fill('Book Serif');
-      await page.getByTestId('ocr-training-new-font-base-lang').selectOption('eng');
-      await page.getByTestId('ocr-training-create-confirm').click();
-      await expect(page.getByTestId('ocr-training-font-select')).toBeVisible();
+      // Editable font combobox starts with an auto-generated editable name (no separate Create
+      // button); type "Book Serif" and select trainable `eng` via the searchable language picker.
+      const fontInput = page.getByTestId('ocr-training-font-input');
+      await fontInput.fill('Book Serif');
+      const langInput = page.getByTestId('ocr-training-base-lang-input');
+      await langInput.click();
+      await langInput.fill('eng');
+      await page.getByTestId('ocr-training-base-lang-option-eng').click();
+      await expect(langInput).toHaveAttribute('data-selected-code', 'eng');
 
-      // Extract text lines from the selected area.
+      // Extract text lines from the selected area (works in draft mode before font is created).
       await page.getByTestId('ocr-training-extract-btn').click();
       await expect(page.locator('[data-testid^="ocr-training-line-input-"]').first()).toBeVisible({
         timeout: 15_000,
@@ -341,10 +340,14 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
         await input.press('Enter');
       }
 
-      // CPU warning visible; select Quick preset and start Iteration 1.
+      // CPU warning visible; select Quick preset and start Iteration 1 -> confirms creating the
+      // new project font automatically and starts training immediately.
       await expect(page.getByTestId('ocr-training-cpu-warning')).toBeVisible();
       await page.getByTestId('ocr-training-preset').selectOption('quick');
       await page.getByTestId('ocr-training-start-btn').click();
+      const createConfirm = page.getByTestId('ocr-training-create-confirm-dialog');
+      await expect(createConfirm).toBeVisible({ timeout: 10_000 });
+      await createConfirm.getByRole('button', { name: /Yes/i }).click();
 
       // Modal progress view appears, then finishes into Before-vs-After Review.
       await expect(page.getByTestId('ocr-font-training-review')).toBeVisible({ timeout: 60_000 });
@@ -380,7 +383,8 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       expect(readFileSync(v3Path).length).toBeGreaterThan(1000);
 
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });

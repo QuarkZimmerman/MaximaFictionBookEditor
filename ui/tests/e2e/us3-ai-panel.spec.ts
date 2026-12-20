@@ -209,7 +209,8 @@ async function newDocument(page: Page): Promise<void> {
     );
   const before = await docId();
   await page.getByTestId('menu-file').click();
-  await page.getByTestId('menu-file-new').click();
+  await page.getByTestId('menu-file-newMenu').hover();
+  await page.getByTestId('menu-file-newMenu-new').click();
   const prompt = page.getByTestId('dialog-save-changes');
   await expect
     .poll(async () => (await prompt.count()) > 0 || (await docId()) !== before)

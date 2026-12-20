@@ -16,6 +16,8 @@ import type {
   OcrUncertainWord,
 } from '@/rpc/types';
 
+import { fullCoverPageIdOf } from '@/features/ocr/ocrSessionModel';
+
 import { clampRect, reindexReadingOrder } from './ocrAreaGeometry';
 
 export type OcrPageScopeKind = 'current' | 'selected' | 'all' | 'range' | 'odd' | 'even';
@@ -170,7 +172,7 @@ export function applyTemplateToPages(
   }
 
   const targetSet = new Set(pageIds);
-  const fullCoverPageId = project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const fullCoverPageId = fullCoverPageIdOf(project);
   const nextId = createAreaIdAllocator(project);
 
   const affectedPageIds: string[] = [];
@@ -415,6 +417,19 @@ export function summarizeOcrProjectForGenerate(
         } else if (cover.areaId && coverPage.areas.some((a) => a.id === cover.areaId)) {
           coverPageNumber = idx + 1;
           coverKind = 'area';
+          if (coverPage.areas.length === 1) {
+            const only = coverPage.areas[0]!;
+            if (
+              only.id === cover.areaId &&
+              only.type === 'image' &&
+              only.rect.x <= 0.001 &&
+              only.rect.y <= 0.001 &&
+              only.rect.w >= 0.999 &&
+              only.rect.h >= 0.999
+            ) {
+              hasFullPageCover = true;
+            }
+          }
         }
       }
     }

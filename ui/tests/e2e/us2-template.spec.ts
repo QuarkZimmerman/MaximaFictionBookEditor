@@ -165,7 +165,8 @@ test.describe('US2 - start with the original blank document, replaceable by the 
     const file = path.join(core.dataDir!, 'blank.fb2');
     writeFileSync(file, '<FictionBook><body>');
     await page.getByTestId('menu-file').click();
-    await page.getByTestId('menu-file-new').click();
+    await page.getByTestId('menu-file-newMenu').hover();
+    await page.getByTestId('menu-file-newMenu-new').click();
     const message = page.getByTestId('dialog-template-issue');
     await expect(message).toContainText(file);
     await expect(message).toContainText(await pageText(page, 'msg.templateReason.notWellFormed'));

@@ -32,6 +32,7 @@ import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocr
 import {
   areasAtPoint,
   hitTestAreas,
+  isPageFullCover,
   moveRect,
   rectFromPoints,
   resizeRect,
@@ -51,6 +52,7 @@ import {
   extractEmbeddedText,
   extractPageToPng,
   markPageAsImage,
+  openFontTrainingCommand,
   recognizeArea,
   removeArea,
   reorderArea,
@@ -67,7 +69,6 @@ import {
   stepPage,
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
-  toggleFullPageCoverCleanup,
   toggleIgnorePages,
   unsetCover,
   updateAreaRect,
@@ -88,6 +89,7 @@ import {
   OcrIconPointer,
   OcrIconRecognize,
   OcrIconStar,
+  OcrIconTrainFont,
 } from './OcrToolbarIcons';
 import { OcrVerificationPane } from './OcrVerificationPane';
 import './ocrWorkspace.css';
@@ -692,6 +694,17 @@ export function OcrPageView() {
           enabled: !runLocked && page.hasEmbeddedText,
           run: () => void extractEmbeddedText(ctx, page.id, menuArea.id),
         },
+        {
+          id: 'trainFont',
+          label: t('ocrTraining.verification.trainFont'),
+          enabled: !runLocked,
+          run: () =>
+            void openFontTrainingCommand(ctx, {
+              initialPageId: page.id,
+              initialAreaId: menuArea.id,
+              mode: 'area',
+            }),
+        },
       );
       if (aiEnabled) {
         const hasRecognition = menuArea.recognition !== null;
@@ -903,27 +916,27 @@ export function OcrPageView() {
     if (menuArea.type === 'image') {
       const isAreaCover =
         cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === menuArea.id;
-      items.push(
-        'separator',
-        {
+      items.push('separator');
+      if (!isAreaCover) {
+        items.push({
           id: 'applyCleanup',
           label: t('ocrEditor.area.context.toggleApplyCleanup'),
           checked: menuArea.applyPageCleanup,
           enabled: !runLocked,
           run: () => void toggleAreaApplyCleanup(ctx, page.id, menuArea.id),
+        });
+      }
+      items.push({
+        id: 'cover',
+        label: t(
+          isAreaCover ? 'ocrEditor.area.context.unsetCover' : 'ocrEditor.area.context.setCover',
+        ),
+        enabled: !runLocked,
+        run: () => {
+          if (isAreaCover) void unsetCover(ctx);
+          else void setAreaAsCover(ctx, page.id, menuArea.id);
         },
-        {
-          id: 'cover',
-          label: t(
-            isAreaCover ? 'ocrEditor.area.context.unsetCover' : 'ocrEditor.area.context.setCover',
-          ),
-          enabled: !runLocked,
-          run: () => {
-            if (isAreaCover) void unsetCover(ctx);
-            else void setAreaAsCover(ctx, page.id, menuArea.id);
-          },
-        },
-      );
+      });
     }
 
     items.push(
@@ -965,35 +978,27 @@ export function OcrPageView() {
 
   const canvasContextMenuItems = useMemo<PopupMenuItem[]>(() => {
     if (!page) return [];
-    const pageIsCover = cover?.kind === 'page' && cover.pageId === page.id;
-    const items: PopupMenuItem[] = [
-      {
+    const pageIsCover = isPageFullCover(page, cover);
+    const items: PopupMenuItem[] = [];
+    if (!pageIsCover) {
+      items.push({
         id: 'markAsImage',
         label: t('ocrEditor.pages.context.markAsImage'),
         enabled: !runLocked,
         run: () => void markPageAsImage(ctx, page.id),
-      },
-      {
-        id: 'cover',
-        label: t(
-          pageIsCover ? 'ocrEditor.pages.context.unsetCover' : 'ocrEditor.pages.context.setCover',
-        ),
-        enabled: !runLocked,
-        run: () => {
-          if (pageIsCover) void unsetCover(ctx);
-          else void setPageAsCover(ctx, page.id);
-        },
-      },
-    ];
-    if (pageIsCover) {
-      items.push({
-        id: 'coverCleanup',
-        label: t('ocrEditor.pages.context.toggleCoverCleanup'),
-        checked: Boolean(cover.applyPageCleanup),
-        enabled: !runLocked,
-        run: () => void toggleFullPageCoverCleanup(ctx, page.id),
       });
     }
+    items.push({
+      id: 'cover',
+      label: t(
+        pageIsCover ? 'ocrEditor.pages.context.unsetCover' : 'ocrEditor.pages.context.setCover',
+      ),
+      enabled: !runLocked,
+      run: () => {
+        if (pageIsCover) void unsetCover(ctx);
+        else void setPageAsCover(ctx, page.id);
+      },
+    });
     items.push(
       'separator',
       {
@@ -1052,7 +1057,8 @@ export function OcrPageView() {
     dpi: pageDpi,
     cleanup: true,
   });
-  const isFullPageCover = cover?.kind === 'page' && cover.pageId === page.id;
+  const isFullPageCover = isPageFullCover(page, cover);
+  const isLegacyPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
   const hasPageAreas = page.areas.length > 0;
 
@@ -1608,36 +1614,57 @@ export function OcrPageView() {
                       )}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className={`mfbe-ocr-tb-btn${selectedArea.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                    aria-pressed={selectedArea.applyPageCleanup}
-                    data-testid="ocr-tb-area-cleanup"
-                    disabled={runLocked}
-                    {...tip(t('tip.ocrEditor.applyCleanupImage'))}
-                    onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
-                  >
-                    {t('ocrEditor.toolbar.applyCleanupShort')}
-                  </button>
+                  {!selectedIsAreaCover ? (
+                    <button
+                      type="button"
+                      className={`mfbe-ocr-tb-btn${selectedArea.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                      aria-pressed={selectedArea.applyPageCleanup}
+                      data-testid="ocr-tb-area-cleanup"
+                      disabled={runLocked}
+                      {...tip(t('tip.ocrEditor.applyCleanupImage'))}
+                      onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
+                    >
+                      {t('ocrEditor.toolbar.applyCleanupShort')}
+                    </button>
+                  ) : null}
                 </>
               ) : null}
 
               {selectedIsTextual ? (
-                <button
-                  type="button"
-                  className="mfbe-ocr-tb-btn"
-                  data-testid="ocr-tb-area-recognize"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
-                  onClick={() =>
-                    void recognizeArea(ctx, page.id, selectedArea.id, {
-                      reRecognize: selectedArea.recognition !== null,
-                    })
-                  }
-                >
-                  <OcrIconRecognize />
-                  <span>{t('ocrEditor.verification.recognizeNow')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-area-recognize"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
+                    onClick={() =>
+                      void recognizeArea(ctx, page.id, selectedArea.id, {
+                        reRecognize: selectedArea.recognition !== null,
+                      })
+                    }
+                  >
+                    <OcrIconRecognize />
+                    <span>{t('ocrEditor.verification.recognizeNow')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-area-train-font"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrTraining.trainAreaFont'))}
+                    onClick={() =>
+                      void openFontTrainingCommand(ctx, {
+                        initialPageId: page.id,
+                        initialAreaId: selectedArea.id,
+                        mode: 'area',
+                      })
+                    }
+                  >
+                    <OcrIconTrainFont />
+                    <span>{t('ocrTraining.verification.trainFont')}</span>
+                  </button>
+                </>
               ) : null}
 
               <div className="mfbe-ocr-inspector-spacer" />
@@ -1661,17 +1688,19 @@ export function OcrPageView() {
                 <span>{t(hintKey)}</span>
               </div>
               <div className="mfbe-ocr-tb-group">
-                <button
-                  type="button"
-                  className="mfbe-ocr-tb-btn"
-                  data-testid="ocr-tb-mark-page-image"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.markPageAsImage'))}
-                  onClick={() => void markPageAsImage(ctx, page.id)}
-                >
-                  <span className="mfbe-ocr-swatch mfbe-ocr-swatch-image" aria-hidden="true" />
-                  <span>{t('ocrEditor.toolbar.markPageAsImage')}</span>
-                </button>
+                {!isFullPageCover ? (
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-mark-page-image"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrEditor.markPageAsImage'))}
+                    onClick={() => void markPageAsImage(ctx, page.id)}
+                  >
+                    <span className="mfbe-ocr-swatch mfbe-ocr-swatch-image" aria-hidden="true" />
+                    <span>{t('ocrEditor.toolbar.markPageAsImage')}</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={`mfbe-ocr-tb-btn${isFullPageCover ? ' mfbe-ocr-tb-btn-active' : ''}`}
@@ -1695,19 +1724,6 @@ export function OcrPageView() {
                     )}
                   </span>
                 </button>
-                {isFullPageCover ? (
-                  <button
-                    type="button"
-                    className={`mfbe-ocr-tb-btn${cover?.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                    aria-pressed={Boolean(cover?.applyPageCleanup)}
-                    data-testid="ocr-tb-area-cleanup"
-                    disabled={runLocked}
-                    {...tip(t('tip.ocrEditor.applyCleanupCover'))}
-                    onClick={() => void toggleFullPageCoverCleanup(ctx, page.id)}
-                  >
-                    {t('ocrEditor.toolbar.applyCleanupShort')}
-                  </button>
-                ) : null}
               </div>
             </div>
           )}
@@ -1756,7 +1772,7 @@ export function OcrPageView() {
                 }}
               />
 
-              {isFullPageCover ? (
+              {isLegacyPageCover ? (
                 <div className="mfbe-ocr-full-cover-badge" data-testid="ocr-page-full-cover-badge">
                   {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
                 </div>

@@ -191,17 +191,17 @@
       "description": "Make a new book from a plain text file: its paragraphs in one body; the editor's own TXT files give their description and notes back"
     },
     "file.new": {
-      "label": "&New",
+      "label": "&FB2 Document",
       "tooltip": "New",
       "description": "Create a new document"
     },
     "file.newOcrProject": {
-      "label": "New &Manual OCR Project...",
+      "label": "&Manual OCR Project...",
       "tooltip": "New Manual OCR Project",
       "description": "Start a new Manual OCR project and add pages from a folder, ZIP archive, images, or PDF files"
     },
     "file.newPackage": {
-      "label": "New &Package",
+      "label": "&Package",
       "tooltip": "New Package",
       "description": "Start a new FBD ZIP package for non-FB2 book files"
     },
@@ -433,10 +433,10 @@
     "ocr.markPageAsImage": {
       "label": "Mark Entire Page as Image",
       "tooltip": "Mark Entire Page as Image",
-      "description": "Replace this page's layout with a single full-page Image area (asks confirmation if existing areas or full-page Cover would be cleared)."
+      "description": "Replace this page's layout with a single full-page Image area for body illustrations (not needed for pages already set as Cover)."
     },
     "ocr.nextUncertainWord": {
-      "label": "Next Uncertain Word",
+      "label": "Ne&xt Uncertain Word",
       "tooltip": "Next Uncertain Word",
       "description": "Jump to the next low-confidence OCR word across all Text and Notes areas and pages, focusing and selecting it in the Recognized Text pane."
     },
@@ -503,7 +503,7 @@
     "ocr.toggleCover": {
       "label": "Set / Unset Cover",
       "tooltip": "Set / Unset Cover",
-      "description": "Remove the current book cover assignment without deleting the page or area."
+      "description": "Remove the current book cover assignment without deleting the page or image area."
     },
     "ocr.toggleIgnorePage": {
       "label": "Ignore / Unignore Page",
@@ -511,7 +511,7 @@
       "description": "Toggle Ignored status for the selected page(s); ignored pages are dimmed and skipped by batch OCR, templates, and FB2 generation."
     },
     "ocr.toggleVerificationPane": {
-      "label": "Verification Pane",
+      "label": "&Verification Pane",
       "tooltip": "Verification Pane",
       "description": "Show the Recognized Text verification pane to read, spellcheck, and edit recognized text for areas on the current page."
     },
@@ -1193,17 +1193,17 @@
       "description": "Создать новую книгу из текстового файла: его абзацы в одном теле; собственные TXT-файлы редактора возвращают описание и примечания"
     },
     "file.new": {
-      "label": "&Создать",
+      "label": "&Документ FB2",
       "tooltip": "Новый",
       "description": "Создать новый документ"
     },
     "file.newOcrProject": {
-      "label": "Новый проект р&учного OCR...",
+      "label": "Проект &ручного OCR...",
       "tooltip": "Новый проект ручного OCR",
       "description": "Создать новый проект ручного OCR и добавить страницы из папки, ZIP-архива, файлов изображений или PDF"
     },
     "file.newPackage": {
-      "label": "Создать паке&т",
+      "label": "&Пакет",
       "tooltip": "Создать пакет",
       "description": "Создать новый FBD ZIP-пакет для книг в форматах, отличных от FB2"
     },
@@ -1435,10 +1435,10 @@
     "ocr.markPageAsImage": {
       "label": "Отметить всю страницу как изображение",
       "tooltip": "Отметить всю страницу как изображение",
-      "description": "Заменить разметку страницы одной полностраничной областью изображения (запросит подтверждение, если на странице есть области или полная обложка)."
+      "description": "Заменить разметку страницы одной полностраничной областью изображения для иллюстрации в тексте (не требуется для страниц, уже назначенных обложкой)."
     },
     "ocr.nextUncertainWord": {
-      "label": "Следующее неуверенное слово",
+      "label": "Следующее &неуверенное слово",
       "tooltip": "Следующее неуверенное слово",
       "description": "Перейти к следующему неуверенно распознанному слову по всем областям и страницам, выделив его в панели распознанного текста."
     },
@@ -1505,7 +1505,7 @@
     "ocr.toggleCover": {
       "label": "Назначить / снять о&бложку",
       "tooltip": "Назначить / снять обложку",
-      "description": "Снять назначение обложки книги без удаления страницы или области."
+      "description": "Снять назначение обложки книги без удаления страницы или области изображения."
     },
     "ocr.toggleIgnorePage": {
       "label": "Игнорировать / включить страницу",
@@ -1513,7 +1513,7 @@
       "description": "Переключить статус игнорирования для выбранных страниц; игнорируемые страницы затемняются и пропускаются при OCR, шаблонах и создании FB2."
     },
     "ocr.toggleVerificationPane": {
-      "label": "Панель распознанного текста",
+      "label": "Панель р&аспознанного текста",
       "tooltip": "Панель распознанного текста",
       "description": "Показать панель распознанного текста для просмотра, проверки орфографии и правки текста областей текущей страницы."
     },
@@ -2195,17 +2195,17 @@
       "description": "Створити нову книгу з текстового файлу: його абзаци в одному тілі; власні TXT-файли редактора повертають опис і примітки"
     },
     "file.new": {
-      "label": "&Створити",
+      "label": "&Документ FB2",
       "tooltip": "Створити",
       "description": "Створити новий документ"
     },
     "file.newOcrProject": {
-      "label": "Новий проєкт р&учного OCR...",
+      "label": "Проєкт &ручного OCR...",
       "tooltip": "Новий проєкт ручного OCR",
       "description": "Створити новий проєкт ручного OCR та додати сторінки з теки, ZIP-архіву, файлів зображень або PDF"
     },
     "file.newPackage": {
-      "label": "Створити паке&т",
+      "label": "&Пакет",
       "tooltip": "Створити пакет",
       "description": "Створити новий FBD ZIP-пакет для книг у форматах, відмінних від FB2"
     },
@@ -2437,10 +2437,10 @@
     "ocr.markPageAsImage": {
       "label": "Позначити всю сторінку як зображення",
       "tooltip": "Позначити всю сторінку як зображення",
-      "description": "Замінити розмітку сторінки однією повносторінковою областю зображення (запитає підтвердження, якщо на сторінці є області або повна обкладинка)."
+      "description": "Замінити розмітку сторінки однією повносторінковою областю зображення для ілюстрації в тексті (не потрібно для сторінок, уже призначених обкладинкою)."
     },
     "ocr.nextUncertainWord": {
-      "label": "Наступне невпевнене с&лово",
+      "label": "Наступне &невпевнене слово",
       "tooltip": "Наступне невпевнене слово",
       "description": "Перейти до наступного невпевнено розпізнаного слова по всіх областях і сторінках, виділивши його на панелі розпізнаного тексту."
     },
@@ -2507,7 +2507,7 @@
     "ocr.toggleCover": {
       "label": "Призначити / зняти о&бкладинку",
       "tooltip": "Призначити / зняти обкладинку",
-      "description": "Зняти призначення обкладинки книги без видалення сторінки або області."
+      "description": "Зняти призначення обкладинки книги без видалення сторінки або області зображення."
     },
     "ocr.toggleIgnorePage": {
       "label": "Ігнорувати / повернути сторінку",
@@ -2515,7 +2515,7 @@
       "description": "Перемкнути статус ігнорування для вибраних сторінок; ігноровані сторінки затемнюються й пропускаються під час OCR, шаблонів і створення FB2."
     },
     "ocr.toggleVerificationPane": {
-      "label": "Панель розпізнаного тексту",
+      "label": "Панель розпізнаного &тексту",
       "tooltip": "Панель розпізнаного тексту",
       "description": "Показати панель розпізнаного тексту для перегляду, перевірки орфографії та редагування тексту областей поточної сторінки."
     },

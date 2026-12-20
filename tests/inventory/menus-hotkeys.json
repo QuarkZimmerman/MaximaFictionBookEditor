@@ -3,9 +3,14 @@
     {
       "menu": "file",
       "items": [
-        "file.new",
-        "file.newPackage",
-        "file.newOcrProject",
+        {
+          "submenu": "newMenu",
+          "items": [
+            "file.new",
+            "file.newPackage",
+            "file.newOcrProject"
+          ]
+        },
         "file.open",
         "file.openOcrProject",
         "file.save",
@@ -198,45 +203,73 @@
     {
       "menu": "ocr",
       "items": [
-        "ocr.toolSelect",
-        "ocr.toolDrawText",
-        "ocr.toolDrawNotes",
-        "ocr.toolDrawImage",
-        "ocr.toolDrawIgnored",
-        "ocr.toolCutVertical",
-        "ocr.toolCutHorizontal",
-        "---",
-        "ocr.analyzeLayout",
-        "ocr.recognizeArea",
-        "ocr.reRecognizeArea",
-        "ocr.extractEmbeddedText",
-        "ocr.recognizeScope",
-        "---",
-        "ocr.saveTemplate",
-        "ocr.manageTemplates",
-        "ocr.clearAreas",
-        "---",
-        "ocr.rotateCw",
-        "ocr.rotateCcw",
-        "ocr.rotate180",
-        "ocr.autoRotate",
-        "ocr.autoDeskew",
-        "ocr.splitPage",
-        "ocr.scanCleanup",
-        "ocr.resetPageTransforms",
-        "---",
-        "ocr.addPages",
-        "ocr.insertPagesBefore",
-        "ocr.insertPagesAfter",
-        "ocr.insertPageClipboard",
-        "ocr.replacePageImage",
-        "ocr.extractPagePng",
-        "ocr.copyPageImage",
-        "ocr.deletePages",
-        "---",
-        "ocr.toggleIgnorePage",
-        "ocr.markPageAsImage",
-        "ocr.toggleCover",
+        {
+          "submenu": "tools",
+          "items": [
+            "ocr.toolSelect",
+            "ocr.toolDrawText",
+            "ocr.toolDrawNotes",
+            "ocr.toolDrawImage",
+            "ocr.toolDrawIgnored",
+            "---",
+            "ocr.toolCutVertical",
+            "ocr.toolCutHorizontal"
+          ]
+        },
+        {
+          "submenu": "recognition",
+          "items": [
+            "ocr.analyzeLayout",
+            "---",
+            "ocr.recognizeArea",
+            "ocr.reRecognizeArea",
+            "ocr.extractEmbeddedText",
+            "ocr.recognizeScope"
+          ]
+        },
+        {
+          "submenu": "areasTemplates",
+          "items": [
+            "ocr.saveTemplate",
+            "ocr.manageTemplates",
+            "---",
+            "ocr.clearAreas"
+          ]
+        },
+        {
+          "submenu": "pageTransforms",
+          "items": [
+            "ocr.rotateCw",
+            "ocr.rotateCcw",
+            "ocr.rotate180",
+            "---",
+            "ocr.autoRotate",
+            "ocr.autoDeskew",
+            "ocr.splitPage",
+            "ocr.scanCleanup",
+            "---",
+            "ocr.resetPageTransforms"
+          ]
+        },
+        {
+          "submenu": "pages",
+          "items": [
+            "ocr.addPages",
+            "ocr.insertPagesBefore",
+            "ocr.insertPagesAfter",
+            "ocr.insertPageClipboard",
+            "---",
+            "ocr.replacePageImage",
+            "ocr.extractPagePng",
+            "ocr.copyPageImage",
+            "---",
+            "ocr.deletePages",
+            "---",
+            "ocr.toggleIgnorePage",
+            "ocr.markPageAsImage",
+            "ocr.toggleCover"
+          ]
+        },
         "---",
         "ocr.nextUncertainWord",
         "ocr.toggleVerificationPane",

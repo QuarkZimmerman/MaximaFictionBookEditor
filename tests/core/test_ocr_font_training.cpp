@@ -37,6 +37,41 @@ fs::path bundled_ocr_pack(const std::string& filename) {
     return fs::path(MFBE_RESOURCES_SOURCE_DIR) / "ocr" / filename;
 }
 
+// Copies a valid `.traineddata` and flips bit 0 (`TF_INT_MODE`) of the LSTM 28-byte trailer so
+// `inspect_traineddata_capability()` classifies it as a compact non-trainable (`fast`) model.
+void synthesize_fast_flagged_pack(const fs::path& src_pack, const fs::path& dst_pack) {
+    std::string bytes = atomic_file::read_file(src_pack);
+    REQUIRE(bytes.size() > 256);
+    auto u8 = [&](std::size_t off) -> unsigned char {
+        return static_cast<unsigned char>(bytes[off]);
+    };
+    const std::int32_t count =
+        static_cast<std::int32_t>(static_cast<std::uint32_t>(u8(0)) |
+                                  (static_cast<std::uint32_t>(u8(1)) << 8) |
+                                  (static_cast<std::uint32_t>(u8(2)) << 16) |
+                                  (static_cast<std::uint32_t>(u8(3)) << 24));
+    REQUIRE(count > 17);
+    auto read_le64 = [&](std::size_t off) -> std::int64_t {
+        std::uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) {
+            v |= static_cast<std::uint64_t>(u8(off + static_cast<std::size_t>(i))) << (i * 8);
+        }
+        return static_cast<std::int64_t>(v);
+    };
+    std::int64_t lstm_end = static_cast<std::int64_t>(bytes.size());
+    for (std::int32_t i = 18; i < count; ++i) {
+        const std::int64_t off = read_le64(4u + static_cast<std::size_t>(i) * 8u);
+        if (off >= 0) {
+            lstm_end = off;
+            break;
+        }
+    }
+    REQUIRE(lstm_end >= 28);
+    bytes[static_cast<std::size_t>(lstm_end - 28)] =
+        static_cast<char>(static_cast<unsigned char>(bytes[static_cast<std::size_t>(lstm_end - 28)]) | 1u);
+    atomic_file::write_atomic(dst_pack, bytes);
+}
+
 // Synthesizes a tiny genuine full-precision float `.traineddata` offline using the test hook in
 // `mfbe-pdf-reader`, inheriting the bundled English unicharset/recoder.
 void synthesize_trainable_pack(const fs::path& base_pack, const fs::path& output_pack) {
@@ -200,17 +235,28 @@ TEST_CASE(
     "Custom font training full lifecycle: extract, validate, train, stop-best, cancel, "
     "Iteration 2, v3 save/reopen, Undo, export & install",
     "[ocr][training][rpc][027]") {
-    const fs::path bundled_eng = bundled_ocr_pack("eng.traineddata");
-    REQUIRE(fs::is_regular_file(bundled_eng));
-    // Bundled fast pack must be detected as non-trainable.
-    const auto fast_cap = ocr::inspect_traineddata_capability(bundled_eng);
-    CHECK_FALSE(fast_cap.trainable);
+    // All 10 bundled starter language packs ship as high-accuracy trainable `tessdata_best`.
+    for (const char* code : {"eng", "rus", "ukr", "deu", "fra", "spa", "ita", "por", "pol", "bel"}) {
+        const fs::path pack_path = bundled_ocr_pack(std::string(code) + ".traineddata");
+        REQUIRE(fs::is_regular_file(pack_path));
+        const auto cap = ocr::inspect_traineddata_capability(pack_path);
+        CHECK(cap.model_precision == "best");
+        CHECK(cap.trainable);
+    }
 
+    const fs::path bundled_eng = bundled_ocr_pack("eng.traineddata");
     test::TempDir work{"mfbe-ocr-train-e2e"};
     const fs::path custom_ocr_dir = work.path() / "user_ocr";
     fs::create_directories(custom_ocr_dir);
+    // Use a tiny float trainable `eng.traineddata` so the test finishes in seconds, and place a
+    // fast-flagged `deu.traineddata` to exercise the `1136 kOcrPackNotTrainable` guard.
     const fs::path trainable_eng = custom_ocr_dir / "eng.traineddata";
     synthesize_trainable_pack(bundled_eng, trainable_eng);
+    const fs::path fast_deu = custom_ocr_dir / "deu.traineddata";
+    synthesize_fast_flagged_pack(trainable_eng, fast_deu);
+    const auto fast_cap = ocr::inspect_traineddata_capability(fast_deu);
+    CHECK(fast_cap.model_precision == "fast");
+    CHECK_FALSE(fast_cap.trainable);
 
     const auto best_cap = ocr::inspect_traineddata_capability(trainable_eng);
     CHECK(best_cap.model_precision == "best");
@@ -257,6 +303,29 @@ TEST_CASE(
     });
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
                 .contains("result"));
+
+    // 2a. Draft extraction (`allowDraft: true`) works before a font is committed to `trainedFonts`,
+    // while omitting `allowDraft` still rejects unknown font IDs with `1138 kOcrFontNotFound`.
+    const json draft_missing =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_draft_probe"},
+                    {"targets", json::array({{{"pageId", page1_id}, {"areaId", "a_text"}}})},
+                    {"prefillRawOcr", true}});
+    REQUIRE(draft_missing.contains("error"));
+    CHECK(draft_missing["error"].value("code", 0) == rpc::codes::kOcrFontNotFound);
+
+    const json draft_ok =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_draft_probe"},
+                    {"targets", json::array({{{"pageId", page1_id}, {"areaId", "a_text"}}})},
+                    {"prefillRawOcr", true},
+                    {"allowDraft", true},
+                    {"prefillLanguage", "eng"}});
+    REQUIRE(draft_ok.contains("result"));
+    REQUIRE(draft_ok["result"]["lines"].is_array());
+    CHECK_FALSE(draft_ok["result"]["lines"].empty());
 
     // 2. Extract training lines from the text area + verify HTTP serving (401 unauth, 200 auth).
     const json extracted =
@@ -787,6 +856,10 @@ TEST_CASE("T052: mid-session pack replacement clears staged tessdata and re-stag
     test::TempDir work{"mfbe-ocr-restage"};
     const fs::path custom_ocr_dir = work.path() / "ocr";
     fs::create_directories(custom_ocr_dir);
+    // Start with a non-trainable fast-flagged `eng.traineddata` overriding the bundled best pack.
+    synthesize_fast_flagged_pack(bundled_ocr_pack("eng.traineddata"),
+                                 custom_ocr_dir / "eng.traineddata");
+    REQUIRE_FALSE(ocr::inspect_traineddata_capability(custom_ocr_dir / "eng.traineddata").trainable);
 
     REQUIRE(fx.call("settings.set",
                     {{"patch",

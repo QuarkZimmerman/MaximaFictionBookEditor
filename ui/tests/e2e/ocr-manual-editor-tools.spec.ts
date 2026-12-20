@@ -259,7 +259,8 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
 
       await expect(page.getByTestId(`ocr-page-areas-badge-${id5}`)).toContainText('2');
       await expect(page.getByTestId(`ocr-page-areas-badge-${id2}`)).toHaveCount(0);
-      await expect(page.getByTestId(`ocr-page-areas-badge-${id3}`)).toHaveCount(0);
+      // Page 3 is a unified full-page Cover image (1 area) and MUST be skipped by template apply.
+      await expect(page.getByTestId(`ocr-page-areas-badge-${id3}`)).toContainText('1');
       await expect(page.getByTestId(`ocr-page-areas-badge-${id4}`)).toHaveCount(0);
 
       // Delete the template -> applied Page 5 areas remain untouched (fire-and-forget!).
@@ -424,7 +425,8 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
         await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
 
         await page.getByTestId('menu-file').click();
-        await page.getByTestId('menu-file-new').click();
+        await page.getByTestId('menu-file-newMenu').hover();
+        await page.getByTestId('menu-file-newMenu-new').click();
         await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
           timeout: 15_000,
         });

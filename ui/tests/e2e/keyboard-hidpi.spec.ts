@@ -487,7 +487,13 @@ test.describe('menus from the keyboard', () => {
     await expect(items.last()).toHaveClass(/mfbe-menu-item-highlighted/);
     await page.keyboard.press('Home');
     await expect(items.first()).toHaveClass(/mfbe-menu-item-highlighted/);
-    // Right/Left move to the neighbouring menus.
+    // First item is the New submenu: ArrowRight opens it and ArrowLeft closes it.
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('menu-file-newMenu-popup')).toBeVisible();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByTestId('menu-file-newMenu-popup')).toHaveCount(0);
+    // From a non-submenu item (Open...), Right/Left move to the neighbouring menus.
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('menu-edit-popup')).toBeVisible();
     await page.keyboard.press('ArrowLeft');
@@ -669,7 +675,10 @@ test.describe('dialogs from the keyboard', () => {
     await page.keyboard.type('x');
     await expect(page).toHaveTitle(/^modern-utf8\.fb2\* - /);
     popup = await openMenuByKeyboard(page, 'file');
-    await activateItemByKeyboard(page, popup, 'menu-file-new');
+    await activateItemByKeyboard(page, popup, 'menu-file-newMenu');
+    const newSubPopup = page.getByTestId('menu-file-newMenu-popup');
+    await expect(newSubPopup).toBeVisible();
+    await page.keyboard.press('Enter');
     const prompt = page.getByTestId('dialog-save-changes');
     await expect(prompt).toBeVisible();
     assertCycle(await tabCycle(page, 'dialog-save-changes'), 'Save changes');

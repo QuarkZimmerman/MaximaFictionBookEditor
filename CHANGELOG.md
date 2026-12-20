@@ -7,26 +7,34 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### In short
 
-- Interactive multi-iteration OCR font training and custom project fonts inside Manual OCR mode
+- Interactive OCR font training (full book and per-area additive) with bundled tessdata_best packs
 - Export and install trained fonts for reuse across books in other projects
-- Actionable offline prompts for missing, disabled, and fast-only OCR language packs
+- Actionable offline prompts for missing, disabled, and external fast-only OCR language packs
 - Extended Scan Cleanup filters plus Global and Per-Project OCR word lists and substitution rules
-- Geometry-only Area Templates and .fb2ocr schema v3 with backward-compatible v2 loading
+- Reorganized File -> New, OCR submenus, OCR Training menu, unified Cover-as-Image, and v3 schema
 
 ### Added
 
+- **Bundled High-Accuracy `tessdata_best` Language Packs**: upgraded all 10 bundled starter OCR
+  language packs (`eng`, `rus`, `ukr`, `deu`, `fra`, `spa`, `ita`, `por`, `pol`, `bel`) from
+  `tessdata_fast` to pinned official `tessdata_best` models so higher recognition accuracy and
+  custom font training work immediately out of the box without extra downloads.
 - **Interactive Multi-Iteration OCR Font Training** (feature 027) adds a dedicated top-level
-  *Training* menu in Manual OCR mode (hidden in FB2 and Package modes) backed by Tesseract 5.5.6's
-  offline LSTM fine-tuning engine (`mfbe-pdf-reader --train-font`):
-  - **Multiple Named Project Trained Fonts**: create, rename, switch, and delete custom fonts per
-    `.fb2ocr` project (e.g. *Body Serif*, *Italics*, *Headings*), fork training lines from an
-    existing font without re-cropping, and designate any trained font as the **Project Default**
+  *OCR Training* menu in Manual OCR mode (hidden in FB2 and Package modes) plus per-area additive
+  *Train Font…* actions on the area inspector, area context menu, and Verification Pane cards,
+  backed by Tesseract 5.5.6's offline LSTM fine-tuning engine (`mfbe-pdf-reader --train-font`):
+  - **Editable Font Combobox & Smart Defaults**: preselects the area's or most recently trained
+    project font (or pre-fills an editable auto-generated name on projects with no fonts yet),
+    infers the base language from the area's explicit/detected language or book/Settings languages
+    via a searchable language picker, creates typed new fonts automatically after confirmation when
+    starting training, and lets users designate any trained font as the **Project Default**
     (`Auto (<Font Name>)`) without modifying already-recognized area text.
-  - **Cropped Line-by-Line Training Workflow**: extract cleaned-up 8-bit grayscale line PNG
-    snapshots from any page area — even when initial OCR fails completely — adjust or add manual
-    line crops, transcribe or correct lines in a keyboard-first editor (`Enter` confirms and
-    advances), and exclude noisy lines while tracking live readiness (`10` lines minimum, `30+`
-    recommended) and base-pack `unicharset` unsupported-character warnings.
+  - **Full Book & Per-Area Additive Workflow**: open *OCR Training -> Train Custom Font…* to
+    collect lines across any pages/areas, or launch *Train Font…* on a specific text area to
+    auto-extract and append that area's lines additively; adjust or add manual line crops,
+    transcribe or correct lines in a keyboard-first editor (`Enter` confirms and advances), and
+    exclude or reorder lines while tracking live readiness (`10` lines minimum, `30+` recommended)
+    and base-pack `unicharset` unsupported-character warnings.
   - **Responsive Training Progress & Before/After Validation**: displays a CPU-only duration notice
     with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`600`) presets, streams live
     `Step X / Y (%)`, elapsed time, ETA, and Character Error Rate (CER) on a held-out evaluation
@@ -59,14 +67,22 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     with live preview, Apply to Scope, and Reset in Manual OCR mode.
   - **Global & Per-Project OCR Word Lists and PCRE2 Substitution Rules**: manage book-specific
     vocabularies (passed to Tesseract at init time via `user_words_file`) and ordered plain-text or
-    backtracking-bounded PCRE2 10.50 Unicode regex post-OCR substitution rules in *Training ->
-    Project / Global Word List & Substitution Rules…* with optional language scoping on Global
+    backtracking-bounded PCRE2 10.50 Unicode regex post-OCR substitution rules in *OCR Training ->
+    Project / Global Word List and Substitution Rules…* with optional language scoping on Global
     entries, Project-overrides-Global precedence, per-rule suppression, live *Test rules* preview,
     Verification Pane right-click quick-add shortcuts, and *Apply Substitution Rules to Unedited
     Areas* preserving manually edited text.
 
 ### Changed
 
+- **Reorganized `File -> New`, `OCR`, and `OCR Training` Menus**: grouped *FB2 Document*,
+  *Package*, and *Manual OCR Project…* into a `File -> New` submenu, organized the Manual OCR
+  *OCR* menu into logical submenus (*Drawing Tools*, *Recognition*, *Areas and Templates*, *Page
+  Transforms*, *Pages*), and titled the training menu *OCR Training*.
+- **Unified Cover-as-Image & Clearer Cleanup Controls**: setting a page as Cover now creates a
+  full-page Image area marked as Cover (preserving *Mark Entire Page as Image* for non-cover
+  pages while hiding it on Cover pages), removes the redundant *Apply cleanup* toggle from Covers,
+  and clarifies Scan Cleanup tooltips on non-cover illustrations.
 - **Geometry-Only Area Templates**: Area Templates now save and apply area rectangles and types
   (`Text`, `Notes`, `Image`, `Ignored`) only — ignoring legacy `language`, `sectionTitle`, and
   `applyPageCleanup` metadata on load and creating applied text/notes areas as `Auto`.

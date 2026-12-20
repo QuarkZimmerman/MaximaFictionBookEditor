@@ -112,6 +112,7 @@ import {
   createArea,
   cropAreas,
   deleteArea,
+  isPageFullCover,
   markAreaRecognitionStale,
   markPageRecognitionsStale,
   moveAreaOrder,
@@ -223,7 +224,10 @@ function bumpRenderRevisions(store: AppStore, pageIds: readonly string[]): void 
 }
 
 function fullCoverPageIdOf(project: OcrProjectDocument): string | null {
-  return project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const cover = project.cover;
+  if (!cover) return null;
+  const page = project.pages.find((p) => p.id === cover.pageId);
+  return isPageFullCover(page, cover) ? cover.pageId : null;
 }
 
 function activePageNumberOf(project: OcrProjectDocument, activePageId: string): number {
@@ -1279,7 +1283,8 @@ export async function addAreaWithCoverGuard(
 ): Promise<string | null> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return null;
-  const isFullCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
+  const targetPage = ocr.project.pages.find((p) => p.id === pageId);
+  const isFullCover = isPageFullCover(targetPage, ocr.project.cover);
   if (!isFullCover) {
     return addArea(ctx, pageId, type, rect);
   }
@@ -1302,16 +1307,17 @@ export async function addAreaWithCoverGuard(
       const idx = project.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return null;
       const page = project.pages[idx]!;
+      const wasFullCover = isPageFullCover(page, project.cover);
+      const baseAreas = wasFullCover ? [] : page.areas;
       const area = createArea({
         id: createdId,
         type,
         rect,
-        existingAreas: page.areas,
+        existingAreas: baseAreas,
       });
       const pages = project.pages.slice();
-      pages[idx] = { ...page, areas: reindexReadingOrder([...page.areas, area]) };
-      const nextCover =
-        project.cover?.kind === 'page' && project.cover.pageId === pageId ? null : project.cover;
+      pages[idx] = { ...page, areas: reindexReadingOrder([...baseAreas, area]) };
+      const nextCover = wasFullCover ? null : project.cover;
       return { ...project, pages, cover: nextCover };
     },
     {
@@ -1352,25 +1358,28 @@ export async function markPageAsImage(
   const page = ocr.project.pages.find((p) => p.id === pageId);
   if (!page) return null;
 
-  const isFullPageCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
-  if (!isFullPageCover && isAlreadySingleFullPageImage(page)) {
+  const isFullPageCover = isPageFullCover(page, ocr.project.cover);
+  if (isFullPageCover) {
+    if (ocr.activePageId === pageId && page.areas.length === 1) {
+      selectArea(ctx.store, page.areas[0]!.id);
+    }
+    return page.areas[0]?.id ?? null;
+  }
+  if (isAlreadySingleFullPageImage(page)) {
     if (ocr.activePageId === pageId) {
       selectArea(ctx.store, page.areas[0]!.id);
     }
     return page.areas[0]!.id;
   }
 
-  if (page.areas.length > 0 || isFullPageCover) {
+  if (page.areas.length > 0) {
     const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
-    const text =
-      page.areas.length > 0
-        ? ctx.t(
-            hasEdited
-              ? 'ocrEditor.dialogs.markPageImageClearEdited'
-              : 'ocrEditor.dialogs.markPageImageClear',
-            { count: page.areas.length },
-          )
-        : ctx.t('ocrEditor.dialogs.markPageImageUnsetCover');
+    const text = ctx.t(
+      hasEdited
+        ? 'ocrEditor.dialogs.markPageImageClearEdited'
+        : 'ocrEditor.dialogs.markPageImageClear',
+      { count: page.areas.length },
+    );
     const answer = await ctx.dialogs.showMessage({
       text,
       caption: ctx.t('ocrEditor.pages.context.markAsImage'),
@@ -1754,14 +1763,53 @@ export async function setAreaAsCover(
   pageId: string,
   areaId: string,
 ): Promise<void> {
-  const page = ctx.store.getState().ocrState?.project.pages.find((p) => p.id === pageId);
+  const ocr = ctx.store.getState().ocrState;
+  const page = ocr?.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!area || area.type !== 'image') return;
-  await applyCoverTarget(
+  if (!ocr || !page || !area || area.type !== 'image') return;
+  const prevCover = ocr.project.cover;
+  const affectedPages = new Set<string>([pageId]);
+  if (prevCover?.pageId) affectedPages.add(prevCover.pageId);
+  const bumped = [...affectedPages];
+  const nextCover: OcrCoverTarget = {
+    kind: 'area',
+    pageId,
+    areaId,
+    applyPageCleanup: false,
+  };
+  const changed = commitProjectEdit(
     ctx,
-    { kind: 'area', pageId, areaId, applyPageCleanup: area.applyPageCleanup },
-    ctx.t('ocrEditor.area.context.setCover'),
+    (project) => {
+      const pIdx = project.pages.findIndex((p) => p.id === pageId);
+      if (pIdx < 0) return null;
+      const targetPage = project.pages[pIdx]!;
+      const targetArea = targetPage.areas.find((a) => a.id === areaId);
+      if (!targetArea || targetArea.type !== 'image') return null;
+      const sameCover =
+        project.cover?.kind === nextCover.kind &&
+        project.cover?.pageId === nextCover.pageId &&
+        project.cover?.areaId === nextCover.areaId &&
+        project.cover?.applyPageCleanup === false;
+      if (sameCover && !targetArea.applyPageCleanup) return null;
+      const pages = targetArea.applyPageCleanup
+        ? project.pages.map((p, i) =>
+            i === pIdx
+              ? {
+                  ...p,
+                  areas: p.areas.map((a) =>
+                    a.id === areaId ? { ...a, applyPageCleanup: false } : a,
+                  ),
+                }
+              : p,
+          )
+        : project.pages;
+      return { ...project, pages, cover: nextCover };
+    },
+    { label: ctx.t('ocrEditor.area.context.setCover'), bumpedPages: bumped },
   );
+  if (changed && bumped.length > 0) {
+    await flushAndBumpPages(ctx, bumped);
+  }
 }
 
 export async function setPageAsCover(
@@ -1771,15 +1819,13 @@ export async function setPageAsCover(
   const ocr = ctx.store.getState().ocrState;
   const page = ocr?.project.pages.find((p) => p.id === pageId);
   if (!ocr || !page) return false;
-  if (
-    ocr.project.cover?.kind === 'page' &&
-    ocr.project.cover.pageId === pageId &&
-    page.areas.length === 0
-  ) {
+  if (isPageFullCover(page, ocr.project.cover)) {
     return true;
   }
 
-  if (page.areas.length > 0) {
+  // Promote an existing single full-page Image area directly to Cover without clearing prompt.
+  const alreadyFullImage = isAlreadySingleFullPageImage(page);
+  if (!alreadyFullImage && page.areas.length > 0) {
     const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
     const answer = await ctx.dialogs.showMessage({
       text: ctx.t(
@@ -1802,28 +1848,31 @@ export async function setPageAsCover(
   if (prevCover?.pageId) affectedPages.add(prevCover.pageId);
   const bumped = [...affectedPages];
 
-  const nextCover: OcrCoverTarget = {
-    kind: 'page',
-    pageId,
-    areaId: null,
-    applyPageCleanup: false,
-  };
+  const createdId = nextAreaId(latest.project);
   const changed = commitProjectEdit(
     ctx,
     (project) => {
       const idx = project.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return null;
       const target = project.pages[idx]!;
-      const sameCover =
-        project.cover?.kind === nextCover.kind &&
-        project.cover?.pageId === nextCover.pageId &&
-        project.cover?.areaId === nextCover.areaId &&
-        project.cover?.applyPageCleanup === nextCover.applyPageCleanup;
-      if (sameCover && target.areas.length === 0) return null;
-      const pages =
-        target.areas.length > 0
-          ? project.pages.map((p, i) => (i === idx ? { ...p, areas: [] } : p))
-          : project.pages;
+      const reuseExisting = isAlreadySingleFullPageImage(target);
+      const coverAreaId = reuseExisting ? target.areas[0]!.id : createdId;
+      const coverArea: OcrPageArea = reuseExisting
+        ? { ...target.areas[0]!, applyPageCleanup: false }
+        : createArea({
+            id: createdId,
+            type: 'image',
+            rect: { x: 0, y: 0, w: 1, h: 1 },
+            existingAreas: [],
+          });
+      const nextCover: OcrCoverTarget = {
+        kind: 'area',
+        pageId,
+        areaId: coverAreaId,
+        applyPageCleanup: false,
+      };
+      const pages = project.pages.slice();
+      pages[idx] = { ...target, areas: [coverArea] };
       return { ...project, pages, cover: nextCover };
     },
     {
@@ -1849,6 +1898,7 @@ export async function toggleCoverForSelection(
 ): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr || !ocr.activePageId) return;
+  const page = activeOcrPage(ocr);
   const area = selectedOcrArea(ocr);
   if (area && area.type === 'image') {
     const isSame =
@@ -1859,9 +1909,7 @@ export async function toggleCoverForSelection(
     else await setAreaAsCover(ctx, ocr.activePageId, area.id);
     return;
   }
-  const isSamePage =
-    ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === ocr.activePageId;
-  if (isSamePage) await unsetCover(ctx);
+  if (isPageFullCover(page, ocr.project.cover)) await unsetCover(ctx);
   else await setPageAsCover(ctx, ocr.activePageId);
 }
 
@@ -4917,7 +4965,13 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
  */
 export async function createProjectTrainedFont(
   ctx: CommandContext,
-  params: { name: string; baseLanguage: string; forkFromFontId?: string },
+  params: {
+    id?: string;
+    name: string;
+    baseLanguage: string;
+    forkFromFontId?: string;
+    initialSamples?: OcrTrainingSampleLine[];
+  },
 ): Promise<OcrProjectTrainedFont | null> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return null;
@@ -4926,8 +4980,12 @@ export async function createProjectTrainedFont(
   if (validateProjectFontName(trimmedName, existing) !== null) return null;
 
   const baseLanguage = params.baseLanguage.trim() || 'eng';
+  const requestedId =
+    params.id && !existing.some((f) => f.id === params.id)
+      ? params.id
+      : generateProjectFontId(existing);
   const created: OcrProjectTrainedFont = {
-    id: generateProjectFontId(existing),
+    id: requestedId,
     name: trimmedName,
     baseLanguage,
     modelEntry: '',
@@ -4956,9 +5014,13 @@ export async function createProjectTrainedFont(
     forkedLines = res.lines ?? [];
   }
 
+  const extraSamples = params.initialSamples ?? [];
+  const seenSampleIds = new Set(forkedLines.map((l) => l.id));
+  const combinedSamples = [...forkedLines, ...extraSamples.filter((l) => !seenSampleIds.has(l.id))];
+
   const finalFont: OcrProjectTrainedFont = {
     ...created,
-    samples: forkedLines,
+    samples: combinedSamples,
   };
 
   actions.updateOcrState(ctx.store, (prev) => ({
@@ -5358,7 +5420,12 @@ export function createOcrTrainedFontsWorkspaceActions(
 
 export async function openFontTrainingCommand(
   ctx: CommandContext,
-  options: { initialFontId?: string; initialPageId?: string; initialAreaId?: string } = {},
+  options: {
+    initialFontId?: string;
+    initialPageId?: string;
+    initialAreaId?: string;
+    mode?: 'full' | 'area';
+  } = {},
 ): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
@@ -5378,6 +5445,7 @@ export async function openFontTrainingCommand(
     initialFontId: options.initialFontId,
     initialPageId,
     initialAreaId,
+    mode: options.mode ?? 'full',
   });
 }
 

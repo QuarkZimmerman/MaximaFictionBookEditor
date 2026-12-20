@@ -118,12 +118,18 @@ function makeSampleLine(
   id: string,
   text: string,
   status: OcrTrainingSampleLine['status'] = 'confirmed',
+  rectY?: number,
 ): OcrTrainingSampleLine {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) % 80;
+  }
+  const y = rectY ?? 0.05 + hash / 100;
   return {
     id,
     pageId: 'p1',
     areaId: 'a1',
-    rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.04 },
+    rect: { x: 0.1, y, w: 0.8, h: 0.04 },
     imageEntry: `fonts/pf_1/lines/${id}.png`,
     text,
     rawOcrText: text,
@@ -282,6 +288,13 @@ describe('OcrFontTrainingDialog (T028)', () => {
           ],
         };
       },
+      'ocrProject.validateTraining': () => ({
+        ok: true,
+        baseLanguage: 'rus',
+        baseStatus: 'trainable',
+        confirmedCount: 1,
+        unsupportedChars: [],
+      }),
       'ocrProject.cropTrainingLine': (params: unknown) => {
         cropCalls.push(params);
         const p = params as { lineId: string; pageId: string; rect: OcrTrainingSampleLine['rect'] };
@@ -301,7 +314,8 @@ describe('OcrFontTrainingDialog (T028)', () => {
       },
     });
 
-    const ctx = await makeContext({ rpc: rpc.client });
+    const dialogs = fakeDialogs(['yes']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
     actions.setSettings(ctx.store, defaultSettings());
     applyOcrCatalogReport(ctx.store, makeCatalogReport());
 
@@ -340,19 +354,24 @@ describe('OcrFontTrainingDialog (T028)', () => {
       />,
     );
 
-    // Open "+ New Font…" creator and verify duplicate name rejection
-    await user.click(screen.getByTestId('ocr-training-new-font-btn'));
-    const nameInput = screen.getByTestId('ocr-training-new-font-name');
-    await user.type(nameInput, 'body serif');
-    expect(screen.getByTestId('ocr-training-new-font-error')).toBeInTheDocument();
-    expect(screen.getByTestId('ocr-training-create-confirm')).toBeDisabled();
-
-    // Enter unique name and choose to fork from Body Serif
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Italic Titles');
+    // Editable combobox preselects existing font; typing a brand-new name enters draft mode
+    // (no separate Create button) and offers forking lines from an existing font.
+    const fontInput = screen.getByTestId('ocr-training-font-input');
+    expect(fontInput).toHaveValue('Body Serif');
+    await user.clear(fontInput);
+    await user.type(fontInput, 'Italic Titles');
+    expect(screen.getByTestId('ocr-training-draft-badge')).toBeInTheDocument();
     await user.selectOptions(screen.getByTestId('ocr-training-fork-select'), 'pf_existing');
-    await user.click(screen.getByTestId('ocr-training-create-confirm'));
 
+    // Searchable language picker filters by ISO code / name
+    const langInput = screen.getByTestId('ocr-training-base-lang-input');
+    await user.click(langInput);
+    await user.type(langInput, 'rus');
+    await user.click(screen.getByTestId('ocr-training-base-lang-option-rus'));
+    expect(langInput).toHaveAttribute('data-selected-code', 'rus');
+
+    // Validate confirms creating the new project font automatically (with forked lines)
+    await user.click(screen.getByTestId('ocr-training-validate-btn'));
     await waitFor(() => expect(forkCalls).toHaveLength(1));
     expect(screen.getByTestId('ocr-training-line-ln_forked_1')).toBeInTheDocument();
 
@@ -840,7 +859,8 @@ describe('OcrTrainedFontsDialog (T029 & T034)', () => {
 
   it('resolves openInTrainerFontId when clicking Open in Trainer', async () => {
     const rpc = fakeRpc({ 'ocr.report': () => makeCatalogReport() });
-    const ctx = await makeContext({ rpc: rpc.client });
+    const dialogs = fakeDialogs(['yes']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
     applyOcrCatalogReport(ctx.store, makeCatalogReport());
     attachOcrSession(
       ctx.store,
@@ -919,9 +939,11 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
       </AppProvider>,
     );
 
-    // Quick Train Font buttons exist in both OcrToolbar and OcrVerificationPane
-    expect(screen.getByTestId('ocr-tb-train-font')).toBeInTheDocument();
-    expect(screen.getByTestId('ocr-verify-train-font')).toBeInTheDocument();
+    // Per-area Train Font buttons exist on the area inspector and Verification Pane cards (not page toolbar)
+    expect(screen.queryByTestId('ocr-tb-train-font')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ocr-tb-area-train-font')).toBeInTheDocument();
+    expect(screen.getByTestId('ocr-verify-train-font-a_auto')).toBeInTheDocument();
+    expect(screen.getByTestId('ocr-verify-train-font-a_custom')).toBeInTheDocument();
 
     // Separated "Project fonts" <optgroup> in area inspector picker
     const projectFontsGroup = screen.getByTestId('ocr-lang-group-project-fonts');
@@ -935,6 +957,106 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
     expect(screen.getByTestId('ocr-area-lang-a_custom')).toHaveTextContent('Vintage Italic');
     expect(screen.getByTestId('ocr-verify-lang-a_auto')).toHaveTextContent('Auto (Vintage Body)');
     expect(screen.getByTestId('ocr-verify-lang-a_custom')).toHaveTextContent('Vintage Italic');
+  });
+
+  it('infers Russian (not alphabetical Belarusian) and auto-extracts additively in area-focus mode', async () => {
+    const extractCalls: unknown[] = [];
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.extractTrainingLines': (params: unknown) => {
+        extractCalls.push(params);
+        return {
+          lines: [makeSampleLine('ln_area_1', 'Привет мир', 'pending')],
+        };
+      },
+    });
+    const ctx = await makeContext({ rpc: rpc.client });
+    actions.setSettings(ctx.store, defaultSettings());
+    // Put Belarusian first alphabetically in installed packs to ensure smart inference ignores order.
+    applyOcrCatalogReport(
+      ctx.store,
+      makeCatalogReport({
+        packs: [
+          {
+            code: 'bel',
+            fb2Lang: 'be',
+            script: 'cyrillic',
+            layer: 'bundled',
+            path: '/bundled/bel.traineddata',
+            sizeBytes: 10_000_000,
+            overridesBundled: false,
+            bundled: true,
+            modelPrecision: 'best',
+            trainable: true,
+          },
+          {
+            code: 'rus',
+            fb2Lang: 'ru',
+            script: 'cyrillic',
+            layer: 'bundled',
+            path: '/bundled/rus.traineddata',
+            sizeBytes: 15_000_000,
+            overridesBundled: false,
+            bundled: true,
+            modelPrecision: 'best',
+            trainable: true,
+          },
+        ],
+      }),
+    );
+
+    const project = makeProject([
+      makePage('p1', [
+        {
+          id: 'a_ru',
+          type: 'text',
+          rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.4 },
+          order: 1,
+          language: 'auto',
+          sectionTitle: false,
+          applyPageCleanup: false,
+          recognition: {
+            text: 'Плохо распознанный текст',
+            source: 'ocr',
+            detectedLang: 'ru',
+            userEdited: false,
+            stale: false,
+            uncertainWords: [],
+          },
+        },
+      ]),
+    ]);
+    attachOcrSession(ctx.store, project, 'a_ru');
+
+    render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        initialPageId="p1"
+        initialAreaId="a_ru"
+        mode="area"
+        onClose={() => undefined}
+      />,
+    );
+
+    // Base language inferred as Russian (`rus`), NOT alphabetical Belarusian (`bel`).
+    expect(screen.getByTestId('ocr-training-base-lang-input')).toHaveAttribute(
+      'data-selected-code',
+      'rus',
+    );
+    // Font name auto-generated and editable on a 0-font project.
+    expect((screen.getByTestId('ocr-training-font-input') as HTMLInputElement).value).toMatch(
+      /Russian/i,
+    );
+    // Area-focus banner shown and area lines auto-extracted immediately with allowDraft: true.
+    expect(screen.getByTestId('ocr-training-area-focus')).toBeInTheDocument();
+    await waitFor(() => expect(extractCalls).toHaveLength(1));
+    expect(extractCalls[0]).toMatchObject({
+      allowDraft: true,
+      prefillLanguage: 'rus',
+      targets: [{ pageId: 'p1', areaId: 'a_ru' }],
+    });
+    expect(screen.getByTestId('ocr-training-line-ln_area_1')).toBeInTheDocument();
   });
 
   it('guards closing an OCR project while font training is active and cancels training on confirm', async () => {
@@ -1000,7 +1122,8 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
       },
     });
 
-    const ctx = await makeContext({ rpc: rpc.client });
+    const dialogs = fakeDialogs(['yes']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
     attachOcrSession(ctx.store, makeProject([makePage('p1', [])], { trainedFonts: [baseFont] }));
 
     const applied = await applyTrainedFontIteration(ctx, {

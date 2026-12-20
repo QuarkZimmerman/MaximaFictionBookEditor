@@ -2429,3 +2429,130 @@
   word-break: break-word;
   box-sizing: border-box;
 }
+
+/* ------------------------------------------------------------------------ */
+/* Feature 027 UX polish: Editable font combobox, searchable language combo */
+/* ------------------------------------------------------------------------ */
+
+.mfbe-ocr-combobox {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 210px;
+}
+
+.mfbe-ocr-combobox-input {
+  flex: 1 1 auto;
+  min-width: 170px;
+  height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 3px 0 0 3px;
+  background: var(--mfbe-color-input-bg);
+  color: var(--mfbe-color-fg);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.mfbe-ocr-combobox-input-full {
+  border-radius: 3px;
+}
+
+.mfbe-ocr-combobox-toggle {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-left: 0;
+  border-radius: 0 3px 3px 0;
+  background: var(--mfbe-color-chrome-bg);
+  color: var(--mfbe-color-fg);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mfbe-ocr-combobox-toggle:hover:not(:disabled) {
+  background: var(--mfbe-color-chrome-bg-2);
+}
+
+.mfbe-ocr-combobox-menu {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  min-width: 240px;
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 40;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 4px;
+  background: var(--mfbe-color-bg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  padding: 4px 0;
+}
+
+.mfbe-ocr-combobox-group {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mfbe-color-fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.mfbe-ocr-combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--mfbe-color-fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mfbe-ocr-combobox-option:hover,
+.mfbe-ocr-combobox-option-active {
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.14));
+}
+
+.mfbe-ocr-combobox-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--mfbe-color-fg-muted);
+}
+
+.mfbe-ocr-training-draft-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.14));
+  color: var(--mfbe-color-fg);
+}
+
+.mfbe-ocr-training-area-focus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 4px;
+  background: var(--mfbe-color-chrome-bg);
+}
+
+.mfbe-ocr-training-area-focus-title {
+  font-size: 12.5px;
+  font-weight: 600;
+}

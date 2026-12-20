@@ -290,13 +290,13 @@ TEST_CASE("ocr capability & importPack: TF_INT_MODE detection, knownPacks, and a
     const json rep = ws.call("ocr.report")["result"];
     REQUIRE(rep["knownPacks"].is_array());
     CHECK(rep["knownPacks"].size() >= 100);
-    bool saw_eng_fast = false;
+    bool saw_eng_best = false;
     for (const auto& p : rep["packs"]) {
         if (p["code"] == "eng") {
-            saw_eng_fast = (p["modelPrecision"] == "fast" && p["trainable"] == false);
+            saw_eng_best = (p["modelPrecision"] == "best" && p["trainable"] == true);
         }
     }
-    CHECK(saw_eng_fast);
+    CHECK(saw_eng_best);
 
     // 3. ocr.importPack rejects corrupt pack (1135) and fast-only pack when requireTrainable=true
     // (1136).

@@ -20,7 +20,7 @@
   },
   "menu": {
     "file": {
-      "newPackage": "Створити паке&т"
+      "newPackage": "&Пакет"
     },
     "view": {
       "packageFiles": "&Файли пакета"

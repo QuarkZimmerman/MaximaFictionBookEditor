@@ -211,7 +211,8 @@ async function openDocId(page: Page): Promise<string> {
 async function fileNew(page: Page): Promise<void> {
   const before = await openDocId(page);
   await page.getByTestId('menu-file').click();
-  await page.getByTestId('menu-file-new').click();
+  await page.getByTestId('menu-file-newMenu').hover();
+  await page.getByTestId('menu-file-newMenu-new').click();
   // Between the close of the old document and the arrival of the new one no document is open
   // at all - that moment keeps the poll waiting instead of failing it.
   await expect.poll(async () => (await currentDocId(page)) ?? before).not.toBe(before);
