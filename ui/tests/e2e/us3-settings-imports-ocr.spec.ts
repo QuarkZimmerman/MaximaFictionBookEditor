@@ -102,7 +102,7 @@ test.describe('US3 (feature 020) - Settings Imports and OCR tabs @platform', () 
       );
       await expect(page.getByTestId('settings-ocr-precision-eng')).toHaveAttribute(
         'data-precision',
-        'fast',
+        'best',
       );
 
       // Unchecking all enabled languages must block Apply with validation error

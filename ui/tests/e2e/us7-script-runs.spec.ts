@@ -725,9 +725,9 @@ test.describe('US2 (003) a running script is unmistakable and can be stopped', (
     await page.keyboard.press('Alt+F1');
     await expect(page.getByTestId('app-root')).toHaveAttribute('data-active-view', 'body');
 
-    // File: New, Open, the recent files, Save and Save As unavailable; Exit available.
+    // File: New submenu, Open, the recent files, Save and Save As unavailable; Exit available.
     const file = await openMenu(page, 'file');
-    for (const item of ['new', 'open', 'save', 'saveAs']) {
+    for (const item of ['newMenu', 'open', 'save', 'saveAs']) {
       await expect(file.getByTestId(`menu-file-${item}`)).toHaveAttribute('aria-disabled', 'true');
     }
     await expect(file.getByTestId('menu-file-exit')).not.toHaveAttribute('aria-disabled', 'true');

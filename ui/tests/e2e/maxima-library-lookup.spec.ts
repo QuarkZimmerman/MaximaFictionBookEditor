@@ -593,9 +593,11 @@ test.describe('Maxima Library Lookup Service v2 integration (feature 021)', () =
       await customRows.nth(authorIdRowIndex).fill('101 Edited Name');
       await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
 
-      // Close via File -> New (discarding the unsaved Custom info test edit) and reopen saved file:
+      // Close via File -> New -> FB2 Document (discarding the unsaved Custom info test edit) and reopen saved file:
       // confirmed state restores locally with ZERO network calls (and ephemeral Publisher state resets)!
-      await openMenu(page, 'file', 'new');
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-newMenu').click();
+      await page.getByTestId('menu-file-newMenu-new').click();
       const noBtn = page.getByRole('dialog').getByRole('button', { name: 'No' });
       await expect(noBtn).toBeVisible();
       await noBtn.click();

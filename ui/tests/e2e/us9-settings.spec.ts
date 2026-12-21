@@ -426,7 +426,9 @@ test.describe('US9 - configure settings and hotkeys', () => {
     await check(JSON.parse(readFileSync(file, 'utf8')) as SettingsJson);
 
     // Effect on the editors: body font and colours, Source line numbers / wrap.
-    await menu(page, 'file', 'new');
+    await page.getByTestId('menu-file').click();
+    await page.getByTestId('menu-file-newMenu').click();
+    await page.getByTestId('menu-file-newMenu-new').click();
     await expect(page.getByTestId('body-editor')).toBeVisible();
     const font = await page.evaluate<{ family: string; size: string; color: string } | null>(
       BODY_FONT,

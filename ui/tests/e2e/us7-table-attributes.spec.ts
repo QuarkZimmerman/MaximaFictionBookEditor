@@ -234,7 +234,9 @@ async function openFile(core: CoreHandle, page: Page, file: string): Promise<voi
   if ((await page.title()).startsWith(name)) {
     // The copy just saved is the open book: File > Open would only bring it to the front
     // (feature 008, FR-017), so it is closed first to be read back from the file.
-    await menu(page, 'file', 'new');
+    await page.getByTestId('menu-file').click();
+    await page.getByTestId('menu-file-newMenu').click();
+    await page.getByTestId('menu-file-newMenu-new').click();
     const prompt = page.getByTestId('dialog-save-changes');
     await expect
       .poll(async () => (await prompt.count()) > 0 || !(await page.title()).startsWith(name))

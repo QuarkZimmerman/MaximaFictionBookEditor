@@ -34,9 +34,10 @@ try {
   if (!page) fail(`no page on port ${portArg}`);
   const timeout = 15000;
 
-  // 1. The template after File > New, on the untouched start-up document (no question to save).
+  // 1. The template after File > New > FB2 Document, on the untouched start-up document (no question to save).
   await page.getByTestId("menu-file").click({ timeout });
-  await page.getByTestId("menu-file-new").click({ timeout });
+  await page.getByTestId("menu-file-newMenu").click({ timeout });
+  await page.getByTestId("menu-file-newMenu-new").click({ timeout });
   await page.waitForFunction(
     () => (document.querySelector('[data-testid="body-editor"]')?.textContent ?? "").includes("USER TEMPLATE MARKER"),
     undefined,

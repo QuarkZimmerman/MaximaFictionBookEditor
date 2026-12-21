@@ -191,9 +191,11 @@ async function menu(page: Page, menuId: string, itemId: string): Promise<void> {
   await page.getByTestId(`menu-${menuId}-${itemId}`).click();
 }
 
-/** File > New; returns the editable Body editor. */
+/** File > New > FB2 Document; returns the editable Body editor. */
 async function newDocument(page: Page): Promise<Locator> {
-  await menu(page, 'file', 'new');
+  await page.getByTestId('menu-file').click();
+  await page.getByTestId('menu-file-newMenu').click();
+  await page.getByTestId('menu-file-newMenu-new').click();
   const editor = page.getByTestId('body-editor');
   await expect(editor).toHaveAttribute('contenteditable', 'true');
   return editor;
