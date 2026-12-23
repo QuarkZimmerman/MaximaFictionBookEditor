@@ -3331,6 +3331,8 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const std::string font_id = rpc::params::string(params, "fontId");
         const std::string start_from = rpc::params::string_or(params, "startFrom", "base");
         const std::string preset = rpc::params::string_or(params, "preset", "standard");
+        const bool allow_small_dataset =
+            rpc::params::boolean_or(params, "allowSmallDataset", false);
         int max_steps_override = 0;
 #ifdef MFBE_TEST_HOOKS
         if (services.test_hooks && params.contains("maxSteps") && params["maxSteps"].is_number()) {
@@ -3342,106 +3344,110 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const std::string custom_folder = services.settings.get_string("ocr.folder");
         const ocr::CatalogReport catalog = ocr::build_catalog(services.layers, custom_folder);
 
-        const std::string job_id = ctx.jobs.start(
-            [&services, session, font_id, start_from, preset, max_steps_override, catalog,
-             enabled = ocr_opts.languages](rpc::JobControl& control) -> json {
-                control.check_cancelled();
-                const auto snap = session->project_snapshot();
-                const ocr_project::OcrProjectTrainedFont* font_ptr = nullptr;
-                for (const auto& f : snap.trained_fonts) {
-                    if (f.id == font_id) {
-                        font_ptr = &f;
-                        break;
-                    }
+        const std::string job_id = ctx.jobs.start([&services, session, font_id, start_from, preset,
+                                                   allow_small_dataset, max_steps_override, catalog,
+                                                   enabled = ocr_opts.languages](
+                                                      rpc::JobControl& control) -> json {
+            control.check_cancelled();
+            const auto snap = session->project_snapshot();
+            const ocr_project::OcrProjectTrainedFont* font_ptr = nullptr;
+            for (const auto& f : snap.trained_fonts) {
+                if (f.id == font_id) {
+                    font_ptr = &f;
+                    break;
                 }
-                if (font_ptr == nullptr) {
-                    throw rpc::RpcError(rpc::codes::kOcrFontNotFound,
-                                        "Project trained font not found: " + font_id,
-                                        json{{"fontId", font_id}});
-                }
+            }
+            if (font_ptr == nullptr) {
+                throw rpc::RpcError(rpc::codes::kOcrFontNotFound,
+                                    "Project trained font not found: " + font_id,
+                                    json{{"fontId", font_id}});
+            }
 
-                const auto val = ocr_project::validate_font_training(
-                    *font_ptr, session->scratch_dir(), start_from, catalog, enabled);
-                if (val.base_status == "notTrainable") {
-                    throw rpc::RpcError(
-                        rpc::codes::kOcrPackNotTrainable,
-                        "Base language pack is compact fast-only and cannot be trained",
-                        json{{"code", val.base_language}});
-                }
-                if (val.base_status != "trainable" || val.start_model_path.empty()) {
-                    throw rpc::RpcError(
-                        rpc::codes::kOcrTrainingInvalid,
-                        val.error.empty() ? "Base language pack is not available" : val.error,
-                        json{{"baseStatus", val.base_status}, {"baseLanguage", val.base_language}});
-                }
-                if (val.confirmed_count < ocr_project::kMinConfirmedTrainingLines) {
-                    throw rpc::RpcError(rpc::codes::kOcrTrainingInvalid,
-                                        "At least 10 confirmed training lines are required",
-                                        json{{"confirmedCount", val.confirmed_count},
-                                             {"minimum", ocr_project::kMinConfirmedTrainingLines}});
-                }
+            const auto val = ocr_project::validate_font_training(*font_ptr, session->scratch_dir(),
+                                                                 start_from, catalog, enabled);
+            if (val.base_status == "notTrainable") {
+                throw rpc::RpcError(rpc::codes::kOcrPackNotTrainable,
+                                    "Base language pack is compact fast-only and cannot be trained",
+                                    json{{"code", val.base_language}});
+            }
+            if (val.base_status != "trainable" || val.start_model_path.empty()) {
+                throw rpc::RpcError(
+                    rpc::codes::kOcrTrainingInvalid,
+                    val.error.empty() ? "Base language pack is not available" : val.error,
+                    json{{"baseStatus", val.base_status}, {"baseLanguage", val.base_language}});
+            }
+            const int min_lines = allow_small_dataset ? ocr_project::kMinAreaConfirmedTrainingLines
+                                                      : ocr_project::kMinConfirmedTrainingLines;
+            if (val.confirmed_count < min_lines) {
+                throw rpc::RpcError(
+                    rpc::codes::kOcrTrainingInvalid,
+                    "At least " + std::to_string(min_lines) +
+                        " confirmed training line(s) are required",
+                    json{{"confirmedCount", val.confirmed_count}, {"minimum", min_lines}});
+            }
 
-                ocr_project::FontTrainingRunRequest req;
-                req.job_id = control.id();
-                req.candidate_id = "cand_" + ocr_project::generate_page_uuid().substr(0, 12);
-                req.start_from =
-                    (start_from == "previous" && font_ptr->has_model) ? "previous" : "base";
-                req.preset = preset;
-                req.max_steps_override = max_steps_override;
-                req.start_model_path = val.start_model_path;
-                req.font = *font_ptr;
-                req.scratch_dir = session->scratch_dir();
+            ocr_project::FontTrainingRunRequest req;
+            req.job_id = control.id();
+            req.candidate_id = "cand_" + ocr_project::generate_page_uuid().substr(0, 12);
+            req.start_from =
+                (start_from == "previous" && font_ptr->has_model) ? "previous" : "base";
+            req.preset = preset;
+            req.allow_small_dataset = allow_small_dataset;
+            req.max_steps_override = max_steps_override;
+            req.start_model_path = val.start_model_path;
+            req.font = *font_ptr;
+            req.scratch_dir = session->scratch_dir();
 
-                const auto run_res = ocr_project::run_font_training_job(
-                    *session, req,
-                    [&services, job_id_str = control.id()](const json& progress_payload) {
-                        json payload = progress_payload;
-                        payload["jobId"] = job_id_str;
-                        services.notifier.notify("job.progress", std::move(payload));
-                    },
-                    [&control]() { return control.cancelled(); });
+            const auto run_res = ocr_project::run_font_training_job(
+                *session, req,
+                [&services, job_id_str = control.id()](const json& progress_payload) {
+                    json payload = progress_payload;
+                    payload["jobId"] = job_id_str;
+                    services.notifier.notify("job.progress", std::move(payload));
+                },
+                [&control]() { return control.cancelled(); });
 
-                if (run_res.cancelled) {
-                    throw rpc::RpcError(rpc::codes::kCancelled, "Font training cancelled");
-                }
-                if (!run_res.ok) {
-                    const int err_code = run_res.error_code == "notTrainable"
-                                             ? rpc::codes::kOcrPackNotTrainable
-                                             : (run_res.error_code == "trainingInvalid"
-                                                    ? rpc::codes::kOcrTrainingInvalid
-                                                    : rpc::codes::kOcrTrainingFailed);
-                    throw rpc::RpcError(err_code, run_res.error_message,
-                                        json{{"code", run_res.error_code}});
-                }
+            if (run_res.cancelled) {
+                throw rpc::RpcError(rpc::codes::kCancelled, "Font training cancelled");
+            }
+            if (!run_res.ok) {
+                const int err_code = run_res.error_code == "notTrainable"
+                                         ? rpc::codes::kOcrPackNotTrainable
+                                         : (run_res.error_code == "trainingInvalid"
+                                                ? rpc::codes::kOcrTrainingInvalid
+                                                : rpc::codes::kOcrTrainingFailed);
+                throw rpc::RpcError(err_code, run_res.error_message,
+                                    json{{"code", run_res.error_code}});
+            }
 
-                ocr_project::OcrTrainingIterationRecord rec;
-                rec.iteration = font_ptr->iteration + 1;
-                rec.timestamp = iso_utc_now();
-                rec.started_from = req.start_from;
-                rec.preset = req.preset;
-                rec.steps_run = run_res.steps_run;
-                rec.train_lines = run_res.train_lines;
-                rec.eval_lines = run_res.eval_lines;
-                rec.baseline_cer = run_res.baseline_cer;
-                rec.trained_cer = run_res.trained_cer;
+            ocr_project::OcrTrainingIterationRecord rec;
+            rec.iteration = font_ptr->iteration + 1;
+            rec.timestamp = iso_utc_now();
+            rec.started_from = req.start_from;
+            rec.preset = req.preset;
+            rec.steps_run = run_res.steps_run;
+            rec.train_lines = run_res.train_lines;
+            rec.eval_lines = run_res.eval_lines;
+            rec.baseline_cer = run_res.baseline_cer;
+            rec.trained_cer = run_res.trained_cer;
 
-                session->put_training_candidate(ocr_project::OcrProjectSession::TrainingCandidate{
-                    run_res.candidate_id, font_id, run_res.output_traineddata, rec});
+            session->put_training_candidate(ocr_project::OcrProjectSession::TrainingCandidate{
+                run_res.candidate_id, font_id, run_res.output_traineddata, rec});
 
-                json eval_json = json::array();
-                for (const auto& es : run_res.eval_samples) {
-                    eval_json.push_back(json{{"id", es.id},
-                                             {"truth", es.truth},
-                                             {"before", es.before},
-                                             {"after", es.after}});
-                }
-                return json{
-                    {"candidateId", run_res.candidate_id},   {"fontId", font_id},
-                    {"stoppedEarly", run_res.stopped_early}, {"stepsRun", run_res.steps_run},
-                    {"trainLines", run_res.train_lines},     {"evalLines", run_res.eval_lines},
-                    {"baselineCer", run_res.baseline_cer},   {"trainedCer", run_res.trained_cer},
-                    {"degraded", run_res.degraded},          {"evalSamples", std::move(eval_json)}};
-            });
+            json eval_json = json::array();
+            for (const auto& es : run_res.eval_samples) {
+                eval_json.push_back(json{{"id", es.id},
+                                         {"truth", es.truth},
+                                         {"before", es.before},
+                                         {"after", es.after}});
+            }
+            return json{
+                {"candidateId", run_res.candidate_id},   {"fontId", font_id},
+                {"stoppedEarly", run_res.stopped_early}, {"stepsRun", run_res.steps_run},
+                {"trainLines", run_res.train_lines},     {"evalLines", run_res.eval_lines},
+                {"baselineCer", run_res.baseline_cer},   {"trainedCer", run_res.trained_cer},
+                {"degraded", run_res.degraded},          {"evalSamples", std::move(eval_json)}};
+        });
         return json{{"jobId", job_id}};
     });
 

@@ -26,15 +26,21 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   - **Editable Font Combobox & Smart Defaults**: preselects the area's or most recently trained
     project font (or pre-fills an editable auto-generated name on projects with no fonts yet),
     infers the base language from the area's explicit/detected language or book/Settings languages
-    via a searchable language picker, creates typed new fonts automatically after confirmation when
-    starting training, and lets users designate any trained font as the **Project Default**
-    (`Auto (<Font Name>)`) without modifying already-recognized area text.
-  - **Full Book & Per-Area Additive Workflow**: open *OCR Training -> Train Custom Font…* to
-    collect lines across any pages/areas, or launch *Train Font…* on a specific text area to
-    auto-extract and append that area's lines additively; adjust or add manual line crops,
-    transcribe or correct lines in a keyboard-first editor (`Enter` confirms and advances), and
-    exclude or reorder lines while tracking live readiness (`10` lines minimum, `30+` recommended)
-    and base-pack `unicharset` unsupported-character warnings.
+    via an always-visible searchable language picker (changing language refreshes the matching font,
+    base pack selection, and unedited area prefill), creates typed new fonts automatically after
+    confirmation when starting training, and lets users designate any trained font as the **Project
+    Default** (`Auto (<Font Name>)`) without modifying already-recognized area text.
+  - **Full Book & Per-Area Refinement Modes**: open *OCR Training -> Train Custom Font…* to train a
+    book-wide custom font across pages/areas (`10` lines minimum, `30+` recommended), or launch
+    *Train Font…* on a specific text area to refine recognition from as few as `1` line (with a
+    gentle step budget below `10` lines to reduce overfitting); adjust or add manual line crops,
+    transcribe or correct lines (editing a line auto-confirms it immediately, with *Confirm All* for
+    already-accurate lines and `Enter` to advance), and exclude or reorder lines while checking
+    base-pack `unicharset` unsupported-character warnings.
+  - **Verification Pane & Pages Sidebar Polish**: change any text/notes area's OCR language or
+    project font directly from an inline selector on each Verification Pane card, rename the left
+    sidebar from *PDF Pages* to *Pages* to cover image/folder/ZIP imports, and select only the
+    first newly inserted page when adding pages rather than highlighting all imported pages.
   - **Responsive Training Progress & Before/After Validation**: displays a CPU-only duration notice
     with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`600`) presets, streams live
     `Step X / Y (%)`, elapsed time, ETA, and Character Error Rate (CER) on a held-out evaluation

@@ -2856,10 +2856,11 @@ export async function openAddPagesDialog(
 
   const insertedIds = res.insertedPages.map((p) => p.id);
   const finalProject = res.project;
+  // Activate and select only the first newly inserted page; multi-selection stays a manual user action.
   commitProjectEdit(ctx, () => finalProject, {
     label: ctx.t('ocrEditor.addPages.undoLabel'),
     activePageId: insertedIds[0],
-    selectedPageIds: insertedIds,
+    selectedPageIds: insertedIds[0] ? [insertedIds[0]] : [],
     selectedAreaId: null,
     bumpedPages: insertedIds,
   });

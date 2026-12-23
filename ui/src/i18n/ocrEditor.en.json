@@ -136,7 +136,7 @@
       "discardButton": "Discard"
     },
     "pages": {
-      "title": "PDF Pages",
+      "title": "Pages",
       "pageLabel": "Page {{num}}",
       "sourcePageHint": "PDF #{{source}}",
       "ignoredBadge": "Ignored",
@@ -311,7 +311,7 @@
     },
     "coverPreview": {
       "label": "OCR Cover",
-      "none": "No cover selected. Right-click an Image area or a page in PDF Pages to set a cover.",
+      "none": "No cover selected. Right-click an Image area or a page in Pages to set a cover.",
       "fromPage": "Full page {{page}}",
       "fromArea": "Image area on page {{page}}",
       "unset": "Unset Cover"
@@ -561,8 +561,8 @@
       "page": "Interactive Manual OCR page canvas: draw and adjust Text, Notes, Image, and Ignored areas, preprocess scans, and verify recognized text."
     },
     "ocrEditor": {
-      "prevPage": "Go to the previous logical page in this PDF project (also available via Up arrow in the PDF Pages list).",
-      "nextPage": "Go to the next logical page in this PDF project (also available via Down arrow in the PDF Pages list).",
+      "prevPage": "Go to the previous logical page in this project (also available via Up arrow in the Pages list).",
+      "nextPage": "Go to the next logical page in this project (also available via Down arrow in the Pages list).",
       "zoomOut": "Zoom out the active page view by 15% (or Ctrl+scroll down on the page).",
       "zoomIn": "Zoom in the active page view by 15% (or Ctrl+scroll up on the page).",
       "fitWidth": "Scale the active page to match the viewport width; applies to the canvas display only.",

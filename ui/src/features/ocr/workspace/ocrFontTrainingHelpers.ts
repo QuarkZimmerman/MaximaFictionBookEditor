@@ -19,6 +19,7 @@ import type {
 
 export const PROJECT_FONT_LANG_PREFIX = 'project:';
 export const MIN_TRAINING_CONFIRMED_LINES = 10;
+export const MIN_AREA_TRAINING_CONFIRMED_LINES = 1;
 export const RECOMMENDED_TRAINING_CONFIRMED_LINES = 30;
 export const MAX_PROJECT_FONT_NAME_LENGTH = 64;
 export const MAX_PACK_CODE_LENGTH = 32;
@@ -209,21 +210,31 @@ export function countConfirmedTrainingLines(samples: readonly OcrTrainingSampleL
 
 /**
  * Mirrors core's deterministic train/eval holdout split (`FR-004`):
- * - `< 10` confirmed lines: not ready (`0 / 0`)
- * - `10..14` confirmed lines: `2` held-out validation lines
- * - `>= 15` confirmed lines: ~18% held-out validation lines (at least 2)
+ * - `< minLines` confirmed lines: not ready (`0 / 0`)
+ * - `1..2` confirmed lines (per-area mode): `0` held-out lines (eval falls back to train lines)
+ * - `3..7` confirmed lines (per-area mode): `1` held-out validation line
+ * - `8..14` confirmed lines: `2` held-out validation lines
+ * - `>= 15` confirmed lines: ~18–20% held-out validation lines (at least 2)
  */
-export function computeTrainingHoldoutSplit(confirmedCount: number): {
+export function computeTrainingHoldoutSplit(
+  confirmedCount: number,
+  minLines = MIN_TRAINING_CONFIRMED_LINES,
+): {
   trainCount: number;
   evalCount: number;
 } {
-  if (confirmedCount < MIN_TRAINING_CONFIRMED_LINES) {
+  if (confirmedCount < minLines) {
     return { trainCount: 0, evalCount: 0 };
   }
+  if (confirmedCount < 3) {
+    return { trainCount: confirmedCount, evalCount: 0 };
+  }
   const evalCount =
-    confirmedCount <= 14
-      ? 2
-      : Math.max(2, Math.min(confirmedCount - 8, Math.round(confirmedCount * 0.18)));
+    confirmedCount <= 7
+      ? 1
+      : confirmedCount <= 14
+        ? 2
+        : Math.max(2, Math.min(confirmedCount - 8, Math.round(confirmedCount * 0.2)));
   return {
     trainCount: confirmedCount - evalCount,
     evalCount,
@@ -451,6 +462,37 @@ export function pickInitialProjectFontId(params: {
     }
   }
   return (latestTrained ?? fonts[fonts.length - 1]!).id;
+}
+
+/**
+ * Finds the best matching existing project font for `baseLanguage` (preferring Project Default,
+ * then the most recently trained or last created font with that base language).
+ */
+export function findProjectFontForBaseLanguage(
+  project: OcrProjectDocument | null | undefined,
+  baseLanguage: string,
+): OcrProjectTrainedFont | null {
+  const target = baseLanguage.trim().toLowerCase();
+  if (!target) return null;
+  const matching = (project?.trainedFonts ?? []).filter(
+    (font) => font.baseLanguage.trim().toLowerCase() === target,
+  );
+  if (matching.length === 0) return null;
+  if (project?.defaultTrainedFontId) {
+    const def = matching.find((f) => f.id === project.defaultTrainedFontId);
+    if (def) return def;
+  }
+  let latestTrained: OcrProjectTrainedFont | null = null;
+  let latestTimestamp = '';
+  for (const font of matching) {
+    const ts =
+      font.history.length > 0 ? (font.history[font.history.length - 1]?.timestamp ?? '') : '';
+    if (ts && ts > latestTimestamp) {
+      latestTrained = font;
+      latestTimestamp = ts;
+    }
+  }
+  return latestTrained ?? matching[matching.length - 1]!;
 }
 
 /** Auto-generates a unique editable project font name like `"Russian Font 1"` (localized). */

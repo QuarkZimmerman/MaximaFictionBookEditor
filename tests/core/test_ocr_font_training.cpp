@@ -926,3 +926,80 @@ TEST_CASE("T052: mid-session pack replacement clears staged tessdata and re-stag
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }
+
+TEST_CASE("Per-area small-dataset training allows 1 confirmed line while full mode still requires 10",
+          "[ocr][font-training][rpc][027]") {
+    FontTrainingRpcFixture fx;
+    const json created = fx.run_job(
+        "ocrProject.createFromPdf",
+        {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    json proj = created["result"]["project"];
+    const std::string p1_id = proj["pages"][0]["id"].get<std::string>();
+
+    proj["pages"][0]["areas"] = json::array({
+        {{"id", "a_one"},
+         {"type", "text"},
+         {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.9}, {"h", 0.35}}},
+         {"order", 1},
+         {"language", "eng"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    proj["trainedFonts"] = json::array({
+        {{"id", "pf_area_one"},
+         {"name", "Area Quick Font"},
+         {"baseLanguage", "eng"},
+         {"modelEntry", ""},
+         {"hasModel", false},
+         {"iteration", 0},
+         {"baselineCer", -1.0},
+         {"trainedCer", -1.0},
+         {"samples", json::array()},
+         {"history", json::array()}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // Extract a single line and confirm it.
+    const json ext = fx.run_job(
+        "ocrProject.extractTrainingLines",
+        {{"sessionId", sid},
+         {"fontId", "pf_area_one"},
+         {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_one"}}})},
+         {"prefillRawOcr", false}});
+    REQUIRE(ext.contains("result"));
+    REQUIRE_FALSE(ext["result"]["lines"].empty());
+    json one_line = ext["result"]["lines"][0];
+    one_line["text"] = "Single area refinement line";
+    one_line["status"] = "confirmed";
+    proj["trainedFonts"][0]["samples"] = json::array({one_line});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // 1. Default full mode still rejects 1 confirmed line with 1140 kOcrTrainingInvalid.
+    const json full_fail = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                               {"fontId", "pf_area_one"},
+                                                               {"startFrom", "base"},
+                                                               {"preset", "quick"},
+                                                               {"maxSteps", 2}});
+    REQUIRE(full_fail.contains("error"));
+    CHECK(full_fail["error"].value("code", 0) == rpc::codes::kOcrTrainingInvalid);
+
+    // 2. Per-area mode (`allowSmallDataset: true`) trains cleanly on 1 confirmed line.
+    const json area_ok = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                             {"fontId", "pf_area_one"},
+                                                             {"startFrom", "base"},
+                                                             {"preset", "quick"},
+                                                             {"allowSmallDataset", true},
+                                                             {"maxSteps", 2}});
+    REQUIRE(area_ok.contains("result"));
+    CHECK(area_ok["result"].value("trainLines", 0) == 1);
+    CHECK(area_ok["result"].value("evalLines", -1) == 0);
+    CHECK(area_ok["result"].value("stepsRun", 0) >= 1);
+    CHECK_FALSE(area_ok["result"].value("candidateId", "").empty());
+
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+}

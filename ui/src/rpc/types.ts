@@ -2884,6 +2884,7 @@ export interface RpcMethods {
       fontId: string;
       startFrom: 'base' | 'previous';
       preset: OcrTrainingPreset;
+      allowSmallDataset?: boolean;
     };
     result: MaybeJob<OcrTrainFontResult>;
   };

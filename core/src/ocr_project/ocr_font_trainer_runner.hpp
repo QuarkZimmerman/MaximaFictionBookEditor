@@ -18,6 +18,7 @@
 namespace mfbe::ocr_project {
 
 inline constexpr int kMinConfirmedTrainingLines = 10;
+inline constexpr int kMinAreaConfirmedTrainingLines = 1;
 
 struct FontTrainingSampleSplit {
     std::vector<OcrTrainingSampleLine> train_lines;
@@ -75,9 +76,10 @@ struct FontTrainingRunResult {
 struct FontTrainingRunRequest {
     std::string job_id;
     std::string candidate_id;
-    std::string start_from = "base";  // "base" | "previous"
-    std::string preset = "standard";  // "quick" | "standard" | "thorough"
-    int max_steps_override = 0;       // 0 = use preset default
+    std::string start_from = "base";   // "base" | "previous"
+    std::string preset = "standard";   // "quick" | "standard" | "thorough"
+    bool allow_small_dataset = false;  // true in per-area refinement mode (>= 1 line)
+    int max_steps_override = 0;        // 0 = use preset default
     std::filesystem::path start_model_path;
     OcrProjectTrainedFont font;
     std::filesystem::path scratch_dir;

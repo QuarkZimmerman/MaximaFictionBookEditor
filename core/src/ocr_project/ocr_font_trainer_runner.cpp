@@ -37,7 +37,18 @@ struct PresetConfig {
     double learning_rate = 0.0005;
 };
 
-PresetConfig preset_config(const std::string& preset) {
+PresetConfig preset_config(const std::string& preset, bool small_dataset) {
+    // Small per-area datasets (< 10 lines) use fewer steps and a lower learning rate so fine-tuning
+    // adapts to the area's glyphs quickly without memorizing only those few lines.
+    if (small_dataset) {
+        if (preset == "quick") {
+            return {60, 0.0003};
+        }
+        if (preset == "thorough") {
+            return {180, 0.00025};
+        }
+        return {100, 0.0003};
+    }
     if (preset == "quick") {
         return {150, 0.0005};
     }
@@ -99,8 +110,9 @@ FontTrainingSampleSplit split_confirmed_training_samples(const OcrProjectTrained
         return split;
     }
 
-    int eval_count = static_cast<int>(std::lround(static_cast<double>(n) * 0.2));
-    eval_count = std::clamp(eval_count, 2, std::min(20, n - 1));
+    // For small per-area sets (3..7 lines), hold out 1 line so the majority remain for training.
+    int eval_count = (n <= 7) ? 1 : static_cast<int>(std::lround(static_cast<double>(n) * 0.2));
+    eval_count = std::clamp(eval_count, (n <= 7) ? 1 : 2, std::min(20, n - 1));
     std::set<int> eval_indices;
     for (int k = 0; k < eval_count; ++k) {
         const int idx = std::clamp((k * n + n / 2) / eval_count, 0, n - 1);
@@ -266,9 +278,12 @@ FontTrainingRunResult run_font_training_job(
 
     const auto split = split_confirmed_training_samples(req.font, req.scratch_dir);
     const int confirmed = static_cast<int>(split.train_lines.size() + split.eval_lines.size());
-    if (confirmed < kMinConfirmedTrainingLines || split.train_lines.empty()) {
+    const int min_lines =
+        req.allow_small_dataset ? kMinAreaConfirmedTrainingLines : kMinConfirmedTrainingLines;
+    if (confirmed < min_lines || split.train_lines.empty()) {
         res.error_code = "trainingInvalid";
-        res.error_message = "At least 10 confirmed training lines are required";
+        res.error_message =
+            "At least " + std::to_string(min_lines) + " confirmed training line(s) are required";
         return res;
     }
     res.train_lines = static_cast<int>(split.train_lines.size());
@@ -281,7 +296,8 @@ FontTrainingRunResult run_font_training_job(
         return res;
     }
 
-    const PresetConfig cfg = preset_config(req.preset);
+    const bool use_small_budget = req.allow_small_dataset && confirmed < kMinConfirmedTrainingLines;
+    const PresetConfig cfg = preset_config(req.preset, use_small_budget);
     const int max_steps =
         req.max_steps_override > 0 ? std::clamp(req.max_steps_override, 1, 5000) : cfg.max_steps;
 

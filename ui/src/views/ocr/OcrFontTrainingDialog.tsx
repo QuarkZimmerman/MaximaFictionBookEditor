@@ -28,6 +28,7 @@ import { useOcrCatalog } from '@/features/ocr/workspace/ocrCatalogStore';
 import {
   computeTrainingHoldoutSplit,
   countConfirmedTrainingLines,
+  findProjectFontForBaseLanguage,
   formatCerPercent,
   formatTrainingDuration,
   generateDefaultProjectFontName,
@@ -35,6 +36,7 @@ import {
   generateProjectFontId,
   inferDefaultTrainingBaseLanguage,
   mergeAdditiveTrainingLines,
+  MIN_AREA_TRAINING_CONFIRMED_LINES,
   MIN_TRAINING_CONFIRMED_LINES,
   pickInitialProjectFontId,
   RECOMMENDED_TRAINING_CONFIRMED_LINES,
@@ -184,6 +186,69 @@ interface SearchableLangOption {
   group: 'trainable' | 'nonTrainable' | 'notInstalled';
 }
 
+function OcrTrainingLanguageMenuList({
+  options,
+  selectedCode,
+  highlightIndex,
+  onSelect,
+}: {
+  options: readonly SearchableLangOption[];
+  selectedCode: string;
+  highlightIndex: number;
+  onSelect: (code: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (options.length === 0) {
+    return (
+      <div className="mfbe-ocr-combobox-empty" data-testid="ocr-training-base-lang-empty">
+        {t('ocrTraining.trainer.langNoMatches')}
+      </div>
+    );
+  }
+  const groups: {
+    key: SearchableLangOption['group'];
+    labelKey: string;
+    items: { opt: SearchableLangOption; flatIdx: number }[];
+  }[] = [
+    { key: 'trainable', labelKey: 'ocrTraining.picker.trainableGroup', items: [] },
+    { key: 'nonTrainable', labelKey: 'ocrTraining.picker.nonTrainableGroup', items: [] },
+    { key: 'notInstalled', labelKey: 'ocrTraining.picker.notInstalledGroup', items: [] },
+  ];
+  options.forEach((opt, flatIdx) => {
+    const bucket = groups.find((g) => g.key === opt.group);
+    if (bucket) bucket.items.push({ opt, flatIdx });
+  });
+  return (
+    <>
+      {groups
+        .filter((g) => g.items.length > 0)
+        .map((group) => (
+          <div key={group.key}>
+            <div className="mfbe-ocr-combobox-group">{t(group.labelKey)}</div>
+            {group.items.map(({ opt, flatIdx }) => (
+              <button
+                key={opt.code}
+                type="button"
+                role="option"
+                aria-selected={opt.code === selectedCode}
+                className={`mfbe-ocr-combobox-option${flatIdx === highlightIndex ? ' mfbe-ocr-combobox-option-active' : ''}`}
+                data-testid={`ocr-training-base-lang-option-${opt.code}`}
+                {...tip(t('tip.ocrTraining.newFontBaseLang'))}
+                onMouseDown={(event) => {
+                  // Prevent input blur before selection commits.
+                  event.preventDefault();
+                  onSelect(opt.code);
+                }}
+              >
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        ))}
+    </>
+  );
+}
+
 export function OcrFontTrainingDialog({
   ctx,
   workspace,
@@ -293,6 +358,9 @@ export function OcrFontTrainingDialog({
 
   const isAreaFocusMode =
     mode === 'area' && initialSourcePage !== null && initialTargetArea !== null;
+  const minRequiredLines = isAreaFocusMode
+    ? MIN_AREA_TRAINING_CONFIRMED_LINES
+    : MIN_TRAINING_CONFIRMED_LINES;
   const [showExtraSources, setShowExtraSources] = useState<boolean>(() => !isAreaFocusMode);
 
   const defaultBaseLanguage = useMemo(
@@ -354,6 +422,7 @@ export function OcrFontTrainingDialog({
   const [langHighlightIndex, setLangHighlightIndex] = useState(0);
   const fontComboRef = useRef<HTMLDivElement>(null);
   const langComboRef = useRef<HTMLDivElement>(null);
+  const [fontNameTouched, setFontNameTouched] = useState(false);
 
   // Match combobox text case-insensitively to an existing project font; otherwise treat as draft new font.
   const activeExistingFont = useMemo(() => {
@@ -398,7 +467,9 @@ export function OcrFontTrainingDialog({
       : '__all__';
 
   const [filter, setFilter] = useState<LineFilter>('all');
-  const [preset, setPreset] = useState<OcrTrainingPreset>('standard');
+  const [preset, setPreset] = useState<OcrTrainingPreset>(() =>
+    isAreaFocusMode ? 'quick' : 'standard',
+  );
   const [startFromChoice, setStartFromChoice] = useState<'base' | 'previous'>(() =>
     activeExistingFont?.hasModel && activeExistingFont.iteration > 0 ? 'previous' : 'base',
   );
@@ -494,7 +565,16 @@ export function OcrFontTrainingDialog({
     () => samples.filter((line) => line.status === 'excluded').length,
     [samples],
   );
-  const holdoutSplit = useMemo(() => computeTrainingHoldoutSplit(confirmedCount), [confirmedCount]);
+  const holdoutSplit = useMemo(
+    () => computeTrainingHoldoutSplit(confirmedCount, minRequiredLines),
+    [confirmedCount, minRequiredLines],
+  );
+  const pendingNonEmptyCount = useMemo(
+    () => samples.filter((line) => line.status === 'pending' && line.text.trim().length > 0).length,
+    [samples],
+  );
+  const useSmallDatasetPresetLabels =
+    isAreaFocusMode && confirmedCount < MIN_TRAINING_CONFIRMED_LINES;
 
   const visibleSamples = useMemo(() => {
     if (filter === 'all') return samples;
@@ -551,6 +631,7 @@ export function OcrFontTrainingDialog({
   );
 
   const handleSelectExistingFont = (font: OcrProjectTrainedFont) => {
+    setFontNameTouched(false);
     setFontNameInput(font.name);
     setFontMenuOpen(false);
     setValidationResult(null);
@@ -561,14 +642,57 @@ export function OcrFontTrainingDialog({
   };
 
   const handleSelectBaseLanguage = (code: string) => {
-    if (activeExistingFont && !activeExistingFont.hasModel) {
-      workspace.updateFontBaseLanguage(activeExistingFont.id, code);
-    } else if (!activeExistingFont) {
-      setDraftBaseLangChoice(code);
-    }
     setLangMenuOpen(false);
     setLangQuery('');
     setValidationResult(null);
+    setErrorText(null);
+
+    if (code === workingBaseLanguage && (activeExistingFont || isDraftNewFont)) {
+      return;
+    }
+
+    // Refresh matching project font / base pack when switching language:
+    // prefer an existing project font for `code`, otherwise switch to an auto-named draft for `code`.
+    const matchingExisting = findProjectFontForBaseLanguage(project, code);
+    let nextFontId: string;
+    let nextIsDraft: boolean;
+
+    if (matchingExisting && (activeExistingFont !== null || !fontNameTouched)) {
+      handleSelectExistingFont(matchingExisting);
+      nextFontId = matchingExisting.id;
+      nextIsDraft = false;
+    } else if (activeExistingFont && !activeExistingFont.hasModel) {
+      workspace.updateFontBaseLanguage(activeExistingFont.id, code);
+      nextFontId = activeExistingFont.id;
+      nextIsDraft = false;
+    } else {
+      setDraftBaseLangChoice(code);
+      if (activeExistingFont !== null || !fontNameTouched) {
+        setFontNameInput(buildAutoFontName(code));
+        setFontNameTouched(false);
+      }
+      setStartFromChoice('base');
+      nextFontId = draftFontId;
+      nextIsDraft = true;
+    }
+
+    // In per-area mode, refresh unedited pending lines from the target area using the new language
+    // so raw OCR prefill reflects the chosen pack while preserving any lines already edited/confirmed.
+    if (isAreaFocusMode && initialSourcePage && initialTargetArea && ctx.rpc) {
+      void runExtractForTargets(
+        [{ pageId: initialSourcePage.id, areaId: initialTargetArea.id }],
+        false,
+        {
+          fontIdOverride: nextFontId,
+          prefillLanguageOverride: code,
+          isDraftOverride: nextIsDraft,
+          replaceUneditedTargetArea: {
+            pageId: initialSourcePage.id,
+            areaId: initialTargetArea.id,
+          },
+        },
+      );
+    }
   };
 
   const ensureFontCommitted = async (
@@ -639,32 +763,62 @@ export function OcrFontTrainingDialog({
   };
 
   const runExtractForTargets = useCallback(
-    async (targets: { pageId: string; areaId: string }[], focusNew: boolean) => {
+    async (
+      targets: { pageId: string; areaId: string }[],
+      focusNew: boolean,
+      options?: {
+        fontIdOverride?: string;
+        prefillLanguageOverride?: string;
+        isDraftOverride?: boolean;
+        replaceUneditedTargetArea?: { pageId: string; areaId: string };
+      },
+    ) => {
       const rpc = ctx.rpc;
       if (!rpc || targets.length === 0) return;
+      const targetFontId = options?.fontIdOverride ?? workingFontId;
+      const targetIsDraft = options?.isDraftOverride ?? isDraftNewFont;
+      const targetPrefillLang = options?.prefillLanguageOverride ?? workingBaseLanguage;
       setErrorText(null);
       setBusyAction('extract');
       try {
         await workspace.flushSync();
         const res = await rpc.runJob('ocrProject.extractTrainingLines', {
           sessionId,
-          fontId: workingFontId,
+          fontId: targetFontId,
           targets,
           prefillRawOcr: true,
-          ...(isDraftNewFont ? { allowDraft: true, prefillLanguage: workingBaseLanguage } : {}),
+          ...(targetIsDraft ? { allowDraft: true } : {}),
+          ...(targetPrefillLang ? { prefillLanguage: targetPrefillLang } : {}),
         });
         if (!mountedRef.current) return;
         const extracted = res.lines ?? [];
         if (extracted.length > 0) {
           let firstNewId: string | null = null;
-          updateWorkingSamples(
-            (prev) => {
-              const { merged, firstAddedId } = mergeAdditiveTrainingLines(prev, extracted);
-              firstNewId = firstAddedId;
-              return merged;
-            },
-            { label: t('ocrTraining.trainer.extractButton') },
-          );
+          const applyMerge = (prev: OcrTrainingSampleLine[]): OcrTrainingSampleLine[] => {
+            const base = options?.replaceUneditedTargetArea
+              ? prev.filter((line) => {
+                  const sameArea =
+                    line.pageId === options.replaceUneditedTargetArea!.pageId &&
+                    line.areaId === options.replaceUneditedTargetArea!.areaId;
+                  if (!sameArea) return true;
+                  // Keep lines the user already confirmed, excluded, or edited; replace untouched prefill.
+                  return (
+                    line.status !== 'pending' ||
+                    (line.rawOcrText !== undefined && line.text !== line.rawOcrText)
+                  );
+                })
+              : prev;
+            const { merged, firstAddedId } = mergeAdditiveTrainingLines(base, extracted);
+            firstNewId = firstAddedId;
+            return merged;
+          };
+          if (targetIsDraft) {
+            setDraftSamples(applyMerge);
+          } else {
+            workspace.updateFontSamples(targetFontId, applyMerge, {
+              label: t('ocrTraining.trainer.extractButton'),
+            });
+          }
           setValidationResult(null);
           setFilter('all');
           if (focusNew && firstNewId) focusLineInput(firstNewId);
@@ -683,7 +837,6 @@ export function OcrFontTrainingDialog({
       isDraftNewFont,
       sessionId,
       t,
-      updateWorkingSamples,
       workingBaseLanguage,
       workingFontId,
       workspace,
@@ -817,14 +970,33 @@ export function OcrFontTrainingDialog({
       (prev) =>
         prev.map((line) => {
           if (line.id !== lineId) return line;
-          const nextStatus =
-            line.status === 'confirmed' && cleaned.trim().length === 0 ? 'pending' : line.status;
+          const nonEmpty = cleaned.trim().length > 0;
+          // Auto-confirm non-empty lines as soon as the user corrects them so Start Training
+          // enables immediately without requiring a redundant per-row Confirm click.
+          const nextStatus = !nonEmpty
+            ? 'pending'
+            : line.status === 'pending' && cleaned !== line.text
+              ? 'confirmed'
+              : line.status;
           return { ...line, text: cleaned, status: nextStatus };
         }),
       {
         label: t('ocrTraining.trainer.title'),
         coalesceKey: `ocr-training-line-${workingFontId}-${lineId}`,
       },
+    );
+  };
+
+  const handleConfirmAllPending = () => {
+    if (pendingNonEmptyCount === 0 || busyAction) return;
+    updateWorkingSamples(
+      (prev) =>
+        prev.map((line) =>
+          line.status === 'pending' && line.text.trim().length > 0
+            ? { ...line, status: 'confirmed' }
+            : line,
+        ),
+      { label: t('ocrTraining.trainer.confirmAllButton') },
     );
   };
 
@@ -989,10 +1161,8 @@ export function OcrFontTrainingDialog({
   const handleStartTraining = async () => {
     const rpc = ctx.rpc;
     if (!rpc || busyAction) return;
-    if (confirmedCount < MIN_TRAINING_CONFIRMED_LINES) {
-      setErrorText(
-        t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: MIN_TRAINING_CONFIRMED_LINES }),
-      );
+    if (confirmedCount < minRequiredLines) {
+      setErrorText(t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: minRequiredLines }));
       return;
     }
 
@@ -1015,10 +1185,8 @@ export function OcrFontTrainingDialog({
     setBusyAction(null);
 
     if (!validated || validated.baseStatus !== 'trainable') return;
-    if (validated.confirmedCount < MIN_TRAINING_CONFIRMED_LINES || !validated.ok) {
-      setErrorText(
-        t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: MIN_TRAINING_CONFIRMED_LINES }),
-      );
+    if (validated.confirmedCount < minRequiredLines || !validated.ok) {
+      setErrorText(t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: minRequiredLines }));
       return;
     }
 
@@ -1069,6 +1237,7 @@ export function OcrFontTrainingDialog({
           fontId: targetFont.id,
           startFrom: startMode,
           preset,
+          ...(isAreaFocusMode ? { allowSmallDataset: true } : {}),
         },
         {
           onStart: (jobId) => {
@@ -1216,58 +1385,10 @@ export function OcrFontTrainingDialog({
     }
   };
 
-  const renderSearchableLangGroups = () => {
-    if (filteredLangOptions.length === 0) {
-      return (
-        <div className="mfbe-ocr-combobox-empty" data-testid="ocr-training-base-lang-empty">
-          {t('ocrTraining.trainer.langNoMatches')}
-        </div>
-      );
-    }
-    const groups: {
-      key: SearchableLangOption['group'];
-      labelKey: string;
-      items: { opt: SearchableLangOption; flatIdx: number }[];
-    }[] = [
-      { key: 'trainable', labelKey: 'ocrTraining.picker.trainableGroup', items: [] },
-      { key: 'nonTrainable', labelKey: 'ocrTraining.picker.nonTrainableGroup', items: [] },
-      { key: 'notInstalled', labelKey: 'ocrTraining.picker.notInstalledGroup', items: [] },
-    ];
-    filteredLangOptions.forEach((opt, flatIdx) => {
-      const bucket = groups.find((g) => g.key === opt.group);
-      if (bucket) bucket.items.push({ opt, flatIdx });
-    });
-    return groups
-      .filter((g) => g.items.length > 0)
-      .map((group) => (
-        <div key={group.key}>
-          <div className="mfbe-ocr-combobox-group">{t(group.labelKey)}</div>
-          {group.items.map(({ opt, flatIdx }) => (
-            <button
-              key={opt.code}
-              type="button"
-              role="option"
-              aria-selected={opt.code === workingBaseLanguage}
-              className={`mfbe-ocr-combobox-option${flatIdx === langHighlightIndex ? ' mfbe-ocr-combobox-option-active' : ''}`}
-              data-testid={`ocr-training-base-lang-option-${opt.code}`}
-              {...tip(t('tip.ocrTraining.newFontBaseLang'))}
-              onMouseDown={(event) => {
-                // Prevent input blur before selection commits.
-                event.preventDefault();
-                handleSelectBaseLanguage(opt.code);
-              }}
-            >
-              <span>{opt.label}</span>
-            </button>
-          ))}
-        </div>
-      ));
-  };
-
   const canStartTraining =
     viewMode === 'setup' &&
     fontNameInput.trim().length > 0 &&
-    confirmedCount >= MIN_TRAINING_CONFIRMED_LINES &&
+    confirmedCount >= minRequiredLines &&
     !busyAction &&
     Boolean(ctx.rpc);
 
@@ -1331,10 +1452,10 @@ export function OcrFontTrainingDialog({
               testId: 'ocr-training-start-btn',
               label: t('ocrTraining.trainer.startTrainingButton'),
               title:
-                confirmedCount >= MIN_TRAINING_CONFIRMED_LINES
+                confirmedCount >= minRequiredLines
                   ? t('tip.ocrTraining.startTraining')
                   : t('tip.ocrTraining.startTrainingNeedMore', {
-                      min: MIN_TRAINING_CONFIRMED_LINES,
+                      min: minRequiredLines,
                     }),
               disabled: !canStartTraining,
               onClick: () => void handleStartTraining(),
@@ -1365,25 +1486,37 @@ export function OcrFontTrainingDialog({
         : t('ocrTraining.trainer.phaseBaseline');
 
   const readinessMessage =
-    confirmedCount < MIN_TRAINING_CONFIRMED_LINES
-      ? t('ocrTraining.trainer.readinessNeedMore', {
-          confirmed: confirmedCount,
-          min: MIN_TRAINING_CONFIRMED_LINES,
-          remaining: MIN_TRAINING_CONFIRMED_LINES - confirmedCount,
-          recommended: RECOMMENDED_TRAINING_CONFIRMED_LINES,
-        })
-      : confirmedCount >= RECOMMENDED_TRAINING_CONFIRMED_LINES
-        ? t('ocrTraining.trainer.readinessRecommended', {
+    confirmedCount < minRequiredLines
+      ? isAreaFocusMode
+        ? t('ocrTraining.trainer.readinessAreaNeedOne')
+        : t('ocrTraining.trainer.readinessNeedMore', {
             confirmed: confirmedCount,
-            train: holdoutSplit.trainCount,
-            eval: holdoutSplit.evalCount,
-          })
-        : t('ocrTraining.trainer.readinessReady', {
-            confirmed: confirmedCount,
-            train: holdoutSplit.trainCount,
-            eval: holdoutSplit.evalCount,
+            min: minRequiredLines,
+            remaining: minRequiredLines - confirmedCount,
             recommended: RECOMMENDED_TRAINING_CONFIRMED_LINES,
-          });
+          })
+      : isAreaFocusMode && confirmedCount < MIN_TRAINING_CONFIRMED_LINES
+        ? holdoutSplit.evalCount === 0
+          ? t('ocrTraining.trainer.readinessAreaNoHoldout', {
+              confirmed: confirmedCount,
+            })
+          : t('ocrTraining.trainer.readinessAreaSmallHoldout', {
+              confirmed: confirmedCount,
+              train: holdoutSplit.trainCount,
+              eval: holdoutSplit.evalCount,
+            })
+        : confirmedCount >= RECOMMENDED_TRAINING_CONFIRMED_LINES
+          ? t('ocrTraining.trainer.readinessRecommended', {
+              confirmed: confirmedCount,
+              train: holdoutSplit.trainCount,
+              eval: holdoutSplit.evalCount,
+            })
+          : t('ocrTraining.trainer.readinessReady', {
+              confirmed: confirmedCount,
+              train: holdoutSplit.trainCount,
+              eval: holdoutSplit.evalCount,
+              recommended: RECOMMENDED_TRAINING_CONFIRMED_LINES,
+            });
 
   return (
     <Dialog
@@ -1600,6 +1733,7 @@ export function OcrFontTrainingDialog({
                       if (trainedFonts.length > 0) setFontMenuOpen(true);
                     }}
                     onChange={(event) => {
+                      setFontNameTouched(true);
                       setFontNameInput(event.target.value);
                       setValidationResult(null);
                       setErrorText(null);
@@ -1671,95 +1805,97 @@ export function OcrFontTrainingDialog({
                 </span>
               ) : null}
 
-              {!activeFont || !activeFont.hasModel ? (
-                <div className="mfbe-ocr-training-field">
-                  <span>{t('ocrTraining.trainer.baseLangLabel')}</span>
-                  <div ref={langComboRef} className="mfbe-ocr-combobox">
-                    <input
-                      type="text"
-                      role="combobox"
-                      aria-expanded={langMenuOpen}
-                      aria-autocomplete="list"
-                      className="mfbe-ocr-combobox-input"
-                      value={langMenuOpen ? langQuery : selectedLangOption.label}
-                      placeholder={t('ocrTraining.trainer.langSearchPlaceholder')}
-                      disabled={busyAction !== null}
-                      data-testid="ocr-training-base-lang-input"
-                      data-selected-code={workingBaseLanguage}
-                      {...tip(t('tip.ocrTraining.langSearch'))}
-                      onFocus={() => {
+              <div className="mfbe-ocr-training-field">
+                <span>{t('ocrTraining.trainer.baseLangLabel')}</span>
+                <div ref={langComboRef} className="mfbe-ocr-combobox">
+                  <input
+                    type="text"
+                    role="combobox"
+                    aria-expanded={langMenuOpen}
+                    aria-autocomplete="list"
+                    className="mfbe-ocr-combobox-input"
+                    value={langMenuOpen ? langQuery : selectedLangOption.label}
+                    placeholder={t('ocrTraining.trainer.langSearchPlaceholder')}
+                    disabled={busyAction !== null}
+                    data-testid="ocr-training-base-lang-input"
+                    data-selected-code={workingBaseLanguage}
+                    {...tip(t('tip.ocrTraining.langSearch'))}
+                    onFocus={() => {
+                      setLangMenuOpen(true);
+                      setLangQuery('');
+                      setLangHighlightIndex(0);
+                    }}
+                    onChange={(event) => {
+                      setLangQuery(event.target.value);
+                      setLangMenuOpen(true);
+                      setLangHighlightIndex(0);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowDown') {
+                        event.preventDefault();
                         setLangMenuOpen(true);
+                        setLangHighlightIndex((prev) =>
+                          filteredLangOptions.length === 0
+                            ? 0
+                            : (prev + 1) % filteredLangOptions.length,
+                        );
+                      } else if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        setLangMenuOpen(true);
+                        setLangHighlightIndex((prev) =>
+                          filteredLangOptions.length === 0
+                            ? 0
+                            : (prev - 1 + filteredLangOptions.length) % filteredLangOptions.length,
+                        );
+                      } else if (event.key === 'Enter' && langMenuOpen) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const chosen = filteredLangOptions[langHighlightIndex];
+                        if (chosen) handleSelectBaseLanguage(chosen.code);
+                      } else if (event.key === 'Escape' && langMenuOpen) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setLangMenuOpen(false);
                         setLangQuery('');
-                        setLangHighlightIndex(0);
-                      }}
-                      onChange={(event) => {
-                        setLangQuery(event.target.value);
-                        setLangMenuOpen(true);
-                        setLangHighlightIndex(0);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'ArrowDown') {
-                          event.preventDefault();
-                          setLangMenuOpen(true);
-                          setLangHighlightIndex((prev) =>
-                            filteredLangOptions.length === 0
-                              ? 0
-                              : (prev + 1) % filteredLangOptions.length,
-                          );
-                        } else if (event.key === 'ArrowUp') {
-                          event.preventDefault();
-                          setLangMenuOpen(true);
-                          setLangHighlightIndex((prev) =>
-                            filteredLangOptions.length === 0
-                              ? 0
-                              : (prev - 1 + filteredLangOptions.length) %
-                                filteredLangOptions.length,
-                          );
-                        } else if (event.key === 'Enter' && langMenuOpen) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          const chosen = filteredLangOptions[langHighlightIndex];
-                          if (chosen) handleSelectBaseLanguage(chosen.code);
-                        } else if (event.key === 'Escape' && langMenuOpen) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setLangMenuOpen(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="mfbe-ocr-combobox-toggle"
+                    disabled={busyAction !== null}
+                    aria-label={t('ocrTraining.trainer.langDropdownAria')}
+                    data-testid="ocr-training-base-lang-toggle"
+                    {...tip(t('tip.ocrTraining.newFontBaseLang'))}
+                    onClick={() => {
+                      setLangMenuOpen((prev) => {
+                        if (!prev) {
                           setLangQuery('');
+                          setLangHighlightIndex(0);
                         }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="mfbe-ocr-combobox-toggle"
-                      disabled={busyAction !== null}
+                        return !prev;
+                      });
+                    }}
+                  >
+                    {'\u25BE'}
+                  </button>
+                  {langMenuOpen ? (
+                    <div
+                      className="mfbe-ocr-combobox-menu"
+                      role="listbox"
                       aria-label={t('ocrTraining.trainer.langDropdownAria')}
-                      data-testid="ocr-training-base-lang-toggle"
-                      {...tip(t('tip.ocrTraining.newFontBaseLang'))}
-                      onClick={() => {
-                        setLangMenuOpen((prev) => {
-                          if (!prev) {
-                            setLangQuery('');
-                            setLangHighlightIndex(0);
-                          }
-                          return !prev;
-                        });
-                      }}
+                      data-testid="ocr-training-base-lang-menu"
                     >
-                      {'\u25BE'}
-                    </button>
-                    {langMenuOpen ? (
-                      <div
-                        className="mfbe-ocr-combobox-menu"
-                        role="listbox"
-                        aria-label={t('ocrTraining.trainer.langDropdownAria')}
-                        data-testid="ocr-training-base-lang-menu"
-                      >
-                        {renderSearchableLangGroups()}
-                      </div>
-                    ) : null}
-                  </div>
+                      <OcrTrainingLanguageMenuList
+                        options={filteredLangOptions}
+                        selectedCode={workingBaseLanguage}
+                        highlightIndex={langHighlightIndex}
+                        onSelect={handleSelectBaseLanguage}
+                      />
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
+              </div>
 
               {isDraftNewFont && trainedFonts.length > 0 ? (
                 <label className="mfbe-ocr-training-field">
@@ -1838,10 +1974,11 @@ export function OcrFontTrainingDialog({
             {isAreaFocusMode &&
             !showExtraSources &&
             busyAction !== 'extract' &&
+            samples.length > 0 &&
             samples.length < MIN_TRAINING_CONFIRMED_LINES ? (
               <p className="mfbe-ocr-muted-hint" data-testid="ocr-training-area-need-more">
-                {t('ocrTraining.trainer.areaFocusNeedMoreHint', {
-                  min: MIN_TRAINING_CONFIRMED_LINES,
+                {t('ocrTraining.trainer.areaFocusOptionalMoreHint', {
+                  recommended: MIN_TRAINING_CONFIRMED_LINES,
                 })}
               </p>
             ) : null}
@@ -1924,7 +2061,7 @@ export function OcrFontTrainingDialog({
             <>
               {/* Readiness & filter bar */}
               <div
-                className={`mfbe-ocr-training-readiness${confirmedCount >= MIN_TRAINING_CONFIRMED_LINES ? ' mfbe-ocr-training-readiness-ready' : ''}`}
+                className={`mfbe-ocr-training-readiness${confirmedCount >= minRequiredLines ? ' mfbe-ocr-training-readiness-ready' : ''}`}
                 data-testid="ocr-training-readiness"
               >
                 <span>{readinessMessage}</span>
@@ -1985,6 +2122,16 @@ export function OcrFontTrainingDialog({
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  className="mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact"
+                  disabled={busyAction !== null || pendingNonEmptyCount === 0}
+                  data-testid="ocr-training-confirm-all-btn"
+                  {...tip(t('tip.ocrTraining.confirmAllLines'))}
+                  onClick={handleConfirmAllPending}
+                >
+                  {t('ocrTraining.trainer.confirmAllButton')}
+                </button>
                 <span className="mfbe-ocr-muted-hint">
                   {t('ocrTraining.trainer.lineHintEnter')}
                 </span>
@@ -2289,9 +2436,27 @@ export function OcrFontTrainingDialog({
                     {...tip(t('tip.ocrTraining.presetSelect'))}
                     onChange={(event) => setPreset(event.target.value as OcrTrainingPreset)}
                   >
-                    <option value="quick">{t('ocrTraining.trainer.presetQuick')}</option>
-                    <option value="standard">{t('ocrTraining.trainer.presetStandard')}</option>
-                    <option value="thorough">{t('ocrTraining.trainer.presetThorough')}</option>
+                    <option value="quick">
+                      {t(
+                        useSmallDatasetPresetLabels
+                          ? 'ocrTraining.trainer.presetSmallQuick'
+                          : 'ocrTraining.trainer.presetQuick',
+                      )}
+                    </option>
+                    <option value="standard">
+                      {t(
+                        useSmallDatasetPresetLabels
+                          ? 'ocrTraining.trainer.presetSmallStandard'
+                          : 'ocrTraining.trainer.presetStandard',
+                      )}
+                    </option>
+                    <option value="thorough">
+                      {t(
+                        useSmallDatasetPresetLabels
+                          ? 'ocrTraining.trainer.presetSmallThorough'
+                          : 'ocrTraining.trainer.presetThorough',
+                      )}
+                    </option>
                   </select>
                 </label>
 

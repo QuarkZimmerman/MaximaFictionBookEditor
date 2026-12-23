@@ -19,7 +19,7 @@
  *   `ocrProject.restoreFontModel`
  */
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -955,8 +955,22 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
     expect(screen.getByTestId('ocr-area-lang-a_auto')).toHaveTextContent('Auto (Vintage Body)');
     expect(screen.getByTestId('ocr-area-lang-a_auto')).toHaveAttribute('data-project-font', 'true');
     expect(screen.getByTestId('ocr-area-lang-a_custom')).toHaveTextContent('Vintage Italic');
-    expect(screen.getByTestId('ocr-verify-lang-a_auto')).toHaveTextContent('Auto (Vintage Body)');
-    expect(screen.getByTestId('ocr-verify-lang-a_custom')).toHaveTextContent('Vintage Italic');
+    const verifyLangAuto = screen.getByTestId('ocr-verify-lang-a_auto') as HTMLSelectElement;
+    const verifyLangCustom = screen.getByTestId('ocr-verify-lang-a_custom') as HTMLSelectElement;
+    expect(verifyLangAuto.tagName).toBe('SELECT');
+    expect(verifyLangAuto.value).toBe('auto');
+    expect(verifyLangAuto).toHaveTextContent('Auto (Vintage Body)');
+    expect(verifyLangCustom.value).toBe('project:pf_ital');
+    expect(verifyLangCustom).toHaveTextContent('Vintage Italic');
+
+    // Changing language directly from the Verification Pane dropdown updates the area's language.
+    fireEvent.change(verifyLangAuto, { target: { value: 'eng' } });
+    await waitFor(() => {
+      const updatedArea = services.store
+        .getState()
+        .ocrState?.project.pages[0]?.areas.find((a) => a.id === 'a_auto');
+      expect(updatedArea?.language).toBe('eng');
+    });
   });
 
   it('infers Russian (not alphabetical Belarusian) and auto-extracts additively in area-focus mode', async () => {
@@ -1057,6 +1071,138 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
       targets: [{ pageId: 'p1', areaId: 'a_ru' }],
     });
     expect(screen.getByTestId('ocr-training-line-ln_area_1')).toBeInTheDocument();
+
+    // Start Training is disabled while the single extracted line is still pending.
+    expect(screen.getByTestId('ocr-training-start-btn')).toBeDisabled();
+
+    // Editing a single line in area mode auto-confirms it and immediately enables Start Training (>= 1 line)!
+    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_area_1'), {
+      target: { value: 'Привет, мир!' },
+    });
+    expect(screen.getByTestId('ocr-training-line-ln_area_1')).toHaveAttribute(
+      'data-status',
+      'confirmed',
+    );
+    expect(screen.getByTestId('ocr-training-start-btn')).toBeEnabled();
+
+    // Switching Base Language in area mode refreshes the auto-generated font name and re-extracts with new pack.
+    fireEvent.focus(screen.getByTestId('ocr-training-base-lang-input'));
+    fireEvent.mouseDown(screen.getByTestId('ocr-training-base-lang-option-bel'));
+    expect(screen.getByTestId('ocr-training-base-lang-input')).toHaveAttribute(
+      'data-selected-code',
+      'bel',
+    );
+    expect((screen.getByTestId('ocr-training-font-input') as HTMLInputElement).value).toMatch(
+      /Belarusian/i,
+    );
+    await waitFor(() => expect(extractCalls).toHaveLength(2));
+    expect(extractCalls[1]).toMatchObject({
+      allowDraft: true,
+      prefillLanguage: 'bel',
+      targets: [{ pageId: 'p1', areaId: 'a_ru' }],
+    });
+  });
+
+  it('switches to matching existing project font when changing language even on a trained font and supports Confirm All', async () => {
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.extractTrainingLines': () => ({ lines: [] }),
+    });
+    const ctx = await makeContext({ rpc: rpc.client });
+    actions.setSettings(ctx.store, defaultSettings());
+    applyOcrCatalogReport(
+      ctx.store,
+      makeCatalogReport({
+        packs: [
+          {
+            code: 'eng',
+            fb2Lang: 'en',
+            script: 'latin',
+            layer: 'bundled',
+            path: '/bundled/eng.traineddata',
+            sizeBytes: 10_000_000,
+            overridesBundled: false,
+            bundled: true,
+            modelPrecision: 'best',
+            trainable: true,
+          },
+          {
+            code: 'rus',
+            fb2Lang: 'ru',
+            script: 'cyrillic',
+            layer: 'bundled',
+            path: '/bundled/rus.traineddata',
+            sizeBytes: 15_000_000,
+            overridesBundled: false,
+            bundled: true,
+            modelPrecision: 'best',
+            trainable: true,
+          },
+        ],
+      }),
+    );
+
+    const engFont = makeTrainedFont({
+      id: 'pf_eng',
+      name: 'English Serif',
+      baseLanguage: 'eng',
+      hasModel: true,
+      iteration: 1,
+      samples: [makeSampleLine('ln_e1', 'Line one', 'pending')],
+    });
+    const rusFont = makeTrainedFont({
+      id: 'pf_rus',
+      name: 'Russian Book',
+      baseLanguage: 'rus',
+      hasModel: true,
+      iteration: 2,
+      samples: [
+        makeSampleLine('ln_r1', 'Строка 1', 'pending'),
+        makeSampleLine('ln_r2', 'Строка 2', 'pending'),
+      ],
+    });
+    const project = makeProject([makePage('p1', [])], {
+      trainedFonts: [engFont, rusFont],
+      defaultTrainedFontId: 'pf_eng',
+    });
+    attachOcrSession(ctx.store, project);
+
+    render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        mode="full"
+        onClose={() => undefined}
+      />,
+    );
+
+    // Base language combobox remains visible even when a trained font is selected.
+    expect((screen.getByTestId('ocr-training-font-input') as HTMLInputElement).value).toBe(
+      'English Serif',
+    );
+    expect(screen.getByTestId('ocr-training-base-lang-input')).toHaveAttribute(
+      'data-selected-code',
+      'eng',
+    );
+
+    // Changing language to Russian automatically switches to the matching Russian project font!
+    fireEvent.focus(screen.getByTestId('ocr-training-base-lang-input'));
+    fireEvent.mouseDown(screen.getByTestId('ocr-training-base-lang-option-rus'));
+    expect((screen.getByTestId('ocr-training-font-input') as HTMLInputElement).value).toBe(
+      'Russian Book',
+    );
+
+    // Confirm All confirms all pending non-empty lines at once (still below 10 in full mode).
+    fireEvent.click(screen.getByTestId('ocr-training-confirm-all-btn'));
+    expect(screen.getByTestId('ocr-training-line-ln_r1')).toHaveAttribute(
+      'data-status',
+      'confirmed',
+    );
+    expect(screen.getByTestId('ocr-training-line-ln_r2')).toHaveAttribute(
+      'data-status',
+      'confirmed',
+    );
+    expect(screen.getByTestId('ocr-training-start-btn')).toBeDisabled();
   });
 
   it('guards closing an OCR project while font training is active and cancels training on confirm', async () => {
