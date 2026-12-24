@@ -48,6 +48,10 @@ export interface PlacedPicture {
   /** The path inside the EPUB, e.g. `EPUB/images/cover.jpg`. */
   name: string;
   mediaType: string;
+  /** Natural pixel width of the placed image, when known. */
+  width?: number;
+  /** Natural pixel height of the placed image, when known. */
+  height?: number;
 }
 
 /** What the renderer needs from the whole book (build.ts fills it in a first pass). */

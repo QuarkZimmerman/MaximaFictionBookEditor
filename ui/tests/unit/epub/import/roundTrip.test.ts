@@ -6,9 +6,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { buildEpub } from '@/features/epub/export/build';
 import { classUseOf, convertPages, type ConvertPage } from '@/features/epub/import/convert';
 import { namedStylesPlan, planClasses } from '@/features/epub/import/css';
 import { parsePage } from '@/features/epub/import/parse';
+
+import { fakeDocument } from '../../features/testUtils';
 
 function page(path: string, body: string): ConvertPage {
   const xhtml =
@@ -176,5 +179,44 @@ describe("the editor's own EPUB, imported again (D34)", () => {
     );
     expect(plan.named.has('fb2-subtitle')).toBe(false);
     expect(plan.forms.has('fb2-subtitle')).toBe(false);
+  });
+
+  it('round-trips an exported full-screen SVG cover without turning cover.xhtml into body text', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.coverpage = [{ href: '#cover' }];
+    const built = buildEpub({
+      document: doc,
+      pictures: new Map([
+        [
+          'cover',
+          { name: 'EPUB/images/cover.jpg', mediaType: 'image/jpeg', width: 800, height: 1216 },
+        ],
+      ]),
+      modified: new Date('2026-11-10T00:00:00Z'),
+      fallbackTitle: 'Book',
+    });
+    const xhtmlPages: ConvertPage[] = built.files
+      .filter((f) => f.name.startsWith('EPUB/text/') && f.name.endsWith('.xhtml'))
+      .map((f) => ({
+        path: f.name,
+        doc: parsePage(f.text, 'xhtml').doc,
+        linear: true,
+        ...(f.name === 'EPUB/text/cover.xhtml' ? { role: 'cover' } : {}),
+        ...(f.name === 'EPUB/text/title.xhtml' ? { role: 'title-page' } : {}),
+      }));
+    const book = await convertPages({
+      pages: xhtmlPages,
+      navigation: [],
+      images: new Map([['EPUB/images/cover.jpg', 'image/jpeg']]),
+      descriptionWords: new Set(),
+      notesTitle: 'Notes',
+      editorBook: true,
+    });
+    expect(book.coverPath).toBe('EPUB/images/cover.jpg');
+    expect(book.pictures.has('EPUB/images/cover.jpg')).toBe(true);
+    expect(book.bodyXml).not.toContain('cover.jpg');
+    expect(book.bodyXml).not.toContain('#cover');
+    expect(book.bodyXml).not.toContain('Cover');
+    expect(book.bodyXml).toBe('<body><section id="s1"><p>Hello</p></section></body>');
   });
 });

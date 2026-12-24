@@ -115,6 +115,14 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   `libtesseract_lstm_trainer` linked exclusively into `mfbe-pdf-reader`) and added PCRE2 `10.50`
   (interpreter-only) in `mfbe_core`.
 
+### Fixed
+
+- **Full-Screen EPUB Covers on High-DPI E-Readers**: EPUB export now renders raster covers inside a
+  self-contained zero-margin inline SVG wrapper (`preserveAspectRatio="xMidYMid meet"` with
+  manifest `properties="svg"` when pixel dimensions are known, falling back to `<img>` without
+  `properties="svg"` otherwise) without linking `../style.css`, so smaller covers scale cleanly to
+  fill high-DPI screens (such as Kobo Sage) without extra borders or trailing blank pages.
+
 ## 0.0.17 - 2026-12-20
 
 ### In short

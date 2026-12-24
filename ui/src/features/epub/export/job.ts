@@ -130,7 +130,13 @@ export async function exportEpub(
           docId,
           binaryId,
         });
-        placed.set(binaryId, { name: result.name, mediaType: result.mediaType });
+        placed.set(binaryId, {
+          name: result.name,
+          mediaType: result.mediaType,
+          ...(result.width && result.width > 0 && result.height && result.height > 0
+            ? { width: result.width, height: result.height }
+            : {}),
+        });
       } catch (error) {
         if (
           !isRpcError(error) ||

@@ -1811,7 +1811,13 @@ export interface RpcMethods {
   'epub.write.binary': {
     params: { token: string; stem: string; docId: string; binaryId: string };
     /** The name is the stem with `.jpg` or `.png`; `converted` when the picture was not JPEG or PNG. */
-    result: { name: string; mediaType: 'image/jpeg' | 'image/png'; converted: boolean };
+    result: {
+      name: string;
+      mediaType: 'image/jpeg' | 'image/png';
+      converted: boolean;
+      width?: number;
+      height?: number;
+    };
   };
   'epub.write.commit': { params: { token: string }; result: { bytes: number } };
   'epub.write.abort': { params: { token: string }; result: Record<string, never> };

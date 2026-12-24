@@ -6,10 +6,12 @@
 #include "ws_test_client.hpp"
 
 #include <mfbe/core_server.hpp>
+#include <mfbe/images.hpp>
 #include <mfbe/utf8_paths.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace mfbe;
@@ -70,4 +72,78 @@ TEST_CASE("open epub: FB2, FBD and ZIP-with-FB2 open as before (G18)", "[epub][a
     CHECK(fb2.contains("result"));
     const json fbd = f.call("doc.open", json{{"path", Fixture::path("books", "descriptor.fbd")}});
     CHECK(fbd.contains("result"));
+}
+
+TEST_CASE("epub.write.binary returns natural pixel width and height for raster covers", "[epub]") {
+    Fixture f;
+    const json created = f.call("doc.new");
+    REQUIRE(created.contains("result"));
+    const std::string doc_id = created["result"]["docId"].get<std::string>();
+
+    auto add_image = [&](const std::string& filename, const std::string& bytes) {
+        const fs::path p = f.data.path() / filename;
+        std::ofstream out(p, std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        const json res =
+            f.call("binary.add", json{{"docId", doc_id}, {"path", platform::utf8_from_path(p)}});
+        REQUIRE(res.contains("result"));
+        return res["result"]["id"].get<std::string>();
+    };
+
+    images::Bitmap portrait{80, 122, std::vector<std::uint8_t>(80u * 122u * 4u, 200u), false, ""};
+    const std::string jpg_id = add_image("cover-portrait.jpg", images::encode_jpeg(portrait, 85));
+
+    images::Bitmap landscape{140, 90, std::vector<std::uint8_t>(140u * 90u * 4u, 150u), false, ""};
+    const std::string png_id = add_image("cover-landscape.png", images::encode_png(landscape));
+
+    const json gif_add = f.call(
+        "binary.add", json{{"docId", doc_id}, {"path", Fixture::path("images", "tiny.gif")}});
+    REQUIRE(gif_add.contains("result"));
+    const std::string gif_id = gif_add["result"]["id"].get<std::string>();
+
+    const json webp_add = f.call(
+        "binary.add", json{{"docId", doc_id}, {"path", Fixture::path("images", "tiny.webp")}});
+    REQUIRE(webp_add.contains("result"));
+    const std::string webp_id = webp_add["result"]["id"].get<std::string>();
+
+    const fs::path out_epub = f.data.path() / "dims-test.epub";
+    const json begun = f.call(
+        "epub.write.begin", json{{"path", platform::utf8_from_path(out_epub)}, {"docId", doc_id}});
+    REQUIRE(begun.contains("result"));
+    const std::string token = begun["result"]["token"].get<std::string>();
+
+    const json jpg_res = f.call("epub.write.binary", json{{"token", token},
+                                                          {"stem", "EPUB/images/cover-portrait"},
+                                                          {"docId", doc_id},
+                                                          {"binaryId", jpg_id}});
+    REQUIRE(jpg_res.contains("result"));
+    CHECK(jpg_res["result"]["width"] == 80);
+    CHECK(jpg_res["result"]["height"] == 122);
+
+    const json png_res = f.call("epub.write.binary", json{{"token", token},
+                                                          {"stem", "EPUB/images/cover-landscape"},
+                                                          {"docId", doc_id},
+                                                          {"binaryId", png_id}});
+    REQUIRE(png_res.contains("result"));
+    CHECK(png_res["result"]["width"] == 140);
+    CHECK(png_res["result"]["height"] == 90);
+
+    const json gif_res = f.call("epub.write.binary", json{{"token", token},
+                                                          {"stem", "EPUB/images/cover-gif"},
+                                                          {"docId", doc_id},
+                                                          {"binaryId", gif_id}});
+    REQUIRE(gif_res.contains("result"));
+    CHECK(gif_res["result"]["width"] == 8);
+    CHECK(gif_res["result"]["height"] == 6);
+
+    const json webp_res = f.call("epub.write.binary", json{{"token", token},
+                                                           {"stem", "EPUB/images/cover-webp"},
+                                                           {"docId", doc_id},
+                                                           {"binaryId", webp_id}});
+    REQUIRE(webp_res.contains("result"));
+    CHECK(webp_res["result"]["width"] == 8);
+    CHECK(webp_res["result"]["height"] == 6);
+
+    REQUIRE(f.call("epub.write.abort", json{{"token", token}}).contains("result"));
 }
