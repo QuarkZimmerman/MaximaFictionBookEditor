@@ -318,6 +318,8 @@ export const MAIN_MENU: readonly MenuSpec[] = [
           cmd('ocr.reRecognizeArea'),
           cmd('ocr.extractEmbeddedText'),
           cmd('ocr.recognizeScope'),
+          sep,
+          cmd('ocr.projectLanguages'),
         ],
       },
       {

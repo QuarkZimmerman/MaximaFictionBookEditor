@@ -224,7 +224,9 @@
             "ocr.recognizeArea",
             "ocr.reRecognizeArea",
             "ocr.extractEmbeddedText",
-            "ocr.recognizeScope"
+            "ocr.recognizeScope",
+            "---",
+            "ocr.projectLanguages"
           ]
         },
         {

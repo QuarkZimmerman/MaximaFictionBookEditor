@@ -1287,6 +1287,20 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
             rec_opts.requested_language = req.value("language", std::string("auto"));
             rec_opts.project_font_path = req.value("projectFontPath", std::string{});
             rec_opts.project_font_base_lang = req.value("projectFontBaseLang", std::string{});
+            if (req.contains("projectFonts") && req["projectFonts"].is_array()) {
+                for (const auto& item : req["projectFonts"]) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    InteractiveProjectFontSpec spec;
+                    spec.id = item.value("id", std::string{});
+                    spec.path = item.value("path", std::string{});
+                    spec.base_lang = item.value("baseLang", std::string{});
+                    if (!spec.id.empty() && !spec.path.empty()) {
+                        rec_opts.project_fonts.push_back(std::move(spec));
+                    }
+                }
+            }
             rec_opts.user_words_file = req.value("userWordsFile", std::string{});
             rec_opts.ignore_detected_script_mismatch =
                 req.value("ignoreDetectedScriptMismatch", false);

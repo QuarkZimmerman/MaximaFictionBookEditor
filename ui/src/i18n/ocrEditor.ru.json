@@ -8,7 +8,7 @@
     },
     "view": {
       "page": "Ст&раница",
-      "ocrPages": "Страни&цы PDF"
+      "ocrPages": "Страни&цы"
     },
     "ocr": {
       "caption": "Расп&ознавание",
@@ -29,6 +29,7 @@
       "reRecognizeArea": "Повторно распо&знать область",
       "extractEmbeddedText": "Извлечь встро&енный текст",
       "recognizeScope": "Распознать &страницы...",
+      "projectLanguages": "&Языки распознавания проекта...",
       "saveTemplate": "Сохранить страницу как &шаблон...",
       "manageTemplates": "&Управление шаблонами...",
       "clearAreas": "&Очистить области...",

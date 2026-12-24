@@ -234,6 +234,8 @@
       "reviewColAfter": "After",
       "reviewNoSamples": "No held-out comparison samples were returned for this run.",
       "reviewSetDefaultLabel": "Set as Project Default (Auto ({{name}})) for future recognition without altering already-recognized text",
+      "reviewCombineAreaLabel": "Also combine on this area ({{combined}}) for mixed-script recognition",
+      "switchBaseLanguageButton": "Switch to {{language}}",
       "reviewApplyButton": "Keep and Apply",
       "reviewDiscardButton": "Discard",
       "statusApplied": "Applied trained font \"{{name}}\" (Iteration {{iteration}}).",
@@ -264,6 +266,21 @@
       "areaFocusOptionalMoreHint": "You can refine this area right away with its lines, or expand above to add lines from more areas ({{recommended}}+ lines recommended for whole-book generalization).",
       "fontDropdownAria": "Existing project fonts",
       "langDropdownAria": "Base language packs"
+    },
+    "multiLang": {
+      "pickerOption": "Multiple languages…",
+      "toolbarButton": "Languages: {{value}}",
+      "projectTitle": "Project OCR Languages",
+      "areaTitle": "Area OCR Languages",
+      "projectLead": "Choose the default OCR language or multi-language combination (up to {{max}}) inherited by all Auto areas in this project. Changing this never alters already-recognized text.",
+      "areaLead": "Select up to {{max}} installed language packs or trained project fonts to recognize this area in a single pass (for example, Russian + English for Cyrillic text with Roman numerals).",
+      "projectModeAria": "Project default OCR language mode",
+      "modeAuto": "Auto-detect script from enabled languages",
+      "modeCustom": "Use fixed language(s) / trained font(s)",
+      "selectedOrderTitle": "Recognition order ({{count}} / {{max}} — first is primary)",
+      "noneSelected": "Select at least one language pack or trained project font below.",
+      "primaryTag": "Primary",
+      "alsoSetProjectDefault": "Also set as Project Default for all Auto areas"
     },
     "accuracy": {
       "projectTitle": "Project Word List and Substitution Rules",
@@ -436,7 +453,19 @@
       "accuracyTestLang": "Select a language to test language-scoped global rules against.",
       "accuracyTestRun": "Run the core PCRE2 substitution engine on the sample text using the current effective rules.",
       "accuracySave": "Validate and save word list and substitution rule changes.",
-      "accuracyCancel": "Close without saving unsaved changes in this dialog."
+      "accuracyCancel": "Close without saving unsaved changes in this dialog.",
+      "projectLanguages": "Set the default OCR language or multi-language combination inherited by all Auto areas in this project.",
+      "multiLangApply": "Apply the selected OCR language settings.",
+      "multiLangCancel": "Close without changing OCR language settings.",
+      "multiLangModeAuto": "Detect script automatically for Auto areas using your enabled OCR language packs.",
+      "multiLangModeCustom": "Use one or more chosen language packs or trained project fonts for every Auto area.",
+      "multiLangMoveUp": "Move this language earlier in recognition priority.",
+      "multiLangMoveDown": "Move this language later in recognition priority.",
+      "multiLangRemove": "Remove this language from the combination.",
+      "multiLangToggle": "Include or remove this language pack or trained font from the combination.",
+      "multiLangAlsoDefault": "Apply this same language combination as the Project Default for all Auto areas.",
+      "switchBaseLang": "Switch training to this base language while keeping your edited text lines.",
+      "reviewCombineArea": "Assign the combined language specification to the source area so both scripts are recognized together."
     }
   }
 }

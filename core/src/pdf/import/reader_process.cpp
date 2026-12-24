@@ -456,9 +456,14 @@ std::unique_ptr<ReaderProcess> ReaderProcess::start(const ReaderOptions& o, std:
         }
         if (pid == 0) {
 #ifdef __linux__
-            prctl(PR_SET_PDEATHSIG, SIGKILL);
-            if (getppid() != parent) {
-                _exit(1);
+            // Skip PR_SET_PDEATHSIG for persistent workers spawned from short-lived job threads;
+            // Linux fires PDEATHSIG on spawning-thread exit, so persistent workers rely on stdin
+            // EOF teardown (matching macOS) when the parent process exits.
+            if (!o.persistent_worker) {
+                prctl(PR_SET_PDEATHSIG, SIGKILL);
+                if (getppid() != parent) {
+                    _exit(1);
+                }
             }
             const std::size_t as_limit_mb =
                 o.ocr.enabled ? std::max<std::size_t>(o.max_memory_mb, 4096) : o.max_memory_mb;

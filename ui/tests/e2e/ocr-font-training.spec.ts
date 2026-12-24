@@ -523,4 +523,116 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('Multi-language Project Default and per-area picker recognize mixed Cyrillic heading and Latin Roman numeral I', async ({
+    core,
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-027-multilang-'));
+    try {
+      await core.rpc('settings.set', {
+        patch: { ocr: { folder: '', enabledLanguages: ['rus', 'eng'] } },
+      });
+      await core.openApp(page);
+
+      // Start a New Manual OCR Project and add the real mixed Cyrillic + Roman I PNG fixture.
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newOcrProject').click();
+      const addDialog = page.getByTestId('ocr-add-pages-dialog');
+      await expect(addDialog).toBeVisible({ timeout: 20_000 });
+      await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('heading-ru-roman-i.png')] });
+      await page.getByTestId('ocr-add-pages-choose-files').click();
+      await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
+      await page.getByTestId('ocr-add-pages-confirm').click();
+      await expect(addDialog).toBeHidden({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
+      await waitForPageImageLoaded(page);
+
+      // Draw ONE single text area covering both lines (Cyrillic heading + Latin Roman numeral I).
+      await drawTextArea(page, 0.02, 0.02, 0.98, 0.98);
+      await page.getByTestId('ocr-tb-tool-select').click();
+      await page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first().click();
+
+      // Step 1: Single-pack Russian alone misses Latin Roman numeral `I`.
+      await page.getByTestId('ocr-tb-area-lang').selectOption('rus');
+      await page.getByTestId('ocr-tb-area-recognize').click();
+      const verifyEditor = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
+      await expect(verifyEditor).toBeVisible({ timeout: 20_000 });
+      await expect
+        .poll(async () => (await verifyEditor.inputValue()).trim(), { timeout: 20_000 })
+        .toContain('ШЛЕЗВИГ');
+      expect(await verifyEditor.inputValue()).not.toMatch(/(^|\s)I(\s|$)/);
+
+      // Step 2: Set Project Default OCR Languages to `rus + eng` from the toolbar button.
+      await page.getByTestId('ocr-tb-project-languages').click();
+      const multiDlg = page.getByTestId('ocr-multilang-dialog');
+      await expect(multiDlg).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('ocr-multilang-mode-custom').check();
+      const rusOpt = page.getByTestId('ocr-multilang-opt-rus');
+      const engOpt = page.getByTestId('ocr-multilang-opt-eng');
+      if (!(await rusOpt.isChecked())) await rusOpt.check();
+      if (!(await engOpt.isChecked())) await engOpt.check();
+      const rusUp = page.getByTestId('ocr-multilang-up-rus');
+      if (await rusUp.isEnabled()) await rusUp.click();
+      await page.getByTestId('ocr-multilang-ok').click();
+      await expect(multiDlg).toBeHidden({ timeout: 10_000 });
+      await expect(page.getByTestId('ocr-tb-project-languages')).toHaveAttribute(
+        'data-project-default-lang',
+        'rus+eng',
+      );
+
+      // Step 3: Set area back to Auto (inherits `rus + eng`) and re-recognize -> BOTH scripts work!
+      await page.getByTestId('ocr-tb-area-lang').selectOption('auto');
+      await expect(page.locator('[data-testid^="ocr-area-lang-"]').first()).toContainText(
+        'Auto (rus + eng)',
+      );
+      await page.getByTestId('ocr-tb-area-recognize').click();
+      await expect
+        .poll(async () => (await verifyEditor.inputValue()).trim(), { timeout: 20_000 })
+        .toMatch(/ШЛЕЗВИГ[\s\S]*(^|\s)I(\s|$)/);
+
+      // Step 4: Choose "Multiple languages…" on the Verification Pane card dropdown, set explicit
+      // `rus+eng`, save as .fb2ocr v3, reopen, and verify both project default and area persist!
+      const verifyLang = page.locator('[data-testid^="ocr-verify-lang-"]').first();
+      await verifyLang.selectOption('__multi__');
+      await expect(multiDlg).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('ocr-multilang-ok').click();
+      await expect(multiDlg).toBeHidden({ timeout: 10_000 });
+      await expect(verifyLang).toHaveValue('rus+eng');
+
+      const v3Path = path.join(tmp, 'multilang-v3.fb2ocr');
+      await core.enqueueDialog('dialog.saveFile', { path: v3Path });
+      await page.getByTestId('ocr-tb-save').click();
+      await expect(page.getByTestId('ocr-tb-save')).toBeDisabled({ timeout: 15_000 });
+
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
+      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
+        timeout: 15_000,
+      });
+
+      await core.enqueueDialog('dialog.openFile', { paths: [v3Path] });
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-open').click();
+      await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId('ocr-tb-project-languages')).toHaveAttribute(
+        'data-project-default-lang',
+        'rus+eng',
+      );
+      await expect(page.locator('[data-testid^="ocr-verify-lang-"]').first()).toHaveValue(
+        'rus+eng',
+      );
+    } finally {
+      await core
+        .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
+        .catch(() => {});
+      await core.rpc('ocr.list').catch(() => {});
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

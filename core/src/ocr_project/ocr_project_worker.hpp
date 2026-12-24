@@ -119,7 +119,7 @@ public:
 
 private:
     WorkerStartResult start_locked(const std::optional<std::string>& password);
-    bool respawn_locked();
+    bool respawn_locked(const std::string& reason_override = {});
     nlohmann::json send_and_wait_locked(nlohmann::json payload, std::chrono::milliseconds timeout,
                                         bool& transport_failed);
 

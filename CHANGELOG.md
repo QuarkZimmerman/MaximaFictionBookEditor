@@ -8,6 +8,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 ### In short
 
 - Interactive OCR font training (full book and per-area additive) with bundled tessdata_best packs
+- Multi-language OCR areas and Project Default OCR Languages (combining packs and trained fonts)
 - Export and install trained fonts for reuse across books in other projects
 - Actionable offline prompts for missing, disabled, and external fast-only OCR language packs
 - Extended Scan Cleanup filters plus Global and Per-Project OCR word lists and substitution rules
@@ -36,8 +37,17 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     gentle step budget below `10` lines to reduce overfitting); adjust or add manual line crops,
     transcribe or correct lines (editing a line auto-confirms it immediately, with *Confirm All* for
     already-accurate lines and `Enter` to advance), and exclude or reorder lines while checking
-    per-line base-pack `unicharset` unsupported-character warnings (blocking launch with clear
-    diagnostics when no usable lines remain).
+    per-line base-pack `unicharset` unsupported-character warnings with one-click base-language
+    switching (preserving edited lines) and optional *Combine with this area's language* on apply
+    for mixed-script areas.
+  - **Multi-Language Areas & Project Default OCR Languages**: combine up to 4 installed language
+    packs and/or trained project fonts on a single text/notes area via *Multiple languages…* in the
+    area language picker, context menu, and Verification Pane (e.g., `rus + eng` or
+    `Russian Font 1 + eng` for Cyrillic books with Roman numerals or foreign phrases — no need to
+    split mixed-script lines into separate areas), and set a project-wide default language or
+    combination via *OCR -> Recognition -> Project OCR Languages…* or the OCR toolbar button
+    inherited by all `Auto` areas (persisted in `.fb2ocr` v3, with Global word lists and
+    substitution rules merged across all component languages).
   - **Verification Pane & Pages Sidebar Polish**: change any text/notes area's OCR language or
     project font directly from an inline theme-aware selector on each Verification Pane card, rename
     the left sidebar from *PDF Pages* to *Pages* to cover image/folder/ZIP imports, and select only

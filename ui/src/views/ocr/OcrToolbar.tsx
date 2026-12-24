@@ -18,6 +18,10 @@ import {
   hasAnyOcrAreas,
   hasRecognizableOcrAreas,
 } from '@/features/ocr/ocrSessionModel';
+import {
+  formatLanguageSpecDisplay,
+  resolveProjectDefaultLanguageSpec,
+} from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import { setPageSkewDeg } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
 
@@ -53,6 +57,10 @@ export function OcrToolbar() {
   const anyAreas = hasAnyOcrAreas(ocrState);
   const recognizableAreas = hasRecognizableOcrAreas(ocrState);
   const pageCleanupActive = hasActiveOcrCleanup(page?.cleanup);
+  const projectDefaultSpec = resolveProjectDefaultLanguageSpec(ocrState.project);
+  const projectDefaultLabel = projectDefaultSpec
+    ? formatLanguageSpecDisplay(ocrState.project, projectDefaultSpec).label
+    : t('ocrEditor.area.languageAuto');
 
   const clearTip = anyAreas
     ? t('tip.ocrEditor.clear')
@@ -241,6 +249,20 @@ export function OcrToolbar() {
       <div className="mfbe-ocr-tb-stage">
         <span className="mfbe-ocr-stage-caption">{t('ocrEditor.toolbar.groupRecognition')}</span>
         <div className="mfbe-ocr-tb-group">
+          <button
+            type="button"
+            className={`mfbe-ocr-tb-btn${projectDefaultSpec ? ' mfbe-ocr-tb-btn-active' : ''}`}
+            data-testid="ocr-tb-project-languages"
+            data-project-default-lang={projectDefaultSpec || 'auto'}
+            disabled={runLocked}
+            {...tip(t('tip.ocrTraining.projectLanguages'))}
+            onClick={() => void services.commands.execute('ocr.projectLanguages', ctx)}
+          >
+            <span>{t('ocrTraining.multiLang.toolbarButton', { value: projectDefaultLabel })}</span>
+            {projectDefaultSpec ? (
+              <span className="mfbe-ocr-status-dot" aria-hidden="true" />
+            ) : null}
+          </button>
           <button
             type="button"
             className="mfbe-ocr-tb-btn"

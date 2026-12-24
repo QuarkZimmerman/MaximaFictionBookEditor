@@ -182,6 +182,7 @@ struct OcrProjectDocument {
     std::string description_xml;
     std::vector<OcrProjectTrainedFont> trained_fonts;
     std::string default_trained_font_id;
+    std::string default_language;
     OcrProjectAccuracyConfig accuracy{};
 };
 

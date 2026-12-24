@@ -3181,6 +3181,7 @@ export interface OcrProjectDocument {
   descriptionXml: string;
   trainedFonts?: OcrProjectTrainedFont[];
   defaultTrainedFontId?: string;
+  defaultLanguage?: string;
   accuracy?: OcrProjectAccuracyConfig;
 }
 

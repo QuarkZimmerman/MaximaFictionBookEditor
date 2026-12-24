@@ -39,9 +39,13 @@ import {
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
-  getDefaultProjectTrainedFont,
+  formatLanguageSpecDisplay,
+  isMultiLanguageSpec,
+  MULTI_LANGUAGE_PICKER_VALUE,
+  parseLanguageTokens,
   projectFontLanguageCode,
   resolveAreaLanguageBadge,
+  resolveProjectDefaultLanguageSpec,
 } from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import {
   addAreaWithCoverGuard,
@@ -318,21 +322,53 @@ export function OcrPageView() {
         .sort((a, b) => a.displayName.localeCompare(b.displayName, i18n.language || 'en')),
     [i18n, installedCodeSet, knownPacks, t],
   );
-  const uninstalledCodeSet = useMemo(
-    () => new Set(uninstalledKnownPacks.map((kp) => kp.code)),
-    [uninstalledKnownPacks],
-  );
   const selectableProjectFonts = useMemo(
     () => (ocrState?.project.trainedFonts ?? []).filter((font) => font.hasModel),
     [ocrState?.project.trainedFonts],
   );
-  const defaultTrainedFont = useMemo(
-    () => getDefaultProjectTrainedFont(ocrState?.project),
+  const knownLangOptionValues = useMemo(
+    () =>
+      new Set<string>([
+        'auto',
+        ...selectableProjectFonts.map((font) => projectFontLanguageCode(font.id)),
+        ...installedPacks.map((pack) => pack.code),
+        ...uninstalledKnownPacks.map((kp) => kp.code),
+      ]),
+    [installedPacks, selectableProjectFonts, uninstalledKnownPacks],
+  );
+  const projectDefaultSpec = useMemo(
+    () => resolveProjectDefaultLanguageSpec(ocrState?.project),
     [ocrState?.project],
   );
-  const autoLanguageLabel = defaultTrainedFont
-    ? t('ocrTraining.area.languageAutoDefaultFont', { name: defaultTrainedFont.name })
-    : t('ocrEditor.area.languageAuto');
+  const autoLanguageLabel = useMemo(() => {
+    if (!projectDefaultSpec) return t('ocrEditor.area.languageAuto');
+    const formatted = formatLanguageSpecDisplay(ocrState?.project, projectDefaultSpec);
+    return t('ocrTraining.area.languageAutoDefaultFont', { name: formatted.label });
+  }, [ocrState?.project, projectDefaultSpec, t]);
+  const resolveSpecLangIssue = useCallback(
+    (areaLanguage: string): { kind: 'missing' | 'disabled'; code: string } | null => {
+      const effectiveSpec =
+        areaLanguage && areaLanguage !== 'auto' ? areaLanguage : projectDefaultSpec;
+      const tokens = parseLanguageTokens(effectiveSpec);
+      let disabledCode: string | null = null;
+      for (const tok of tokens) {
+        if (tok.startsWith('project:')) continue;
+        if (catalogLoaded && !installedCodeSet.has(tok)) {
+          return { kind: 'missing', code: tok };
+        }
+        if (
+          installedCodeSet.has(tok) &&
+          enabledCodeSet !== null &&
+          !enabledCodeSet.has(tok) &&
+          !disabledCode
+        ) {
+          disabledCode = tok;
+        }
+      }
+      return disabledCode ? { kind: 'disabled', code: disabledCode } : null;
+    },
+    [catalogLoaded, enabledCodeSet, installedCodeSet, projectDefaultSpec],
+  );
 
   const hasPage = page !== null;
   useEffect(() => {
@@ -806,6 +842,19 @@ export function OcrPageView() {
           enabled: !runLocked,
           run: () => setAreaLanguage(ctx, page.id, menuArea.id, 'auto'),
         },
+        {
+          id: 'multi',
+          label: t('ocrTraining.multiLang.pickerOption'),
+          checked: isMultiLanguageSpec(menuArea.language),
+          enabled: !runLocked,
+          run: () =>
+            void selectAreaLanguageWithPrompt(
+              ctx,
+              page.id,
+              menuArea.id,
+              MULTI_LANGUAGE_PICKER_VALUE,
+            ),
+        },
       ];
       if (selectableProjectFonts.length > 0) {
         langItems.push(
@@ -1071,14 +1120,12 @@ export function OcrPageView() {
     cover.pageId === page.id &&
     cover.areaId === selectedArea.id,
   );
-  const selectedLangUnknown = Boolean(
+  const selectedLangIsFallback = Boolean(
     selectedIsTextual &&
     selectedArea &&
     selectedArea.language !== '' &&
     selectedArea.language !== 'auto' &&
-    !selectedArea.language.startsWith('project:') &&
-    !installedCodeSet.has(selectedArea.language) &&
-    !uninstalledCodeSet.has(selectedArea.language),
+    !knownLangOptionValues.has(selectedArea.language),
   );
 
   const hintKey = !hasPageAreas
@@ -1480,6 +1527,9 @@ export function OcrPageView() {
                     }
                   >
                     <option value="auto">{autoLanguageLabel}</option>
+                    <option value={MULTI_LANGUAGE_PICKER_VALUE}>
+                      {t('ocrTraining.multiLang.pickerOption')}
+                    </option>
                     {selectableProjectFonts.length > 0 ? (
                       <optgroup
                         label={t('ocrTraining.picker.projectFontsGroup')}
@@ -1537,9 +1587,17 @@ export function OcrPageView() {
                         ))}
                       </optgroup>
                     ) : null}
-                    {selectedLangUnknown ? (
+                    {selectedLangIsFallback ? (
                       <option value={selectedArea.language}>
-                        {t('ocrEditor.area.languageMissing', { code: selectedArea.language })}
+                        {
+                          resolveAreaLanguageBadge(
+                            t,
+                            ocrState.project,
+                            selectedArea.language,
+                            resolveSpecLangIssue(selectedArea.language)?.kind ?? null,
+                            true,
+                          ).label
+                        }
                       </option>
                     ) : null}
                   </select>
@@ -1788,23 +1846,8 @@ export function OcrPageView() {
                       ? drag.preview
                       : area.rect;
                   const isTextual = area.type === 'text' || area.type === 'notes';
-                  const hasExplicitPack =
-                    isTextual &&
-                    area.language !== '' &&
-                    area.language !== 'auto' &&
-                    !area.language.startsWith('project:');
-                  const langMissing =
-                    hasExplicitPack && catalogLoaded && !installedCodeSet.has(area.language);
-                  const langDisabled =
-                    hasExplicitPack &&
-                    installedCodeSet.has(area.language) &&
-                    enabledCodeSet !== null &&
-                    !enabledCodeSet.has(area.language);
-                  const langIssueKind: 'missing' | 'disabled' | null = langMissing
-                    ? 'missing'
-                    : langDisabled
-                      ? 'disabled'
-                      : null;
+                  const langIssue = isTextual ? resolveSpecLangIssue(area.language) : null;
+                  const langIssueKind: 'missing' | 'disabled' | null = langIssue?.kind ?? null;
                   const langBadgeInfo = isTextual
                     ? resolveAreaLanguageBadge(
                         t,
@@ -1871,7 +1914,7 @@ export function OcrPageView() {
                               langIssueKind === 'missing'
                                 ? 'tip.ocrTraining.areaLangMissingWarning'
                                 : 'tip.ocrTraining.areaLangDisabledWarning',
-                              { code: area.language },
+                              { code: langIssue?.code ?? area.language },
                             )}
                           >
                             {t(

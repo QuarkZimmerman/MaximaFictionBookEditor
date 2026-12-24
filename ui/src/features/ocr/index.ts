@@ -929,6 +929,18 @@ export function registerOcrFeature(
         await mod.runGenerateFb2Command(ctx);
       },
     },
+    {
+      id: 'ocr.projectLanguages',
+      group: 'tools',
+      labelKey: 'menu.ocr.projectLanguages',
+      descriptionKey: 'tip.ocrTraining.projectLanguages',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openProjectLanguagesCommand(ctx);
+      },
+    },
     // Feature 027: Dedicated top-level Training menu commands (Manual OCR mode only)
     {
       id: 'ocr.trainFont',

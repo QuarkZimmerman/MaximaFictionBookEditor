@@ -620,6 +620,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
     std::map<std::string, fs::path> extracted_fonts;
     std::map<std::string, fs::path> extracted_training_lines;
     std::set<std::string> declared_font_entries;
+    std::map<std::string, fs::path> extracted_line_by_entry;
     for (const auto& font : parsed.project.trained_fonts) {
         if (font.has_model && !font.model_entry.empty()) {
             if (has_unsafe_entry_name(font.model_entry) ||
@@ -668,6 +669,11 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
                 return res;
             }
             declared_font_entries.insert(line.image_entry);
+            if (const auto shared_it = extracted_line_by_entry.find(line.image_entry);
+                shared_it != extracted_line_by_entry.end()) {
+                extracted_training_lines[font.id + "/" + line.id] = shared_it->second;
+                continue;
+            }
             const auto lit = by_name.find(line.image_entry);
             if (lit == by_name.end()) {
                 cleanup_extracted();
@@ -696,6 +702,7 @@ ArchiveOpenResult open_ocr_project_archive(const fs::path& archive_path,
                 res.error = magic_err;
                 return res;
             }
+            extracted_line_by_entry[line.image_entry] = dst_line;
             extracted_training_lines[font.id + "/" + line.id] = dst_line;
         }
     }
@@ -854,8 +861,11 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
     }
 
     // 3. Project trained fonts (DEFLATE with CRC-verified raw pass-through) and line PNGs (STORE).
+    // Deduplicate target ZIP entry names so shared line snapshots never produce duplicate records.
+    std::set<std::string> planned_font_entries;
     for (const auto& font : project.trained_fonts) {
-        if (font.has_model && !font.model_entry.empty()) {
+        if (font.has_model && !font.model_entry.empty() &&
+            planned_font_entries.insert(font.model_entry).second) {
             const fs::path disk = assets_root / platform::path_from_utf8(font.model_entry);
             std::error_code ec;
             const bool disk_exists = fs::is_regular_file(disk, ec);
@@ -890,6 +900,9 @@ bool save_ocr_project_archive(const fs::path& target_path, const OcrProjectDocum
         }
 
         for (const auto& line : font.samples) {
+            if (!planned_font_entries.insert(line.image_entry).second) {
+                continue;
+            }
             const fs::path disk = assets_root / platform::path_from_utf8(line.image_entry);
             std::error_code ec;
             const bool disk_exists = fs::is_regular_file(disk, ec);

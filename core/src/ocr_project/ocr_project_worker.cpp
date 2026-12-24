@@ -310,6 +310,7 @@ WorkerStartResult OcrInteractiveWorker::start_locked(const std::optional<std::st
     opts.ocr = ocr_options_;
     opts.ocr.enabled = true;
     opts.extra_args = {pdf_path_.empty() ? "--interactive-pages" : "--interactive"};
+    opts.persistent_worker = true;
 
     std::string start_err;
     proc_ = pdf_import::ReaderProcess::start(opts, start_err);
@@ -422,11 +423,13 @@ WorkerStartResult OcrInteractiveWorker::start_locked(const std::optional<std::st
     }
 }
 
-bool OcrInteractiveWorker::respawn_locked() {
+bool OcrInteractiveWorker::respawn_locked(const std::string& reason_override) {
     if (stopped_) {
         return false;
     }
-    const std::string reason = proc_ ? reader_end_name(proc_->end()) : "notRunning";
+    const std::string reason = !reason_override.empty()
+                                   ? reason_override
+                                   : (proc_ ? reader_end_name(proc_->end()) : "notRunning");
     log::warning("core", "ocr.workerRestarted",
                  "Interactive PDF OCR worker ended unexpectedly; respawning",
                  log::extras({{"reason", reason}}));
@@ -502,12 +505,13 @@ json OcrInteractiveWorker::request(json payload, std::chrono::milliseconds timeo
     if (!transport_failed) {
         return reply;
     }
-    // Tear down failed worker cleanly and respawn once.
+    // Capture failure reason before killing/resetting proc_ so respawn logs reflect the real cause.
+    const std::string fail_reason = proc_ ? reader_end_name(proc_->end()) : "notRunning";
     if (proc_) {
         proc_->kill();
         proc_.reset();
     }
-    if (!respawn_locked() || !allow_retry) {
+    if (!respawn_locked(fail_reason) || !allow_retry) {
         return reply;
     }
     transport_failed = false;

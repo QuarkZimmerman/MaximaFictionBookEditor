@@ -23,6 +23,7 @@ import {
   countAreasUsingProjectFont,
   countConfirmedTrainingLines,
   formatCerPercent,
+  isProjectFontInDefault,
   validateProjectFontName,
 } from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import { useAppState } from '@/model/store';
@@ -37,7 +38,7 @@ export interface OcrTrainedFontsWorkspaceActions {
     baseLanguage: string;
   }) => Promise<OcrProjectTrainedFont | null>;
   renameFont: (fontId: string, newName: string) => boolean;
-  setDefaultFont: (fontId: string | null) => boolean;
+  setDefaultFont: (fontId: string | null, clearFontId?: string) => boolean;
   deleteFont: (fontId: string) => boolean;
   exportFont: (font: OcrProjectTrainedFont) => Promise<{ path: string; sizeBytes: number } | null>;
   installFont: (
@@ -74,7 +75,6 @@ export function OcrTrainedFontsDialog({ ctx, workspace, onResolve }: OcrTrainedF
 
   const project = ocrState?.project ?? null;
   const trainedFonts = useMemo(() => project?.trainedFonts ?? [], [project?.trainedFonts]);
-  const defaultFontId = project?.defaultTrainedFontId ?? '';
 
   const trainablePacks = useMemo(
     () => installedPacks.filter((pack) => isPackTrainable(pack)),
@@ -115,7 +115,7 @@ export function OcrTrainedFontsDialog({ ctx, workspace, onResolve }: OcrTrainedF
     [selectedId, trainedFonts],
   );
   const isSelectedDefault = Boolean(
-    selectedFont && selectedFont.hasModel && defaultFontId === selectedFont.id,
+    selectedFont && isProjectFontInDefault(project, selectedFont.id),
   );
   const createNameError = validateProjectFontName(newName, trainedFonts);
 
@@ -176,7 +176,7 @@ export function OcrTrainedFontsDialog({ ctx, workspace, onResolve }: OcrTrainedF
     if (!selectedFont || busy) return;
     setErrorText(null);
     if (isSelectedDefault) {
-      workspace.setDefaultFont(null);
+      workspace.setDefaultFont(null, selectedFont.id);
     } else if (selectedFont.hasModel) {
       workspace.setDefaultFont(selectedFont.id);
     }
@@ -388,7 +388,7 @@ export function OcrTrainedFontsDialog({ ctx, workspace, onResolve }: OcrTrainedF
           ) : (
             trainedFonts.map((font) => {
               const isSelected = selectedFont?.id === font.id;
-              const isDefault = font.hasModel && defaultFontId === font.id;
+              const isDefault = isProjectFontInDefault(project, font.id);
               const confirmedLines = countConfirmedTrainingLines(font.samples);
               const assignedAreas = project ? countAreasUsingProjectFont(project, font.id) : 0;
               return (

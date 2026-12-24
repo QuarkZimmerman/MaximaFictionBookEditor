@@ -52,6 +52,24 @@ bool code_matches_scope(std::string_view code, std::string_view scope) {
     return false;
 }
 
+bool spec_matches_scope(std::string_view spec, std::string_view scope) {
+    std::size_t start = 0;
+    while (start <= spec.size()) {
+        const std::size_t plus = spec.find('+', start);
+        const std::string_view part =
+            plus == std::string_view::npos ? spec.substr(start) : spec.substr(start, plus - start);
+        const std::string tok = lower_ascii(trim_copy(part));
+        if (!tok.empty() && code_matches_scope(tok, scope)) {
+            return true;
+        }
+        if (plus == std::string_view::npos) {
+            break;
+        }
+        start = plus + 1;
+    }
+    return false;
+}
+
 bool language_matches_scope(std::string_view scope, std::string_view active_language,
                             std::string_view base_language) {
     const std::string sc = lower_ascii(trim_copy(scope));
@@ -63,10 +81,10 @@ bool language_matches_scope(std::string_view scope, std::string_view active_lang
     if (act.empty() && base.empty()) {
         return true;
     }
-    if (!act.empty() && code_matches_scope(act, sc)) {
+    if (!act.empty() && spec_matches_scope(act, sc)) {
         return true;
     }
-    if (!base.empty() && code_matches_scope(base, sc)) {
+    if (!base.empty() && spec_matches_scope(base, sc)) {
         return true;
     }
     return false;

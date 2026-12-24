@@ -810,6 +810,7 @@ json to_json(const OcrProjectDocument& doc) {
                 {"descriptionXml", doc.description_xml},
                 {"trainedFonts", std::move(trained_fonts)},
                 {"defaultTrainedFontId", doc.default_trained_font_id},
+                {"defaultLanguage", doc.default_language},
                 {"accuracy", to_json(doc.accuracy)}};
 }
 
@@ -855,6 +856,7 @@ OcrProjectDocument project_from_json(const json& j) {
         }
     }
     doc.default_trained_font_id = trim_copy(j.value("defaultTrainedFontId", std::string{}));
+    doc.default_language = trim_copy(j.value("defaultLanguage", std::string{}));
     if (j.contains("accuracy") && j["accuracy"].is_object()) {
         doc.accuracy = project_accuracy_from_json(j["accuracy"]);
     }
@@ -1078,6 +1080,7 @@ void normalize_project(OcrProjectDocument& doc) {
 
     // Normalize project trained fonts, default font binding, and accuracy profile (schema v3).
     std::set<std::string> used_font_ids;
+    std::set<std::string> used_model_entries;
     std::set<std::string> fonts_with_models;
     std::map<std::string, std::string> font_base_by_id;
     for (auto& font : doc.trained_fonts) {
@@ -1094,8 +1097,14 @@ void normalize_project(OcrProjectDocument& doc) {
         font_base_by_id[font.id] = font.base_language;
         if (font.has_model) {
             if (!is_safe_archive_entry(font.model_entry) ||
-                font.model_entry.rfind("fonts/", 0) != 0) {
-                font.model_entry = "fonts/" + font.id + ".traineddata";
+                font.model_entry.rfind("fonts/", 0) != 0 ||
+                !used_model_entries.insert(font.model_entry).second) {
+                std::string cand = "fonts/" + font.id + ".traineddata";
+                int suffix = 2;
+                while (!used_model_entries.insert(cand).second) {
+                    cand = "fonts/" + font.id + "_" + std::to_string(suffix++) + ".traineddata";
+                }
+                font.model_entry = std::move(cand);
             }
             fonts_with_models.insert(font.id);
         } else {
@@ -1156,16 +1165,56 @@ void normalize_project(OcrProjectDocument& doc) {
         !fonts_with_models.contains(doc.default_trained_font_id)) {
         doc.default_trained_font_id.clear();
     }
+    auto normalize_lang_spec = [&](std::string_view raw,
+                                   const std::string& empty_fallback) -> std::string {
+        constexpr std::size_t kMaxTokens = 4;
+        std::vector<std::string> out_tokens;
+        std::set<std::string> seen;
+        std::size_t start = 0;
+        while (start <= raw.size() && out_tokens.size() < kMaxTokens) {
+            const std::size_t plus = raw.find('+', start);
+            const std::string_view part = plus == std::string_view::npos
+                                              ? raw.substr(start)
+                                              : raw.substr(start, plus - start);
+            std::string tok = trim_copy(part);
+            if (!tok.empty() && tok != "auto") {
+                if (tok.rfind("project:", 0) == 0) {
+                    const std::string fid = trim_copy(tok.substr(8));
+                    if (fonts_with_models.contains(fid)) {
+                        tok = "project:" + fid;
+                    } else {
+                        const auto bit = font_base_by_id.find(fid);
+                        tok = (bit != font_base_by_id.end() && !bit->second.empty())
+                                  ? bit->second
+                                  : std::string{};
+                    }
+                }
+                if (!tok.empty() && seen.insert(tok).second) {
+                    out_tokens.push_back(std::move(tok));
+                }
+            }
+            if (plus == std::string_view::npos) {
+                break;
+            }
+            start = plus + 1;
+        }
+        if (out_tokens.empty()) {
+            return empty_fallback;
+        }
+        std::string joined;
+        for (std::size_t i = 0; i < out_tokens.size(); ++i) {
+            if (i > 0) {
+                joined.push_back('+');
+            }
+            joined += out_tokens[i];
+        }
+        return joined;
+    };
+    doc.default_language = normalize_lang_spec(doc.default_language, std::string{});
     for (auto& page : doc.pages) {
         for (auto& a : page.areas) {
-            if (a.language.rfind("project:", 0) == 0) {
-                const std::string fid = a.language.substr(8);
-                if (!fonts_with_models.contains(fid)) {
-                    const auto bit = font_base_by_id.find(fid);
-                    a.language = (bit != font_base_by_id.end() && !bit->second.empty())
-                                     ? bit->second
-                                     : std::string("auto");
-                }
+            if (a.type == "text" || a.type == "notes") {
+                a.language = normalize_lang_spec(a.language, std::string("auto"));
             }
         }
     }

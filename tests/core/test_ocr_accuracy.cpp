@@ -173,6 +173,17 @@ TEST_CASE(
     const auto eff_dot = resolve_effective_accuracy(global_cfg, project_cfg, "rus.vintage", "");
     REQUIRE(eff_dot.words.size() == 3);
     REQUIRE(eff_dot.rules.size() == 2);
+
+    // T083: Multi-language specs merge language-scoped global words and rules across all tokens.
+    const auto eff_multi = resolve_effective_accuracy(global_cfg, project_cfg, "rus+eng", "rus+eng");
+    REQUIRE(eff_multi.words.size() == 4);
+    CHECK(std::find(eff_multi.words.begin(), eff_multi.words.end(), "РусскоеСлово") !=
+          eff_multi.words.end());
+    CHECK(std::find(eff_multi.words.begin(), eff_multi.words.end(), "EnglishOnlyWord") !=
+          eff_multi.words.end());
+    REQUIRE(eff_multi.rules.size() == 3);
+    CHECK(eff_multi.rules[1].id == "g_rus_only");
+    CHECK(eff_multi.rules[2].id == "g_eng_only");
 }
 
 TEST_CASE("OcrAccuracyStore validates PCRE2 rules before saving and persists atomically",

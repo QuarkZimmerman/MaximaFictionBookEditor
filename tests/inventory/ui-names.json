@@ -445,6 +445,11 @@
       "tooltip": "Project Word List and Substitution Rules…",
       "description": "Configure custom vocabulary words and deterministic post-OCR substitution rules for this project."
     },
+    "ocr.projectLanguages": {
+      "label": "Project OCR &Languages...",
+      "tooltip": "Project OCR Languages...",
+      "description": "Set the default OCR language or multi-language combination inherited by all Auto areas in this project."
+    },
     "ocr.reRecognizeArea": {
       "label": "Re-recognize Ar&ea",
       "tooltip": "Re-recognize Area",
@@ -1447,6 +1452,11 @@
       "tooltip": "Словарь и правила замен проекта…",
       "description": "Настроить словарь терминов и правила автозамены после распознавания для текущего проекта."
     },
+    "ocr.projectLanguages": {
+      "label": "&Языки распознавания проекта...",
+      "tooltip": "Языки распознавания проекта...",
+      "description": "Задать язык OCR по умолчанию или комбинацию нескольких языков для всех областей «Авто» этого проекта."
+    },
     "ocr.reRecognizeArea": {
       "label": "Повторно распо&знать область",
       "tooltip": "Повторно распознать область",
@@ -2448,6 +2458,11 @@
       "label": "&Словник і правила замін проєкту…",
       "tooltip": "Словник і правила замін проєкту…",
       "description": "Налаштувати словник термінів і правила автозаміни після розпізнавання для поточного проєкту."
+    },
+    "ocr.projectLanguages": {
+      "label": "&Мови розпізнавання проєкту...",
+      "tooltip": "Мови розпізнавання проєкту...",
+      "description": "Задати мову OCR за замовчуванням або комбінацію кількох мов для всіх областей «Авто» цього проєкту."
     },
     "ocr.reRecognizeArea": {
       "label": "П&ерерозпізнати область",

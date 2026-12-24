@@ -8,7 +8,7 @@
     },
     "view": {
       "page": "&Page",
-      "ocrPages": "PDF Pa&ges"
+      "ocrPages": "Pa&ges"
     },
     "ocr": {
       "caption": "&OCR",
@@ -29,6 +29,7 @@
       "reRecognizeArea": "Re-recognize Ar&ea",
       "extractEmbeddedText": "E&xtract Embedded Text",
       "recognizeScope": "Recognize &Pages...",
+      "projectLanguages": "Project OCR &Languages...",
       "saveTemplate": "Save Page as Te&mplate...",
       "manageTemplates": "Manage / App&ly Templates...",
       "clearAreas": "&Clear Areas...",

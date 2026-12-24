@@ -33,6 +33,11 @@ import {
   type OcrLanguagePackDialogOutcome,
   type OcrLanguagePackDialogProps,
 } from './OcrLanguagePackDialog';
+import {
+  OcrMultiLanguageDialog,
+  type OcrMultiLanguageDialogProps,
+  type OcrMultiLanguageDialogResult,
+} from './OcrMultiLanguageDialog';
 import { OcrScanCleanupPopover, type OcrScanCleanupPopoverProps } from './OcrScanCleanupPopover';
 import {
   OcrScopeDialog,
@@ -106,6 +111,16 @@ export function showOcrLanguagePackDialog(
 ): Promise<OcrLanguagePackDialogOutcome> {
   return dialogs.openCustom<OcrLanguagePackDialogOutcome>((close) =>
     createElement(OcrLanguagePackDialog, { ...props, onResolve: close }),
+  );
+}
+
+/** Opens the multi-language / project default OCR languages picker dialog (feature 027 T072). */
+export function showOcrMultiLanguageDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrMultiLanguageDialogProps, 'onResolve'>,
+): Promise<OcrMultiLanguageDialogResult | null> {
+  return dialogs.openCustom<OcrMultiLanguageDialogResult | null>((close) =>
+    createElement(OcrMultiLanguageDialog, { ...props, onResolve: close }),
   );
 }
 

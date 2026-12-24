@@ -69,6 +69,7 @@ import {
   showOcrFontTrainingDialog,
   showOcrGenerateFb2Dialog,
   showOcrLanguagePackDialog,
+  showOcrMultiLanguageDialog,
   showOcrScopeDialog,
   showOcrTemplatesDialog,
   showOcrTrainedFontsDialog,
@@ -122,9 +123,17 @@ import {
   rotateArea90Cw,
 } from './ocrAreaGeometry';
 import {
+  combineLanguageTokens,
+  formatLanguageSpec,
   generateProjectFontId,
+  isMultiLanguageSpec,
   isValidPackCode,
+  MULTI_LANGUAGE_PICKER_VALUE,
+  parseLanguageTokens,
+  parseProjectFontId,
   projectFontLanguageCode,
+  replaceProjectFontTokenInSpec,
+  resolveProjectDefaultLanguageSpec,
   sanitizeTrainedPackCode,
   validateProjectFontName,
 } from './ocrFontTrainingHelpers';
@@ -3414,37 +3423,131 @@ export async function promptLanguagePackIssue(
 }
 
 /**
- * Verifies that an area language selected in a Manual OCR picker is installed and enabled.
- * Prompts via `OcrLanguagePackDialog` when missing or disabled; returns `true` iff ready.
+ * Verifies that every pack in an area or project language specification (single pack or
+ * `+`-separated multi-language spec) is installed and enabled. Prompts via `OcrLanguagePackDialog`
+ * when any component pack is missing or disabled; returns `true` iff all packs are ready.
  */
 export async function ensureAreaLanguageReady(ctx: CommandContext, code: string): Promise<boolean> {
-  const normalized = code.trim() || 'auto';
-  if (normalized === 'auto' || normalized.startsWith('project:')) return true;
-  const catalog = await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
-  const installed = catalog.loaded ? catalog.packs.some((p) => p.code === normalized) : true;
-  if (!installed) {
-    const outcome = await promptLanguagePackIssue(ctx, {
-      mode: 'missing',
-      code: normalized,
-      source: 'explicit',
-    });
-    return outcome === 'imported' || outcome === 'recheckOk' || outcome === 'enabled';
-  }
-  const enabledList = ctx.store.getState().settings?.ocr?.enabledLanguages;
-  if (enabledList && !enabledList.includes(normalized)) {
-    const outcome = await promptLanguagePackIssue(ctx, {
-      mode: 'disabled',
-      code: normalized,
-      source: 'explicit',
-    });
-    return outcome === 'enabled' || outcome === 'imported' || outcome === 'recheckOk';
+  const tokens = parseLanguageTokens(code);
+  if (tokens.length === 0) return true;
+  let catalog = await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  for (const tok of tokens) {
+    if (tok.startsWith('project:')) continue;
+    const installed = catalog.loaded ? catalog.packs.some((p) => p.code === tok) : true;
+    if (!installed) {
+      const outcome = await promptLanguagePackIssue(ctx, {
+        mode: 'missing',
+        code: tok,
+        source: 'explicit',
+      });
+      if (outcome !== 'imported' && outcome !== 'recheckOk' && outcome !== 'enabled') {
+        return false;
+      }
+      catalog = await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+      continue;
+    }
+    const enabledList = ctx.store.getState().settings?.ocr?.enabledLanguages;
+    if (enabledList && !enabledList.includes(tok)) {
+      const outcome = await promptLanguagePackIssue(ctx, {
+        mode: 'disabled',
+        code: tok,
+        source: 'explicit',
+      });
+      if (outcome !== 'enabled' && outcome !== 'imported' && outcome !== 'recheckOk') {
+        return false;
+      }
+    }
   }
   return true;
 }
 
 /**
- * Assigns `language` to `(pageId, areaId)` only after confirming it is installed and enabled,
- * leaving the previous area language untouched if the user cancels the language pack prompt.
+ * Sets or clears `project.defaultLanguage` (`T072`), inherited by all `Auto` areas while strictly
+ * preserving every area's existing recognized text.
+ */
+export function setProjectDefaultLanguage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  languageSpec: string,
+): boolean {
+  const normalized = formatLanguageSpec(parseLanguageTokens(languageSpec), '');
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const currentSpec = resolveProjectDefaultLanguageSpec(project);
+      if (normalized === currentSpec && (project.defaultLanguage ?? '') === normalized) {
+        return null;
+      }
+      const singleFontId = parseProjectFontId(normalized);
+      let nextDefaultTrainedFontId = '';
+      if (singleFontId) {
+        const font = (project.trainedFonts ?? []).find((f) => f.id === singleFontId);
+        if (font?.hasModel) {
+          nextDefaultTrainedFontId = singleFontId;
+        }
+      }
+      return {
+        ...project,
+        defaultLanguage: normalized,
+        defaultTrainedFontId: nextDefaultTrainedFontId,
+      };
+    },
+    { label: ctx.t('ocrTraining.multiLang.projectTitle') },
+  );
+}
+
+/** Opens the Project Default OCR Languages dialog (`OCR -> Recognition -> Project OCR Languages...`). */
+export async function openProjectLanguagesCommand(ctx: CommandContext): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  const initialSpec = resolveProjectDefaultLanguageSpec(ocr.project);
+  const picked = await showOcrMultiLanguageDialog(ctx.dialogs, {
+    ctx,
+    mode: 'project',
+    initialSpec,
+  });
+  if (!picked) return false;
+  if (picked.languageSpec) {
+    const ready = await ensureAreaLanguageReady(ctx, picked.languageSpec);
+    if (!ready) return false;
+  }
+  return setProjectDefaultLanguage(ctx, picked.languageSpec);
+}
+
+/** Opens the per-area Multi-Language picker dialog for `(pageId, areaId)`. */
+export async function openAreaMultiLanguageDialog(
+  ctx: CommandContext,
+  pageId: string,
+  areaId: string,
+): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  const page = ocr.project.pages.find((p) => p.id === pageId);
+  const area = page?.areas.find((a) => a.id === areaId);
+  if (!area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  const currentTokens = parseLanguageTokens(area.language);
+  const initialSpec =
+    currentTokens.length > 0 ? area.language : resolveProjectDefaultLanguageSpec(ocr.project);
+  const picked = await showOcrMultiLanguageDialog(ctx.dialogs, {
+    ctx,
+    mode: 'area',
+    initialSpec,
+  });
+  if (!picked || !picked.languageSpec) return false;
+  const ready = await ensureAreaLanguageReady(ctx, picked.languageSpec);
+  if (!ready) return false;
+  setAreaLanguage(ctx, pageId, areaId, picked.languageSpec);
+  if (picked.alsoSetProjectDefault) {
+    setProjectDefaultLanguage(ctx, picked.languageSpec);
+  }
+  return true;
+}
+
+/**
+ * Assigns `language` to `(pageId, areaId)` only after confirming all packs are installed and
+ * enabled, leaving the previous area language untouched if the user cancels the prompt.
+ * Selecting `MULTI_LANGUAGE_PICKER_VALUE` (`__multi__`) opens the Multi-Language picker dialog.
  */
 export async function selectAreaLanguageWithPrompt(
   ctx: CommandContext,
@@ -3452,6 +3555,9 @@ export async function selectAreaLanguageWithPrompt(
   areaId: string,
   language: string,
 ): Promise<boolean> {
+  if (language === MULTI_LANGUAGE_PICKER_VALUE) {
+    return openAreaMultiLanguageDialog(ctx, pageId, areaId);
+  }
   const ready = await ensureAreaLanguageReady(ctx, language);
   if (!ready) return false;
   setAreaLanguage(ctx, pageId, areaId, language);
@@ -3748,9 +3854,17 @@ export async function recognizePages(
       const uncompletedTargets = targets.filter(
         (target) => !completedTargetKeys.has(`${target.pageId}:${target.areaId}`),
       );
+      const latestProject = ctx.store.getState().ocrState?.project ?? ocr.project;
+      const projectDefSpec = resolveProjectDefaultLanguageSpec(latestProject);
       const hasUnskippedRemaining = uncompletedTargets.some((target) => {
-        const lang = targetLanguageByKey.get(`${target.pageId}:${target.areaId}`) ?? '';
-        return !lang || lang === 'auto' || !skipLanguageCodes.includes(lang);
+        const rawLang = targetLanguageByKey.get(`${target.pageId}:${target.areaId}`) ?? '';
+        const effectiveSpec = rawLang && rawLang !== 'auto' ? rawLang : projectDefSpec;
+        if (!effectiveSpec || effectiveSpec === 'auto') return true;
+        const tokens = parseLanguageTokens(effectiveSpec);
+        if (tokens.length === 0) return true;
+        return !tokens.some(
+          (tok) => !tok.startsWith('project:') && skipLanguageCodes.includes(tok),
+        );
       });
       if (!hasUnskippedRemaining) break;
 
@@ -5071,20 +5185,49 @@ export function renameProjectTrainedFont(
 export function setProjectDefaultTrainedFont(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   fontId: string | null,
+  clearFontId?: string,
 ): boolean {
   return commitProjectEdit(
     ctx,
     (project) => {
       const nextId = fontId ?? '';
       const currentId = project.defaultTrainedFontId ?? '';
-      if (nextId === currentId) return null;
+      const currentDefLang = project.defaultLanguage ?? '';
       if (nextId) {
         const font = (project.trainedFonts ?? []).find((f) => f.id === nextId);
         if (!font || !font.hasModel) return null;
+        // Preserve secondary languages when upgrading an existing multi-language project default
+        // (e.g., `rus+eng` or `project:pf_old+eng` -> `project:<fontId>+eng`); otherwise clear
+        // single-language `defaultLanguage` so `defaultTrainedFontId` takes effect cleanly.
+        const nextDefLang = isMultiLanguageSpec(currentDefLang)
+          ? combineLanguageTokens(currentDefLang, projectFontLanguageCode(nextId), project)
+          : '';
+        if (nextId === currentId && nextDefLang === currentDefLang) return null;
+        return {
+          ...project,
+          defaultTrainedFontId: nextId,
+          defaultLanguage: nextDefLang,
+        };
       }
+      const targetClearId = clearFontId || currentId;
+      const prevFont = (project.trainedFonts ?? []).find((f) => f.id === targetClearId);
+      const nextDefLang =
+        targetClearId && isMultiLanguageSpec(currentDefLang)
+          ? replaceProjectFontTokenInSpec(
+              currentDefLang,
+              targetClearId,
+              prevFont?.baseLanguage ?? null,
+              '',
+            )
+          : targetClearId && currentDefLang === projectFontLanguageCode(targetClearId)
+            ? ''
+            : currentDefLang;
+      const nextDefaultId = !targetClearId || currentId === targetClearId ? '' : currentId;
+      if (nextDefaultId === currentId && nextDefLang === currentDefLang) return null;
       return {
         ...project,
-        defaultTrainedFontId: nextId,
+        defaultTrainedFontId: nextDefaultId,
+        defaultLanguage: nextDefLang,
       };
     },
     {
@@ -5097,8 +5240,8 @@ export function setProjectDefaultTrainedFont(
 
 /**
  * Deletes a project trained font (`FR-009`), clearing `defaultTrainedFontId` if matching and
- * reassigning any area using `project:<fontId>` back to `font.baseLanguage` while strictly
- * preserving `area.recognition` intact.
+ * replacing `project:<fontId>` inside any single or multi-language area / project default spec
+ * back to `font.baseLanguage` while strictly preserving `area.recognition` intact.
  */
 export function deleteProjectTrainedFont(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
@@ -5114,18 +5257,30 @@ export function deleteProjectTrainedFont(
       const pages = project.pages.map((page) => {
         let changed = false;
         const areas = page.areas.map((area) => {
-          if (area.language !== targetRef) return area;
+          if (!parseLanguageTokens(area.language).includes(targetRef)) return area;
           changed = true;
-          return { ...area, language: target.baseLanguage };
+          return {
+            ...area,
+            language: replaceProjectFontTokenInSpec(
+              area.language,
+              fontId,
+              target.baseLanguage,
+              'auto',
+            ),
+          };
         });
         return changed ? { ...page, areas } : page;
       });
+      const nextDefaultLanguage = parseLanguageTokens(project.defaultLanguage).includes(targetRef)
+        ? replaceProjectFontTokenInSpec(project.defaultLanguage, fontId, target.baseLanguage, '')
+        : (project.defaultLanguage ?? '');
       return {
         ...project,
         pages,
         trainedFonts: fonts.filter((f) => f.id !== fontId),
         defaultTrainedFontId:
           project.defaultTrainedFontId === fontId ? '' : (project.defaultTrainedFontId ?? ''),
+        defaultLanguage: nextDefaultLanguage,
       };
     },
     { label: ctx.t('ocrTraining.manager.deleteCaption') },
@@ -5400,6 +5555,7 @@ export function createOcrFontTrainingWorkspaceActions(
     updateFontSamples: (fontId, updater, opts) =>
       updateProjectFontSamples(ctx, fontId, updater, opts),
     applyTrainedFont: (params) => applyTrainedFontIteration(ctx, params),
+    setAreaLanguage: (pageId, areaId, language) => setAreaLanguage(ctx, pageId, areaId, language),
     exportFont: (font) => exportProjectTrainedFont(ctx, font),
     installFont: (font) => promptAndInstallProjectTrainedFont(ctx, font),
   };
@@ -5412,7 +5568,7 @@ export function createOcrTrainedFontsWorkspaceActions(
   return {
     createFont: (params) => createProjectTrainedFont(ctx, params),
     renameFont: (fontId, newName) => renameProjectTrainedFont(ctx, fontId, newName),
-    setDefaultFont: (fontId) => setProjectDefaultTrainedFont(ctx, fontId),
+    setDefaultFont: (fontId, clearFontId) => setProjectDefaultTrainedFont(ctx, fontId, clearFontId),
     deleteFont: (fontId) => deleteProjectTrainedFont(ctx, fontId),
     exportFont: (font) => exportProjectTrainedFont(ctx, font),
     installFont: (font) => promptAndInstallProjectTrainedFont(ctx, font),

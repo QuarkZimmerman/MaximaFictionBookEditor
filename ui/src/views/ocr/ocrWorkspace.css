@@ -2123,6 +2123,11 @@
 }
 
 .mfbe-ocr-training-line-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 4px 8px;
   border-radius: 4px;
   border: 1px solid var(--mfbe-desc-badge-warn-fg);
@@ -2130,6 +2135,14 @@
   color: var(--mfbe-desc-badge-warn-fg);
   font-size: 11.5px;
   line-height: 1.35;
+}
+
+.mfbe-ocr-training-warning-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .mfbe-ocr-training-crop-editor {
@@ -2592,4 +2605,123 @@
 .mfbe-ocr-training-area-focus-title {
   font-size: 12.5px;
   font-weight: 600;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Feature 027 (Phase 12): Multi-Language & Project Default OCR Languages   */
+/* ------------------------------------------------------------------------ */
+
+.mfbe-ocr-multilang-dialog {
+  width: min(560px, 92vw);
+  max-width: 92vw;
+}
+
+.mfbe-ocr-multilang-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(72vh, 580px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mfbe-ocr-multilang-lead {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mfbe-color-fg-muted);
+}
+
+.mfbe-ocr-multilang-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 4px;
+  background: var(--mfbe-color-chrome-bg);
+}
+
+.mfbe-ocr-multilang-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mfbe-color-fg-muted);
+}
+
+.mfbe-ocr-multilang-empty {
+  font-size: 12px;
+  color: var(--mfbe-color-fg-muted);
+}
+
+.mfbe-ocr-multilang-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mfbe-ocr-multilang-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--mfbe-color-border);
+  border-radius: 4px;
+  background: var(--mfbe-color-bg);
+  color: var(--mfbe-color-fg);
+  font-size: 12.5px;
+}
+
+.mfbe-ocr-multilang-chip-role {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.14));
+  color: var(--mfbe-color-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mfbe-ocr-multilang-chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mfbe-ocr-multilang-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 4px;
+  background: var(--mfbe-color-bg);
+}
+
+.mfbe-ocr-multilang-groups-disabled {
+  opacity: 0.5;
+}
+
+.mfbe-ocr-multilang-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mfbe-ocr-multilang-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--mfbe-color-fg);
+  cursor: pointer;
+}
+
+.mfbe-ocr-multilang-also-default {
+  padding-top: 4px;
+  border-top: 1px solid var(--mfbe-color-border);
 }

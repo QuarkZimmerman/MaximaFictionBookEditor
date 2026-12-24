@@ -19,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1066,4 +1067,596 @@ TEST_CASE(
     CHECK(train_mixed["result"].value("stepsRun", 0) >= 1);
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
+}
+
+TEST_CASE("Multi-language areas and project defaultLanguage recognize mixed Cyrillic + Roman I",
+          "[ocr][font-training][multi-lang][rpc][027]") {
+    FontTrainingRpcFixture fx;
+    REQUIRE(fx.call("settings.set",
+                    {{"patch", {{"ocr", {{"enabledLanguages", json::array({"rus", "eng"})}}}}}})
+                .contains("result"));
+
+    // 1. XML v3 & normalize_project round-trip for `defaultLanguage` and multi-language areas,
+    //    including safe per-token fallback when a referenced trained font is removed.
+    {
+        ocr_project::OcrProjectDocument doc;
+        doc.schema_version = ocr_project::kProjectSchemaVersion;
+        doc.source_file_name = "mixed.png";
+        doc.default_language = "project:pf_ru1 + eng + eng";
+        ocr_project::OcrProjectTrainedFont ru_font;
+        ru_font.id = "pf_ru1";
+        ru_font.name = "Vintage Cyrillic";
+        ru_font.base_language = "rus";
+        ru_font.has_model = true;
+        ru_font.model_entry = "fonts/pf_ru1.traineddata";
+        doc.trained_fonts.push_back(ru_font);
+
+        ocr_project::OcrLogicalPage pg;
+        pg.id = "p1";
+        pg.image_entry = "pages/p1.png";
+        pg.width_px = 800;
+        pg.height_px = 200;
+        ocr_project::OcrPageArea area;
+        area.id = "a1";
+        area.type = "text";
+        area.rect = {0.0, 0.0, 1.0, 1.0};
+        area.order = 1;
+        area.language = "project:pf_ru1 + eng";
+        pg.areas.push_back(area);
+        doc.pages.push_back(pg);
+
+        const std::string xml = ocr_project::serialize_project_xml(doc);
+        const auto parsed = ocr_project::parse_project_xml(xml);
+        REQUIRE(parsed.ok);
+        CHECK(parsed.project.default_language == "project:pf_ru1+eng");
+        REQUIRE(parsed.project.pages.size() == 1);
+        CHECK(parsed.project.pages[0].areas[0].language == "project:pf_ru1+eng");
+
+        // Removing the font cleanly falls back its token to `rus` while preserving `+eng`.
+        ocr_project::OcrProjectDocument after_untrain = parsed.project;
+        after_untrain.trained_fonts[0].has_model = false;
+        ocr_project::normalize_project(after_untrain);
+        CHECK(after_untrain.default_language == "rus+eng");
+        CHECK(after_untrain.pages[0].areas[0].language == "rus+eng");
+
+        // 4-token cap and dangling `project:<missing>` stripping inside multi-language specs.
+        ocr_project::OcrProjectDocument capped = after_untrain;
+        capped.default_language = "project:pf_missing + rus + eng + deu + fra + ita";
+        capped.pages[0].areas[0].language = "project:pf_missing + eng";
+        ocr_project::normalize_project(capped);
+        CHECK(capped.default_language == "rus+eng+deu+fra");
+        CHECK(capped.pages[0].areas[0].language == "eng");
+
+        // T086: Adversarial `model_entry` collision deduplicates via retry loop, and shared
+        // `line.image_entry` across two fonts saves and reopens without duplicate ZIP records.
+        ocr_project::OcrProjectDocument col_doc;
+        col_doc.schema_version = ocr_project::kProjectSchemaVersion;
+        col_doc.source_file_name = "shared.png";
+        ocr_project::OcrLogicalPage col_pg;
+        col_pg.id = "p1";
+        col_pg.image_entry = "pages/p1.png";
+        col_pg.width_px = 10;
+        col_pg.height_px = 10;
+        col_doc.pages.push_back(col_pg);
+
+        ocr_project::OcrTrainingSampleLine shared_ln;
+        shared_ln.id = "ln_shared";
+        shared_ln.page_id = "p1";
+        shared_ln.image_entry = "fonts/pf_a/lines/ln_shared.png";
+        shared_ln.text = "Hello";
+        shared_ln.status = "confirmed";
+        shared_ln.rect = {0.0, 0.0, 1.0, 1.0};
+
+        ocr_project::OcrProjectTrainedFont fa;
+        fa.id = "pf_a";
+        fa.name = "Font A";
+        fa.base_language = "eng";
+        fa.has_model = true;
+        fa.model_entry = "fonts/pf_b.traineddata";  // intentionally collides with pf_b's default
+        fa.samples.push_back(shared_ln);
+
+        ocr_project::OcrProjectTrainedFont fb;
+        fb.id = "pf_b";
+        fb.name = "Font B";
+        fb.base_language = "eng";
+        fb.has_model = true;
+        fb.model_entry = "fonts/pf_b.traineddata";
+        fb.samples.push_back(shared_ln);
+
+        col_doc.trained_fonts.push_back(fa);
+        col_doc.trained_fonts.push_back(fb);
+        ocr_project::normalize_project(col_doc);
+        REQUIRE(col_doc.trained_fonts.size() == 2);
+        CHECK(col_doc.trained_fonts[0].model_entry == "fonts/pf_b.traineddata");
+        CHECK(col_doc.trained_fonts[1].model_entry == "fonts/pf_b_2.traineddata");
+
+        test::TempDir shared_dir{"mfbe-027-shared-zip"};
+        const fs::path assets = shared_dir.path() / "assets";
+        fs::create_directories(assets / "pages");
+        fs::create_directories(assets / "fonts/pf_a/lines");
+        fs::copy_file(ocr_fixture("heading-ru-roman-i.png"), assets / "pages/p1.png");
+        fs::copy_file(ocr_fixture("heading-ru-roman-i.png"),
+                      assets / "fonts/pf_a/lines/ln_shared.png");
+        const fs::path eng_pack = fs::path(MFBE_RESOURCES_SOURCE_DIR) / "ocr" / "eng.traineddata";
+        fs::copy_file(eng_pack, assets / "fonts/pf_b.traineddata");
+        fs::copy_file(eng_pack, assets / "fonts/pf_b_2.traineddata");
+
+        const fs::path shared_zip = shared_dir.path() / "shared-v3.fb2ocr";
+        std::string save_err;
+        std::uint64_t shared_bytes = 0;
+        REQUIRE(ocr_project::save_ocr_project_archive(shared_zip, col_doc, assets, std::nullopt,
+                                                      save_err, shared_bytes));
+        CHECK(shared_bytes > 0);
+        const fs::path reopen_dir = shared_dir.path() / "reopened";
+        const auto opened = ocr_project::open_ocr_project_archive(shared_zip, reopen_dir);
+        INFO("shared reopen error: " << opened.error);
+        REQUIRE(opened.ok);
+        CHECK(opened.extracted_training_lines.size() == 2);
+    }
+
+    // 2. Real Tesseract recognition on a single mixed Cyrillic + slab-serif Roman numeral `I` area.
+    const json created = fx.run_job("ocrProject.createEmpty", json::object());
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    const json inserted = fx.run_job(
+        "ocrProject.insertFiles",
+        {{"sessionId", sid},
+         {"paths", json::array({platform::utf8_from_path(ocr_fixture("heading-ru-roman-i.png"))})},
+         {"insertIndex", 0}});
+    REQUIRE(inserted.contains("result"));
+    json proj = inserted["result"]["project"];
+    REQUIRE_FALSE(proj["pages"].empty());
+    const std::string p1_id = proj["pages"][0]["id"].get<std::string>();
+    proj["pages"][0]["areas"] = json::array({
+        {{"id", "a_mix"},
+         {"type", "text"},
+         {"rect", {{"x", 0.0}, {"y", 0.0}, {"w", 1.0}, {"h", 1.0}}},
+         {"order", 1},
+         {"language", "rus"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // Baseline single-pack `rus`: Cyrillic works, Roman numeral `I` cannot be emitted.
+    const json rec_rus = fx.run_job("ocrProject.recognizeArea",
+                                    {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_rus.contains("result"));
+    REQUIRE_FALSE(rec_rus["result"].contains("languageIssue"));
+    const std::string rus_text = rec_rus["result"]["recognition"].value("text", "");
+    CHECK(rus_text.find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(rus_text.find('I') == std::string::npos);
+
+    // Explicit multi-language `rus+eng` on the SAME single area: recognizes BOTH Cyrillic and `I`!
+    proj["pages"][0]["areas"][0]["language"] = "rus+eng";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json rec_multi = fx.run_job("ocrProject.recognizeArea",
+                                      {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_multi.contains("result"));
+    REQUIRE_FALSE(rec_multi["result"].contains("languageIssue"));
+    const std::string multi_text = rec_multi["result"]["recognition"].value("text", "");
+    CHECK(multi_text.find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(multi_text.find('I') != std::string::npos);
+    CHECK(rec_multi["result"]["recognition"].value("detectedLang", "") == "ru");
+
+    // Project Default `defaultLanguage = "rus+eng"` inherited automatically by `Auto` areas!
+    proj["defaultLanguage"] = "rus+eng";
+    proj["pages"][0]["areas"][0]["language"] = "auto";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json rec_proj_def = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_proj_def.contains("result"));
+    REQUIRE_FALSE(rec_proj_def["result"].contains("languageIssue"));
+    const std::string def_text = rec_proj_def["result"]["recognition"].value("text", "");
+    CHECK(def_text.find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(def_text.find('I') != std::string::npos);
+
+    // Project trained font + secondary standard pack (`project:pf_ru_mix+eng`) in ONE area!
+    // Train a real Russian project font on the Cyrillic heading line, apply it, then combine
+    // `project:pf_ru_mix+eng` as the project default and verify BOTH Cyrillic and Roman `I`!
+    proj["trainedFonts"] = json::array({
+        {{"id", "pf_ru_mix"},
+         {"name", "Russian Slab"},
+         {"baseLanguage", "rus"},
+         {"modelEntry", ""},
+         {"hasModel", false},
+         {"iteration", 0},
+         {"baselineCer", -1.0},
+         {"trainedCer", -1.0},
+         {"samples", json::array()},
+         {"history", json::array()}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json crop_ru = fx.run_job("ocrProject.cropTrainingLine",
+                                    {{"sessionId", sid},
+                                     {"fontId", "pf_ru_mix"},
+                                     {"lineId", "ln_ru_heading"},
+                                     {"pageId", p1_id},
+                                     {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.9}, {"h", 0.45}}},
+                                     {"prefillRawOcr", false}});
+    REQUIRE(crop_ru.contains("result"));
+    json ru_line = crop_ru["result"]["line"];
+    ru_line["text"] = "ШЛЕЗВИГ-ГОЛЬШТЕЙН";
+    ru_line["status"] = "confirmed";
+    proj["trainedFonts"][0]["samples"] = json::array({ru_line});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json tr_ru = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                           {"fontId", "pf_ru_mix"},
+                                                           {"startFrom", "base"},
+                                                           {"preset", "quick"},
+                                                           {"allowSmallDataset", true},
+                                                           {"maxSteps", 2}});
+    REQUIRE(tr_ru.contains("result"));
+    const std::string cand_id = tr_ru["result"].value("candidateId", "");
+    REQUIRE_FALSE(cand_id.empty());
+    // T077: Applying with setAsDefault=true while project.defaultLanguage="rus+eng" upgrades
+    // `rus` -> `project:pf_ru_mix` in place (preserving `+eng`) instead of getting shadowed.
+    const json applied_ru = fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                                    {"fontId", "pf_ru_mix"},
+                                                                    {"candidateId", cand_id},
+                                                                    {"setAsDefault", true}});
+    REQUIRE(applied_ru.contains("result"));
+    proj = applied_ru["result"]["project"];
+    CHECK(proj.value("defaultTrainedFontId", "") == "pf_ru_mix");
+    CHECK(proj.value("defaultLanguage", "") == "project:pf_ru_mix+eng");
+    proj["pages"][0]["areas"][0]["language"] = "auto";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // Also verify Global language-scoped substitution rules apply for BOTH `rus` and `eng` tokens!
+    REQUIRE(fx.call("ocrAccuracy.saveGlobal", {{"version", 1},
+                                               {"words", json::array()},
+                                               {"rules", json::array({{{"id", "sr_ru"},
+                                                                       {"find", "ШЛЕЗВИГ"},
+                                                                       {"replace", "ШЛЕЗВИГ_RU"},
+                                                                       {"matchCase", true},
+                                                                       {"regex", false},
+                                                                       {"enabled", true},
+                                                                       {"language", "rus"}},
+                                                                      {{"id", "sr_en"},
+                                                                       {"find", "I"},
+                                                                       {"replace", "I_EN"},
+                                                                       {"matchCase", true},
+                                                                       {"regex", false},
+                                                                       {"enabled", true},
+                                                                       {"language", "eng"}}})}})
+                .contains("result"));
+
+    // Helper to list staged `mfbe_pf_*.traineddata` filenames in the session worker tessdata dir.
+    auto list_staged_project_fonts = [&]() {
+        std::set<std::string> names;
+        const fs::path tess_dir = fx.data.path() / "ocr-editor" / sid / "tessdata";
+        std::error_code dir_ec;
+        if (fs::is_directory(tess_dir, dir_ec)) {
+            for (const auto& entry : fs::directory_iterator(tess_dir, dir_ec)) {
+                const std::string fn = platform::utf8_from_path(entry.path().filename());
+                if (fn.rfind("mfbe_pf_", 0) == 0 && fn.ends_with(".traineddata")) {
+                    names.insert(fn);
+                }
+            }
+        }
+        return names;
+    };
+
+    const json rec_pf_multi = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    INFO("rec_pf_multi=" << rec_pf_multi.dump());
+    REQUIRE(rec_pf_multi.contains("result"));
+    REQUIRE_FALSE(rec_pf_multi["result"].contains("languageIssue"));
+    const std::string pf_text = rec_pf_multi["result"]["recognition"].value("text", "");
+    CHECK(pf_text.find("ШЛЕЗВИГ_RU-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(pf_text.find("I_EN") != std::string::npos);
+    const std::set<std::string> staged_iter1 = list_staged_project_fonts();
+    REQUIRE(staged_iter1.size() == 1);
+
+    // T079 + T088: Iteration 2 rotates staged `mfbe_pf_*.traineddata` & evicts old multi-lang LRU,
+    // and `ocrProject.restoreFontModel` rotates back to Iteration 1 cleanly.
+    const json tr_ru2 = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                            {"fontId", "pf_ru_mix"},
+                                                            {"startFrom", "previous"},
+                                                            {"preset", "quick"},
+                                                            {"allowSmallDataset", true},
+                                                            {"maxSteps", 2}});
+    REQUIRE(tr_ru2.contains("result"));
+    const json applied_ru2 =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_ru_mix"},
+                                                {"candidateId", tr_ru2["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_ru2.contains("result"));
+    const std::string prev_rev_iter1 = applied_ru2["result"].value("previousRevisionToken", "");
+    REQUIRE_FALSE(prev_rev_iter1.empty());
+    CHECK(applied_ru2["result"]["project"].value("defaultLanguage", "") == "project:pf_ru_mix+eng");
+    const json rec_after_iter2 = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_after_iter2.contains("result"));
+    REQUIRE_FALSE(rec_after_iter2["result"].contains("languageIssue"));
+    const std::string iter2_text = rec_after_iter2["result"]["recognition"].value("text", "");
+    CHECK(iter2_text.find("ШЛЕЗВИГ_RU-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(iter2_text.find("I_EN") != std::string::npos);
+    const std::set<std::string> staged_iter2 = list_staged_project_fonts();
+    INFO("staged_iter1=" << json(staged_iter1).dump()
+                         << " staged_iter2=" << json(staged_iter2).dump());
+    REQUIRE(staged_iter2.size() == 1);
+    CHECK(staged_iter2 != staged_iter1);
+
+    REQUIRE(
+        fx.call("ocrProject.restoreFontModel",
+                {{"sessionId", sid}, {"fontId", "pf_ru_mix"}, {"revisionToken", prev_rev_iter1}})
+            .contains("result"));
+    const json rec_restored = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_restored.contains("result"));
+    CHECK(list_staged_project_fonts() == staged_iter1);
+
+    // T080 + T088 + T090: Train a second project font (`pf_en_mix`, `eng`) verifying explicit
+    // single/multi `prefillLanguage` on an existing untrained font, simultaneous multi-project-font
+    // staging (`project:pf_ru_mix+project:pf_en_mix`), and 4-token-full `setAsDefault` replacement!
+    proj = applied_ru2["result"]["project"];
+    proj["trainedFonts"].push_back({{"id", "pf_en_mix"},
+                                    {"name", "Latin Roman"},
+                                    {"baseLanguage", "eng"},
+                                    {"modelEntry", ""},
+                                    {"hasModel", false},
+                                    {"iteration", 0},
+                                    {"baselineCer", -1.0},
+                                    {"trainedCer", -1.0},
+                                    {"samples", json::array()},
+                                    {"history", json::array()}});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // T080: explicit `+`-separated `prefillLanguage: "rus+eng"` on an existing untrained `eng`
+    // font overrides `font.base_language` and parses `+`-separated packs in
+    // `prefill_raw_single_line` (pure `eng` would produce Latin garble; broken `+` handling would
+    // produce empty text).
+    const json ext_multi =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_en_mix"},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_mix"}}})},
+                    {"prefillRawOcr", true},
+                    {"prefillLanguage", "rus+eng"}});
+    REQUIRE(ext_multi.contains("result"));
+    REQUIRE(ext_multi["result"]["lines"].is_array());
+    REQUIRE(ext_multi["result"]["lines"].size() == 2);
+    std::string ext_joined;
+    for (const auto& l : ext_multi["result"]["lines"]) {
+        CHECK_FALSE(l.value("rawOcrText", "").empty());
+        ext_joined += l.value("rawOcrText", "") + "\n";
+    }
+    CHECK(ext_joined.find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") != std::string::npos);
+
+    // T080 + T092: verify `ocrProject.cropTrainingLine` also honors both `+`-separated and single
+    // explicit `prefillLanguage` overrides on an existing untrained `eng` font.
+    const json crop_override_multi =
+        fx.run_job("ocrProject.cropTrainingLine",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_en_mix"},
+                    {"lineId", "ln_en_override_multi"},
+                    {"pageId", p1_id},
+                    {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.9}, {"h", 0.45}}},
+                    {"prefillRawOcr", true},
+                    {"prefillLanguage", "rus+eng"}});
+    REQUIRE(crop_override_multi.contains("result"));
+    CHECK(crop_override_multi["result"]["line"].value("rawOcrText", "").find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") !=
+          std::string::npos);
+
+    const json crop_override_rus =
+        fx.run_job("ocrProject.cropTrainingLine",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_en_mix"},
+                    {"lineId", "ln_en_override_rus"},
+                    {"pageId", p1_id},
+                    {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.9}, {"h", 0.45}}},
+                    {"prefillRawOcr", true},
+                    {"prefillLanguage", "rus"}});
+    REQUIRE(crop_override_rus.contains("result"));
+    CHECK(crop_override_rus["result"]["line"].value("rawOcrText", "").find("ШЛЕЗВИГ-ГОЛЬШТЕЙН") !=
+          std::string::npos);
+
+    const json crop_en = fx.run_job("ocrProject.cropTrainingLine",
+                                    {{"sessionId", sid},
+                                     {"fontId", "pf_en_mix"},
+                                     {"lineId", "ln_en_roman"},
+                                     {"pageId", p1_id},
+                                     {"rect", {{"x", 0.3}, {"y", 0.52}, {"w", 0.4}, {"h", 0.45}}},
+                                     {"prefillRawOcr", true},
+                                     {"prefillLanguage", "eng"}});
+    REQUIRE(crop_en.contains("result"));
+    json en_line = crop_en["result"]["line"];
+    CHECK(en_line.value("rawOcrText", "").find('I') != std::string::npos);
+    en_line["text"] = "I";
+    en_line["status"] = "confirmed";
+    proj["trainedFonts"][1]["samples"] = json::array({en_line});
+    // Set a 4-token non-matching default (`rus+deu+fra+spa`) to verify T090 replaces the 4th slot.
+    proj["defaultLanguage"] = "rus+deu+fra+spa";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    const json tr_en = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                           {"fontId", "pf_en_mix"},
+                                                           {"startFrom", "base"},
+                                                           {"preset", "quick"},
+                                                           {"allowSmallDataset", true},
+                                                           {"maxSteps", 2}});
+    REQUIRE(tr_en.contains("result"));
+    const json applied_en =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_en_mix"},
+                                                {"candidateId", tr_en["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_en.contains("result"));
+    CHECK(applied_en["result"]["project"].value("defaultLanguage", "") ==
+          "rus+deu+fra+project:pf_en_mix");
+
+    // Also verify single-language `defaultLanguage` clears cleanly on `setAsDefault: true`.
+    proj = applied_en["result"]["project"];
+    proj["defaultLanguage"] = "eng";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json tr_en2 = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                            {"fontId", "pf_en_mix"},
+                                                            {"startFrom", "previous"},
+                                                            {"preset", "quick"},
+                                                            {"allowSmallDataset", true},
+                                                            {"maxSteps", 2}});
+    REQUIRE(tr_en2.contains("result"));
+    const json applied_en2 =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_en_mix"},
+                                                {"candidateId", tr_en2["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_en2.contains("result"));
+    CHECK(applied_en2["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(applied_en2["result"]["project"].value("defaultTrainedFontId", "") == "pf_en_mix");
+
+    // Simultaneous multi-project-font recognition (`project:pf_ru_mix+project:pf_en_mix`)!
+    proj = applied_en2["result"]["project"];
+    proj["pages"][0]["areas"][0]["language"] = "project:pf_ru_mix+project:pf_en_mix";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json rec_two_pfs = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    INFO("rec_two_pfs=" << rec_two_pfs.dump());
+    REQUIRE(rec_two_pfs.contains("result"));
+    REQUIRE_FALSE(rec_two_pfs["result"].contains("languageIssue"));
+    const std::string two_pf_text = rec_two_pfs["result"]["recognition"].value("text", "");
+    CHECK(two_pf_text.find("ШЛЕЗВИГ_RU-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(two_pf_text.find("I_EN") != std::string::npos);
+    CHECK(list_staged_project_fonts().size() == 2);
+
+    // T083: applySubstitutionRules merges both `rus` and `eng` global rules on a multi-lang area.
+    proj = applied_ru2["result"]["project"];
+    proj["pages"][0]["areas"][0]["language"] = "rus+eng";
+    proj["pages"][0]["areas"][0]["recognition"] = {
+        {"text", "ШЛЕЗВИГ I"}, {"source", "ocr"}, {"detectedLang", "ru"},
+        {"userEdited", false}, {"stale", false},  {"uncertainWords", json::array()}};
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json sub_res = fx.call("ocrProject.applySubstitutionRules", {{"sessionId", sid}});
+    REQUIRE(sub_res.contains("result"));
+    CHECK(sub_res["result"].value("updatedAreas", 0) == 1);
+    CHECK(sub_res["result"]["project"]["pages"][0]["areas"][0]["recognition"].value("text", "") ==
+          "ШЛЕЗВИГ_RU I_EN");
+
+    // T075: recognizeScope handles valid multi-language areas, missing/disabled component packs,
+    // skipLanguageCodes per component token, and project.defaultLanguage on Auto areas.
+    proj = sub_res["result"]["project"];
+    proj["pages"][0]["areas"][0]["language"] = "rus+eng";
+    proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json scope_ok =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_mix"}}})},
+                    {"overwriteExisting", true}});
+    REQUIRE(scope_ok.contains("result"));
+    REQUIRE_FALSE(scope_ok["result"].contains("languageIssue"));
+    CHECK(scope_ok["result"].value("recognized", 0) == 1);
+
+    // Disabled component pack (`deu` is installed in bundled OCR, disabled in settings).
+    proj["pages"][0]["areas"][0]["language"] = "rus+deu";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json rec_disabled = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_disabled.contains("result"));
+    REQUIRE(rec_disabled["result"].contains("languageIssue"));
+    CHECK(rec_disabled["result"]["languageIssue"].value("kind", "") == "disabled");
+    CHECK(rec_disabled["result"]["languageIssue"].value("code", "") == "deu");
+
+    const json scope_disabled =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_mix"}}})},
+                    {"overwriteExisting", true}});
+    REQUIRE(scope_disabled.contains("result"));
+    REQUIRE(scope_disabled["result"].contains("languageIssue"));
+    CHECK(scope_disabled["result"]["languageIssue"].value("kind", "") == "disabled");
+    CHECK(scope_disabled["result"]["languageIssue"].value("code", "") == "deu");
+    CHECK(scope_disabled["result"]["languageIssue"].value("affectedAreas", 0) == 1);
+
+    // Missing component pack in a multi-language spec reports structured `languageIssue` for `heb`,
+    // and skipLanguageCodes: ["heb"] cleanly skips it in recognizeScope without looping.
+    proj["pages"][0]["areas"][0]["language"] = "rus+heb";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json rec_missing = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_mix"}});
+    REQUIRE(rec_missing.contains("result"));
+    REQUIRE(rec_missing["result"].contains("languageIssue"));
+    CHECK(rec_missing["result"]["languageIssue"].value("kind", "") == "missing");
+    CHECK(rec_missing["result"]["languageIssue"].value("code", "") == "heb");
+
+    const json scope_skipped =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_mix"}}})},
+                    {"overwriteExisting", true},
+                    {"skipLanguageCodes", json::array({"heb"})}});
+    REQUIRE(scope_skipped.contains("result"));
+    REQUIRE_FALSE(scope_skipped["result"].contains("languageIssue"));
+    CHECK(scope_skipped["result"].value("recognized", 0) == 0);
+
+    // Project Default `rus+heb` inherited by `auto` area is caught in recognizeScope pre-check.
+    proj["defaultLanguage"] = "rus+heb";
+    proj["pages"][0]["areas"][0]["language"] = "auto";
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json scope_def_missing =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_mix"}}})},
+                    {"overwriteExisting", true}});
+    REQUIRE(scope_def_missing.contains("result"));
+    REQUIRE(scope_def_missing["result"].contains("languageIssue"));
+    CHECK(scope_def_missing["result"]["languageIssue"].value("kind", "") == "missing");
+    CHECK(scope_def_missing["result"]["languageIssue"].value("code", "") == "heb");
+
+    // T085: ocrProject.save rejects inline project override with duplicate font names (1139).
+    test::TempDir out_tmp{"mfbe-027-multilang"};
+    json bad_save_proj = proj;
+    bad_save_proj["trainedFonts"].push_back(bad_save_proj["trainedFonts"][0]);
+    bad_save_proj["trainedFonts"][1]["id"] = "pf_dup_name";
+    const json bad_save = fx.call(
+        "ocrProject.save", {{"sessionId", sid},
+                            {"path", platform::utf8_from_path(out_tmp.path() / "bad.fb2ocr")},
+                            {"project", bad_save_proj}});
+    REQUIRE(bad_save.contains("error"));
+    CHECK(bad_save["error"].value("code", 0) == rpc::codes::kOcrFontNameConflict);
+
+    // T083: Full .fb2ocr v3 ZIP save + reopen preserves `defaultLanguage` and multi-lang areas,
+    // and generateFb2 recognizes an unrecognized Auto area using `project:pf_ru_mix+eng`.
+    proj["defaultLanguage"] = "project:pf_ru_mix+eng";
+    proj["pages"][0]["areas"][0]["language"] = "auto";
+    proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const fs::path v3_zip = out_tmp.path() / "multilang-v3.fb2ocr";
+    const json saved = fx.run_job("ocrProject.save",
+                                  {{"sessionId", sid}, {"path", platform::utf8_from_path(v3_zip)}});
+    REQUIRE(saved.contains("result"));
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+
+    const json reopened =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v3_zip)}});
+    REQUIRE(reopened.contains("result"));
+    const std::string sid2 = reopened["result"].value("sessionId", "");
+    CHECK(reopened["result"]["project"].value("defaultLanguage", "") == "project:pf_ru_mix+eng");
+    const json gen_fb2 = fx.run_job("ocrProject.generateFb2", {{"sessionId", sid2}});
+    REQUIRE(gen_fb2.contains("result"));
+    CHECK(gen_fb2["result"]["summary"].value("areasRecognizedOnFly", 0) == 1);
+    const std::string fb2_dump = gen_fb2["result"]["document"].dump();
+    CHECK(fb2_dump.find("ШЛЕЗВИГ_RU-ГОЛЬШТЕЙН") != std::string::npos);
+    CHECK(fb2_dump.find("I_EN") != std::string::npos);
+
+    fx.call("ocrProject.close", {{"sessionId", sid2}});
 }

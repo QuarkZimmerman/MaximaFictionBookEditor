@@ -31,6 +31,10 @@ struct ReaderOptions {
     std::chrono::milliseconds silence_timeout{30000};
     ReaderOcrOptions ocr;
     std::vector<std::string> extra_args;
+    // Set true when the reader outlives the calling thread (e.g. a persistent OCR worker started
+    // inside a short-lived JobManager thread); on Linux, PR_SET_PDEATHSIG delivers SIGKILL when
+    // the spawning thread exits rather than when the process exits.
+    bool persistent_worker = false;
 };
 
 /// How the reader ended.

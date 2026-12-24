@@ -512,15 +512,27 @@ std::string InteractiveOcrEngine::stage_project_font(const std::string& project_
     if (!std::filesystem::is_regular_file(src, ec)) {
         return {};
     }
-    const auto sz = std::filesystem::file_size(src, ec);
-    const auto mtime = std::filesystem::last_write_time(src, ec);
-    const std::uint64_t stamp =
-        (ec ? 0ull : static_cast<std::uint64_t>(sz)) ^
-        (static_cast<std::uint64_t>(mtime.time_since_epoch().count()) * 1315423911ull);
+    std::string bytes;
+    try {
+        bytes = atomic_file::read_file(src);
+    } catch (...) {
+        return {};
+    }
+    // Hash actual file bytes (FNV-1a 64-bit) so same-size LSTM weight updates or coarse mtime
+    // ticks after Iteration 2 / restoreFontModel never reuse a stale staged pack or LRU API.
+    std::uint64_t stamp = 14695981039346656037ull;
+    for (const unsigned char ch : bytes) {
+        stamp ^= static_cast<std::uint64_t>(ch);
+        stamp *= 1099511628211ull;
+    }
+    stamp ^= static_cast<std::uint64_t>(bytes.size()) * 1315423911ull;
 
     const auto hash_val = std::hash<std::string>{}(project_font_path);
+    std::ostringstream prefix_oss;
+    prefix_oss << "mfbe_pf_" << std::hex << hash_val << "_";
+    const std::string staged_prefix = prefix_oss.str();
     std::ostringstream oss;
-    oss << "mfbe_pf_" << std::hex << hash_val << "_" << stamp;
+    oss << staged_prefix << std::hex << stamp;
     const std::string staged_code = oss.str();
 
     const auto it = staged_project_fonts_.find(project_font_path);
@@ -532,21 +544,55 @@ std::string InteractiveOcrEngine::stage_project_font(const std::string& project_
         }
     }
 
+    const std::string staged_filename = staged_code + ".traineddata";
     const std::filesystem::path dst =
-        runtime_->tessdata_dir() / platform::path_from_utf8(staged_code + ".traineddata");
+        runtime_->tessdata_dir() / platform::path_from_utf8(staged_filename);
     try {
-        const std::string bytes = atomic_file::read_file(src);
         atomic_file::write_atomic(dst, bytes);
     } catch (...) {
         return {};
     }
-    // Evict any prior revision of the same project font path from disk and LRU.
+    // Sweep any stale revision of the same font path on disk (including orphans left behind if a
+    // prior worker process crashed and respawned) before evicting in-process LRU entries.
+    {
+        std::error_code sweep_ec;
+        std::vector<std::filesystem::path> stale_files;
+        for (const auto& entry :
+             std::filesystem::directory_iterator(runtime_->tessdata_dir(), sweep_ec)) {
+            const std::string fn = platform::utf8_from_path(entry.path().filename());
+            if (fn != staged_filename && fn.rfind(staged_prefix, 0) == 0 &&
+                fn.ends_with(".traineddata")) {
+                stale_files.push_back(entry.path());
+            }
+        }
+        for (const auto& stale_path : stale_files) {
+            std::filesystem::remove(stale_path, sweep_ec);
+        }
+    }
+    // Evict any prior revision of the same project font path from both single-pack and
+    // multi-language LRU keys (e.g. `old_code+eng|...` or `rus+old_code|...`).
     if (it != staged_project_fonts_.end() && it->second.first != staged_code) {
         const std::string old_code = it->second.first;
-        std::filesystem::remove(
-            runtime_->tessdata_dir() / platform::path_from_utf8(old_code + ".traineddata"), ec);
         api_lru_.remove_if([&](const auto& entry) {
-            return entry.first.rfind(old_code + "|", 0) == 0 || entry.first == old_code;
+            const std::size_t bar = entry.first.find('|');
+            const std::string_view lang_part = bar == std::string::npos
+                                                   ? std::string_view(entry.first)
+                                                   : std::string_view(entry.first).substr(0, bar);
+            std::size_t pos = 0;
+            while (pos <= lang_part.size()) {
+                const std::size_t plus = lang_part.find('+', pos);
+                const std::string_view tok = plus == std::string_view::npos
+                                                 ? lang_part.substr(pos)
+                                                 : lang_part.substr(pos, plus - pos);
+                if (tok == old_code) {
+                    return true;
+                }
+                if (plus == std::string_view::npos) {
+                    break;
+                }
+                pos = plus + 1;
+            }
+            return false;
         });
     }
     staged_project_fonts_[project_font_path] = {staged_code, stamp};
@@ -765,33 +811,6 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     }
     mask_ignored_regions_white(crop.get(), rect, ignored_masks);
 
-    // 1. Project-local trained font path (FR-012): stage into ASCII-safe worker tessdata and run.
-    if (!opts.project_font_path.empty()) {
-        const std::string staged_code = stage_project_font(opts.project_font_path);
-        if (staged_code.empty()) {
-            res.error_code = "ocrInitFailed";
-            res.error_message = "Failed to stage project trained font: " + opts.project_font_path;
-            return res;
-        }
-        auto* api = get_or_create_api(staged_code, opts.user_words_file);
-        if (api == nullptr) {
-            res.error_code = "ocrInitFailed";
-            res.error_message = "Failed to initialize Tesseract for project trained font";
-            return res;
-        }
-        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
-        const std::string base_lang =
-            opts.project_font_base_lang.empty() ? "eng" : opts.project_font_base_lang;
-        res.ok = true;
-        res.text = std::move(pass.text);
-        res.detected_lang = ocr::language_info_for_code(base_lang).fb2_lang;
-        res.used_pack = opts.requested_language;
-        res.used_base_lang = base_lang;
-        res.mean_conf = pass.mean_conf;
-        res.uncertain_words = std::move(pass.uncertain_words);
-        return res;
-    }
-
     const auto& staged = runtime_->active_packs();
     const std::vector<std::string>& enabled_list =
         opts.enabled_languages.empty() ? options_.languages : opts.enabled_languages;
@@ -800,44 +819,137 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         return std::find(list.begin(), list.end(), code) != list.end();
     };
 
-    const bool is_auto = opts.requested_language.empty() || opts.requested_language == "auto";
+    auto split_lang_tokens = [](std::string_view spec) {
+        std::vector<std::string> out;
+        std::size_t start = 0;
+        while (start <= spec.size() && out.size() < 4) {
+            const std::size_t plus = spec.find('+', start);
+            const std::string_view part = plus == std::string_view::npos
+                                              ? spec.substr(start)
+                                              : spec.substr(start, plus - start);
+            std::size_t a = 0;
+            std::size_t b = part.size();
+            while (a < b && std::isspace(static_cast<unsigned char>(part[a])) != 0) {
+                ++a;
+            }
+            while (b > a && std::isspace(static_cast<unsigned char>(part[b - 1])) != 0) {
+                --b;
+            }
+            if (b > a) {
+                std::string tok(part.substr(a, b - a));
+                if (tok != "auto" && std::find(out.begin(), out.end(), tok) == out.end()) {
+                    out.push_back(std::move(tok));
+                }
+            }
+            if (plus == std::string_view::npos) {
+                break;
+            }
+            start = plus + 1;
+        }
+        return out;
+    };
+
+    const bool is_auto = (opts.requested_language.empty() || opts.requested_language == "auto") &&
+                         opts.project_font_path.empty() && opts.project_fonts.empty();
     if (!is_auto) {
-        // Explicit language: emit structured languageIssue instead of crashing or silently falling
-        // back.
-        if (!is_in_list(staged, opts.requested_language)) {
-            res.ok = true;
-            res.language_issue = InteractiveLanguageIssue{
-                "missing",
-                "explicit",
-                opts.requested_language,
-                ocr::language_info_for_code(opts.requested_language).script,
-                {opts.requested_language},
-            };
+        std::vector<std::string> tokens = split_lang_tokens(opts.requested_language);
+        if (tokens.empty() && !opts.project_font_path.empty()) {
+            tokens.push_back("project:__single__");
+        }
+        if (tokens.empty()) {
+            res.error_code = "ocrInitFailed";
+            res.error_message = "No OCR language specified";
             return res;
         }
-        if (!enabled_list.empty() && !is_in_list(enabled_list, opts.requested_language)) {
-            res.ok = true;
-            res.language_issue = InteractiveLanguageIssue{
-                "disabled",
-                "explicit",
-                opts.requested_language,
-                ocr::language_info_for_code(opts.requested_language).script,
-                {opts.requested_language},
-            };
-            return res;
+
+        auto find_project_font = [&](const std::string& fid) -> const InteractiveProjectFontSpec* {
+            for (const auto& pf : opts.project_fonts) {
+                if (pf.id == fid && !pf.path.empty()) {
+                    return &pf;
+                }
+            }
+            return nullptr;
+        };
+
+        std::vector<std::string> tess_tokens;
+        std::vector<std::string> base_tokens;
+        tess_tokens.reserve(tokens.size());
+        base_tokens.reserve(tokens.size());
+        auto push_unique_base = [&](const std::string& base) {
+            if (!base.empty() &&
+                std::find(base_tokens.begin(), base_tokens.end(), base) == base_tokens.end()) {
+                base_tokens.push_back(base);
+            }
+        };
+
+        for (const std::string& tok : tokens) {
+            if (tok.rfind("project:", 0) == 0) {
+                const std::string fid = tok.substr(8);
+                std::string font_path;
+                std::string font_base;
+                if (const auto* pf = find_project_font(fid)) {
+                    font_path = pf->path;
+                    font_base = pf->base_lang;
+                } else if (!opts.project_font_path.empty()) {
+                    font_path = opts.project_font_path;
+                    font_base = opts.project_font_base_lang;
+                }
+                const std::string staged_code = stage_project_font(font_path);
+                if (staged_code.empty()) {
+                    res.error_code = "ocrInitFailed";
+                    res.error_message = "Failed to stage project trained font: " + font_path;
+                    return res;
+                }
+                tess_tokens.push_back(staged_code);
+                push_unique_base(font_base.empty() ? "eng" : font_base);
+                continue;
+            }
+            // Explicit standard/user pack: emit structured languageIssue instead of crashing or
+            // silently falling back.
+            if (!is_in_list(staged, tok)) {
+                res.ok = true;
+                res.language_issue = InteractiveLanguageIssue{
+                    "missing", "explicit", tok, ocr::language_info_for_code(tok).script, {tok},
+                };
+                return res;
+            }
+            if (!enabled_list.empty() && !is_in_list(enabled_list, tok)) {
+                res.ok = true;
+                res.language_issue = InteractiveLanguageIssue{
+                    "disabled", "explicit", tok, ocr::language_info_for_code(tok).script, {tok},
+                };
+                return res;
+            }
+            tess_tokens.push_back(tok);
+            push_unique_base(tok);
         }
-        auto* api = get_or_create_api(opts.requested_language, opts.user_words_file);
+
+        auto join_plus = [](const std::vector<std::string>& items) {
+            std::string joined;
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (i > 0) {
+                    joined.push_back('+');
+                }
+                joined += items[i];
+            }
+            return joined;
+        };
+
+        const std::string tess_lang_spec = join_plus(tess_tokens);
+        const std::string used_base_spec = join_plus(base_tokens);
+        auto* api = get_or_create_api(tess_lang_spec, opts.user_words_file);
         if (api == nullptr) {
             res.error_code = "ocrInitFailed";
-            res.error_message = "Failed to initialize Tesseract for " + opts.requested_language;
+            res.error_message = "Failed to initialize Tesseract for " + join_plus(tokens);
             return res;
         }
         AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        const std::string primary_base = base_tokens.empty() ? "eng" : base_tokens.front();
         res.ok = true;
         res.text = std::move(pass.text);
-        res.detected_lang = ocr::language_info_for_code(opts.requested_language).fb2_lang;
-        res.used_pack = opts.requested_language;
-        res.used_base_lang = opts.requested_language;
+        res.detected_lang = ocr::language_info_for_code(primary_base).fb2_lang;
+        res.used_pack = join_plus(tokens);
+        res.used_base_lang = used_base_spec;
         res.mean_conf = pass.mean_conf;
         res.uncertain_words = std::move(pass.uncertain_words);
         return res;
@@ -1242,8 +1354,40 @@ std::string InteractiveOcrEngine::prefill_raw_single_line(
         }
     } else {
         const auto& available = runtime_->active_packs();
-        if (std::find(available.begin(), available.end(), prefill_language) != available.end()) {
-            lang_spec = prefill_language;
+        std::vector<std::string> matched;
+        const std::string_view pref_sv(prefill_language);
+        std::size_t pos = 0;
+        while (pos <= pref_sv.size() && matched.size() < 4) {
+            const std::size_t plus = pref_sv.find('+', pos);
+            const std::string_view part = plus == std::string_view::npos
+                                              ? pref_sv.substr(pos)
+                                              : pref_sv.substr(pos, plus - pos);
+            std::size_t a = 0;
+            std::size_t b = part.size();
+            while (a < b && std::isspace(static_cast<unsigned char>(part[a])) != 0) {
+                ++a;
+            }
+            while (b > a && std::isspace(static_cast<unsigned char>(part[b - 1])) != 0) {
+                --b;
+            }
+            if (b > a) {
+                const std::string tok(part.substr(a, b - a));
+                if (tok != "auto" &&
+                    std::find(available.begin(), available.end(), tok) != available.end() &&
+                    std::find(matched.begin(), matched.end(), tok) == matched.end()) {
+                    matched.push_back(tok);
+                }
+            }
+            if (plus == std::string_view::npos) {
+                break;
+            }
+            pos = plus + 1;
+        }
+        for (std::size_t i = 0; i < matched.size(); ++i) {
+            if (i > 0) {
+                lang_spec.push_back('+');
+            }
+            lang_spec += matched[i];
         }
     }
     if (lang_spec.empty()) {

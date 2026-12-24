@@ -30,10 +30,17 @@ struct InteractiveLanguageIssue {
     std::vector<std::string> candidate_codes;
 };
 
+struct InteractiveProjectFontSpec {
+    std::string id;
+    std::string path;
+    std::string base_lang;
+};
+
 struct InteractiveRecognizeOptions {
     std::string requested_language = "auto";
     std::string project_font_path;
     std::string project_font_base_lang;
+    std::vector<InteractiveProjectFontSpec> project_fonts;
     std::string user_words_file;
     bool ignore_detected_script_mismatch = false;
     std::vector<std::string> enabled_languages;

@@ -32,9 +32,12 @@ import { activeOcrPage, countOcrUncertainWords } from '@/features/ocr/ocrSession
 import { extractVerificationWordTarget } from '@/features/ocr/workspace/ocrAccuracyHelpers';
 import { isPageFullCover } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
-  getDefaultProjectTrainedFont,
+  formatLanguageSpecDisplay,
+  MULTI_LANGUAGE_PICKER_VALUE,
+  parseLanguageTokens,
   projectFontLanguageCode,
   resolveAreaLanguageBadge,
+  resolveProjectDefaultLanguageSpec,
 } from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import {
   addWordToProjectWordList,
@@ -640,6 +643,9 @@ function VerificationCard({
             }}
           >
             <option value="auto">{langOptions.autoLanguageLabel}</option>
+            <option value={MULTI_LANGUAGE_PICKER_VALUE}>
+              {t('ocrTraining.multiLang.pickerOption')}
+            </option>
             {langOptions.selectableProjectFonts.length > 0 ? (
               <optgroup label={t('ocrTraining.picker.projectFontsGroup')}>
                 {langOptions.selectableProjectFonts.map((font) => (
@@ -954,10 +960,15 @@ export function OcrVerificationPane() {
   );
 
   const ocrProject = ocrState?.project ?? null;
+  const projectDefaultSpec = useMemo(
+    () => resolveProjectDefaultLanguageSpec(ocrProject),
+    [ocrProject],
+  );
   const langOptions = useMemo<VerificationLanguageOptions>(() => {
-    const defaultFont = getDefaultProjectTrainedFont(ocrProject);
-    const autoLanguageLabel = defaultFont
-      ? t('ocrTraining.area.languageAutoDefaultFont', { name: defaultFont.name })
+    const autoLanguageLabel = projectDefaultSpec
+      ? t('ocrTraining.area.languageAutoDefaultFont', {
+          name: formatLanguageSpecDisplay(ocrProject, projectDefaultSpec).label,
+        })
       : t('ocrEditor.area.languageAuto');
     const selectableProjectFonts = (ocrProject?.trainedFonts ?? []).filter((f) => f.hasModel);
     const enabledInstalledPacks = installedPacks.filter(
@@ -987,7 +998,16 @@ export function OcrVerificationPane() {
       uninstalledKnownPacks,
       knownOptionValues,
     };
-  }, [enabledCodeSet, i18n, installedCodeSet, installedPacks, knownPacks, ocrProject, t]);
+  }, [
+    enabledCodeSet,
+    i18n,
+    installedCodeSet,
+    installedPacks,
+    knownPacks,
+    ocrProject,
+    projectDefaultSpec,
+    t,
+  ]);
 
   const textualAreas = useMemo(() => {
     if (!page) return [];
@@ -1157,19 +1177,24 @@ export function OcrVerificationPane() {
           </p>
         ) : (
           textualAreas.map((area) => {
-            const hasExplicitPack =
-              area.language !== '' &&
-              area.language !== 'auto' &&
-              !area.language.startsWith('project:');
-            const langIssue: 'missing' | 'disabled' | null =
-              hasExplicitPack && catalogLoaded && !installedCodeSet.has(area.language)
-                ? 'missing'
-                : hasExplicitPack &&
-                    installedCodeSet.has(area.language) &&
-                    enabledCodeSet !== null &&
-                    !enabledCodeSet.has(area.language)
-                  ? 'disabled'
-                  : null;
+            const effectiveSpec =
+              area.language && area.language !== 'auto' ? area.language : projectDefaultSpec;
+            const tokens = parseLanguageTokens(effectiveSpec);
+            let langIssue: 'missing' | 'disabled' | null = null;
+            for (const tok of tokens) {
+              if (tok.startsWith('project:')) continue;
+              if (catalogLoaded && !installedCodeSet.has(tok)) {
+                langIssue = 'missing';
+                break;
+              }
+              if (
+                installedCodeSet.has(tok) &&
+                enabledCodeSet !== null &&
+                !enabledCodeSet.has(tok)
+              ) {
+                langIssue = 'disabled';
+              }
+            }
             return (
               <VerificationCard
                 key={area.id}

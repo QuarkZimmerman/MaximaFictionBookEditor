@@ -181,6 +181,10 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
         out +=
             " source-name=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) + "\"";
     }
+    if (!doc.default_language.empty()) {
+        out += " default-language=\"" +
+               xml::escape_attribute(sanitize_xml10(doc.default_language)) + "\"";
+    }
     out += ">\n";
 
     if (doc.cover.has_value()) {
@@ -432,6 +436,9 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
     doc.schema_version = version;
     if (auto src_name = get_attr(root, "source-name"); src_name && !src_name->empty()) {
         doc.source_file_name = *src_name;
+    }
+    if (auto def_lang = get_attr(root, "default-language"); def_lang && !def_lang->empty()) {
+        doc.default_language = *def_lang;
     }
 
     for (xmlNodePtr child = root->children; child != nullptr; child = child->next) {

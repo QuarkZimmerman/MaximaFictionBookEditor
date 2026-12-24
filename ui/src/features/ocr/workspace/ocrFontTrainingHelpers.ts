@@ -18,6 +18,8 @@ import type {
 } from '@/rpc/types';
 
 export const PROJECT_FONT_LANG_PREFIX = 'project:';
+export const MULTI_LANGUAGE_PICKER_VALUE = '__multi__';
+export const MAX_MULTI_LANGUAGE_TOKENS = 4;
 export const MIN_TRAINING_CONFIRMED_LINES = 10;
 export const MIN_AREA_TRAINING_CONFIRMED_LINES = 1;
 export const RECOMMENDED_TRAINING_CONFIRMED_LINES = 30;
@@ -72,8 +74,230 @@ export function projectFontLanguageCode(fontId: string): string {
 
 export function parseProjectFontId(language: string | undefined | null): string | null {
   if (!language || !language.startsWith(PROJECT_FONT_LANG_PREFIX)) return null;
+  if (language.includes('+')) return null;
   const id = language.slice(PROJECT_FONT_LANG_PREFIX.length).trim();
   return id.length > 0 ? id : null;
+}
+
+/** Splits a single or `+`-separated multi-language spec into deduplicated tokens (capped at 4). */
+export function parseLanguageTokens(language: string | undefined | null): string[] {
+  if (!language) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of language.split('+')) {
+    const tok = part.trim();
+    if (!tok || tok === 'auto' || seen.has(tok)) continue;
+    seen.add(tok);
+    out.push(tok);
+    if (out.length >= MAX_MULTI_LANGUAGE_TOKENS) break;
+  }
+  return out;
+}
+
+/** Joins deduplicated language/project-font tokens into a canonical `+`-separated spec. */
+export function formatLanguageSpec(tokens: readonly string[], emptyFallback = 'auto'): string {
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tokens) {
+    const tok = raw.trim();
+    if (!tok || tok === 'auto' || seen.has(tok)) continue;
+    seen.add(tok);
+    normalized.push(tok);
+    if (normalized.length >= MAX_MULTI_LANGUAGE_TOKENS) break;
+  }
+  return normalized.length > 0 ? normalized.join('+') : emptyFallback;
+}
+
+export function isMultiLanguageSpec(language: string | undefined | null): boolean {
+  return parseLanguageTokens(language).length > 1;
+}
+
+/**
+ * Resolves the effective project default language spec inherited by `Auto` areas:
+ * explicit `project.defaultLanguage` takes precedence over legacy `project.defaultTrainedFontId`.
+ */
+export function resolveProjectDefaultLanguageSpec(
+  project: OcrProjectDocument | null | undefined,
+): string {
+  const explicit = formatLanguageSpec(parseLanguageTokens(project?.defaultLanguage), '');
+  if (explicit) return explicit;
+  const defaultFont = getDefaultProjectTrainedFont(project);
+  return defaultFont ? projectFontLanguageCode(defaultFont.id) : '';
+}
+
+/** Replaces every occurrence of `project:<fontId>` inside a single or multi-language spec. */
+export function replaceProjectFontTokenInSpec(
+  spec: string | undefined | null,
+  fontId: string,
+  replacement: string | null,
+  emptyFallback: string,
+): string {
+  const targetRef = projectFontLanguageCode(fontId);
+  const tokens = parseLanguageTokens(spec);
+  if (tokens.length === 0) return emptyFallback;
+  const next: string[] = [];
+  for (const tok of tokens) {
+    if (tok === targetRef) {
+      if (replacement) next.push(replacement);
+    } else {
+      next.push(tok);
+    }
+  }
+  return formatLanguageSpec(next, emptyFallback);
+}
+
+/**
+ * Combines `addedToken` (e.g. `project:pf_en1` or `eng`) with an existing area/project language
+ * spec (e.g. `rus` or `project:pf_ru1`), replacing an existing base-language token if `addedToken`
+ * is a trained font built from that base language.
+ */
+export function combineLanguageTokens(
+  existingSpec: string | undefined | null,
+  addedToken: string,
+  project: OcrProjectDocument | null | undefined,
+): string {
+  const existing = parseLanguageTokens(existingSpec);
+  const added = addedToken.trim();
+  if (!added || added === 'auto') {
+    return formatLanguageSpec(existing, 'auto');
+  }
+  const addedFontId = parseProjectFontId(added);
+  const addedFontBase = addedFontId
+    ? (findProjectTrainedFont(project, addedFontId)?.baseLanguage?.trim() ?? '')
+    : '';
+  const next: string[] = [];
+  let replaced = false;
+  for (const tok of existing) {
+    if (tok === added) {
+      if (!replaced) {
+        next.push(tok);
+        replaced = true;
+      }
+      continue;
+    }
+    const tokFontId = parseProjectFontId(tok);
+    const tokFontBase = tokFontId
+      ? (findProjectTrainedFont(project, tokFontId)?.baseLanguage?.trim() ?? '')
+      : '';
+    const sameBaseAsAdded =
+      Boolean(addedFontBase) && (tok === addedFontBase || tokFontBase === addedFontBase);
+    if (sameBaseAsAdded) {
+      if (!replaced) {
+        next.push(added);
+        replaced = true;
+      }
+    } else {
+      next.push(tok);
+    }
+  }
+  if (!replaced) {
+    if (next.length >= MAX_MULTI_LANGUAGE_TOKENS) {
+      next[MAX_MULTI_LANGUAGE_TOKENS - 1] = added;
+    } else {
+      next.push(added);
+    }
+  }
+  return formatLanguageSpec(next, added);
+}
+
+/**
+ * Returns `true` when `fontId` is active as the project's default font — either via
+ * `defaultTrainedFontId` or as a component of `project.defaultLanguage` (e.g. `project:pf_1+eng`).
+ */
+export function isProjectFontInDefault(
+  project: OcrProjectDocument | null | undefined,
+  fontId: string,
+): boolean {
+  const font = findProjectTrainedFont(project, fontId);
+  if (!font || !font.hasModel) return false;
+  const spec = resolveProjectDefaultLanguageSpec(project);
+  return parseLanguageTokens(spec).includes(projectFontLanguageCode(fontId));
+}
+
+/**
+ * Infers an installed/known OCR pack code that covers unsupported characters reported during font
+ * training (e.g., Latin `I`/`V`/`X` on `rus` -> `eng`), preferring enabled installed packs first.
+ */
+export function suggestLanguageForUnsupportedChars(
+  unsupportedChars: readonly string[],
+  currentBaseLang: string,
+  installedPacks: readonly OcrLanguagePack[],
+  knownPacks: readonly KnownLanguagePack[],
+  enabledLanguages?: readonly string[],
+): string | null {
+  if (unsupportedChars.length === 0) return null;
+  let latinCount = 0;
+  let cyrillicCount = 0;
+  let greekCount = 0;
+  let hebrewCount = 0;
+  let arabicCount = 0;
+  for (const ch of unsupportedChars) {
+    if (/[A-Za-z\u00C0-\u024F]/.test(ch)) latinCount += 1;
+    else if (/[\u0400-\u04FF]/.test(ch)) cyrillicCount += 1;
+    else if (/[\u0370-\u03FF]/.test(ch)) greekCount += 1;
+    else if (/[\u0590-\u05FF]/.test(ch)) hebrewCount += 1;
+    else if (/[\u0600-\u06FF]/.test(ch)) arabicCount += 1;
+  }
+  const scriptCandidates: { script: string; count: number; preferred: string }[] = [
+    { script: 'latin', count: latinCount, preferred: 'eng' },
+    { script: 'cyrillic', count: cyrillicCount, preferred: 'rus' },
+    { script: 'greek', count: greekCount, preferred: 'ell' },
+    { script: 'hebrew', count: hebrewCount, preferred: 'heb' },
+    { script: 'arabic', count: arabicCount, preferred: 'ara' },
+  ].sort((a, b) => b.count - a.count);
+  const top = scriptCandidates[0];
+  if (!top || top.count === 0) return null;
+
+  const cur = currentBaseLang.trim().toLowerCase();
+  const enabledSet = new Set((enabledLanguages ?? []).map((c) => c.toLowerCase()));
+  const installedMatching = installedPacks.filter(
+    (p) => p.script === top.script && p.code.toLowerCase() !== cur,
+  );
+  const preferredEnabled = installedMatching.find(
+    (p) => p.code === top.preferred && enabledSet.has(p.code.toLowerCase()),
+  );
+  if (preferredEnabled) return preferredEnabled.code;
+  const anyEnabled = installedMatching.find((p) => enabledSet.has(p.code.toLowerCase()));
+  if (anyEnabled) return anyEnabled.code;
+  const preferredInstalled = installedMatching.find((p) => p.code === top.preferred);
+  if (preferredInstalled) return preferredInstalled.code;
+  if (installedMatching.length > 0) return installedMatching[0]!.code;
+  const knownPreferred = knownPacks.find(
+    (p) => p.code === top.preferred && p.code.toLowerCase() !== cur,
+  );
+  if (knownPreferred) return knownPreferred.code;
+  const anyKnown = knownPacks.find((p) => p.script === top.script && p.code.toLowerCase() !== cur);
+  return anyKnown?.code ?? null;
+}
+
+/** Formats a single or `+`-separated language spec for compact badges and dropdown labels. */
+export function formatLanguageSpecDisplay(
+  project: OcrProjectDocument | null | undefined,
+  spec: string,
+  formatPackCode?: (code: string) => string,
+): { label: string; hasProjectFont: boolean; primaryBaseLanguage: string } {
+  const tokens = parseLanguageTokens(spec);
+  if (tokens.length === 0) {
+    return { label: '', hasProjectFont: false, primaryBaseLanguage: 'auto' };
+  }
+  let hasProjectFont = false;
+  let primaryBaseLanguage = 'auto';
+  const parts = tokens.map((tok, idx) => {
+    const pfId = parseProjectFontId(tok);
+    if (pfId) {
+      hasProjectFont = true;
+      const font = findProjectTrainedFont(project, pfId);
+      if (idx === 0) primaryBaseLanguage = font?.baseLanguage ?? 'auto';
+      return font ? font.name : tok;
+    }
+    if (idx === 0) primaryBaseLanguage = tok;
+    return formatPackCode ? formatPackCode(tok) : tok;
+  });
+  return {
+    label: parts.join(' + '),
+    hasProjectFont,
+    primaryBaseLanguage,
+  };
 }
 
 export function findProjectTrainedFont(
@@ -190,7 +414,10 @@ export function countAreasUsingProjectFont(project: OcrProjectDocument, fontId: 
   let count = 0;
   for (const page of project.pages) {
     for (const area of page.areas) {
-      if ((area.type === 'text' || area.type === 'notes') && area.language === target) {
+      if (
+        (area.type === 'text' || area.type === 'notes') &&
+        parseLanguageTokens(area.language).includes(target)
+      ) {
         count += 1;
       }
     }
@@ -277,19 +504,34 @@ export function resolveAreaLanguageBadge(
   langIssue: 'missing' | 'disabled' | null,
   includeIssueSuffix: boolean,
 ): AreaLanguageBadgeInfo {
-  const defaultFont = getDefaultProjectTrainedFont(project);
+  const projectDefaultSpec = resolveProjectDefaultLanguageSpec(project);
   if (!areaLanguage || areaLanguage === 'auto') {
-    if (defaultFont) {
+    if (projectDefaultSpec) {
+      const formatted = formatLanguageSpecDisplay(project, projectDefaultSpec);
       return {
-        label: t('ocrTraining.area.languageAutoDefaultFont', { name: defaultFont.name }),
-        isProjectFont: true,
-        spellBaseLanguage: defaultFont.baseLanguage,
+        label: t('ocrTraining.area.languageAutoDefaultFont', { name: formatted.label }),
+        isProjectFont: formatted.hasProjectFont,
+        spellBaseLanguage: formatted.primaryBaseLanguage,
       };
     }
     return {
       label: t('ocrEditor.area.languageAuto'),
       isProjectFont: false,
       spellBaseLanguage: 'auto',
+    };
+  }
+  if (isMultiLanguageSpec(areaLanguage)) {
+    const formatted = formatLanguageSpecDisplay(project, areaLanguage);
+    const label =
+      includeIssueSuffix && langIssue === 'missing'
+        ? t('ocrEditor.area.languageMissing', { code: formatted.label })
+        : includeIssueSuffix && langIssue === 'disabled'
+          ? t('ocrTraining.area.languageDisabled', { code: formatted.label })
+          : formatted.label;
+    return {
+      label,
+      isProjectFont: formatted.hasProjectFont,
+      spellBaseLanguage: formatted.primaryBaseLanguage,
     };
   }
   const projectFontId = parseProjectFontId(areaLanguage);
@@ -362,13 +604,16 @@ export function inferDefaultTrainingBaseLanguage(params: {
   const { targetArea, activePage, project, enabledLanguages, installedPacks, knownPacks } = params;
 
   const langForArea = (area: OcrPageArea): string | null => {
-    const pfId = parseProjectFontId(area.language);
-    if (pfId) {
-      const pf = findProjectTrainedFont(project, pfId);
-      if (pf?.baseLanguage) return pf.baseLanguage;
+    const primaryTok = parseLanguageTokens(area.language)[0];
+    if (primaryTok) {
+      const pfId = parseProjectFontId(primaryTok);
+      if (pfId) {
+        const pf = findProjectTrainedFont(project, pfId);
+        if (pf?.baseLanguage) return pf.baseLanguage;
+      }
+      const explicit = resolvePackCodeFromLanguage(primaryTok, installedPacks, knownPacks);
+      if (explicit) return explicit;
     }
-    const explicit = resolvePackCodeFromLanguage(area.language, installedPacks, knownPacks);
-    if (explicit) return explicit;
     return resolvePackCodeFromLanguage(area.recognition?.detectedLang, installedPacks, knownPacks);
   };
 
@@ -377,8 +622,17 @@ export function inferDefaultTrainingBaseLanguage(params: {
     if (inferred) return inferred;
   }
 
-  const defaultFont = getDefaultProjectTrainedFont(project);
-  if (defaultFont?.baseLanguage) return defaultFont.baseLanguage;
+  const defaultSpec = resolveProjectDefaultLanguageSpec(project);
+  const defaultPrimaryTok = parseLanguageTokens(defaultSpec)[0];
+  if (defaultPrimaryTok) {
+    const pfId = parseProjectFontId(defaultPrimaryTok);
+    if (pfId) {
+      const pf = findProjectTrainedFont(project, pfId);
+      if (pf?.baseLanguage) return pf.baseLanguage;
+    }
+    const resolved = resolvePackCodeFromLanguage(defaultPrimaryTok, installedPacks, knownPacks);
+    if (resolved) return resolved;
+  }
 
   const dominantFromPages = (pages: readonly OcrLogicalPage[]): string | null => {
     const counts = new Map<string, number>();
@@ -446,8 +700,16 @@ export function pickInitialProjectFontId(params: {
   const fonts = project?.trainedFonts ?? [];
   if (fonts.length === 0) return null;
   if (initialFontId && fonts.some((f) => f.id === initialFontId)) return initialFontId;
-  const areaFontId = parseProjectFontId(targetArea?.language);
+  const areaFontTok = parseLanguageTokens(targetArea?.language).find((tok) =>
+    tok.startsWith(PROJECT_FONT_LANG_PREFIX),
+  );
+  const areaFontId = parseProjectFontId(areaFontTok);
   if (areaFontId && fonts.some((f) => f.id === areaFontId)) return areaFontId;
+  const defSpecFontTok = parseLanguageTokens(project?.defaultLanguage).find((tok) =>
+    tok.startsWith(PROJECT_FONT_LANG_PREFIX),
+  );
+  const defSpecFontId = parseProjectFontId(defSpecFontTok);
+  if (defSpecFontId && fonts.some((f) => f.id === defSpecFontId)) return defSpecFontId;
   if (project?.defaultTrainedFontId && fonts.some((f) => f.id === project.defaultTrainedFontId)) {
     return project.defaultTrainedFontId;
   }
@@ -478,10 +740,8 @@ export function findProjectFontForBaseLanguage(
     (font) => font.baseLanguage.trim().toLowerCase() === target,
   );
   if (matching.length === 0) return null;
-  if (project?.defaultTrainedFontId) {
-    const def = matching.find((f) => f.id === project.defaultTrainedFontId);
-    if (def) return def;
-  }
+  const def = matching.find((f) => isProjectFontInDefault(project, f.id));
+  if (def) return def;
   let latestTrained: OcrProjectTrainedFont | null = null;
   let latestTimestamp = '';
   for (const font of matching) {
@@ -511,7 +771,7 @@ export function generateDefaultProjectFontName(
   return formatPattern(cleanLang, existingFonts.length + 1).slice(0, MAX_PROJECT_FONT_NAME_LENGTH);
 }
 
-function rectIoU(
+export function rectIoU(
   a: { x: number; y: number; w: number; h: number },
   b: { x: number; y: number; w: number; h: number },
 ): number {
@@ -525,6 +785,72 @@ function rectIoU(
   if (inter <= 0) return 0;
   const union = a.w * a.h + b.w * b.h - inter;
   return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Transfers user-edited/confirmed ground truth from `preserved` lines onto freshly extracted lines
+ * (for example after switching base language from `rus` to `eng`), matching by `(pageId, areaId)`
+ * and spatial IoU (falling back to within-area line order when counts match). Lines whose original
+ * ID is in `preferConfirmedIds` keep `'confirmed'`; other edited lines keep their text as `'pending'`
+ * when `preferConfirmedIds` is supplied so prior-script lines do not block training on the new script.
+ */
+export function applyPreservedTrainingEdits(
+  extracted: readonly OcrTrainingSampleLine[],
+  preserved: readonly OcrTrainingSampleLine[],
+  preferConfirmedIds?: ReadonlySet<string>,
+): OcrTrainingSampleLine[] {
+  if (preserved.length === 0 || extracted.length === 0) return [...extracted];
+  const usedPreserved = new Set<string>();
+  const matchedByIdx = new Map<number, OcrTrainingSampleLine>();
+
+  // Pass 1: Match by exact spatial overlap (IoU >= 0.5) within the same (pageId, areaId) so a
+  // single preserved line (e.g., line #2) never attaches to an earlier extracted line (#1).
+  extracted.forEach((line, idx) => {
+    let best: OcrTrainingSampleLine | null = null;
+    let bestIoU = 0;
+    for (const prev of preserved) {
+      if (usedPreserved.has(prev.id)) continue;
+      if (prev.pageId !== line.pageId || prev.areaId !== line.areaId) continue;
+      const iou = rectIoU(prev.rect, line.rect);
+      if (iou >= 0.5 && iou > bestIoU) {
+        best = prev;
+        bestIoU = iou;
+      }
+    }
+    if (best) {
+      usedPreserved.add(best.id);
+      matchedByIdx.set(idx, best);
+    }
+  });
+
+  // Pass 2: Same-count order fallback when geometries shifted uniformly or had identical stubs.
+  if (preserved.length === extracted.length) {
+    extracted.forEach((line, idx) => {
+      if (matchedByIdx.has(idx)) return;
+      const candidate = preserved[idx]!;
+      if (
+        !usedPreserved.has(candidate.id) &&
+        candidate.pageId === line.pageId &&
+        candidate.areaId === line.areaId
+      ) {
+        usedPreserved.add(candidate.id);
+        matchedByIdx.set(idx, candidate);
+      }
+    });
+  }
+
+  return extracted.map((line, idx) => {
+    const matched = matchedByIdx.get(idx);
+    if (!matched) return line;
+    const keepConfirmed = preferConfirmedIds
+      ? preferConfirmedIds.has(matched.id)
+      : matched.status === 'confirmed';
+    return {
+      ...line,
+      text: matched.text,
+      status: keepConfirmed && matched.text.trim().length > 0 ? 'confirmed' : 'pending',
+    };
+  });
 }
 
 /**
