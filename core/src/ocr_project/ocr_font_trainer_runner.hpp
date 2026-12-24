@@ -30,15 +30,23 @@ struct FontTrainingSampleSplit {
 FontTrainingSampleSplit split_confirmed_training_samples(const OcrProjectTrainedFont& font,
                                                          const std::filesystem::path& scratch_dir);
 
+struct FontTrainingUnsupportedLine {
+    std::string id;
+    std::vector<std::string> chars;
+};
+
 struct FontTrainingValidationResult {
     bool ok = false;
     std::string base_status;  // "trainable" | "notTrainable" | "missing" | "disabled"
     std::string base_language;
     std::filesystem::path start_model_path;
     int confirmed_count = 0;
+    int usable_confirmed_count = 0;
+    int skipped_confirmed_count = 0;
     int train_count = 0;
     int eval_count = 0;
     std::vector<std::string> unsupported_chars;
+    std::vector<FontTrainingUnsupportedLine> unsupported_lines;
     std::string error;
 };
 

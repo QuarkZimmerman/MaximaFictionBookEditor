@@ -203,29 +203,39 @@ public:
         return true;
     }
 
+    std::vector<std::string> scan_line_unsupported_chars(const std::string& text) const {
+        std::vector<std::string> unsupported;
+        if (text.empty()) {
+            return unsupported;
+        }
+        std::vector<int> labels;
+        if (EncodeString(text, &labels)) {
+            return unsupported;
+        }
+        std::set<char32_t> seen;
+        for (const char32_t cp : utf8_to_codepoints(text)) {
+            if (cp == U' ' || cp == U'\t' || cp == U'\r' || cp == U'\n') {
+                continue;
+            }
+            if (seen.count(cp) > 0) {
+                continue;
+            }
+            const std::string ch = codepoint_to_utf8(cp);
+            labels.clear();
+            if (!EncodeString(ch, &labels)) {
+                seen.insert(cp);
+                unsupported.push_back(ch);
+            }
+        }
+        return unsupported;
+    }
+
     std::vector<std::string> scan_unsupported_chars(const std::vector<std::string>& texts) const {
         std::vector<std::string> unsupported;
-        std::set<char32_t> seen;
-        std::vector<int> labels;
+        std::set<std::string> seen;
         for (const auto& text : texts) {
-            if (text.empty()) {
-                continue;
-            }
-            labels.clear();
-            if (EncodeString(text, &labels)) {
-                continue;
-            }
-            for (const char32_t cp : utf8_to_codepoints(text)) {
-                if (cp == U' ' || cp == U'\t' || cp == U'\r' || cp == U'\n') {
-                    continue;
-                }
-                if (seen.count(cp) > 0) {
-                    continue;
-                }
-                const std::string ch = codepoint_to_utf8(cp);
-                labels.clear();
-                if (!EncodeString(ch, &labels)) {
-                    seen.insert(cp);
+            for (const auto& ch : scan_line_unsupported_chars(text)) {
+                if (seen.insert(ch).second) {
                     unsupported.push_back(ch);
                 }
             }
@@ -413,11 +423,24 @@ int run_font_trainer(const fs::path& manifest_path, const fs::path& out_dir) {
 
     if (mode == "validate") {
         std::vector<std::string> all_texts;
+        json unsupported_lines = json::array();
+        int usable_count = 0;
+        int skipped_count = 0;
         for (const char* key : {"trainSamples", "evalSamples"}) {
             if (manifest.contains(key) && manifest[key].is_array()) {
                 for (const auto& item : manifest[key]) {
-                    if (item.is_object()) {
-                        all_texts.push_back(item.value("text", std::string{}));
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    const std::string id = item.value("id", std::string{});
+                    const std::string text = trim_line(item.value("text", std::string{}));
+                    all_texts.push_back(text);
+                    const auto line_bad = trainer.scan_line_unsupported_chars(text);
+                    if (!line_bad.empty()) {
+                        ++skipped_count;
+                        unsupported_lines.push_back(json{{"id", id}, {"chars", line_bad}});
+                    } else if (!text.empty()) {
+                        ++usable_count;
                     }
                 }
             }
@@ -426,7 +449,10 @@ int run_font_trainer(const fs::path& manifest_path, const fs::path& out_dir) {
         emit(dumped(json{{"event", "validated"},
                          {"ok", true},
                          {"trainable", true},
-                         {"unsupportedChars", unsupported}}));
+                         {"unsupportedChars", unsupported},
+                         {"unsupportedLines", unsupported_lines},
+                         {"usableConfirmedCount", usable_count},
+                         {"skippedConfirmedCount", skipped_count}}));
         return 0;
     }
 
@@ -446,9 +472,17 @@ int run_font_trainer(const fs::path& manifest_path, const fs::path& out_dir) {
                       train_samples);
     load_sample_array(manifest.value("evalSamples", json::array()), lang_code, trainer,
                       eval_samples);
+    // If every training split line was dropped (e.g., unreadable crop) while eval lines loaded,
+    // promote loaded eval lines so training still runs on all usable samples.
+    if (train_samples.empty() && !eval_samples.empty()) {
+        train_samples = std::move(eval_samples);
+        eval_samples.clear();
+    }
     if (train_samples.empty()) {
-        emit_trainer_error("noUsableSamples",
-                           "No confirmed training lines could be loaded and encoded for this pack");
+        emit_trainer_error(
+            "noUsableSamples",
+            "None of the confirmed training lines can be trained on this base pack because every "
+            "line contains unsupported characters or its cropped image could not be loaded");
         return 1;
     }
 

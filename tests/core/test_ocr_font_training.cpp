@@ -45,11 +45,9 @@ void synthesize_fast_flagged_pack(const fs::path& src_pack, const fs::path& dst_
     auto u8 = [&](std::size_t off) -> unsigned char {
         return static_cast<unsigned char>(bytes[off]);
     };
-    const std::int32_t count =
-        static_cast<std::int32_t>(static_cast<std::uint32_t>(u8(0)) |
-                                  (static_cast<std::uint32_t>(u8(1)) << 8) |
-                                  (static_cast<std::uint32_t>(u8(2)) << 16) |
-                                  (static_cast<std::uint32_t>(u8(3)) << 24));
+    const std::int32_t count = static_cast<std::int32_t>(
+        static_cast<std::uint32_t>(u8(0)) | (static_cast<std::uint32_t>(u8(1)) << 8) |
+        (static_cast<std::uint32_t>(u8(2)) << 16) | (static_cast<std::uint32_t>(u8(3)) << 24));
     REQUIRE(count > 17);
     auto read_le64 = [&](std::size_t off) -> std::int64_t {
         std::uint64_t v = 0;
@@ -67,8 +65,8 @@ void synthesize_fast_flagged_pack(const fs::path& src_pack, const fs::path& dst_
         }
     }
     REQUIRE(lstm_end >= 28);
-    bytes[static_cast<std::size_t>(lstm_end - 28)] =
-        static_cast<char>(static_cast<unsigned char>(bytes[static_cast<std::size_t>(lstm_end - 28)]) | 1u);
+    bytes[static_cast<std::size_t>(lstm_end - 28)] = static_cast<char>(
+        static_cast<unsigned char>(bytes[static_cast<std::size_t>(lstm_end - 28)]) | 1u);
     atomic_file::write_atomic(dst_pack, bytes);
 }
 
@@ -236,7 +234,8 @@ TEST_CASE(
     "Iteration 2, v3 save/reopen, Undo, export & install",
     "[ocr][training][rpc][027]") {
     // All 10 bundled starter language packs ship as high-accuracy trainable `tessdata_best`.
-    for (const char* code : {"eng", "rus", "ukr", "deu", "fra", "spa", "ita", "por", "pol", "bel"}) {
+    for (const char* code :
+         {"eng", "rus", "ukr", "deu", "fra", "spa", "ita", "por", "pol", "bel"}) {
         const fs::path pack_path = bundled_ocr_pack(std::string(code) + ".traineddata");
         REQUIRE(fs::is_regular_file(pack_path));
         const auto cap = ocr::inspect_traineddata_capability(pack_path);
@@ -667,17 +666,15 @@ TEST_CASE(
                                            {"samples", fast_samples}});
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", extra_fonts}})
                 .contains("result"));
-    const json few_err = fx.run_job("ocrProject.trainFont", {{"sessionId", sid2},
-                                                             {"fontId", "pf_few"},
-                                                             {"startFrom", "base"},
-                                                             {"preset", "quick"}});
+    const json few_err = fx.run_job(
+        "ocrProject.trainFont",
+        {{"sessionId", sid2}, {"fontId", "pf_few"}, {"startFrom", "base"}, {"preset", "quick"}});
     REQUIRE(few_err.contains("error"));
     CHECK(few_err["error"].value("code", 0) == rpc::codes::kOcrTrainingInvalid);
 
-    const json fast_err = fx.run_job("ocrProject.trainFont", {{"sessionId", sid2},
-                                                              {"fontId", "pf_fast"},
-                                                              {"startFrom", "base"},
-                                                              {"preset", "quick"}});
+    const json fast_err = fx.run_job(
+        "ocrProject.trainFont",
+        {{"sessionId", sid2}, {"fontId", "pf_fast"}, {"startFrom", "base"}, {"preset", "quick"}});
     REQUIRE(fast_err.contains("error"));
     CHECK(fast_err["error"].value("code", 0) == rpc::codes::kOcrPackNotTrainable);
 
@@ -720,8 +717,8 @@ TEST_CASE(
     auto read_cd = [](const fs::path& zip_path) {
         std::ifstream in(zip_path, std::ios::binary);
         REQUIRE(in.good());
-        return archive::read_source_central_directory(
-            in, fs::file_size(zip_path), platform::utf8_from_path(zip_path));
+        return archive::read_source_central_directory(in, fs::file_size(zip_path),
+                                                      platform::utf8_from_path(zip_path));
     };
     const auto cd1 = read_cd(v3_path);
     bool saw_font_deflate = false;
@@ -802,7 +799,8 @@ TEST_CASE("T055/T060: .fb2ocr v3 rejects undeclared fonts/ entries and corrupt f
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
         "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
         "source-name=\"doc.pdf\">\n"
-        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" "
+        "dpi=\"300\"/></pages>\n"
         "</fb2ocr-project>\n";
 
     // 1. Undeclared fonts/ entry absent from project.xml must be rejected (T055).
@@ -820,7 +818,8 @@ TEST_CASE("T055/T060: .fb2ocr v3 rejects undeclared fonts/ entries and corrupt f
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
         "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
         "source-name=\"doc.pdf\">\n"
-        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" "
+        "dpi=\"300\"/></pages>\n"
         "  <trained-fonts><font id=\"pf_bad\" name=\"Bad\" base-language=\"eng\" "
         "model-entry=\"fonts/pf_bad.traineddata\" iteration=\"1\"/></trained-fonts>\n"
         "</fb2ocr-project>\n";
@@ -836,7 +835,8 @@ TEST_CASE("T055/T060: .fb2ocr v3 rejects undeclared fonts/ entries and corrupt f
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
         "<fb2ocr-project version=\"3\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
         "source-name=\"doc.pdf\">\n"
-        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" dpi=\"300\"/></pages>\n"
+        "  <pages><page id=\"p1\" image=\"pages/p1.png\" width=\"1\" height=\"1\" "
+        "dpi=\"300\"/></pages>\n"
         "  <trained-fonts><font id=\"pf_ln\" name=\"BadLine\" base-language=\"eng\">"
         "<samples><line id=\"ln_1\" page-id=\"p1\" area-id=\"\" x=\"0\" y=\"0\" w=\"0.5\" "
         "h=\"0.1\" image-entry=\"fonts/pf_ln/lines/ln_1.png\" status=\"confirmed\">"
@@ -859,18 +859,18 @@ TEST_CASE("T052: mid-session pack replacement clears staged tessdata and re-stag
     // Start with a non-trainable fast-flagged `eng.traineddata` overriding the bundled best pack.
     synthesize_fast_flagged_pack(bundled_ocr_pack("eng.traineddata"),
                                  custom_ocr_dir / "eng.traineddata");
-    REQUIRE_FALSE(ocr::inspect_traineddata_capability(custom_ocr_dir / "eng.traineddata").trainable);
+    REQUIRE_FALSE(
+        ocr::inspect_traineddata_capability(custom_ocr_dir / "eng.traineddata").trainable);
 
-    REQUIRE(fx.call("settings.set",
-                    {{"patch",
-                      {{"ocr",
-                        {{"folder", platform::utf8_from_path(custom_ocr_dir)},
-                         {"enabledLanguages", json::array({"eng", "rus"})}}}}}})
+    REQUIRE(fx.call("settings.set", {{"patch",
+                                      {{"ocr",
+                                        {{"folder", platform::utf8_from_path(custom_ocr_dir)},
+                                         {"enabledLanguages", json::array({"eng", "rus"})}}}}}})
                 .contains("result"));
 
-    const json created = fx.run_job(
-        "ocrProject.createFromPdf",
-        {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    const json created =
+        fx.run_job("ocrProject.createFromPdf",
+                   {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
     REQUIRE(created.contains("result"));
     const std::string sid = created["result"].value("sessionId", "");
     json proj = created["result"]["project"];
@@ -927,12 +927,13 @@ TEST_CASE("T052: mid-session pack replacement clears staged tessdata and re-stag
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }
 
-TEST_CASE("Per-area small-dataset training allows 1 confirmed line while full mode still requires 10",
-          "[ocr][font-training][rpc][027]") {
+TEST_CASE(
+    "Per-area small-dataset training allows 1 confirmed line while full mode still requires 10",
+    "[ocr][font-training][rpc][027]") {
     FontTrainingRpcFixture fx;
-    const json created = fx.run_job(
-        "ocrProject.createFromPdf",
-        {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    const json created =
+        fx.run_job("ocrProject.createFromPdf",
+                   {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
     REQUIRE(created.contains("result"));
     const std::string sid = created["result"].value("sessionId", "");
     json proj = created["result"]["project"];
@@ -964,12 +965,12 @@ TEST_CASE("Per-area small-dataset training allows 1 confirmed line while full mo
                 .contains("result"));
 
     // Extract a single line and confirm it.
-    const json ext = fx.run_job(
-        "ocrProject.extractTrainingLines",
-        {{"sessionId", sid},
-         {"fontId", "pf_area_one"},
-         {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_one"}}})},
-         {"prefillRawOcr", false}});
+    const json ext =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_area_one"},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_one"}}})},
+                    {"prefillRawOcr", false}});
     REQUIRE(ext.contains("result"));
     REQUIRE_FALSE(ext["result"]["lines"].empty());
     json one_line = ext["result"]["lines"][0];
@@ -1000,6 +1001,69 @@ TEST_CASE("Per-area small-dataset training allows 1 confirmed line while full mo
     CHECK(area_ok["result"].value("evalLines", -1) == 0);
     CHECK(area_ok["result"].value("stepsRun", 0) >= 1);
     CHECK_FALSE(area_ok["result"].value("candidateId", "").empty());
+
+    // 3. Per-line unsupported-character diagnostics: Latin 'I' on Russian base pack reports
+    //    `usableConfirmedCount == 0`, `skippedConfirmedCount == 1`, and the offending line id.
+    proj["trainedFonts"][0]["baseLanguage"] = "rus";
+    one_line["text"] = "ЧАСТЬ I";
+    proj["trainedFonts"][0]["samples"] = json::array({one_line});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json val_bad =
+        fx.run_job("ocrProject.validateTraining",
+                   {{"sessionId", sid}, {"fontId", "pf_area_one"}, {"startFrom", "base"}});
+    REQUIRE(val_bad.contains("result"));
+    CHECK(val_bad["result"].value("usableConfirmedCount", -1) == 0);
+    CHECK(val_bad["result"].value("skippedConfirmedCount", -1) == 1);
+    REQUIRE(val_bad["result"]["unsupportedLines"].is_array());
+    REQUIRE(val_bad["result"]["unsupportedLines"].size() == 1);
+    CHECK(val_bad["result"]["unsupportedLines"][0].value("id", "") == one_line.value("id", ""));
+    CHECK(val_bad["result"]["unsupportedLines"][0]["chars"] == json::array({"I"}));
+
+    // Launching training when all confirmed lines are unsupported is rejected cleanly with
+    // `code: "noUsableSamples"` before spawning the training subprocess.
+    const json train_all_bad = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                                   {"fontId", "pf_area_one"},
+                                                                   {"startFrom", "base"},
+                                                                   {"preset", "quick"},
+                                                                   {"allowSmallDataset", true},
+                                                                   {"maxSteps", 2}});
+    REQUIRE(train_all_bad.contains("error"));
+    CHECK(train_all_bad["error"].value("code", 0) == rpc::codes::kOcrTrainingInvalid);
+    CHECK(train_all_bad["error"]["data"].value("code", "") == "noUsableSamples");
+
+    // 4. [bad, good, bad] on Russian base pack: unsupported lines are filtered BEFORE train/eval
+    //    splitting so the lone usable line at index 1 lands in `trainLines` (never stranded alone
+    //    in `evalSamples`) and per-area training succeeds with `trainLines == 1, evalLines == 0`.
+    json bad_line_1 = one_line;
+    bad_line_1["id"] = "ln_bad_0";
+    bad_line_1["text"] = "ЧАСТЬ I";
+    json good_line = one_line;
+    good_line["id"] = "ln_good_1";
+    good_line["text"] = "ШЛЕЗВИГ-ГОЛЬШТЕЙН";
+    json bad_line_2 = one_line;
+    bad_line_2["id"] = "ln_bad_2";
+    bad_line_2["text"] = "ГЛАВА II";
+    proj["trainedFonts"][0]["samples"] = json::array({bad_line_1, good_line, bad_line_2});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json val_mixed =
+        fx.run_job("ocrProject.validateTraining",
+                   {{"sessionId", sid}, {"fontId", "pf_area_one"}, {"startFrom", "base"}});
+    REQUIRE(val_mixed.contains("result"));
+    CHECK(val_mixed["result"].value("usableConfirmedCount", -1) == 1);
+    CHECK(val_mixed["result"].value("skippedConfirmedCount", -1) == 2);
+
+    const json train_mixed = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                                 {"fontId", "pf_area_one"},
+                                                                 {"startFrom", "base"},
+                                                                 {"preset", "quick"},
+                                                                 {"allowSmallDataset", true},
+                                                                 {"maxSteps", 2}});
+    REQUIRE(train_mixed.contains("result"));
+    CHECK(train_mixed["result"].value("trainLines", 0) == 1);
+    CHECK(train_mixed["result"].value("evalLines", -1) == 0);
+    CHECK(train_mixed["result"].value("stepsRun", 0) >= 1);
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }

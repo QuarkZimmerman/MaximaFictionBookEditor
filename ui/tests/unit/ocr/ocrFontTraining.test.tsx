@@ -1205,6 +1205,208 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
     expect(screen.getByTestId('ocr-training-start-btn')).toBeDisabled();
   });
 
+  it('blocks Start Training with a clear per-line warning when every confirmed line has unsupported characters', async () => {
+    const trainCalls: unknown[] = [];
+    let allowUsableSample = false;
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.extractTrainingLines': () => ({
+        lines: [
+          makeSampleLine('ln_ru_ok', 'ШЛЕЗВИГ-ГОЛЬШТЕЙН', 'pending'),
+          makeSampleLine('ln_ru_latin', 'ЧАСТЬ I', 'pending'),
+        ],
+      }),
+      'ocrProject.validateTraining': () => ({
+        ok: true,
+        baseStatus: 'trainable',
+        baseLanguage: 'rus',
+        confirmedCount: allowUsableSample ? 2 : 1,
+        usableConfirmedCount: allowUsableSample ? 1 : 0,
+        skippedConfirmedCount: 1,
+        trainCount: allowUsableSample ? 2 : 1,
+        evalCount: 0,
+        unsupportedChars: ['I'],
+        unsupportedLines: [{ id: 'ln_ru_latin', chars: ['I'] }],
+      }),
+      'ocrProject.trainFont': (params: unknown) => {
+        trainCalls.push(params);
+        return { ok: true };
+      },
+    });
+    const dialogs = fakeDialogs(['no']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
+    actions.setSettings(ctx.store, defaultSettings());
+    applyOcrCatalogReport(ctx.store, makeCatalogReport());
+
+    const font = makeTrainedFont({
+      id: 'pf_ru',
+      name: 'Russian Font 1',
+      baseLanguage: 'rus',
+      hasModel: false,
+      modelEntry: '',
+      iteration: 0,
+      samples: [
+        makeSampleLine('ln_ru_ok', 'ШЛЕЗВИГ-ГОЛЬШТЕЙН', 'pending'),
+        makeSampleLine('ln_ru_latin', 'ЧАСТЬ I', 'confirmed'),
+      ],
+    });
+    const project = makeProject(
+      [
+        makePage('p1', [
+          {
+            id: 'a1',
+            type: 'text',
+            rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.4 },
+            order: 1,
+            language: 'rus',
+            sectionTitle: false,
+            applyPageCleanup: false,
+            recognition: null,
+          },
+        ]),
+      ],
+      { trainedFonts: [font] },
+    );
+    attachOcrSession(ctx.store, project, 'a1');
+
+    render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        initialFontId="pf_ru"
+        initialPageId="p1"
+        initialAreaId="a1"
+        mode="area"
+        onClose={() => undefined}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('ocr-training-start-btn')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-error')).toHaveTextContent(
+        /every confirmed line contains characters missing from the "rus" base pack/i,
+      ),
+    );
+    // Inline warning appears directly on the offending line and trainFont was never launched.
+    expect(screen.getByTestId('ocr-training-line-unsupported-ln_ru_latin')).toHaveTextContent(/I/);
+    expect(screen.queryByTestId('ocr-training-line-unsupported-ln_ru_ok')).not.toBeInTheDocument();
+    expect(trainCalls).toHaveLength(0);
+    expect(dialogs.shown).toHaveLength(0);
+
+    // Once a usable line is also confirmed, Start Training asks with explicit skipped vs usable counts.
+    allowUsableSample = true;
+    fireEvent.click(screen.getByTestId('ocr-training-confirm-all-btn'));
+    // Confirming clears stale validation warnings until validation runs again.
+    expect(screen.queryByTestId('ocr-training-unsupported-warning')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('ocr-training-line-unsupported-ln_ru_latin'),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() => expect(dialogs.shown).toHaveLength(1));
+    expect(dialogs.shown[0].text).toMatch(/1 confirmed line.*skipped.*1 usable line/i);
+    expect(trainCalls).toHaveLength(0);
+
+    // Excluding the offending line immediately clears both the top banner and the per-line badge.
+    expect(screen.getByTestId('ocr-training-unsupported-warning')).toBeInTheDocument();
+    expect(screen.getByTestId('ocr-training-line-unsupported-ln_ru_latin')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ocr-training-line-exclude-ln_ru_latin'));
+    expect(screen.queryByTestId('ocr-training-unsupported-warning')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('ocr-training-line-unsupported-ln_ru_latin'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('blocks full-mode Start Training when skipping unsupported lines leaves fewer than 10 usable lines and maps noUsableSamples fallback', async () => {
+    let returnLowUsable = true;
+    const trainCalls: unknown[] = [];
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.validateTraining': () =>
+        returnLowUsable
+          ? {
+              ok: true,
+              baseStatus: 'trainable',
+              baseLanguage: 'rus',
+              confirmedCount: 10,
+              usableConfirmedCount: 8,
+              skippedConfirmedCount: 2,
+              trainCount: 8,
+              evalCount: 2,
+              unsupportedChars: ['I'],
+              unsupportedLines: [
+                { id: 'ln_1', chars: ['I'] },
+                { id: 'ln_2', chars: ['I'] },
+              ],
+            }
+          : {
+              ok: true,
+              baseStatus: 'trainable',
+              baseLanguage: 'rus',
+              confirmedCount: 10,
+              usableConfirmedCount: 10,
+              skippedConfirmedCount: 0,
+              trainCount: 8,
+              evalCount: 2,
+              unsupportedChars: [],
+              unsupportedLines: [],
+            },
+      'ocrProject.trainFont': (params: unknown) => {
+        trainCalls.push(params);
+        return Promise.reject(
+          new RpcError(RpcErrorCode.ocrTrainingInvalid, 'raw engine text', {
+            code: 'noUsableSamples',
+          }),
+        );
+      },
+    });
+    const dialogs = fakeDialogs(['yes']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
+    actions.setSettings(ctx.store, defaultSettings());
+    applyOcrCatalogReport(ctx.store, makeCatalogReport());
+
+    const font = makeTrainedFont({
+      id: 'pf_ru_full',
+      name: 'Russian Full Font',
+      baseLanguage: 'rus',
+      hasModel: false,
+      modelEntry: '',
+      iteration: 0,
+      samples: makeTenConfirmedLines(),
+    });
+    const project = makeProject([makePage('p1', [])], { trainedFonts: [font] });
+    attachOcrSession(ctx.store, project);
+
+    render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        initialFontId="pf_ru_full"
+        onClose={() => undefined}
+      />,
+    );
+
+    // Full mode requires 10 usable lines -> 8 usable after skipping 2 blocks Start Training cleanly.
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-error')).toHaveTextContent(
+        /only 8 usable line.*minimum required: 10/i,
+      ),
+    );
+    expect(dialogs.shown).toHaveLength(0);
+    expect(trainCalls).toHaveLength(0);
+
+    // If trainFont still rejects with `noUsableSamples`, show the localized friendly explanation.
+    returnLowUsable = false;
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-error')).toHaveTextContent(
+        /none of the confirmed lines could be encoded for the "rus" base pack/i,
+      ),
+    );
+    expect(trainCalls).toHaveLength(1);
+  });
+
   it('guards closing an OCR project while font training is active and cancels training on confirm', async () => {
     const rpc = fakeRpc({ 'ocrProject.syncState': { ok: true } });
     const dialogs = fakeDialogs(['no', 'yes']);

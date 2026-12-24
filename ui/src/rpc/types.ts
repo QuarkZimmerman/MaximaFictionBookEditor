@@ -3143,9 +3143,12 @@ export interface OcrValidateTrainingResult {
   baseStatus: 'trainable' | 'notTrainable' | 'missing' | 'disabled';
   baseLanguage: string;
   confirmedCount: number;
+  usableConfirmedCount?: number;
+  skippedConfirmedCount?: number;
   trainCount: number;
   evalCount: number;
   unsupportedChars: string[];
+  unsupportedLines?: { id: string; chars: string[] }[];
 }
 
 export interface OcrTrainEvalSample {

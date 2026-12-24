@@ -250,6 +250,30 @@ FontTrainingValidationResult validate_font_training(
                     }
                 }
             }
+            if (ev.contains("unsupportedLines") && ev["unsupportedLines"].is_array()) {
+                for (const auto& item : ev["unsupportedLines"]) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    FontTrainingUnsupportedLine entry;
+                    entry.id = item.value("id", std::string{});
+                    if (item.contains("chars") && item["chars"].is_array()) {
+                        for (const auto& ch : item["chars"]) {
+                            if (ch.is_string()) {
+                                entry.chars.push_back(ch.get<std::string>());
+                            }
+                        }
+                    }
+                    if (!entry.id.empty() && !entry.chars.empty()) {
+                        res.unsupported_lines.push_back(std::move(entry));
+                    }
+                }
+            }
+            res.skipped_confirmed_count =
+                ev.value("skippedConfirmedCount", static_cast<int>(res.unsupported_lines.size()));
+            res.usable_confirmed_count =
+                ev.value("usableConfirmedCount",
+                         std::max(0, res.confirmed_count - res.skipped_confirmed_count));
             res.ok = ev.value("ok", false) && trainable;
             if (!res.ok) {
                 res.error = ev.value("message", std::string{});

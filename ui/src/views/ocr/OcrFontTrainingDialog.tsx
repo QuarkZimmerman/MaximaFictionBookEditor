@@ -581,6 +581,16 @@ export function OcrFontTrainingDialog({
     return samples.filter((line) => line.status === filter);
   }, [filter, samples]);
 
+  const unsupportedByLineId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const entry of validationResult?.unsupportedLines ?? []) {
+      if (entry.id && entry.chars.length > 0) {
+        map.set(entry.id, entry.chars);
+      }
+    }
+    return map;
+  }, [validationResult?.unsupportedLines]);
+
   const selectedLangOption = useMemo(() => {
     const found = searchableLangOptions.find((opt) => opt.code === workingBaseLanguage);
     if (found) return found;
@@ -966,6 +976,7 @@ export function OcrFontTrainingDialog({
 
   const handleLineTextChange = (lineId: string, rawValue: string) => {
     const cleaned = rawValue.replace(/[\r\n]+/g, ' ');
+    setValidationResult(null);
     updateWorkingSamples(
       (prev) =>
         prev.map((line) => {
@@ -989,6 +1000,7 @@ export function OcrFontTrainingDialog({
 
   const handleConfirmAllPending = () => {
     if (pendingNonEmptyCount === 0 || busyAction) return;
+    setValidationResult(null);
     updateWorkingSamples(
       (prev) =>
         prev.map((line) =>
@@ -1007,6 +1019,7 @@ export function OcrFontTrainingDialog({
 
     const alreadyConfirmed = current.status === 'confirmed';
     if (!alreadyConfirmed || !advanceFocus) {
+      setValidationResult(null);
       const nextStatus = !advanceFocus && alreadyConfirmed ? 'pending' : 'confirmed';
       updateWorkingSamples(
         (prev) => prev.map((line) => (line.id === lineId ? { ...line, status: nextStatus } : line)),
@@ -1030,6 +1043,7 @@ export function OcrFontTrainingDialog({
   };
 
   const handleToggleExclude = (lineId: string) => {
+    setValidationResult(null);
     updateWorkingSamples(
       (prev) =>
         prev.map((line) => {
@@ -1064,6 +1078,7 @@ export function OcrFontTrainingDialog({
   };
 
   const handleRemoveLine = (lineId: string) => {
+    setValidationResult(null);
     if (openCropLineId === lineId) {
       setOpenCropLineId(null);
       setCropDraft(null);
@@ -1191,11 +1206,49 @@ export function OcrFontTrainingDialog({
     }
 
     if (validated.unsupportedChars.length > 0) {
+      const baseLang = validated.baseLanguage || targetFont.baseLanguage;
+      const badChars = validated.unsupportedChars.join(' ');
+      const skippedCount =
+        validated.skippedConfirmedCount ?? validated.unsupportedLines?.length ?? 0;
+      const usableCount =
+        validated.usableConfirmedCount ?? Math.max(0, validated.confirmedCount - skippedCount);
+
+      // Block before launching the trainer when skipping unsupported lines leaves too few usable lines.
+      if (usableCount === 0) {
+        setErrorText(
+          t('ocrTraining.trainer.errorAllLinesUnsupported', {
+            base: baseLang,
+            chars: badChars,
+          }),
+        );
+        return;
+      }
+      if (usableCount < minRequiredLines) {
+        setErrorText(
+          t('ocrTraining.trainer.errorNotEnoughUsableLines', {
+            base: baseLang,
+            chars: badChars,
+            usable: usableCount,
+            skipped: skippedCount,
+            min: minRequiredLines,
+          }),
+        );
+        return;
+      }
+
       const answer = await ctx.dialogs.showMessage({
-        text: t('ocrTraining.trainer.unsupportedCharsConfirmText', {
-          base: validated.baseLanguage || targetFont.baseLanguage,
-          chars: validated.unsupportedChars.join(' '),
-        }),
+        text:
+          skippedCount > 0
+            ? t('ocrTraining.trainer.unsupportedCharsSkipConfirmText', {
+                base: baseLang,
+                chars: badChars,
+                skipped: skippedCount,
+                usable: usableCount,
+              })
+            : t('ocrTraining.trainer.unsupportedCharsConfirmText', {
+                base: baseLang,
+                chars: badChars,
+              }),
         caption: t('ocrTraining.trainer.unsupportedCharsConfirmCaption'),
         buttons: 'yesNo',
         defaultButton: 'no',
@@ -1301,6 +1354,18 @@ export function OcrFontTrainingDialog({
         (error instanceof RpcError && error.code === RpcErrorCode.cancelled)
       ) {
         storeActions.setStatusMessage(ctx.store, t('ocrTraining.trainer.statusCancelled'));
+        return;
+      }
+      const errCode =
+        error instanceof RpcError
+          ? (error.data as { code?: unknown } | undefined)?.code
+          : undefined;
+      if (errCode === 'noUsableSamples') {
+        setErrorText(
+          t('ocrTraining.trainer.errorNoUsableSamples', {
+            base: targetFont.baseLanguage,
+          }),
+        );
         return;
       }
       setErrorText(t('ocrTraining.trainer.errorTrainFailed', { reason: errorDetail(error) }));
@@ -2315,6 +2380,19 @@ export function OcrFontTrainingDialog({
                           <span className="mfbe-ocr-training-line-raw">
                             {t('ocrTraining.trainer.lineRawOcrRef', { text: line.rawOcrText })}
                           </span>
+                        ) : null}
+
+                        {unsupportedByLineId.has(line.id) ? (
+                          <div
+                            className="mfbe-ocr-training-line-warn"
+                            role="status"
+                            data-testid={`ocr-training-line-unsupported-${line.id}`}
+                          >
+                            {t('ocrTraining.trainer.lineUnsupportedCharsHint', {
+                              base: validationResult?.baseLanguage || workingBaseLanguage,
+                              chars: unsupportedByLineId.get(line.id)!.join(' '),
+                            })}
+                          </div>
                         ) : null}
 
                         {cropOpen ? (

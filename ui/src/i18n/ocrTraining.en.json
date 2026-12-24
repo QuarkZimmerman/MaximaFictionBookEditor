@@ -56,8 +56,8 @@
     "area": {
       "languageDisabled": "{{code}} (disabled)",
       "languageAutoDefaultFont": "Auto ({{name}})",
-      "warningMissing": "⚠ Not installed",
-      "warningDisabled": "⚠ Disabled"
+      "warningMissing": "Not installed",
+      "warningDisabled": "Disabled"
     },
     "toolbar": {
       "trainFontOp": "Train Font…"
@@ -158,6 +158,8 @@
       "unsupportedCharsWarning": "Characters unsupported by the \"{{base}}\" base pack: {{chars}}. Edit those lines or switch base language to avoid dropped glyphs.",
       "unsupportedCharsConfirmCaption": "Unsupported Characters Found",
       "unsupportedCharsConfirmText": "Confirmed training lines include characters missing from the \"{{base}}\" base pack: {{chars}}. Start training anyway?",
+      "unsupportedCharsSkipConfirmText": "{{skipped}} confirmed line(s) contain characters missing from the \"{{base}}\" base pack ({{chars}}) and will be skipped. Start training on the remaining {{usable}} usable line(s)?",
+      "lineUnsupportedCharsHint": "Unsupported by \"{{base}}\": {{chars}} — this line cannot be trained on this base pack and will be skipped. Edit or exclude it, or switch base language.",
       "emptyLinesHint": "No training lines yet. Pick a page or area above and click Extract Lines, or add a manual line crop.",
       "emptyFilterHint": "No training lines match the current filter.",
       "lineHintEnter": "Edit a line to confirm it automatically, or press Enter to confirm and jump to the next line.",
@@ -245,6 +247,9 @@
       "errorCreateFailed": "Could not create project font: {{reason}}",
       "errorForkFailed": "Could not fork training lines: {{reason}}",
       "errorNotEnoughConfirmed": "Confirm at least {{min}} non-empty training lines before starting training.",
+      "errorAllLinesUnsupported": "Cannot start training: every confirmed line contains characters missing from the \"{{base}}\" base pack ({{chars}}). Edit or exclude those lines, or confirm other lines written in \"{{base}}\" (for example via Confirm All).",
+      "errorNotEnoughUsableLines": "Cannot start training: after skipping {{skipped}} line(s) with characters missing from \"{{base}}\" ({{chars}}), only {{usable}} usable line(s) remain (minimum required: {{min}}).",
+      "errorNoUsableSamples": "Cannot start training: none of the confirmed lines could be encoded for the \"{{base}}\" base pack (check for unsupported characters or missing line crops).",
       "defaultFontNamePattern": "{{language}} Font {{index}}",
       "newFontDraftBadge": "New font (created on training)",
       "confirmCreateFontCaption": "Create New Project Font",

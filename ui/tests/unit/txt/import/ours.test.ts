@@ -43,6 +43,22 @@ describe("the editor's own TXT (D5, D28, D29)", () => {
     expect(
       parseOwnTxt(exported('reference-all-elements').replace('0.0.12', '0.1.0-rc.3')),
     ).not.toBeNull();
+    expect(
+      parseOwnTxt(
+        exported('reference-all-elements').replace(
+          'Made with Maxima Fiction Book Editor 0.0.12',
+          'Made with Maxima Library 2.4.0',
+        ),
+      ),
+    ).not.toBeNull();
+    expect(
+      parseOwnTxt(
+        exported('reference-all-elements').replace(
+          'Made with Maxima Fiction Book Editor 0.0.12',
+          'Made with Maxima Library',
+        ),
+      ),
+    ).not.toBeNull();
     // A damaged record (an unknown label) is read as a TXT made elsewhere.
     expect(
       parseOwnTxt(exported('reference-all-elements').replace('\nCity:', '\nTown:')),

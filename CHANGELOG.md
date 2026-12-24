@@ -36,11 +36,12 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     gentle step budget below `10` lines to reduce overfitting); adjust or add manual line crops,
     transcribe or correct lines (editing a line auto-confirms it immediately, with *Confirm All* for
     already-accurate lines and `Enter` to advance), and exclude or reorder lines while checking
-    base-pack `unicharset` unsupported-character warnings.
+    per-line base-pack `unicharset` unsupported-character warnings (blocking launch with clear
+    diagnostics when no usable lines remain).
   - **Verification Pane & Pages Sidebar Polish**: change any text/notes area's OCR language or
-    project font directly from an inline selector on each Verification Pane card, rename the left
-    sidebar from *PDF Pages* to *Pages* to cover image/folder/ZIP imports, and select only the
-    first newly inserted page when adding pages rather than highlighting all imported pages.
+    project font directly from an inline theme-aware selector on each Verification Pane card, rename
+    the left sidebar from *PDF Pages* to *Pages* to cover image/folder/ZIP imports, and select only
+    the first newly inserted page when adding pages rather than highlighting all imported pages.
   - **Responsive Training Progress & Before/After Validation**: displays a CPU-only duration notice
     with *Quick* (`150`), *Standard* (`350`), and *Thorough* (`600`) presets, streams live
     `Step X / Y (%)`, elapsed time, ETA, and Character Error Rate (CER) on a held-out evaluation
@@ -78,6 +79,9 @@ All notable changes to Maxima Fiction Book Editor. The format follows
     entries, Project-overrides-Global precedence, per-rule suppression, live *Test rules* preview,
     Verification Pane right-click quick-add shortcuts, and *Apply Substitution Rules to Unedited
     Areas* preserving manually edited text.
+- **Maxima Library TXT Metadata Recognition**: TXT import now recognizes Maxima Library exports
+  (`Made with Maxima Library ...`) in addition to Maxima Fiction Book Editor exports so book
+  metadata, annotations, and note blocks round-trip cleanly from the website.
 
 ### Changed
 

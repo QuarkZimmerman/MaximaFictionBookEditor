@@ -218,6 +218,13 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     await expect
       .poll(async () => (await ta1.inputValue()).trim().length, { timeout: 20_000 })
       .toBeGreaterThan(0);
+    // Wait until Recognize All finishes area 2 as well so in-flight OCR cannot overwrite our manual edit.
+    await expect(page.getByTestId(`ocr-verify-recognize-${area2}`)).toHaveText(/Re-recognize/i, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId(`ocr-verify-recognize-${area2}`)).toBeEnabled({
+      timeout: 20_000,
+    });
 
     // Manually edit area 2 so userEdited = true.
     const rawArea1 = await ta1.inputValue();

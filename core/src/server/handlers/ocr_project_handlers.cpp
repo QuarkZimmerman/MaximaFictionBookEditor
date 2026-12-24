@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 namespace mfbe::server {
@@ -3314,13 +3315,20 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     }
                     const auto val = ocr_project::validate_font_training(
                         *font_ptr, session->scratch_dir(), start_from, catalog, enabled);
+                    json unsupported_lines = json::array();
+                    for (const auto& ul : val.unsupported_lines) {
+                        unsupported_lines.push_back(json{{"id", ul.id}, {"chars", ul.chars}});
+                    }
                     return json{{"ok", val.ok},
                                 {"baseStatus", val.base_status},
                                 {"baseLanguage", val.base_language},
                                 {"confirmedCount", val.confirmed_count},
+                                {"usableConfirmedCount", val.usable_confirmed_count},
+                                {"skippedConfirmedCount", val.skipped_confirmed_count},
                                 {"trainCount", val.train_count},
                                 {"evalCount", val.eval_count},
-                                {"unsupportedChars", val.unsupported_chars}};
+                                {"unsupportedChars", val.unsupported_chars},
+                                {"unsupportedLines", std::move(unsupported_lines)}};
                 });
             return json{{"jobId", job_id}};
         });
@@ -3385,6 +3393,29 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                         " confirmed training line(s) are required",
                     json{{"confirmedCount", val.confirmed_count}, {"minimum", min_lines}});
             }
+            if (val.usable_confirmed_count == 0) {
+                throw rpc::RpcError(
+                    rpc::codes::kOcrTrainingInvalid,
+                    "None of the confirmed training lines can be trained on this base pack "
+                    "because every line contains characters missing from its character set",
+                    json{{"code", "noUsableSamples"},
+                         {"confirmedCount", val.confirmed_count},
+                         {"usableConfirmedCount", 0},
+                         {"skippedConfirmedCount", val.skipped_confirmed_count},
+                         {"minimum", min_lines}});
+            }
+            if (val.usable_confirmed_count < min_lines) {
+                throw rpc::RpcError(
+                    rpc::codes::kOcrTrainingInvalid,
+                    "At least " + std::to_string(min_lines) +
+                        " usable confirmed training line(s) are required after skipping lines "
+                        "with unsupported characters",
+                    json{{"code", "trainingInvalid"},
+                         {"confirmedCount", val.confirmed_count},
+                         {"usableConfirmedCount", val.usable_confirmed_count},
+                         {"skippedConfirmedCount", val.skipped_confirmed_count},
+                         {"minimum", min_lines}});
+            }
 
             ocr_project::FontTrainingRunRequest req;
             req.job_id = control.id();
@@ -3396,6 +3427,21 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             req.max_steps_override = max_steps_override;
             req.start_model_path = val.start_model_path;
             req.font = *font_ptr;
+            // Drop confirmed lines with unsupported base-pack characters before splitting
+            // train/eval so a usable line cannot be stranded alone in eval while train empties.
+            if (!val.unsupported_lines.empty()) {
+                std::unordered_set<std::string> unsupported_ids;
+                unsupported_ids.reserve(val.unsupported_lines.size());
+                for (const auto& entry : val.unsupported_lines) {
+                    unsupported_ids.insert(entry.id);
+                }
+                req.font.samples.erase(
+                    std::remove_if(req.font.samples.begin(), req.font.samples.end(),
+                                   [&unsupported_ids](const ocr_project::OcrTrainingSampleLine& s) {
+                                       return unsupported_ids.count(s.id) > 0;
+                                   }),
+                    req.font.samples.end());
+            }
             req.scratch_dir = session->scratch_dir();
 
             const auto run_res = ocr_project::run_font_training_job(
