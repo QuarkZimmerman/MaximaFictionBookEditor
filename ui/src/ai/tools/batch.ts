@@ -11,7 +11,12 @@ import type { McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
 import { defineTool, ToolError, type ToolContext } from '../catalogue';
-import { clampPagination, fitArrayPayload } from './payloadLimits';
+import {
+  clampPagination,
+  fitArrayPayload,
+  MAX_TOOL_RESPONSE_BYTES,
+  utf8ByteLength,
+} from './payloadLimits';
 
 export const BATCH_TOOL_NAMES = [
   'get_batch_config',
@@ -171,7 +176,23 @@ export function registerBatchTools(server: McpServer, context: ToolContext): Reg
         inputSchema: z.object({}),
         annotations: { destructiveHint: false },
       },
-      async () => requireBatch(context).proposeRun(),
+      async () => {
+        const res = await requireBatch(context).proposeRun();
+        if (
+          res.report &&
+          typeof res.report === 'object' &&
+          utf8ByteLength(JSON.stringify(res)) > MAX_TOOL_RESPONSE_BYTES
+        ) {
+          let bounded = fitArrayPayload(res.report as Record<string, unknown>, 'groupedFailures');
+          if (
+            utf8ByteLength(JSON.stringify({ ...res, report: bounded })) > MAX_TOOL_RESPONSE_BYTES
+          ) {
+            bounded = fitArrayPayload(bounded, 'groupedSkips');
+          }
+          return { ...res, report: bounded };
+        }
+        return res;
+      },
     ),
   );
 
@@ -197,7 +218,15 @@ export function registerBatchTools(server: McpServer, context: ToolContext): Reg
           offset,
           limit,
         });
-        return fitArrayPayload(raw, 'items');
+        let bounded = fitArrayPayload(raw, 'items');
+        // Also cap grouped failure/skip slices when `filter === 'summary'` and reasons are lengthy.
+        if (utf8ByteLength(JSON.stringify(bounded)) > MAX_TOOL_RESPONSE_BYTES) {
+          bounded = fitArrayPayload(bounded, 'groupedFailures');
+        }
+        if (utf8ByteLength(JSON.stringify(bounded)) > MAX_TOOL_RESPONSE_BYTES) {
+          bounded = fitArrayPayload(bounded, 'groupedSkips');
+        }
+        return bounded;
       },
     ),
   );

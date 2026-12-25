@@ -257,6 +257,15 @@ test.describe('US11 (feature 011) - tree scripts', () => {
         {
           toolCalls: [
             {
+              id: 'c-enable-scripts',
+              name: 'enable_tool_group',
+              arguments: { group: 'scripts' },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
               id: 'c-propose',
               name: 'propose_script',
               arguments: {

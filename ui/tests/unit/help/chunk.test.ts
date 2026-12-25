@@ -13,7 +13,11 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'vite';
 
-import config, { isHelpDataModule, isHelpSearchModule, isHelpViewerModule } from '../../../vite.config';
+import config, {
+  isHelpDataModule,
+  isHelpSearchModule,
+  isHelpViewerModule,
+} from '../../../vite.config';
 
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -39,9 +43,9 @@ describe('Help lazy chunk boundaries (help-viewer, help-search, help-data-*)', (
   });
 
   it('matches viewer, search, and per-language virtual data module predicates cleanly', () => {
-    expect(
-      isHelpViewerModule(path.join(UI_ROOT, 'src/features/help/viewer/HelpDialog.tsx')),
-    ).toBe(true);
+    expect(isHelpViewerModule(path.join(UI_ROOT, 'src/features/help/viewer/HelpDialog.tsx'))).toBe(
+      true,
+    );
     expect(isHelpViewerModule(path.join(UI_ROOT, 'src/features/help/index.ts'))).toBe(false);
     expect(isHelpSearchModule(path.join(UI_ROOT, 'src/features/help/search.ts'))).toBe(true);
     expect(isHelpDataModule('en')('\0virtual:mfbe-help/index/en')).toBe(true);

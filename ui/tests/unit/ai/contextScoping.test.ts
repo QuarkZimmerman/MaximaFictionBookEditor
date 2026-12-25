@@ -86,9 +86,10 @@ describe('Feature 028 US1 — context-scoped MCP catalogue isolation (SC-001, SC
       expect(initialNames).not.toContain('list_scripts');
       expect(initialNames).toContain('enable_tool_group');
 
-      // Attempting to activate an OCR-only group in FB2 mode fails cleanly.
+      // Attempting to activate an OCR-only group in FB2 mode returns contracted groupUnavailableInContext.
       const badGroup = await h.catalogue.call('enable_tool_group', { group: 'font_training' });
       expect(badGroup.isError).toBe(true);
+      expect(badGroup.error?.code).toBe('groupUnavailableInContext');
 
       // Activating 'scripts' unlocks all 8 script tools immediately and removes enable_tool_group.
       const ok = await h.catalogue.call('enable_tool_group', { group: 'scripts' });
@@ -143,6 +144,17 @@ describe('Feature 028 US1 — context-scoped MCP catalogue isolation (SC-001, SC
         expect(afterNames).toContain(name);
       }
       expect(afterNames).not.toContain('enable_tool_group');
+      expect(h.catalogue.activeGroups()).toEqual(['font_training']);
+
+      // Cross-context group call in OCR mode also returns contracted groupUnavailableInContext.
+      const h2 = await harness({ mode: 'ocr' });
+      try {
+        const wrong = await h2.catalogue.call('enable_tool_group', { group: 'scripts' });
+        expect(wrong.isError).toBe(true);
+        expect(wrong.error?.code).toBe('groupUnavailableInContext');
+      } finally {
+        await h2.catalogue.close();
+      }
     } finally {
       await h.catalogue.close();
     }

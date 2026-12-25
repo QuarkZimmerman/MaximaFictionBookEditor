@@ -712,6 +712,8 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
         'validate',
         'get_schema',
         'set_description',
+        'search_help',
+        'read_help_topic',
       ]);
       expect(pkgBody.messages[0]?.content).toContain('Alpha.pdf');
       expect(pkgBody.messages[0]?.content).toContain('FBD ZIP Package mode');
@@ -787,9 +789,12 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
       const fb2Tools = (
         (fb2ChatReq!.body as { tools?: Array<{ function: { name: string } }> }).tools ?? []
       ).map((t) => t.function.name);
-      expect(fb2Tools.length).toBe(26);
+      // Feature 028 (CATALOGUE_VERSION = 4): lean FB2 core (16) + Help (2) + enable_tool_group = 19;
+      // scripts & tables remain deferred on demand when no table is in the book.
+      expect(fb2Tools.length).toBe(19);
       expect(fb2Tools).toContain('replace_node');
-      expect(fb2Tools).toContain('run_script');
+      expect(fb2Tools).toContain('enable_tool_group');
+      expect(fb2Tools).not.toContain('run_script');
     } finally {
       await core
         .rpc('settings.set', {

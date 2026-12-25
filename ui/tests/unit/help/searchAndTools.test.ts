@@ -21,7 +21,11 @@ describe('Feature 028 US2 — offline Help search engine and MCP tools', () => {
     const enIndex = await loadHelpIndex('en');
     expect(enIndex.length).toBeGreaterThanOrEqual(40);
 
-    const scanRes = await searchHelp({ query: 'scan cleanup despeckle', context: 'ocr', language: 'en' });
+    const scanRes = await searchHelp({
+      query: 'scan cleanup despeckle',
+      context: 'ocr',
+      language: 'en',
+    });
     expect(scanRes.matches.length).toBeGreaterThan(0);
     expect(scanRes.matches[0]?.id).toBe('manual-ocr-scan-cleanup');
     expect(utf8ByteLength(JSON.stringify(scanRes))).toBeLessThanOrEqual(8192);
@@ -30,7 +34,11 @@ describe('Feature 028 US2 — offline Help search engine and MCP tools', () => {
     expect(ruRes.matches.length).toBeGreaterThan(0);
     expect(ruRes.matches.some((m) => m.id === 'ocr-font-training-workflow')).toBe(true);
 
-    const ukRes = await searchHelp({ query: 'пакетний конвертер', context: 'batch', language: 'uk' });
+    const ukRes = await searchHelp({
+      query: 'пакетний конвертер',
+      context: 'batch',
+      language: 'uk',
+    });
     expect(ukRes.matches.length).toBeGreaterThan(0);
     expect(ukRes.matches.some((m) => m.id === 'batch-converter-overview')).toBe(true);
 
@@ -64,7 +72,11 @@ describe('Feature 028 US2 — offline Help search engine and MCP tools', () => {
           ids: [matches[0]!.id],
         });
         expect(readOut.isError).toBe(false);
-        const topics = readOut.result.topics as { id: string; whatItIs: string[]; howToUse: string[] }[];
+        const topics = readOut.result.topics as {
+          id: string;
+          whatItIs: string[];
+          howToUse: string[];
+        }[];
         expect(topics).toHaveLength(1);
         expect(topics[0]!.whatItIs.length).toBeGreaterThan(0);
         expect(topics[0]!.howToUse.length).toBeGreaterThan(0);
@@ -82,5 +94,26 @@ describe('Feature 028 US2 — offline Help search engine and MCP tools', () => {
     );
     expect(out.topics.map((t) => t.id)).toEqual(['overview-and-modes']);
     expect(out.missingIds).toEqual(['nonexistent-topic-id']);
+  });
+
+  it('includes top-level categories when search results are truncated and covers Data Locations / Portable / Troubleshooting', async () => {
+    const truncated = await searchHelp({ query: 'ocr', context: 'ocr', language: 'en', limit: 2 });
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.categories?.length).toBe(10);
+
+    for (const [lang, query, expectedId] of [
+      ['en', 'portable data locations', 'data-locations-and-portable'],
+      ['ru', 'портативный режим', 'data-locations-and-portable'],
+      ['uk', 'портативний режим', 'data-locations-and-portable'],
+      ['en', 'troubleshooting error log', 'troubleshooting-and-diagnostics'],
+      ['ru', 'устранение неполадок журнал', 'troubleshooting-and-diagnostics'],
+      ['uk', 'усунення несправностей журнал', 'troubleshooting-and-diagnostics'],
+    ] as const) {
+      const res = await searchHelp({ query, language: lang });
+      expect(res.matches.some((m) => m.id === expectedId)).toBe(true);
+      const read = await readHelpTopicsByIds([expectedId], lang);
+      expect(read.topics).toHaveLength(1);
+      expect(utf8ByteLength(JSON.stringify(read.topics[0]!))).toBeLessThanOrEqual(4096);
+    }
   });
 });

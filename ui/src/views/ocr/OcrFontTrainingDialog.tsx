@@ -132,10 +132,16 @@ export interface OcrFontTrainingRunOutcome {
   decision: 'kept' | 'discarded' | 'cancelled' | 'failed';
   fontId?: string;
   fontName?: string;
+  iteration?: number;
   beforeCer?: number;
   afterCer?: number;
   stepsRun?: number;
-  sampleComparisons?: { truth: string; before: string; after: string }[];
+  sampleComparisons?: {
+    lineId: string;
+    rawBefore: string;
+    after: string;
+    groundTruth: string;
+  }[];
   error?: string;
 }
 
@@ -151,6 +157,8 @@ export interface OcrFontTrainingDialogProps {
   autoStartRun?: {
     preset?: OcrTrainingPreset;
     startFrom?: 'base' | 'previous';
+    baseLanguage?: string;
+    allowSmallDataset?: boolean;
   };
   /** Reports the user's final review outcome (kept/discarded/cancelled/failed) back to an AI caller. */
   onRunOutcome?: (outcome: OcrFontTrainingRunOutcome) => void;
@@ -487,9 +495,15 @@ export function OcrFontTrainingDialog({
     );
   }, [initialAreaId, initialSourcePage]);
 
+  // When launched from an approved AI proposal (`autoStartRun`), lines are already curated on
+  // `font.samples`, so do not replace them with an empty `areaSessionSamples` auto-extraction.
   const isAreaFocusMode =
-    mode === 'area' && initialSourcePage !== null && initialTargetArea !== null;
-  const minRequiredLines = isAreaFocusMode
+    !autoStartRun && mode === 'area' && initialSourcePage !== null && initialTargetArea !== null;
+  const allowSmallDataset =
+    isAreaFocusMode ||
+    Boolean(autoStartRun?.allowSmallDataset) ||
+    (Boolean(autoStartRun) && mode === 'area');
+  const minRequiredLines = allowSmallDataset
     ? MIN_AREA_TRAINING_CONFIRMED_LINES
     : MIN_TRAINING_CONFIRMED_LINES;
   const [showExtraSources, setShowExtraSources] = useState<boolean>(() => !isAreaFocusMode);
@@ -648,7 +662,10 @@ export function OcrFontTrainingDialog({
           draftFontId: draftId,
           fontNameInput: matched.name,
           fontNameTouched: false,
-          baseLangChoice: matched.baseLanguage,
+          baseLangChoice:
+            idx === 0 && autoStartRun?.baseLanguage
+              ? autoStartRun.baseLanguage
+              : matched.baseLanguage,
           startFromChoice:
             idx === 0 && autoStartRun?.startFrom
               ? autoStartRun.startFrom === 'previous' && matched.hasModel && matched.iteration > 0
@@ -806,7 +823,9 @@ export function OcrFontTrainingDialog({
   const outcomeReportedRef = useRef(false);
   const lastRunErrorRef = useRef<string | null>(null);
   const onRunOutcomeRef = useRef(onRunOutcome);
-  onRunOutcomeRef.current = onRunOutcome;
+  useEffect(() => {
+    onRunOutcomeRef.current = onRunOutcome;
+  }, [onRunOutcome]);
 
   const reportRunOutcome = useCallback((outcome: OcrFontTrainingRunOutcome) => {
     if (outcomeReportedRef.current) return;
@@ -2301,6 +2320,18 @@ export function OcrFontTrainingDialog({
       (line) => line.status === 'confirmed' && line.text.trim().length > 0,
     );
 
+    const failAutoStart = (message: string) => {
+      setErrorText(message);
+      if (autoStartRun) {
+        reportRunOutcome({
+          decision: 'failed',
+          ...(activeFont ? { fontId: activeFont.id, fontName: activeFont.name } : {}),
+          error: message,
+        });
+        onClose();
+      }
+    };
+
     // 1. Check for single lines mixing 2+ scripts (e.g. "Глава I" in one line).
     let mixedLineCount = 0;
     for (const line of confirmedLines) {
@@ -2314,13 +2345,19 @@ export function OcrFontTrainingDialog({
       if (route.kind === 'mixedLine') mixedLineCount += 1;
     }
     if (mixedLineCount > 0) {
-      setErrorText(t('ocrTraining.trainer.errorMixedScriptLines', { count: mixedLineCount }));
+      failAutoStart(t('ocrTraining.trainer.errorMixedScriptLines', { count: mixedLineCount }));
       return;
     }
 
     // 2. One-click cross-script prompt when single-target confirmed lines span another script.
+    // Skip under `autoStartRun` because AI pre-validation already warned on the proposal card (`T081`).
     let skipPrimaryUnsupportedPrompt = false;
-    if (workingRows.length === 1 && liveUnmatchedSummary && liveUnmatchedSummary.suggestedCode) {
+    if (
+      !autoStartRun &&
+      workingRows.length === 1 &&
+      liveUnmatchedSummary &&
+      liveUnmatchedSummary.suggestedCode
+    ) {
       const suggestedCode = liveUnmatchedSummary.suggestedCode;
       const primaryResolved = resolveRows(workingRows)[0]!;
       const primaryBase = primaryResolved.workingBaseLanguage;
@@ -2422,7 +2459,7 @@ export function OcrFontTrainingDialog({
     for (const tgt of currentResolved) {
       const baseKey = tgt.workingBaseLanguage.toLowerCase();
       if (seenBaseLower.has(baseKey)) {
-        setErrorText(
+        failAutoStart(
           t('ocrTraining.trainer.errorDuplicateTargetLang', { base: tgt.workingBaseLanguage }),
         );
         return;
@@ -2433,7 +2470,7 @@ export function OcrFontTrainingDialog({
         ? null
         : validateProjectFontName(trimmedName, liveFontsForNameCheck);
       if (nameErr) {
-        setErrorText(
+        failAutoStart(
           t(
             nameErr === 'empty'
               ? 'ocrTraining.trainer.nameErrorEmpty'
@@ -2446,7 +2483,7 @@ export function OcrFontTrainingDialog({
       }
       const lowerName = trimmedName.toLocaleLowerCase();
       if (seenNameLower.has(lowerName)) {
-        setErrorText(t('ocrTraining.trainer.errorDuplicateTargetFont', { name: trimmedName }));
+        failAutoStart(t('ocrTraining.trainer.errorDuplicateTargetFont', { name: trimmedName }));
         return;
       }
       seenNameLower.add(lowerName);
@@ -2489,7 +2526,7 @@ export function OcrFontTrainingDialog({
         const bucket = buckets[i]!;
         if (bucket.length === 0) continue;
         if (bucket.length < minRequiredLines) {
-          setErrorText(
+          failAutoStart(
             t('ocrTraining.trainer.errorTargetNotEnoughLines', {
               name: tgt.row.fontNameInput.trim(),
               base: tgt.workingBaseLanguage,
@@ -2506,7 +2543,7 @@ export function OcrFontTrainingDialog({
         });
       }
       if (plannedPasses.length === 0) {
-        setErrorText(
+        failAutoStart(
           t('ocrTraining.trainer.errorAllLinesUnsupported', {
             base: currentBases.join(' + '),
             chars: unmatchedRemaining.join(' '),
@@ -2641,7 +2678,10 @@ export function OcrFontTrainingDialog({
         const validated = await runValidateForTarget(
           {
             fontId: font.id,
-            baseLanguage: font.baseLanguage,
+            baseLanguage:
+              autoStartRun?.baseLanguage && !font.hasModel
+                ? autoStartRun.baseLanguage
+                : font.baseLanguage,
             startFrom: startMode,
             allowDraft: false,
             ...(pass.useOverrideSamples ? { overrideSamples: pass.samplesForPass } : {}),
@@ -2651,6 +2691,15 @@ export function OcrFontTrainingDialog({
         if (!mountedRef.current) return;
         if (!validated || validated.baseStatus !== 'trainable') {
           setBusyAction(null);
+          if (autoStartRun) {
+            reportRunOutcome({
+              decision: 'failed',
+              fontId: font.id,
+              fontName: font.name,
+              error: `Base language pack "${font.baseLanguage}" is not trainable.`,
+            });
+            onClose();
+          }
           return;
         }
         setValidationResult(validated);
@@ -2663,8 +2712,18 @@ export function OcrFontTrainingDialog({
           return next;
         });
         if (validated.confirmedCount < minRequiredLines || !validated.ok) {
-          setErrorText(t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: minRequiredLines }));
+          const msg = t('ocrTraining.trainer.errorNotEnoughConfirmed', { min: minRequiredLines });
+          setErrorText(msg);
           setBusyAction(null);
+          if (autoStartRun) {
+            reportRunOutcome({
+              decision: 'failed',
+              fontId: font.id,
+              fontName: font.name,
+              error: msg,
+            });
+            onClose();
+          }
           return;
         }
         if (validated.unsupportedChars.length > 0) {
@@ -2675,29 +2734,46 @@ export function OcrFontTrainingDialog({
           const usableCount =
             validated.usableConfirmedCount ?? Math.max(0, validated.confirmedCount - skippedCount);
           if (usableCount === 0) {
-            setErrorText(
-              t('ocrTraining.trainer.errorAllLinesUnsupported', {
-                base: baseLang,
-                chars: badChars,
-              }),
-            );
+            const msg = t('ocrTraining.trainer.errorAllLinesUnsupported', {
+              base: baseLang,
+              chars: badChars,
+            });
+            setErrorText(msg);
             setBusyAction(null);
+            if (autoStartRun) {
+              reportRunOutcome({
+                decision: 'failed',
+                fontId: font.id,
+                fontName: font.name,
+                error: msg,
+              });
+              onClose();
+            }
             return;
           }
           if (usableCount < minRequiredLines) {
-            setErrorText(
-              t('ocrTraining.trainer.errorNotEnoughUsableLines', {
-                base: baseLang,
-                chars: badChars,
-                usable: usableCount,
-                skipped: skippedCount,
-                min: minRequiredLines,
-              }),
-            );
+            const msg = t('ocrTraining.trainer.errorNotEnoughUsableLines', {
+              base: baseLang,
+              chars: badChars,
+              usable: usableCount,
+              skipped: skippedCount,
+              min: minRequiredLines,
+            });
+            setErrorText(msg);
             setBusyAction(null);
+            if (autoStartRun) {
+              reportRunOutcome({
+                decision: 'failed',
+                fontId: font.id,
+                fontName: font.name,
+                error: msg,
+              });
+              onClose();
+            }
             return;
           }
-          if (!skipPrimaryUnsupportedPrompt) {
+          // Skip redundant confirmation popup when the user already approved an AI proposal card.
+          if (!skipPrimaryUnsupportedPrompt && !autoStartRun) {
             setBusyAction(null);
             const answer = await ctx.dialogs.showMessage({
               text:
@@ -2736,8 +2812,13 @@ export function OcrFontTrainingDialog({
       }
     } catch (error) {
       if (mountedRef.current) {
-        setErrorText(t('ocrTraining.trainer.errorValidateFailed', { reason: errorDetail(error) }));
+        const msg = t('ocrTraining.trainer.errorValidateFailed', { reason: errorDetail(error) });
+        setErrorText(msg);
         setBusyAction(null);
+        if (autoStartRun) {
+          reportRunOutcome({ decision: 'failed', error: msg });
+          onClose();
+        }
       }
       return;
     }
@@ -2795,7 +2876,7 @@ export function OcrFontTrainingDialog({
             fontId: pass.font.id,
             startFrom: pass.startFrom,
             preset,
-            ...(isAreaFocusMode ? { allowSmallDataset: true } : {}),
+            ...(allowSmallDataset ? { allowSmallDataset: true } : {}),
             ...(pass.useOverrideSamples ? { samples: pass.samplesForPass } : {}),
           },
           {
@@ -2911,6 +2992,10 @@ export function OcrFontTrainingDialog({
         (error instanceof RpcError && error.code === RpcErrorCode.cancelled)
       ) {
         storeActions.setStatusMessage(ctx.store, t('ocrTraining.trainer.statusCancelled'));
+        if (autoStartRun) {
+          reportRunOutcome({ decision: 'cancelled' });
+          onClose();
+        }
         return;
       }
       const errCode =
@@ -2918,16 +3003,23 @@ export function OcrFontTrainingDialog({
           ? (error.data as { code?: unknown } | undefined)?.code
           : undefined;
       if (errCode === 'noUsableSamples') {
-        setErrorText(
-          t('ocrTraining.trainer.errorNoUsableSamples', {
-            base: currentPassBase,
-          }),
-        );
+        const msg = t('ocrTraining.trainer.errorNoUsableSamples', {
+          base: currentPassBase,
+        });
+        setErrorText(msg);
+        if (autoStartRun) {
+          reportRunOutcome({ decision: 'failed', error: msg });
+          onClose();
+        }
         return;
       }
       const errMsg = errorDetail(error);
       lastRunErrorRef.current = errMsg;
       setErrorText(t('ocrTraining.trainer.errorTrainFailed', { reason: errMsg }));
+      if (autoStartRun) {
+        reportRunOutcome({ decision: 'failed', error: errMsg });
+        onClose();
+      }
     }
   };
 
@@ -3067,18 +3159,27 @@ export function OcrFontTrainingDialog({
         );
       }
       const primaryApplied = appliedItems[0];
+      const appliedFontAfter = primaryApplied
+        ? ctx.store
+            .getState()
+            .ocrState?.project.trainedFonts?.find((f) => f.id === primaryApplied.fontId)
+        : undefined;
       reportRunOutcome({
         decision: 'kept',
         ...(primaryApplied
           ? {
               fontId: primaryApplied.fontId,
               fontName: primaryApplied.fontName,
+              iteration: appliedFontAfter?.iteration ?? 1,
               beforeCer: primaryApplied.result.baselineCer,
               afterCer: primaryApplied.result.trainedCer,
               stepsRun: primaryApplied.result.stepsRun,
-              sampleComparisons: (primaryApplied.result.evalSamples ?? [])
-                .slice(0, 5)
-                .map((s) => ({ truth: s.truth, before: s.before, after: s.after })),
+              sampleComparisons: (primaryApplied.result.evalSamples ?? []).slice(0, 5).map((s) => ({
+                lineId: s.id,
+                rawBefore: s.before,
+                after: s.after,
+                groundTruth: s.truth,
+              })),
             }
           : {}),
       });
@@ -3111,18 +3212,27 @@ export function OcrFontTrainingDialog({
       }
     }
     const primaryDiscarded = items[0];
+    const discardedFont = primaryDiscarded
+      ? ctx.store
+          .getState()
+          .ocrState?.project.trainedFonts?.find((f) => f.id === primaryDiscarded.fontId)
+      : undefined;
     reportRunOutcome({
       decision: 'discarded',
       ...(primaryDiscarded
         ? {
             fontId: primaryDiscarded.fontId,
             fontName: primaryDiscarded.fontName,
+            iteration: (discardedFont?.iteration ?? 0) + 1,
             beforeCer: primaryDiscarded.result.baselineCer,
             afterCer: primaryDiscarded.result.trainedCer,
             stepsRun: primaryDiscarded.result.stepsRun,
-            sampleComparisons: (primaryDiscarded.result.evalSamples ?? [])
-              .slice(0, 5)
-              .map((s) => ({ truth: s.truth, before: s.before, after: s.after })),
+            sampleComparisons: (primaryDiscarded.result.evalSamples ?? []).slice(0, 5).map((s) => ({
+              lineId: s.id,
+              rawBefore: s.before,
+              after: s.after,
+              groundTruth: s.truth,
+            })),
           }
         : {}),
     });
@@ -3169,7 +3279,9 @@ export function OcrFontTrainingDialog({
     Boolean(ctx.rpc);
 
   const handleStartTrainingRef = useRef(handleStartTraining);
-  handleStartTrainingRef.current = handleStartTraining;
+  useEffect(() => {
+    handleStartTrainingRef.current = handleStartTraining;
+  });
 
   // Auto-start training once when launched from an approved AI Font Training proposal.
   useEffect(() => {

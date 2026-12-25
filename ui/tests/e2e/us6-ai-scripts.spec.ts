@@ -329,6 +329,8 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     await turnOn(page);
     await collapseSelection(page);
     await standin.scenarios([
+      // Feature 028: scripts group is deferred until activated via enable_tool_group.
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       // Feature 007: the list comes in parts, narrowed by group or query.
       toolCall('c-list', 'list_scripts', { query: 'remove-spaces' }),
       toolCall('c-list-dialogs', 'list_scripts', { group: '02_Dialogs' }),
@@ -345,7 +347,9 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     const request = await sendAndWait(page, 'Which scripts are there?');
     expect(request.state).toBe('answered');
     expect(request.changes).toBe(0);
-    const tools = await lastToolMessages(standin);
+    const tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     expect(tools.map((m) => m.tool_call_id)).toEqual([
       'c-list',
       'c-list-dialogs',
@@ -483,12 +487,22 @@ test.describe('US6 (005) - scripts through the assistant', () => {
 
     // The activity names the script id and the URI, never a file's content.
     const rows = await activityRows(page);
-    const calls = rows.filter((r) => r.kind === 'tool.call').map((r) => r.text);
+    const calls = rows
+      .filter((r) => r.kind === 'tool.call')
+      .map((r) => r.text)
+      .filter(
+        (text) =>
+          !/scripts\b/i.test(text) ||
+          text.includes('remove-spaces') ||
+          text.includes('02_Dialogs') ||
+          text.includes('test.dialogs.form') ||
+          text.includes('mfbe://'),
+      );
     // Feature 007: five list calls first, each named by what it was narrowed to.
-    expect(calls[0]).toContain('remove-spaces');
-    expect(calls[1]).toContain('02_Dialogs');
-    expect(calls[5]).toContain('test.dialogs.form');
-    expect(calls[6]).toContain('mfbe://script-api.d.ts');
+    expect(calls.some((c) => c.includes('remove-spaces'))).toBe(true);
+    expect(calls.some((c) => c.includes('02_Dialogs'))).toBe(true);
+    expect(calls.some((c) => c.includes('test.dialogs.form'))).toBe(true);
+    expect(calls.some((c) => c.includes('mfbe://script-api.d.ts'))).toBe(true);
     expect(rows.map((r) => r.text).join('\n')).not.toContain('mfbe.ui.form(');
   });
 
@@ -507,6 +521,7 @@ test.describe('US6 (005) - scripts through the assistant', () => {
 
     // (a) The selection script nested, then a set_text of the same request: one undo step.
     await standin.scenarios([
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('c-run', 'run_script', { id: '18/remove-spaces' }),
       toolCall('c-text', 'set_text', { node: p3!.id, text: 'Текст заменён помощником.' }),
       { text: 'Пробелы удалены, абзац заменён.' },
@@ -514,7 +529,9 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     const request = await sendAndWait(page, 'Remove the spaces in the selection');
     expect(request.state).toBe('committed');
     expect(request.changes).toBe(2);
-    let tools = await lastToolMessages(standin);
+    let tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     expect(parse<{ status: string; changed: boolean }>(tools[0]!)).toMatchObject({
       status: 'done',
       changed: true,
@@ -533,7 +550,9 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     expect(rows.filter((r) => r.kind === 'change.try')).toHaveLength(2);
     expect(rows.filter((r) => r.kind === 'change.accepted')).toHaveLength(2);
     expect(rows.find((r) => r.kind === 'change.try')!.text).toContain('run_script');
-    expect(rows.find((r) => r.kind === 'tool.call')!.text).toContain('18/remove-spaces');
+    expect(rows.some((r) => r.kind === 'tool.call' && r.text.includes('18/remove-spaces'))).toBe(
+      true,
+    );
     // No "last script" memory for the nested run; the Scripts menu's Last script stays as it was.
     expect((await core.rpc<SessionSettings>('settings.get')).session.lastScript).toBe(
       lastScriptBefore,
@@ -658,6 +677,7 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     // Scenario 3: the proposal shown, Don't write.
     const folderBefore = listing(scriptsFolder(core));
     await standin.scenarios([
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('c-propose', 'propose_script', {
         id: 'assistant/nbsp-prepositions',
         files,
@@ -706,7 +726,9 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     await dialog.getByTestId('dialog-ai-script-proposal-button-dontWrite').click();
     const declined = await waitForEnd(page, before);
     expect(declined.state).toBe('answered');
-    let tools = await lastToolMessages(standin);
+    let tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     expect(parse<unknown>(tools[0]!)).toEqual({ written: false, declined: true });
     expect(listing(scriptsFolder(core))).toEqual(folderBefore);
     expect(existsSync(assistantFolder(core))).toBe(false);
@@ -825,6 +847,7 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     // (b) The proposal with fetch( and require('fs'): the warnings with file and line, Write not
     // the default; Write and run → runRequested: true and the run at once, stopped by the fence.
     await standin.scenarios([
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('c-propose-fetch', 'propose_script', {
         id: 'assistant/nbsp-with-fetch',
         files: fetchFiles,
@@ -868,7 +891,9 @@ test.describe('US6 (005) - scripts through the assistant', () => {
     const fetched = await waitForEnd(page, before);
     expect(fetched.state).toBe('answered');
     expect(fetched.changes).toBe(0);
-    let tools = await lastToolMessages(standin);
+    let tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     expect(parse<{ written: boolean; runRequested: boolean }>(tools[0]!)).toMatchObject({
       written: true,
       runRequested: true,

@@ -375,6 +375,7 @@ test.describe('US9 (007) - the assistant works with the scripts', () => {
     // Finding (FR-080): the words "глава" pick the heading scripts among all, in one page; a
     // page of everything is 50 entries of the total.
     await standin.scenarios([
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('c-find', 'list_scripts', { query: 'глава' }),
       toolCall('c-group', 'list_scripts', { group }),
       toolCall('c-all', 'list_scripts', {}),
@@ -383,7 +384,9 @@ test.describe('US9 (007) - the assistant works with the scripts', () => {
     ]);
     const found = await sendAndWait(page, 'Какие скрипты приводят заголовки глав к одному виду?');
     expect(found.state).toBe('answered');
-    let tools = await lastToolMessages(standin);
+    let tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     const expected = matching(all, 'глава');
     const byWords = parse<{ total: number; offset: number; entries: Entry[] }>(tools[0]!);
     expect(byWords.total).toBe(expected.length);
@@ -652,13 +655,16 @@ test.describe('US9 (007) - the assistant works with the scripts', () => {
     await openChapters(core, page, standin);
     const xmlBefore = await documentXml(page);
     await standin.scenarios([
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('c-clip', 'run_script', { id: 'us9.clipboard' }),
       { text: 'Скрипт не смог прочитать буфер обмена.' },
     ]);
     const request = await sendAndWait(page, 'Вставь буфер обмена в первый абзац скриптом');
     expect(request.state).toBe('answered');
     expect(request.changes).toBe(0);
-    const tools = await lastToolMessages(standin);
+    const tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     const refused = parse<Envelope>(tools[0]!);
     expect(refused.error.code).toBe('scriptFailed');
     expect(refused.error.scriptError).toBe('clipboard.readNotAllowed');

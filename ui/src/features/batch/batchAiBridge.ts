@@ -24,6 +24,7 @@ import type {
   Settings,
 } from '@/rpc/types';
 
+import { hasForbiddenPatternChars } from './engine/batchFilenameTemplate';
 import {
   applyBatchExportSettingsPatch,
   canRunParallel,
@@ -31,6 +32,7 @@ import {
   computeMaxWorkers,
   createInitialBatchConfig,
   extractExportSettingsFromGlobal,
+  isBatchPdfOcrLanguagesEnabled,
   reduceBatchConfig,
   selectedImportFormats,
   validateBatchConfig,
@@ -51,33 +53,108 @@ import {
   saveBatchSessionMemory,
 } from './sessionState';
 
-/** Returns only the leaf folder name so raw OS paths never leave the batch chunk. */
-function sanitizeFolderLabel(rawPath: string | null | undefined): string {
-  if (!rawPath) return '';
+/** Returns only the leaf folder name (or null if unconfigured) so raw OS paths never leave the batch chunk. */
+function sanitizeFolderLabel(rawPath: string | null | undefined): string | null {
+  if (!rawPath) return null;
   const trimmed = rawPath.trim().replace(/[\\/]+$/, '');
-  if (!trimmed) return '';
+  if (!trimmed) return null;
+  if (/^[A-Za-z]:$/.test(trimmed)) return 'root';
   const parts = trimmed.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? '';
+  const leaf = parts[parts.length - 1];
+  if (!leaf || /^[A-Za-z]:$/.test(leaf)) return 'root';
+  return leaf;
 }
 
 /** Strips absolute OS prefixes to a safe relative/leaf display path. */
 function sanitizeRelativeDisplayPath(rawPath: string): string {
-  const normalized = rawPath.trim().replace(/\\/g, '/');
+  const withoutScheme = rawPath.trim().replace(/^file:\/\/\/+/i, '/');
+  const normalized = withoutScheme.replace(/\\/g, '/');
   if (!normalized) return '';
-  if (/^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//') || normalized.startsWith('/')) {
+  if (
+    /^[A-Za-z]:\//.test(normalized) ||
+    normalized.startsWith('//') ||
+    normalized.startsWith('/')
+  ) {
     const parts = normalized.split('/').filter(Boolean);
     return parts[parts.length - 1] ?? '';
   }
   return normalized.replace(/^(?:\.\.\/)+/, '').replace(/^\.\//, '');
 }
 
-/** Removes accidental OS drive/home paths from free-form error strings before exposing to AI. */
+/** Removes accidental OS drive, UNC, file://, and home/root paths from free-form error strings. */
 function scrubReasonPaths(reason: string): string {
-  return reason
-    .replace(/[A-Za-z]:\\[^\s"'<>|]+/g, (match) => sanitizeRelativeDisplayPath(match))
-    .replace(/\/(?:Users|home|root|var|tmp|mnt|Volumes|opt|etc)\/[^\s"'<>|]+/g, (match) =>
-      sanitizeRelativeDisplayPath(match),
+  const scrubbed = reason
+    .replace(/\bfile:\/\/\/[^\s"'`<>|]+/gi, (match) => sanitizeRelativeDisplayPath(match))
+    .replace(/\\\\[^\\\s"'<>|]+\\[^\s"'<>|]+/g, (match) => sanitizeRelativeDisplayPath(match))
+    .replace(/[A-Za-z]:[\\/][^\s"'<>|]+/g, (match) => sanitizeRelativeDisplayPath(match))
+    .replace(
+      /\/(?:Users|home|root|var|tmp|mnt|Volumes|opt|etc|private|Applications|Library)\/[^\s"'<>|]+/g,
+      (match) => sanitizeRelativeDisplayPath(match),
     );
+  return scrubbed.length > 240 ? `${scrubbed.slice(0, 237)}...` : scrubbed;
+}
+
+const VALID_NAMING_PLACEHOLDER_RE = /^%(?:sn|st|t|a|s|l)%$/i;
+
+function diagnoseNamingPattern(pattern: string): string | null {
+  if (hasForbiddenPatternChars(pattern)) {
+    return 'Custom filename pattern contains forbidden OS characters (\\ / : * ? " < > |).';
+  }
+  const unknownPercent = [...pattern.matchAll(/%[^%\s]+%/g)]
+    .map((m) => m[0])
+    .filter((tok) => !VALID_NAMING_PLACEHOLDER_RE.test(tok));
+  const braceTokens = [...pattern.matchAll(/\{[A-Za-z0-9_-]+\}/g)].map((m) => m[0]);
+  const bad = [...new Set([...unknownPercent, ...braceTokens])];
+  if (bad.length > 0) {
+    return `Unsupported filename placeholder(s): ${bad.join(', ')}. Supported placeholders: %t%, %a%, %s%, %sn%, %l%, %st%.`;
+  }
+  return null;
+}
+
+function diagnoseBatchOcrPacks(state: LoadedBatchState): {
+  issues: { code: string; kind: 'missing' | 'disabled' }[];
+  error: string | null;
+} {
+  const cfg = state.config;
+  const pdfOcrActive = cfg.direction === 'importToFb2' && cfg.importFormats.pdf && cfg.pdfUseOcr;
+  if (!pdfOcrActive || !state.ocrReport) return { issues: [], error: null };
+
+  const installedSet = new Set(state.ocrReport.packs.map((p) => p.code));
+  const enabledList = state.settings?.ocr?.enabledLanguages ?? [];
+  const enabledSet = new Set(enabledList);
+  const issues: { code: string; kind: 'missing' | 'disabled' }[] = [];
+
+  if (isBatchPdfOcrLanguagesEnabled(cfg)) {
+    for (const code of cfg.ocrLanguages) {
+      if (!installedSet.has(code)) {
+        issues.push({ code, kind: 'missing' });
+      } else if (enabledSet.size > 0 && !enabledSet.has(code)) {
+        issues.push({ code, kind: 'disabled' });
+      }
+    }
+  } else if (cfg.ocrAutoDetect) {
+    const anyUsable = state.ocrReport.packs.some(
+      (p) => enabledSet.size === 0 || enabledSet.has(p.code),
+    );
+    if (!anyUsable) {
+      return {
+        issues: [],
+        error:
+          'No enabled OCR language packs are available for PDF OCR. Install or enable a pack in Settings -> OCR.',
+      };
+    }
+  }
+
+  if (issues.length === 0) return { issues: [], error: null };
+  const missing = issues.filter((i) => i.kind === 'missing').map((i) => i.code);
+  const disabled = issues.filter((i) => i.kind === 'disabled').map((i) => i.code);
+  const parts: string[] = [];
+  if (missing.length > 0) parts.push(`Missing OCR language pack(s): ${missing.join(', ')}`);
+  if (disabled.length > 0) parts.push(`Disabled OCR language pack(s): ${disabled.join(', ')}`);
+  return {
+    issues,
+    error: `${parts.join('; ')}. Install or enable them in Settings -> OCR.`,
+  };
 }
 
 interface LoadedBatchState {
@@ -122,14 +199,14 @@ async function loadBatchState(ctx: CommandContext): Promise<LoadedBatchState> {
     store.getState().settings
       ? Promise.resolve(store.getState().settings)
       : rpc
-          ? rpc
-              .call('settings.get')
-              .then((s) => {
-                actions.setSettings(store, s);
-                return s;
-              })
-              .catch(() => null)
-          : Promise.resolve(null),
+        ? rpc
+            .call('settings.get')
+            .then((s) => {
+              actions.setSettings(store, s);
+              return s;
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
     rpc ? rpc.call('batch.settings.get', {}).catch(() => null) : Promise.resolve(null),
     rpc ? rpc.call('ocr.report').catch(() => null) : Promise.resolve(null),
   ]);
@@ -161,10 +238,16 @@ async function loadBatchState(ctx: CommandContext): Promise<LoadedBatchState> {
         ...(persisted.parallel !== undefined ? { parallel: persisted.parallel } : {}),
         ...(persisted.workerCount !== undefined ? { workerCount: persisted.workerCount } : {}),
         ...(persisted.pdfUseOcr !== undefined ? { pdfUseOcr: persisted.pdfUseOcr } : {}),
-        ...(persisted.ocrAutoDetect !== undefined ? { ocrAutoDetect: persisted.ocrAutoDetect } : {}),
-        ...(persisted.ocrLanguages !== undefined ? { ocrLanguages: [...persisted.ocrLanguages] } : {}),
+        ...(persisted.ocrAutoDetect !== undefined
+          ? { ocrAutoDetect: persisted.ocrAutoDetect }
+          : {}),
+        ...(persisted.ocrLanguages !== undefined
+          ? { ocrLanguages: [...persisted.ocrLanguages] }
+          : {}),
         ...(persisted.namingMode !== undefined ? { namingMode: persisted.namingMode } : {}),
-        ...(persisted.namingPattern !== undefined ? { namingPattern: persisted.namingPattern } : {}),
+        ...(persisted.namingPattern !== undefined
+          ? { namingPattern: persisted.namingPattern }
+          : {}),
         ...(persisted.namingTransliteration !== undefined
           ? { namingTransliteration: persisted.namingTransliteration }
           : {}),
@@ -233,13 +316,17 @@ async function persistBatchState(ctx: CommandContext, state: LoadedBatchState): 
 }
 
 function buildConfigView(ctx: CommandContext, state: LoadedBatchState): Record<string, unknown> {
-  const installedOcrCodes = state.ocrReport
-    ? state.ocrReport.packs.map((pack) => pack.code)
-    : null;
+  const installedOcrCodes = state.ocrReport ? state.ocrReport.packs.map((pack) => pack.code) : null;
+  const enabledOcrSet = new Set(state.settings?.ocr?.enabledLanguages ?? []);
   const errorKey = validateBatchConfig(state.config, installedOcrCodes);
-  const validationError = errorKey ? ctx.t(errorKey) : null;
+  const patternDiag =
+    state.config.namingMode === 'custom' ? diagnoseNamingPattern(state.config.namingPattern) : null;
+  const ocrDiag = diagnoseBatchOcrPacks(state);
+  const validationError =
+    (errorKey ? ctx.t(errorKey) : null) ?? patternDiag ?? ocrDiag.error ?? null;
   const availableOcrPacks = (state.ocrReport?.packs ?? []).map((pack) => ({
     code: pack.code,
+    enabled: enabledOcrSet.size === 0 || enabledOcrSet.has(pack.code),
     fb2Lang: pack.fb2Lang,
     script: pack.script,
     bundled: pack.bundled,
@@ -273,6 +360,7 @@ function buildConfigView(ctx: CommandContext, state: LoadedBatchState): Record<s
     namingTransliteration: state.config.namingTransliteration,
     exportSettingsOverrides: cloneExportSettingsOverrides(state.exportSettings),
     availableOcrPacks,
+    ...(ocrDiag.issues.length > 0 ? { ocrPackIssues: ocrDiag.issues } : {}),
     validationError,
     isRunning: isBatchRunActive(),
   };
@@ -286,7 +374,7 @@ function groupByReason(entries: readonly BatchReportEntry[]) {
     const existing = map.get(cleanReason);
     if (existing) {
       existing.count += 1;
-      if (existing.sampleItems.length < 3 && cleanItem) existing.sampleItems.push(cleanItem);
+      if (existing.sampleItems.length < 5 && cleanItem) existing.sampleItems.push(cleanItem);
     } else {
       map.set(cleanReason, {
         reason: cleanReason,
@@ -311,35 +399,42 @@ export function buildBatchReportSummary(
     };
   }
 
-  let pool: { displayPath: string; category: string; reason: string; ocrPages?: number; languages?: string[] }[] = [];
+  let pool: {
+    displayPath: string;
+    status: string;
+    reason?: string;
+    ocrPages?: number;
+    languages?: string[];
+  }[] = [];
   if (filter === 'failed') {
     pool = report.failed.map((e) => ({
       displayPath: sanitizeRelativeDisplayPath(e.displayPath || e.sourcePath),
-      category: 'failed',
+      status: 'failed',
       reason: scrubReasonPaths(e.reason),
     }));
   } else if (filter === 'skipped') {
     pool = report.skipped.map((e) => ({
       displayPath: sanitizeRelativeDisplayPath(e.displayPath || e.sourcePath),
-      category: 'skipped',
+      status: 'skipped',
       reason: scrubReasonPaths(e.reason),
     }));
   } else if (filter === 'fixed') {
     pool = report.fixed.map((e) => ({
       displayPath: sanitizeRelativeDisplayPath(e.displayPath || e.sourcePath),
-      category: 'fixed',
+      status: 'fixed',
       reason: scrubReasonPaths(e.reason),
     }));
   } else if (filter === 'ocr') {
     pool = (report.ocr ?? []).map((e) => ({
       displayPath: sanitizeRelativeDisplayPath(e.displayPath || e.sourcePath),
-      category: 'ocr',
+      status: 'ocr',
       reason: scrubReasonPaths(e.reason),
       ocrPages: e.ocrPages,
       languages: [...e.languages],
     }));
   }
 
+  const ocrPagesTotal = (report.ocr ?? []).reduce((sum, entry) => sum + (entry.ocrPages ?? 0), 0);
   const slice = pool.slice(offset, offset + limit);
   return {
     hasReport: true,
@@ -352,6 +447,7 @@ export function buildBatchReportSummary(
       converted: report.counts.converted,
       fixed: report.counts.fixed,
       ocr: report.counts.ocr ?? 0,
+      ocrPagesTotal,
       skipped: report.counts.skipped,
       failed: report.counts.failed,
       cancelled: report.counts.cancelled,
@@ -393,11 +489,26 @@ export function createBatchAiBridge(
         cfg = reduceBatchConfig(cfg, action, state.cpuCores, state.settings, zipOverrides);
       };
 
-      if (patch.direction !== undefined) dispatch({ type: 'setDirection', direction: patch.direction });
+      // Reject forbidden filename characters or unsupported placeholders explicitly instead of
+      // letting `reduceBatchConfig` silently strip characters (`FR-028`, `T069`).
+      if (patch.namingPattern !== undefined) {
+        const patternDiag = diagnoseNamingPattern(patch.namingPattern);
+        if (patternDiag) {
+          return {
+            saved: false,
+            validationError: patternDiag,
+            config: buildConfigView(ctx, state),
+          };
+        }
+      }
+
+      if (patch.direction !== undefined)
+        dispatch({ type: 'setDirection', direction: patch.direction });
       if (patch.exportFormat !== undefined) {
         dispatch({ type: 'setExportFormat', format: patch.exportFormat });
       }
-      if (patch.importAll !== undefined) dispatch({ type: 'setImportAll', checked: patch.importAll });
+      if (patch.importAll !== undefined)
+        dispatch({ type: 'setImportAll', checked: patch.importAll });
       if (patch.importFormats !== undefined) {
         for (const [fmt, checked] of Object.entries(patch.importFormats)) {
           if (typeof checked === 'boolean') {
@@ -414,24 +525,28 @@ export function createBatchAiBridge(
       }
       if (patch.inPlace !== undefined) dispatch({ type: 'setInPlace', checked: patch.inPlace });
       if (patch.keepTree !== undefined) dispatch({ type: 'setKeepTree', checked: patch.keepTree });
-      if (patch.overwrite !== undefined) dispatch({ type: 'setOverwrite', checked: patch.overwrite });
+      if (patch.overwrite !== undefined)
+        dispatch({ type: 'setOverwrite', checked: patch.overwrite });
       if (patch.zipOutput !== undefined) {
         dispatch({ type: 'setZipOutput', checked: patch.zipOutput });
         zipOverrides[zipOverrideKey(cfg.direction, cfg.exportFormat)] = cfg.zipOutput;
       }
-      if (patch.fixBroken !== undefined) dispatch({ type: 'setFixBroken', checked: patch.fixBroken });
+      if (patch.fixBroken !== undefined)
+        dispatch({ type: 'setFixBroken', checked: patch.fixBroken });
       if (patch.parallel !== undefined) dispatch({ type: 'setParallel', checked: patch.parallel });
       if (patch.workerCount !== undefined) {
         dispatch({ type: 'setWorkerCount', count: patch.workerCount });
       }
-      if (patch.pdfUseOcr !== undefined) dispatch({ type: 'setPdfUseOcr', checked: patch.pdfUseOcr });
+      if (patch.pdfUseOcr !== undefined)
+        dispatch({ type: 'setPdfUseOcr', checked: patch.pdfUseOcr });
       if (patch.ocrAutoDetect !== undefined) {
         dispatch({ type: 'setOcrAutoDetect', checked: patch.ocrAutoDetect });
       }
       if (patch.ocrLanguages !== undefined) {
         dispatch({ type: 'setOcrLanguages', languages: patch.ocrLanguages });
       }
-      if (patch.namingMode !== undefined) dispatch({ type: 'setNamingMode', mode: patch.namingMode });
+      if (patch.namingMode !== undefined)
+        dispatch({ type: 'setNamingMode', mode: patch.namingMode });
       if (patch.namingPattern !== undefined) {
         dispatch({ type: 'setNamingPattern', pattern: patch.namingPattern });
       }
@@ -479,6 +594,7 @@ export function createBatchAiBridge(
         return {
           selected: false,
           target,
+          configured: currentPath.trim().length > 0,
           cancelled: true,
           folderLabel: sanitizeFolderLabel(currentPath),
         };
@@ -489,16 +605,14 @@ export function createBatchAiBridge(
           : { ...state.config, destinationDir: chosen.path, inPlace: false };
       const nextState: LoadedBatchState = { ...state, config: nextConfig };
       await persistBatchState(ctx, nextState);
-      const installedOcrCodes = state.ocrReport
-        ? state.ocrReport.packs.map((pack) => pack.code)
-        : null;
-      const errorKey = validateBatchConfig(nextConfig, installedOcrCodes);
+      const nextView = buildConfigView(ctx, nextState);
       return {
         selected: true,
         target,
+        configured: true,
         folderLabel: sanitizeFolderLabel(chosen.path),
         inPlace: nextConfig.inPlace,
-        validationError: errorKey ? ctx.t(errorKey) : null,
+        validationError: nextView.validationError,
       };
     },
 
@@ -526,15 +640,28 @@ export function createBatchAiBridge(
       const formatsLabel =
         state.config.direction === 'fb2ToExport'
           ? state.config.exportFormat.toUpperCase()
-          : selectedImportFormats(state.config).map((f) => f.toUpperCase()).join(', ');
+          : selectedImportFormats(state.config)
+              .map((f) => f.toUpperCase())
+              .join(', ');
       const destLabel = state.config.inPlace
         ? ctx.t('aiContext.proposal.inPlace')
         : sanitizeFolderLabel(state.config.destinationDir) ||
           ctx.t('aiContext.proposal.folderNotSelected');
 
+      const pdfOcrActive =
+        state.config.direction === 'importToFb2' &&
+        state.config.importFormats.pdf &&
+        state.config.pdfUseOcr;
       const warnings: string[] = [ctx.t('aiContext.proposal.warnings.batchNonInteractive')];
       if (state.config.overwrite) {
         warnings.push(ctx.t('aiContext.proposal.warnings.batchOverwrite'));
+      }
+      if (pdfOcrActive) {
+        warnings.push(
+          state.config.ocrAutoDetect
+            ? 'PDF OCR is enabled (auto-detect language on CPU); scanned PDFs may take longer.'
+            : `PDF OCR is enabled (${state.config.ocrLanguages.join(', ')} on CPU); scanned PDFs may take longer.`,
+        );
       }
 
       const optionsParts: string[] = [];
@@ -542,6 +669,13 @@ export function createBatchAiBridge(
       if (state.config.keepTree && !state.config.inPlace) optionsParts.push('keep tree');
       if (state.config.overwrite) optionsParts.push('overwrite');
       if (state.config.zipOutput) optionsParts.push('ZIP');
+      if (pdfOcrActive) {
+        optionsParts.push(
+          state.config.ocrAutoDetect
+            ? 'PDF OCR: auto'
+            : `PDF OCR: ${state.config.ocrLanguages.join('+')}`,
+        );
+      }
       if (state.config.namingMode === 'custom') {
         optionsParts.push(`pattern: ${state.config.namingPattern}`);
       }
@@ -581,11 +715,22 @@ export function createBatchAiBridge(
         },
       });
 
-      const finalReport = capturedReport ?? getLatestBatchReport();
+      if (!capturedReport) {
+        return {
+          approved: true,
+          started: false,
+          cancelled: true,
+          report: {
+            hasReport: false,
+            cancelled: true,
+            message: 'Batch Conversion was cancelled or closed before producing a report.',
+          },
+        };
+      }
       return {
         approved: true,
         started: true,
-        report: buildBatchReportSummary(finalReport, 'summary', 0, 20),
+        report: buildBatchReportSummary(capturedReport, 'summary', 0, 20),
       };
     },
 

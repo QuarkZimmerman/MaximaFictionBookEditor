@@ -82,6 +82,8 @@ export const SOURCE_TEXT_MODE_TOOL_NAMES = [
   'read_resource',
   'validate',
   'replace_selection',
+  'search_help',
+  'read_help_topic',
 ] as const;
 
 const TEXT_MODE_TOOLS: ReadonlySet<string> = new Set(SOURCE_TEXT_MODE_TOOL_NAMES);

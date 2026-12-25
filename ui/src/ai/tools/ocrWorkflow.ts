@@ -132,7 +132,10 @@ export interface OcrWorkflowCatalogueDeps {
 function requireWorkflow(context: ToolContext): OcrWorkflowCatalogueDeps {
   const wf = context.deps.ocrWorkflow;
   if (!wf) {
-    throw new ToolError('unavailable', 'Manual OCR workflow tools are not bound to an open OCR project.');
+    throw new ToolError(
+      'unavailable',
+      'Manual OCR workflow tools are not bound to an open OCR project.',
+    );
   }
   return wf;
 }

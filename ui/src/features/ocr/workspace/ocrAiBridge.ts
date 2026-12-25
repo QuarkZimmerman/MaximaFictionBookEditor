@@ -27,9 +27,10 @@ import type {
 import type { OcrFontTrainingRunOutcome } from '@/views/ocr/OcrFontTrainingDialog';
 
 import { normalizeProjectAccuracy } from './ocrAccuracyHelpers';
-import { ensureOcrCatalogLoaded, getInstalledOcrPacks } from './ocrCatalogStore';
+import { ensureOcrCatalogLoaded, getInstalledOcrPacks, getKnownOcrPacks } from './ocrCatalogStore';
 import {
   generateDefaultProjectFontName,
+  MAX_MULTI_LANGUAGE_TOKENS,
   MIN_AREA_TRAINING_CONFIRMED_LINES,
   MIN_TRAINING_CONFIRMED_LINES,
   mergeAdditiveTrainingLines,
@@ -39,9 +40,10 @@ import {
 import { summarizeOcrProjectForGenerate } from './ocrTemplatesHelper';
 import {
   analyzePagesDirect,
+  applyAreaTextSubstitutions,
   applyCleanupToPages,
   applySubstitutionRulesToProject,
-  applyTemplateWithScope,
+  applyTemplateToPageIds,
   autoDeskewPages,
   autoRotatePages,
   clearAreasForPageIds,
@@ -65,6 +67,7 @@ import {
   setAreaType,
   setPageAsCover,
   setProjectDefaultTrainedFont,
+  setProjectTrainedFontBaseLanguage,
   toggleAreaSectionTitle,
   toggleIgnorePages,
   unsetCover,
@@ -180,8 +183,8 @@ function mergeCleanupPatch(
     contrast: patch?.contrast ?? cur.contrast,
     invert: patch?.invert ?? cur.invert,
     adaptiveBinarize: patch?.adaptiveBinarize ?? Boolean(cur.adaptiveBinarize),
-    binarizeThreshold: patch?.binarizeThreshold ?? (cur.binarizeThreshold ?? 0),
-    strokeWeight: patch?.strokeWeight ?? (cur.strokeWeight ?? 0),
+    binarizeThreshold: patch?.binarizeThreshold ?? cur.binarizeThreshold ?? 0,
+    strokeWeight: patch?.strokeWeight ?? cur.strokeWeight ?? 0,
   };
 }
 
@@ -196,38 +199,109 @@ function countFontReferences(project: OcrProjectDocument, fontId: string): numbe
   return count;
 }
 
-function checkLanguagePacksForScope(
+/** In-memory text-only sample comparisons from runs completed during this session (keyed by sessionId:fontId:iteration). */
+const recentTrainingComparisons = new Map<
+  string,
+  { lineId: string; rawBefore: string; after: string; groundTruth: string }[]
+>();
+
+const VALID_PACK_CODE_RE = /^[a-z]{2,3}(?:_[a-z]+)?$/i;
+
+function buildContextSnippet(text: string, start: number, end: number, maxChars = 80): string {
+  const rawWord = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  if (rawWord.length >= maxChars) return rawWord.slice(0, maxChars);
+  const pad = Math.floor((maxChars - rawWord.length) / 2);
+  const from = Math.max(0, start - pad);
+  const to = Math.min(text.length, end + pad);
+  const collapsed = text.slice(from, to).replace(/\s+/g, ' ').trim();
+  return collapsed.length <= maxChars ? collapsed : collapsed.slice(0, maxChars);
+}
+
+function collectMetadataWarnings(runtime: AiBridgeRuntime): string[] {
+  const titleInfo = runtime.ctx.store.getState().document?.description.titleInfo;
+  const warnings: string[] = [];
+  if (!titleInfo?.bookTitle?.trim()) {
+    warnings.push('Book title is missing in Description metadata.');
+  }
+  const hasAuthor = (titleInfo?.authors ?? []).some(
+    (a) =>
+      Boolean(a.firstName?.trim()) || Boolean(a.lastName?.trim()) || Boolean(a.nickname?.trim()),
+  );
+  if (!hasAuthor) {
+    warnings.push('Book author is missing in Description metadata.');
+  }
+  return warnings;
+}
+
+function checkLanguageTokens(
   runtime: AiBridgeRuntime,
   project: OcrProjectDocument,
-  pageIds: readonly string[],
-  areaId?: string,
-): { missingPacks: string[]; disabledPacks: string[] } {
+  tokens: readonly string[],
+): {
+  languageIssues: { code: string; kind: 'missing' | 'disabled' }[];
+  missingPacks: string[];
+  disabledPacks: string[];
+} {
   const installed = new Set(getInstalledOcrPacks(runtime.ctx.store).map((p) => p.code));
   const enabledList = runtime.ctx.store.getState().settings?.ocr?.enabledLanguages ?? [];
   const enabled = new Set(enabledList);
   const fontById = new Map((project.trainedFonts ?? []).map((f) => [f.id, f]));
   const needed = new Set<string>();
 
-  const collectSpec = (spec: string | undefined) => {
-    const tokens = parseLanguageTokens(spec || 'auto');
-    if (tokens.length === 0 || (tokens.length === 1 && tokens[0] === 'auto')) {
-      const defTokens = parseLanguageTokens(project.defaultLanguage);
-      if (defTokens.length > 0 && defTokens[0] !== 'auto') {
-        for (const t of defTokens) needed.add(t);
-      } else {
-        for (const code of enabledList) needed.add(code);
+  const collectToken = (tok: string) => {
+    if (!tok || tok === 'auto') return;
+    if (tok.startsWith('project:')) {
+      const font = fontById.get(tok.slice('project:'.length));
+      if (font && !font.hasModel && font.baseLanguage) {
+        needed.add(font.baseLanguage);
       }
       return;
     }
-    for (const tok of tokens) {
-      if (tok === 'auto') continue;
-      if (tok.startsWith('project:')) {
-        const font = fontById.get(tok.slice('project:'.length));
-        if (font && !font.hasModel) needed.add(font.baseLanguage);
-      } else {
-        needed.add(tok);
-      }
+    needed.add(tok);
+  };
+
+  for (const tok of tokens) collectToken(tok);
+
+  const missingPacks: string[] = [];
+  const disabledPacks: string[] = [];
+  const languageIssues: { code: string; kind: 'missing' | 'disabled' }[] = [];
+  for (const code of needed) {
+    if (!installed.has(code)) {
+      missingPacks.push(code);
+      languageIssues.push({ code, kind: 'missing' });
+    } else if (enabled.size > 0 && !enabled.has(code)) {
+      disabledPacks.push(code);
+      languageIssues.push({ code, kind: 'disabled' });
     }
+  }
+  return { languageIssues, missingPacks, disabledPacks };
+}
+
+function checkLanguagePacksForScope(
+  runtime: AiBridgeRuntime,
+  project: OcrProjectDocument,
+  pageIds: readonly string[],
+  areaId?: string,
+): {
+  languageIssues: { code: string; kind: 'missing' | 'disabled' }[];
+  missingPacks: string[];
+  disabledPacks: string[];
+} {
+  const enabledList = runtime.ctx.store.getState().settings?.ocr?.enabledLanguages ?? [];
+  const tokens: string[] = [];
+
+  const collectSpec = (spec: string | undefined) => {
+    const parsed = parseLanguageTokens(spec || 'auto');
+    if (parsed.length === 0 || (parsed.length === 1 && parsed[0] === 'auto')) {
+      const defTokens = parseLanguageTokens(project.defaultLanguage);
+      if (defTokens.length > 0 && defTokens[0] !== 'auto') {
+        tokens.push(...defTokens);
+      } else {
+        tokens.push(...enabledList);
+      }
+      return;
+    }
+    tokens.push(...parsed);
   };
 
   for (const page of project.pages) {
@@ -239,14 +313,7 @@ function checkLanguagePacksForScope(
     }
   }
 
-  const missingPacks: string[] = [];
-  const disabledPacks: string[] = [];
-  for (const code of needed) {
-    if (code.startsWith('project:')) continue;
-    if (!installed.has(code)) missingPacks.push(code);
-    else if (enabled.size > 0 && !enabled.has(code)) disabledPacks.push(code);
-  }
-  return { missingPacks, disabledPacks };
+  return checkLanguageTokens(runtime, project, tokens);
 }
 
 export function createOcrAiBridges(runtime: AiBridgeRuntime): {
@@ -266,12 +333,14 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
 
       const pageRoles = { normal: 0, cover: 0, image: 0, ignored: 0 };
       const areaCounts = {
+        total: 0,
         text: 0,
         notes: 0,
         image: 0,
         ignored: 0,
         unrecognized: 0,
         stale: 0,
+        userEdited: 0,
       };
       let totalUncertainWords = 0;
 
@@ -279,6 +348,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         pageRoles[pageRoleOf(page, fullCoverId)] += 1;
         if (page.ignored) continue;
         for (const area of page.areas) {
+          areaCounts.total += 1;
           if (area.type === 'text') areaCounts.text += 1;
           else if (area.type === 'notes') areaCounts.notes += 1;
           else if (area.type === 'image') areaCounts.image += 1;
@@ -288,6 +358,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             if (!area.recognition) areaCounts.unrecognized += 1;
             else {
               if (area.recognition.stale) areaCounts.stale += 1;
+              if (area.recognition.userEdited) areaCounts.userEdited += 1;
               totalUncertainWords += area.recognition.uncertainWords?.length ?? 0;
             }
           }
@@ -310,7 +381,12 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       if (areaCounts.stale > 0) {
         warnings.push(`${areaCounts.stale} recognized area(s) are stale after edits/transforms.`);
       }
+      if (totalUncertainWords > 0) {
+        warnings.push(`${totalUncertainWords} uncertain word(s) remain unreviewed.`);
+      }
+      warnings.push(...collectMetadataWarnings(runtime));
 
+      const enabledSet = new Set(enabledLanguagePacks);
       return {
         sourceFileName: sanitizeSourceFileName(project.sourceFileName),
         totalPages: project.pages.length,
@@ -323,6 +399,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         enabledLanguagePacks: [...enabledLanguagePacks],
         installedPacksSummary: packs.map((p) => ({
           code: p.code,
+          enabled: enabledSet.size === 0 || enabledSet.has(p.code),
           fb2Lang: p.fb2Lang,
           script: p.script,
           bundled: p.bundled,
@@ -363,7 +440,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           pageNumber: index + 1,
           pageId: page.id,
           role,
-          rotationCw: page.transform.rotationCw,
+          rotationDeg: page.transform.rotationCw,
           skewDeg: page.transform.skewDeg,
           areaCount: page.areas.length,
           unrecognizedCount,
@@ -414,7 +491,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         areaId: string;
         areaOrder: number;
         word: string;
-        confidence: number;
+        conf: number;
         contextSnippet: string;
       }[] = [];
 
@@ -428,15 +505,13 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           for (const uw of area.recognition.uncertainWords ?? []) {
             if (uw.conf > maxConfidence) continue;
             const word = text.slice(uw.start, uw.end);
-            const from = Math.max(0, uw.start - 30);
-            const to = Math.min(text.length, uw.end + 30);
             items.push({
               pageNumber,
               areaId: area.id,
               areaOrder: area.order,
               word,
-              confidence: Math.round(uw.conf * 10) / 10,
-              contextSnippet: text.slice(from, to).replace(/\s+/g, ' ').trim(),
+              conf: Math.round(uw.conf * 10) / 10,
+              contextSnippet: buildContextSnippet(text, uw.start, uw.end, 80),
             });
           }
         }
@@ -466,34 +541,95 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       switch (action) {
         case 'rotate_cw':
           await rotatePages(ctx, pageIds, 90);
-          return { ok: true, action, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Rotated ${pageIds.length} page(s) 90° clockwise.`,
+          };
         case 'rotate_ccw':
           await rotatePages(ctx, pageIds, 270);
-          return { ok: true, action, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Rotated ${pageIds.length} page(s) 90° counter-clockwise.`,
+          };
         case 'rotate_180':
           await rotatePages(ctx, pageIds, 180);
-          return { ok: true, action, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Rotated ${pageIds.length} page(s) 180°.`,
+          };
         case 'auto_rotate': {
           const rotated = await autoRotatePages(ctx, pageIds);
-          return { ok: true, action, pagesRotated: rotated, pagesChecked: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: rotated,
+            pagesRotated: rotated,
+            pagesChecked: pageIds.length,
+            summary: `Auto-rotated ${rotated} of ${pageIds.length} checked page(s).`,
+          };
         }
-        case 'auto_deskew':
-          await autoDeskewPages(ctx, pageIds);
-          return { ok: true, action, pagesAffected: pageIds.length };
+        case 'auto_deskew': {
+          const ok = await autoDeskewPages(ctx, pageIds);
+          if (!ok) {
+            return {
+              ok: false,
+              declined: true,
+              action,
+              updatedPages: 0,
+              pagesAffected: 0,
+              summary: 'Auto-deskew was cancelled or did not modify any pages.',
+            };
+          }
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Auto-deskewed ${pageIds.length} page(s).`,
+          };
+        }
         case 'reset_transforms':
           await resetPagesTransforms(ctx, pageIds);
-          return { ok: true, action, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Reset transforms on ${pageIds.length} page(s).`,
+          };
         case 'set_cleanup': {
           const firstPage = ocr.project.pages.find((p) => p.id === pageIds[0]);
           const merged = mergeCleanupPatch(firstPage?.cleanup, cleanup);
           await applyCleanupToPages(ctx, pageIds, merged);
-          return { ok: true, action, pagesAffected: pageIds.length, cleanup: toCleanupView(merged) };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            cleanup: toCleanupView(merged),
+            summary: `Updated Scan Cleanup settings on ${pageIds.length} page(s).`,
+          };
         }
         case 'reset_cleanup': {
           for (const pageId of pageIds) {
             await resetPageCleanup(ctx, pageId);
           }
-          return { ok: true, action, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            updatedPages: pageIds.length,
+            pagesAffected: pageIds.length,
+            summary: `Reset Scan Cleanup on ${pageIds.length} page(s).`,
+          };
         }
         case 'set_role': {
           if (!role) {
@@ -503,6 +639,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
               'role is required when action is "set_role".',
             );
           }
+          let affected = 0;
           if (role === 'cover') {
             if (pageIds.length !== 1) {
               throw makeToolError(
@@ -511,28 +648,64 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
                 'Only a single page can be set as Cover.',
               );
             }
-            await setPageAsCover(ctx, pageIds[0]!);
+            const ok = await setPageAsCover(ctx, pageIds[0]!);
+            if (!ok) {
+              return {
+                ok: false,
+                declined: true,
+                action,
+                role,
+                updatedPages: 0,
+                pagesAffected: 0,
+                summary: 'Setting page as Cover was declined or unchanged.',
+              };
+            }
+            affected = 1;
           } else if (role === 'image') {
             for (const pageId of pageIds) {
-              await markPageAsImage(ctx, pageId);
+              const areaId = await markPageAsImage(ctx, pageId);
+              if (areaId !== null) affected += 1;
+            }
+            if (affected === 0) {
+              return {
+                ok: false,
+                declined: true,
+                action,
+                role,
+                updatedPages: 0,
+                pagesAffected: 0,
+                summary: 'Marking page(s) as Image was declined.',
+              };
             }
           } else if (role === 'ignored') {
             const toToggle = pageIds.filter(
               (id) => !ocr.project.pages.find((p) => p.id === id)?.ignored,
             );
             if (toToggle.length > 0) toggleIgnorePages(ctx, toToggle);
+            affected = toToggle.length;
           } else {
             // 'normal': un-ignore ignored pages and unset cover if matching.
             const fullCoverId = fullCoverPageIdOf(ocr.project);
             if (fullCoverId && pageIds.includes(fullCoverId)) {
-              unsetCover(ctx);
+              await unsetCover(ctx);
+              affected += 1;
             }
             const ignoredIds = pageIds.filter(
               (id) => ocr.project.pages.find((p) => p.id === id)?.ignored,
             );
-            if (ignoredIds.length > 0) toggleIgnorePages(ctx, ignoredIds);
+            if (ignoredIds.length > 0) {
+              toggleIgnorePages(ctx, ignoredIds);
+              affected += ignoredIds.length;
+            }
           }
-          return { ok: true, action, role, pagesAffected: pageIds.length };
+          return {
+            ok: true,
+            action,
+            role,
+            updatedPages: affected,
+            pagesAffected: affected,
+            summary: `Updated role to "${role}" on ${affected} page(s).`,
+          };
         }
       }
     },
@@ -552,7 +725,8 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       const { project } = ocr;
 
       if (action === 'clear_areas') {
-        const nums = pageNumbers && pageNumbers.length > 0 ? pageNumbers : pageNumber ? [pageNumber] : [];
+        const nums =
+          pageNumbers && pageNumbers.length > 0 ? pageNumbers : pageNumber ? [pageNumber] : [];
         if (nums.length === 0) {
           throw makeToolError(
             runtime,
@@ -561,7 +735,10 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           );
         }
         const ids = resolvePageIdsByNumbers(runtime, project, nums);
-        clearAreasForPageIds(ctx, ids);
+        const cleared = await clearAreasForPageIds(ctx, ids);
+        if (!cleared) {
+          return { ok: false, declined: true, action, pagesCleared: 0 };
+        }
         return { ok: true, action, pagesCleared: ids.length };
       }
 
@@ -589,14 +766,24 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             },
           );
         }
-        const nums = pageNumbers && pageNumbers.length > 0 ? pageNumbers : pageNumber ? [pageNumber] : [];
-        const scope =
+        const nums =
+          pageNumbers && pageNumbers.length > 0 ? pageNumbers : pageNumber ? [pageNumber] : [];
+        const targetPageIds =
           nums.length > 0
-            ? { kind: 'range' as const, rangeText: nums.join(',') }
-            : { kind: 'current' as const };
-        // Use 'add' mode so already-recognized areas on target pages are never overwritten.
-        applyTemplateWithScope(ctx, tpl, scope, 'add');
-        return { ok: true, action, templateName: tpl.name, pagesRequested: nums.length || 1 };
+            ? resolvePageIdsByNumbers(runtime, project, nums)
+            : ocr.activePageId
+              ? [ocr.activePageId]
+              : [];
+        // Apply strictly to the requested page IDs in 'add' mode so existing recognized areas stay intact.
+        const applied = applyTemplateToPageIds(ctx, tpl, targetPageIds, 'add');
+        return {
+          ok: true,
+          action,
+          templateName: tpl.name,
+          pagesRequested: targetPageIds.length,
+          pagesAffected: applied.affectedPages,
+          addedAreas: applied.addedAreas,
+        };
       }
 
       if (!pageNumber || !areaId) {
@@ -639,17 +826,78 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           }
           return { ok: true, action, pageNumber, areaId, newOrder };
         }
-        case 'set_language':
-          if (!language) {
+        case 'set_language': {
+          if (!language || !language.trim()) {
             throw makeToolError(
               runtime,
               'invalidArguments',
               'language is required for set_language.',
             );
           }
+          const tokens = parseLanguageTokens(language);
+          if (tokens.length === 0 || tokens.length > MAX_MULTI_LANGUAGE_TOKENS) {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              `language must specify 1 to ${MAX_MULTI_LANGUAGE_TOKENS} language token(s) ("auto", language pack codes joined by "+", or "project:<fontId>").`,
+            );
+          }
+          if (tokens.includes('auto') && tokens.length > 1) {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              '"auto" cannot be combined with explicit language packs or project fonts.',
+            );
+          }
+          const fontById = new Map((project.trainedFonts ?? []).map((f) => [f.id, f]));
+          for (const tok of tokens) {
+            if (tok === 'auto') continue;
+            if (tok.startsWith('project:')) {
+              const id = tok.slice('project:'.length);
+              if (!id || !fontById.has(id)) {
+                throw makeToolError(
+                  runtime,
+                  'invalidArguments',
+                  `Unknown project trained font "${tok}".`,
+                );
+              }
+              continue;
+            }
+            if (!VALID_PACK_CODE_RE.test(tok)) {
+              throw makeToolError(
+                runtime,
+                'invalidArguments',
+                `Invalid OCR language token "${tok}". Use ISO/Tesseract pack codes (e.g. "rus", "eng", "rus+eng") or "project:<fontId>".`,
+              );
+            }
+          }
+          await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+          const packCheck = checkLanguageTokens(runtime, project, tokens);
+          const warnings: string[] = [];
+          if (packCheck.missingPacks.length > 0) {
+            warnings.push(
+              `Missing OCR language pack(s): ${packCheck.missingPacks.join(', ')}. Install them in Settings -> OCR before recognizing.`,
+            );
+          }
+          if (packCheck.disabledPacks.length > 0) {
+            warnings.push(
+              `Disabled OCR language pack(s): ${packCheck.disabledPacks.join(', ')}. Enable them in Settings -> OCR before recognizing.`,
+            );
+          }
           // `setAreaLanguage` updates area language/font without wiping existing recognized text.
-          setAreaLanguage(ctx, page.id, area.id, language);
-          return { ok: true, action, pageNumber, areaId, language, recognizedTextPreserved: true };
+          setAreaLanguage(ctx, page.id, area.id, language.trim());
+          return {
+            ok: true,
+            action,
+            pageNumber,
+            areaId,
+            language: language.trim(),
+            recognizedTextPreserved: true,
+            ...(packCheck.languageIssues.length > 0
+              ? { languageIssues: packCheck.languageIssues, warnings }
+              : {}),
+          };
+        }
         case 'set_section_title': {
           const desired = sectionTitle ?? !area.sectionTitle;
           if (Boolean(area.sectionTitle) !== desired) {
@@ -663,7 +911,14 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       }
     },
 
-    async runOcrAction({ action, pageNumber, pageNumbers, areaId, reRecognize = false, conflictPolicy = 'skip' }) {
+    async runOcrAction({
+      action,
+      pageNumber,
+      pageNumbers,
+      areaId,
+      reRecognize = false,
+      conflictPolicy = 'skip',
+    }) {
       const ocr = requireOcrState(runtime);
       const { project } = ocr;
       await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
@@ -678,16 +933,26 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         }
         const page = pageByNumber(runtime, project, pageNumber);
         const packCheck = checkLanguagePacksForScope(runtime, project, [page.id], areaId);
-        if (packCheck.missingPacks.length > 0 || packCheck.disabledPacks.length > 0) {
+        if (packCheck.languageIssues.length > 0) {
           return {
             ok: false,
             ...packCheck,
             hint: 'Install or enable the missing/disabled OCR language packs in Settings -> OCR.',
           };
         }
-        await recognizeArea(ctx, page.id, areaId, {
+        const ran = await recognizeArea(ctx, page.id, areaId, {
           reRecognize: action === 're_recognize_area' || reRecognize,
         });
+        if (!ran) {
+          return {
+            ok: false,
+            declined: true,
+            action,
+            pageNumber,
+            areaId,
+            reason: 'Recognition was cancelled, declined, or could not run on this area.',
+          };
+        }
         const updatedArea = ctx.store
           .getState()
           .ocrState?.project.pages.find((p) => p.id === page.id)
@@ -711,7 +976,18 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           );
         }
         const page = pageByNumber(runtime, project, pageNumber);
-        await extractEmbeddedText(ctx, page.id, areaId);
+        const extracted = await extractEmbeddedText(ctx, page.id, areaId);
+        if (!extracted) {
+          return {
+            ok: false,
+            action,
+            pageNumber,
+            areaId,
+            reason: !page.hasEmbeddedText
+              ? 'This page has no embedded PDF text layer.'
+              : 'Embedded text extraction was declined or cancelled.',
+          };
+        }
         return { ok: true, action, pageNumber, areaId };
       }
 
@@ -725,7 +1001,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
 
       if (action === 'recognize_pages') {
         const packCheck = checkLanguagePacksForScope(runtime, project, pageIds);
-        if (packCheck.missingPacks.length > 0 || packCheck.disabledPacks.length > 0) {
+        if (packCheck.languageIssues.length > 0) {
           return {
             ok: false,
             ...packCheck,
@@ -761,7 +1037,17 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
               )
             : pageIds;
         if (targetIds.length > 0) {
-          await analyzePagesDirect(ctx, targetIds, true);
+          const ok = await analyzePagesDirect(ctx, targetIds, true);
+          if (!ok) {
+            return {
+              ok: false,
+              declined: true,
+              approved: true,
+              action,
+              pagesProcessed: 0,
+              pagesSkipped: pageIds.length,
+            };
+          }
         }
         return {
           ok: true,
@@ -772,18 +1058,51 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         };
       }
 
-      await recognizePages(ctx, pageIds, reRecognize);
-      return { ok: true, approved: true, action, pagesProcessed: pageIds.length };
+      const recognizedAreas = await recognizePages(ctx, pageIds, reRecognize);
+      const afterProject = ctx.store.getState().ocrState?.project ?? project;
+      const scopeSet = new Set(pageIds);
+      let uncertainWordCount = 0;
+      let remainingUnrecognized = 0;
+      for (const page of afterProject.pages) {
+        if (!scopeSet.has(page.id) || page.ignored) continue;
+        for (const area of page.areas) {
+          if (area.type !== 'text' && area.type !== 'notes') continue;
+          if (!area.recognition) remainingUnrecognized += 1;
+          else uncertainWordCount += area.recognition.uncertainWords?.length ?? 0;
+        }
+      }
+      const warnings: string[] = [];
+      if (remainingUnrecognized > 0) {
+        warnings.push(`${remainingUnrecognized} text/notes area(s) in scope remain unrecognized.`);
+      }
+      if (uncertainWordCount > 0) {
+        warnings.push(`${uncertainWordCount} uncertain word(s) detected across recognized pages.`);
+      }
+      return {
+        ok: true,
+        approved: true,
+        action,
+        pagesProcessed: pageIds.length,
+        recognizedAreas,
+        uncertainWordCount,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
     },
 
     async getAccuracyRules({ scope, offset, limit }) {
       const ocr = requireOcrState(runtime);
       const proj = normalizeProjectAccuracy(ocr.project.accuracy);
       const globalCfg = ctx.rpc
-        ? await ctx.rpc.call('ocrAccuracy.getGlobal', {}).catch(() => ({ version: 1, words: [], rules: [] }))
+        ? await ctx.rpc
+            .call('ocrAccuracy.getGlobal', {})
+            .catch(() => ({ version: 1, words: [], rules: [] }))
         : { version: 1, words: [], rules: [] };
 
-      const toRuleView = (r: OcrSubstitutionRule, origin: 'project' | 'global', suppressed = false) => ({
+      const toRuleView = (
+        r: OcrSubstitutionRule,
+        origin: 'project' | 'global',
+        suppressed = false,
+      ) => ({
         id: r.id,
         origin,
         find: r.find,
@@ -835,16 +1154,77 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       };
     },
 
-    async updateAccuracyRules({ action, scope = 'project', words, rule, ruleId }) {
+    async updateAccuracyRules({
+      action,
+      scope = 'project',
+      words,
+      rule,
+      ruleId,
+      includeUserEdited = false,
+    }) {
       const ocr = requireOcrState(runtime);
 
       if (action === 'apply_substitutions') {
         const res = await applySubstitutionRulesToProject(ctx);
+        let updatedAreas = res?.updatedAreas ?? 0;
+        let updatedPages = res?.updatedPages ?? 0;
+
+        // Core `ocrProject.applySubstitutionRules` always skips `userEdited` areas; when the
+        // caller explicitly passes `includeUserEdited: true`, evaluate effective rules via
+        // `ocrAccuracy.testRules` on manually edited areas too and commit inside the same Undo group.
+        if (includeUserEdited && ctx.rpc) {
+          const latestOcr = ctx.store.getState().ocrState ?? ocr;
+          const proj = normalizeProjectAccuracy(latestOcr.project.accuracy);
+          const globalCfg = proj.applyGlobalRules
+            ? await ctx.rpc
+                .call('ocrAccuracy.getGlobal', {})
+                .catch(() => ({ version: 1, words: [], rules: [] }))
+            : { version: 1, words: [], rules: [] };
+          const suppressed = new Set(proj.suppressedGlobalRuleIds);
+          const effectiveRules = [
+            ...proj.rules,
+            ...(proj.applyGlobalRules ? globalCfg.rules.filter((r) => !suppressed.has(r.id)) : []),
+          ].filter((r) => r.enabled);
+
+          if (effectiveRules.length > 0) {
+            const updates = new Map<string, string>();
+            for (const page of latestOcr.project.pages) {
+              if (page.ignored) continue;
+              for (const area of page.areas) {
+                if (
+                  (area.type !== 'text' && area.type !== 'notes') ||
+                  !area.recognition?.userEdited ||
+                  !area.recognition.text
+                ) {
+                  continue;
+                }
+                const langTokens = parseLanguageTokens(
+                  area.language || latestOcr.project.defaultLanguage || '',
+                ).filter((tok) => tok !== 'auto' && !tok.startsWith('project:'));
+                const checked = await ctx.rpc.call('ocrAccuracy.testRules', {
+                  sampleText: area.recognition.text,
+                  rules: effectiveRules,
+                  ...(langTokens.length === 1 ? { language: langTokens[0] } : {}),
+                });
+                if (checked.appliedCount > 0 && checked.outputText !== area.recognition.text) {
+                  updates.set(`${page.id}:${area.id}`, checked.outputText);
+                }
+              }
+            }
+            if (updates.size > 0) {
+              const extra = applyAreaTextSubstitutions(ctx, updates);
+              updatedAreas += extra.updatedAreas;
+              updatedPages += extra.updatedPages;
+            }
+          }
+        }
+
         return {
           ok: true,
           action,
-          updatedAreas: res?.updatedAreas ?? 0,
-          updatedPages: res?.updatedPages ?? 0,
+          includeUserEdited,
+          updatedAreas,
+          updatedPages,
         };
       }
 
@@ -890,8 +1270,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         if (decision !== 'approve' || runtime.isCancelled()) {
           return { approved: false, declined: true };
         }
-        if (!ctx.rpc)
-          throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
+        if (!ctx.rpc) throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
         const cur = await ctx.rpc.call('ocrAccuracy.getGlobal', {});
         let nextWords = [...cur.words];
         let nextRules = [...cur.rules];
@@ -934,7 +1313,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       const proj = normalizeProjectAccuracy(ocr.project.accuracy);
       let nextWords = [...proj.words];
       let nextRules = [...proj.rules];
-      let nextSuppressed = [...proj.suppressedGlobalRuleIds];
+      const nextSuppressed = [...proj.suppressedGlobalRuleIds];
 
       if (action === 'add_words' && words) {
         for (const w of words) {
@@ -984,8 +1363,10 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
     async proposeGenerateFb2({ rejoinHyphens, mergeParagraphs }) {
       const ocr = requireOcrState(runtime);
       const summary = summarizeOcrProjectForGenerate(ocr.project);
-      const rejoin = rejoinHyphens ?? ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
-      const merge = mergeParagraphs ?? ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+      const rejoin =
+        rejoinHyphens ?? ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
+      const merge =
+        mergeParagraphs ?? ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
 
       const warnings: string[] = [];
       if (!summary.hasAnyContent) {
@@ -996,8 +1377,28 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         };
       }
       if (summary.unrecognizedAreas > 0) {
-        warnings.push(`${summary.unrecognizedAreas} area(s) will be recognized automatically during assembly.`);
+        warnings.push(
+          `${summary.unrecognizedAreas} area(s) will be recognized automatically during assembly.`,
+        );
       }
+      let staleAreas = 0;
+      let totalUncertainWords = 0;
+      for (const page of ocr.project.pages) {
+        if (page.ignored) continue;
+        for (const area of page.areas) {
+          if ((area.type === 'text' || area.type === 'notes') && area.recognition) {
+            if (area.recognition.stale) staleAreas += 1;
+            totalUncertainWords += area.recognition.uncertainWords?.length ?? 0;
+          }
+        }
+      }
+      if (staleAreas > 0) {
+        warnings.push(`${staleAreas} recognized area(s) are stale after recent transforms/edits.`);
+      }
+      if (totalUncertainWords > 0) {
+        warnings.push(`${totalUncertainWords} uncertain word(s) remain unreviewed.`);
+      }
+      warnings.push(...collectMetadataWarnings(runtime));
 
       const recognizedAreas = Math.max(
         0,
@@ -1051,10 +1452,12 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       const { project } = ocr;
       await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
       const packs = getInstalledOcrPacks(ctx.store);
+      const knownByCode = new Map(getKnownOcrPacks(ctx.store).map((k) => [k.code, k]));
+      const enabledSet = new Set(ctx.store.getState().settings?.ocr?.enabledLanguages ?? []);
       const defaultIds = new Set(project.defaultTrainedFontIds ?? []);
       if (project.defaultTrainedFontId) defaultIds.add(project.defaultTrainedFontId);
 
-      const trainedFonts = (project.trainedFonts ?? []).map((font) => {
+      const fonts = (project.trainedFonts ?? []).map((font) => {
         let confirmed = 0;
         let pending = 0;
         let excluded = 0;
@@ -1082,21 +1485,28 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             stepsRun: it.stepsRun,
             beforeCer: it.baselineCer,
             afterCer: it.trainedCer,
+            sampleComparisons:
+              recentTrainingComparisons.get(`${ocr.sessionId}:${font.id}:${it.iteration}`) ?? [],
           })),
           referencedAreaCount: countFontReferences(project, font.id),
         };
       });
 
-      return {
-        trainedFonts,
-        installedPacks: packs.map((p) => ({
+      const basePacks = packs.map((p) => {
+        const known = knownByCode.get(p.code);
+        return {
           code: p.code,
-          fb2Lang: p.fb2Lang,
-          script: p.script,
-          bundled: p.bundled,
-          modelPrecision: p.modelPrecision ?? 'unknown',
+          name: known?.fb2Lang ?? p.fb2Lang ?? p.code,
+          enabled: enabledSet.size === 0 || enabledSet.has(p.code),
           trainable: Boolean(p.trainable),
-        })),
+          modelPrecision: p.modelPrecision ?? 'unknown',
+        };
+      });
+
+      return {
+        fonts,
+        basePacks,
+        projectDefaultLanguage: project.defaultLanguage || 'auto',
       };
     },
 
@@ -1105,11 +1515,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       const { project } = ocr;
       const font = (project.trainedFonts ?? []).find((f) => f.id === fontId);
       if (!font) {
-        throw makeToolError(
-          runtime,
-          'invalidArguments',
-          `No trained font with id "${fontId}".`,
-        );
+        throw makeToolError(runtime, 'invalidArguments', `No trained font with id "${fontId}".`);
       }
 
       const pageNumById = new Map(project.pages.map((p, idx) => [p.id, idx + 1]));
@@ -1130,27 +1536,37 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         }
       }
 
-      const views = font.samples
-        .map((line) => ({
-          lineId: line.id,
-          pageNumber: pageNumById.get(line.pageId) ?? 0,
-          areaId: line.areaId,
-          status: line.status,
-          rawText: line.rawOcrText,
-          groundTruth: line.text,
-          unsupportedChars: unsupportedByLine.get(line.id) ?? [],
-        }))
-        .filter((item) => {
-          if (status === 'all') return true;
-          if (status === 'unsupported') return item.unsupportedChars.length > 0;
-          return item.status === status;
-        });
+      const allViews = font.samples.map((line) => ({
+        lineId: line.id,
+        pageNumber: pageNumById.get(line.pageId) ?? 0,
+        areaId: line.areaId,
+        status: line.status,
+        rawText: line.rawOcrText,
+        groundTruth: line.text,
+        unsupportedChars: unsupportedByLine.get(line.id) ?? [],
+      }));
+
+      const counts = {
+        total: allViews.length,
+        pending: allViews.filter((item) => item.status === 'pending').length,
+        confirmed: allViews.filter((item) => item.status === 'confirmed').length,
+        excluded: allViews.filter((item) => item.status === 'excluded').length,
+        unsupported: allViews.filter((item) => item.unsupportedChars.length > 0).length,
+      };
+
+      const views = allViews.filter((item) => {
+        if (status === 'all') return true;
+        if (status === 'unsupported') return item.unsupportedChars.length > 0;
+        return item.status === status;
+      });
 
       const slice = views.slice(offset, offset + limit);
       return {
         fontId,
+        baseLanguage: font.baseLanguage,
         status,
         lines: slice,
+        counts,
         total: views.length,
         offset,
         limit,
@@ -1158,22 +1574,30 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       };
     },
 
-    async editDataset({ fontId, fontName, baseLanguage, action, targets, updates, lineIds, mode = 'project' }) {
+    async editDataset({
+      fontId,
+      fontName,
+      baseLanguage,
+      action,
+      targets,
+      updates,
+      lineIds,
+      mode = 'project',
+    }) {
       const ocr = requireOcrState(runtime);
       const { project } = ocr;
       await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
 
       let font = fontId
-        ? (project.trainedFonts ?? []).find((f) => f.id === fontId) ?? null
+        ? ((project.trainedFonts ?? []).find((f) => f.id === fontId) ?? null)
         : fontName
-          ? (project.trainedFonts ?? []).find(
+          ? ((project.trainedFonts ?? []).find(
               (f) => f.name.toLocaleLowerCase() === fontName.trim().toLocaleLowerCase(),
-            ) ?? null
+            ) ?? null)
           : null;
 
       if (action === 'collect_lines') {
-        if (!ctx.rpc)
-          throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
+        if (!ctx.rpc) throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
         if (!font) {
           const lang = baseLanguage || 'eng';
           const resolvedName =
@@ -1281,44 +1705,81 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       }
 
       // action === 'validate_dataset'
-      if (!ctx.rpc)
-        throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
+      if (!ctx.rpc) throw makeToolError(runtime, 'unavailable', 'RPC connection is unavailable.');
       await flushSyncState(ctx);
+      const targetBase = baseLanguage || font.baseLanguage;
+      const packs = getInstalledOcrPacks(ctx.store);
+      const basePack = packs.find((p) => p.code === targetBase);
       const val = await ctx.rpc.runJob('ocrProject.validateTraining', {
         sessionId: ocr.sessionId,
         fontId: font.id,
         startFrom: 'base',
-        baseLanguage: baseLanguage || font.baseLanguage,
+        baseLanguage: targetBase,
         samples: font.samples,
       });
       const minRequired =
         mode === 'area' ? MIN_AREA_TRAINING_CONFIRMED_LINES : MIN_TRAINING_CONFIRMED_LINES;
+      const usableConfirmedCount = val.usableConfirmedCount ?? val.confirmedCount;
+      const skippedConfirmedCount = val.skippedConfirmedCount ?? 0;
+      const modelPrecision =
+        basePack?.modelPrecision ?? (val.baseStatus === 'trainable' ? 'best' : 'fast');
+      const advice: string[] = [];
+      if (val.baseStatus === 'missing') {
+        advice.push(
+          `Install a high-accuracy (best) "${targetBase}" OCR language pack in Settings -> OCR.`,
+        );
+      } else if (val.baseStatus === 'disabled') {
+        advice.push(`Enable the "${targetBase}" OCR language pack in Settings -> OCR.`);
+      } else if (val.baseStatus !== 'trainable') {
+        advice.push(
+          `Pack "${targetBase}" is "${modelPrecision}" (not trainable); install the high-accuracy (best) pack in Settings -> OCR.`,
+        );
+      }
+      if (val.unsupportedChars.length > 0) {
+        advice.push(
+          `Unsupported character(s) for "${val.baseLanguage}": ${val.unsupportedChars.join(' ')}. Edit or exclude those lines, or split foreign-script text into a separate area/language font.`,
+        );
+      }
+      if (usableConfirmedCount < minRequired) {
+        advice.push(
+          `Confirm at least ${minRequired} trainable line(s) for ${mode} mode (currently ${usableConfirmedCount} usable of ${val.confirmedCount} confirmed).`,
+        );
+      }
       return {
-        ok: val.ok && val.confirmedCount >= minRequired,
+        ok: val.ok && val.baseStatus === 'trainable' && usableConfirmedCount >= minRequired,
         fontId: font.id,
         baseLanguage: val.baseLanguage,
         baseStatus: val.baseStatus,
+        modelPrecision,
         trainableBasePack: val.baseStatus === 'trainable',
         confirmedCount: val.confirmedCount,
-        usableConfirmedCount: val.usableConfirmedCount ?? val.confirmedCount,
-        skippedConfirmedCount: val.skippedConfirmedCount ?? 0,
+        usableConfirmedCount,
+        skippedConfirmedCount,
         minRequiredLines: minRequired,
         unsupportedChars: val.unsupportedChars,
         unsupportedLines: (val.unsupportedLines ?? []).slice(0, 20),
+        advice,
       };
     },
 
-    async proposeRun({ fontId, fontName, baseLanguage, preset = 'standard', startFrom = 'base', mode = 'project' }) {
+    async proposeRun({
+      fontId,
+      fontName,
+      baseLanguage,
+      preset = 'standard',
+      startFrom = 'base',
+      mode = 'project',
+    }) {
       const ocr = requireOcrState(runtime);
       const { project } = ocr;
       await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
 
       const font = fontId
-        ? (project.trainedFonts ?? []).find((f) => f.id === fontId) ?? null
+        ? ((project.trainedFonts ?? []).find((f) => f.id === fontId) ?? null)
         : fontName
-          ? (project.trainedFonts ?? []).find(
+          ? ((project.trainedFonts ?? []).find(
               (f) => f.name.toLocaleLowerCase() === fontName.trim().toLocaleLowerCase(),
-            ) ?? null
+            ) ?? null)
           : null;
       if (!font) {
         throw makeToolError(
@@ -1328,6 +1789,16 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         );
       }
 
+      if (baseLanguage !== font.baseLanguage && font.hasModel) {
+        return {
+          approved: false,
+          ok: false,
+          baseLanguage,
+          fontBaseLanguage: font.baseLanguage,
+          reason: `Font "${font.name}" already has a trained model based on "${font.baseLanguage}". Train it with baseLanguage "${font.baseLanguage}" or create a separate font for "${baseLanguage}".`,
+        };
+      }
+
       const packs = getInstalledOcrPacks(ctx.store);
       const pack = packs.find((p) => p.code === baseLanguage);
       if (!pack || !pack.trainable) {
@@ -1335,6 +1806,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           approved: false,
           ok: false,
           baseLanguage,
+          modelPrecision: pack?.modelPrecision ?? 'missing',
           trainableBasePack: false,
           reason: !pack
             ? `Base language pack "${baseLanguage}" is not installed.`
@@ -1342,32 +1814,88 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         };
       }
 
-      const confirmedCount = font.samples.filter(
-        (s) => s.status === 'confirmed' && s.text.trim().length > 0,
-      ).length;
       const minLines =
         mode === 'area' ? MIN_AREA_TRAINING_CONFIRMED_LINES : MIN_TRAINING_CONFIRMED_LINES;
-      if (confirmedCount < minLines) {
+      let usableConfirmedCount = font.samples.filter(
+        (s) => s.status === 'confirmed' && s.text.trim().length > 0,
+      ).length;
+      let confirmedCount = usableConfirmedCount;
+      let skippedConfirmedCount = 0;
+      let unsupportedChars: string[] = [];
+
+      // Pre-validate with the core before prompting so unsupported-glyph or insufficient-usable-line
+      // datasets fail cleanly without showing an invalid proposal card (`FR-024`, `T067`).
+      if (ctx.rpc) {
+        await flushSyncState(ctx);
+        const val = await ctx.rpc.runJob('ocrProject.validateTraining', {
+          sessionId: ocr.sessionId,
+          fontId: font.id,
+          startFrom: font.hasModel && font.iteration > 0 ? startFrom : 'base',
+          baseLanguage,
+          samples: font.samples,
+        });
+        confirmedCount = val.confirmedCount;
+        usableConfirmedCount = val.usableConfirmedCount ?? val.confirmedCount;
+        skippedConfirmedCount = val.skippedConfirmedCount ?? 0;
+        unsupportedChars = val.unsupportedChars ?? [];
+        const unsupportedLines = val.unsupportedLines ?? [];
+        if (val.baseStatus !== 'trainable') {
+          return {
+            approved: false,
+            ok: false,
+            baseLanguage: val.baseLanguage,
+            baseStatus: val.baseStatus,
+            trainableBasePack: false,
+            reason: `Base language pack "${val.baseLanguage}" cannot be trained (status: ${val.baseStatus}). Install/enable a high-accuracy (best) pack in Settings -> OCR.`,
+          };
+        }
+        if (!val.ok || usableConfirmedCount < minLines) {
+          const reason =
+            unsupportedChars.length > 0
+              ? `Only ${usableConfirmedCount} usable confirmed line(s) remain after skipping unsupported "${baseLanguage}" characters (${unsupportedChars.join(' ')}); need at least ${minLines} for ${mode} mode.`
+              : `Need at least ${minLines} confirmed training line(s) for ${mode} mode (currently ${usableConfirmedCount}).`;
+          return {
+            approved: false,
+            ok: false,
+            baseLanguage: val.baseLanguage,
+            confirmedCount,
+            usableConfirmedCount,
+            skippedConfirmedCount,
+            minRequiredLines: minLines,
+            unsupportedChars,
+            unsupportedLines: unsupportedLines.slice(0, 20),
+            reason,
+          };
+        }
+      } else if (usableConfirmedCount < minLines) {
         return {
           approved: false,
           ok: false,
           confirmedCount,
+          usableConfirmedCount,
           minRequiredLines: minLines,
-          reason: `Need at least ${minLines} confirmed training line(s) for ${mode} mode (currently ${confirmedCount}).`,
+          reason: `Need at least ${minLines} confirmed training line(s) for ${mode} mode (currently ${usableConfirmedCount}).`,
         };
+      }
+
+      const warnings = [ctx.t('aiContext.proposal.warnings.cpuTraining')];
+      if (unsupportedChars.length > 0 && skippedConfirmedCount > 0) {
+        warnings.push(
+          `${skippedConfirmedCount} confirmed line(s) contain characters unsupported by "${baseLanguage}" (${unsupportedChars.join(' ')}) and will be skipped.`,
+        );
       }
 
       const decision = await runtime.requestProposal({
         kind: 'ocr_start_font_training',
         titleKey: 'aiContext.proposal.titles.ocr_start_font_training',
-        summary: `Train "${font.name}" (${baseLanguage}, ${preset}, ${confirmedCount} confirmed lines)`,
+        summary: `Train "${font.name}" (${baseLanguage}, ${preset}, ${usableConfirmedCount} trainable confirmed lines)`,
         details: [
           { labelKey: 'aiContext.proposal.labels.font', value: font.name },
           { labelKey: 'aiContext.proposal.labels.baseLanguage', value: baseLanguage },
           { labelKey: 'aiContext.proposal.labels.preset', value: preset },
           { labelKey: 'aiContext.proposal.labels.mode', value: mode },
         ],
-        warnings: [ctx.t('aiContext.proposal.warnings.cpuTraining')],
+        warnings,
         approveLabelKey: 'aiContext.proposal.approve',
         declineLabelKey: 'aiContext.proposal.decline',
       });
@@ -1376,15 +1904,37 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         return { approved: false, declined: true };
       }
 
+      // Only persist an untrained font's baseLanguage change after validation passes and the user approves (`T080`).
+      if (baseLanguage !== font.baseLanguage && !font.hasModel) {
+        setProjectTrainedFontBaseLanguage(ctx, font.id, baseLanguage);
+      }
+
       let outcome: OcrFontTrainingRunOutcome = { decision: 'cancelled' };
       await openFontTrainingCommand(ctx, {
         initialFontId: font.id,
         mode: mode === 'area' ? 'area' : 'full',
-        autoStartRun: { preset, startFrom },
+        autoStartRun: {
+          preset,
+          startFrom,
+          baseLanguage,
+          allowSmallDataset: mode === 'area',
+        },
         onRunOutcome: (reported) => {
           outcome = reported;
         },
       });
+
+      if (
+        outcome.decision === 'kept' &&
+        outcome.fontId &&
+        outcome.iteration !== undefined &&
+        outcome.sampleComparisons
+      ) {
+        recentTrainingComparisons.set(
+          `${ocr.sessionId}:${outcome.fontId}:${outcome.iteration}`,
+          outcome.sampleComparisons.slice(0, 5),
+        );
+      }
 
       return {
         approved: true,
@@ -1433,7 +1983,13 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
               assigned += 1;
             }
           }
-          return { ok: true, action, fontId, assignedAreas: assigned, recognizedTextPreserved: true };
+          return {
+            ok: true,
+            action,
+            fontId,
+            assignedAreas: assigned,
+            recognizedTextPreserved: true,
+          };
         }
         case 'delete': {
           const refCount = countFontReferences(project, fontId);

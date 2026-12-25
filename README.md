@@ -46,10 +46,13 @@ optional AI assistant.
 - **Batch Converter**: unattended multi-core folder conversion (*Tools > Batch Converter…*)
   between FB2 / FB2.ZIP and EPUB, MOBI / KF8, PDF, DOCX / ODT / DOC / RTF, Markdown, and TXT
   with custom filename patterns and conversion reports.
-- **Optional AI assistant**: edits books in plain words, inspects and runs scripts, and
-  assists in Manual OCR and Package modes, with every change schema-checked and wrapped in one
-  undo step. Works with bundled free services, your own API key, or a local model server, and
-  can be switched off completely in Settings.
+- **Optional AI assistant & built-in offline Help**: built-in trilingual offline Help
+  (*Help > Help Contents…*, `F1`) that works with or without AI, plus a context-scoped AI
+  assistant that answers editor how-to questions, edits books in plain words, inspects and runs
+  scripts, guides Manual OCR workflows and custom font training, and configures or runs Batch
+  Conversion — with every edit schema-checked, reversible via Undo, and privacy-bounded (never
+  sending scan images, PDFs, or raw OS paths). Works with bundled free services, your own API
+  key, or a local model server, and can be switched off completely in Settings.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the full version history and [`docs/using.md`](docs/using.md)
 for the user guide.

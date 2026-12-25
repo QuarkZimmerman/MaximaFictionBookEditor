@@ -97,6 +97,8 @@ const SIX = [
   'read_resource',
   'validate',
   'replace_selection',
+  'search_help',
+  'read_help_topic',
 ];
 const POEM =
   '<poem><stanza><v>Тихо в поле, тихо в роще,</v><v>ветер стих, и дремлет сад;</v><v>только месяц, бледный, тощий,</v><v>смотрит в окна невпопад.</v></stanza></poem>';
@@ -596,6 +598,8 @@ test.describe('US5 (005) - Ask AI... in the Source view', () => {
     const caretAt = indexOfOrFail(text, 'Поезд пришёл');
     await select(page, caretAt, caretAt);
     await standin.scenarios([
+      // Feature 028: scripts group is deferred until activated via enable_tool_group.
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       // US6 (review C8): scripts run in the Body view only - `run_script` answers
       // `unavailable` without a view change, `list_scripts` marks every script `sourceView`.
       toolCall('c-script', 'run_script', { id: '18/remove-spaces' }),
@@ -609,7 +613,9 @@ test.describe('US5 (005) - Ask AI... in the Source view', () => {
     const request = await sendFromPanel(page, 'Shorten the first paragraph of chapter four');
     expect(request.state).toBe('committed');
     expect(request.changes).toBe(1);
-    const tools = await lastToolMessages(standin);
+    const tools = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     const script = parse<{ error: { code: string; hint?: string } }>(tools[0]!);
     expect(script.error.code).toBe('unavailable');
     expect(script.error.hint).toBe('scripts run in the Body view; ask the user to switch');

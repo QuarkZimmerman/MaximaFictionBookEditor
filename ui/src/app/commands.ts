@@ -1211,6 +1211,10 @@ export function createBuiltinCommands(): Command[] {
 
     // ---- Help -----------------------------------------------------------
     {
+      ...stub('help.open', 'help', cmdKeys('help.open', 'menu.help.open')),
+      duringScriptRun: 'allowed',
+    },
+    {
       id: 'help.about',
       group: 'help',
       ...cmdKeys('help.about', 'menu.help.about'),

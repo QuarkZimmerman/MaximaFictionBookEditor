@@ -17,21 +17,23 @@ import type { AiActionProposalDecision, AiActionProposalView } from '@/model/sto
 export interface ActionProposalCardProps {
   proposal: AiActionProposalView;
   onDecision: (decision: AiActionProposalDecision) => void;
+  /** Returns true when a modal dialog sits above the panel and owns the Escape key. */
+  isModalOpen?: () => boolean;
 }
 
-export function ActionProposalCard({ proposal, onDecision }: ActionProposalCardProps) {
+export function ActionProposalCard({ proposal, onDecision, isModalOpen }: ActionProposalCardProps) {
   const { t } = useTranslation();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onDecision('decline');
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (isModalOpen?.() || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      onDecision('decline');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onDecision]);
+  }, [isModalOpen, onDecision]);
 
   return (
     <section

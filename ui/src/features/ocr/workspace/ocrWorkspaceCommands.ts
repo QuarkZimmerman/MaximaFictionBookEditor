@@ -1149,9 +1149,14 @@ export async function closeOcrToFb2(ctx: CommandContext): Promise<void> {
   ocrUndoControllerFor(ctx.store, ctx.undo).clear();
   actions.exitOcrMode(ctx.store, 'fb2');
   actions.closeDocument(ctx.store);
+  // Keep the active AI conversation intact when closing OCR inside an AI-approved transition
+  // (e.g. `propose_ocr_generate_fb2`) so the running turn's prompt and history are not wiped
+  // mid-flight before `startRequest` re-tags `conversation.docId` onto the generated FB2 book.
+  const preserveConversation =
+    getAiFeature(ctx.store)?.assistant?.isDocumentTransitionInProgress?.() === true;
   ctx.store.setState((s) => ({
     statusMessage: null,
-    ai: { ...s.ai, conversation: emptyConversation() },
+    ...(preserveConversation ? {} : { ai: { ...s.ai, conversation: emptyConversation() } }),
   }));
 }
 
@@ -4410,6 +4415,43 @@ export async function saveCurrentPageAsTemplate(
   }
 }
 
+/**
+ * Applies `template` strictly to `pageIds` in one undoable edit (Feature 028 `T058`).
+ * Returns affected page and added area counts so callers can report exact scope results.
+ */
+export function applyTemplateToPageIds(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  template: OcrAreaTemplate,
+  pageIds: readonly string[],
+  mode: TemplateApplyMode,
+): { affectedPages: number; addedAreas: number } {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr || pageIds.length === 0) return { affectedPages: 0, addedAreas: 0 };
+
+  let bumpedCoverPage: string | null = null;
+  let affectedPages = 0;
+  let addedAreas = 0;
+  const changed = commitProjectEdit(
+    ctx,
+    (project) => {
+      const applied = applyTemplateToPages(project, template, pageIds, mode);
+      if (applied.affectedPageIds.length === 0) return null;
+      bumpedCoverPage = applied.clearedCoverPageId;
+      affectedPages = applied.affectedPageIds.length;
+      addedAreas = applied.addedAreas;
+      return applied.project;
+    },
+    {
+      label: ctx.t('ocrEditor.toolbar.templates'),
+      selectedAreaId: pageIds.includes(ocr.activePageId) && mode === 'replace' ? null : undefined,
+    },
+  );
+  if (changed && bumpedCoverPage) {
+    void flushAndBumpPages(ctx, [bumpedCoverPage]).catch(() => undefined);
+  }
+  return { affectedPages, addedAreas };
+}
+
 export function applyTemplateWithScope(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   template: OcrAreaTemplate,
@@ -4430,24 +4472,12 @@ export function applyTemplateWithScope(
   );
   if (resolved.length === 0) return;
 
-  const pageIds = resolved.map((p) => p.id);
-  let bumpedCoverPage: string | null = null;
-  const changed = commitProjectEdit(
+  applyTemplateToPageIds(
     ctx,
-    (project) => {
-      const applied = applyTemplateToPages(project, template, pageIds, mode);
-      if (applied.affectedPageIds.length === 0) return null;
-      bumpedCoverPage = applied.clearedCoverPageId;
-      return applied.project;
-    },
-    {
-      label: ctx.t('ocrEditor.toolbar.templates'),
-      selectedAreaId: pageIds.includes(ocr.activePageId) && mode === 'replace' ? null : undefined,
-    },
+    template,
+    resolved.map((p) => p.id),
+    mode,
   );
-  if (changed && bumpedCoverPage) {
-    void flushAndBumpPages(ctx, [bumpedCoverPage]).catch(() => undefined);
-  }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -5200,6 +5230,79 @@ export async function createProjectTrainedFont(
 }
 
 /** Renames a project trained font in place; referencing areas keep `project:<id>` so badges update seamlessly. */
+/**
+ * Updates `baseLanguage` on an untrained project font (before Iteration 1 produces a `.traineddata`
+ * model) so AI font-training proposals can switch base language cleanly (`T060`).
+ */
+export function setProjectTrainedFontBaseLanguage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string,
+  baseLanguage: string,
+): boolean {
+  const trimmed = baseLanguage.trim();
+  if (!trimmed) return false;
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const fonts = project.trainedFonts ?? [];
+      const target = fonts.find((f) => f.id === fontId);
+      if (!target || target.hasModel || target.baseLanguage === trimmed) return null;
+      return {
+        ...project,
+        trainedFonts: fonts.map((font) =>
+          font.id === fontId ? { ...font, baseLanguage: trimmed } : font,
+        ),
+      };
+    },
+    { label: ctx.t('ocrTraining.trainer.title') },
+  );
+}
+
+/**
+ * Applies text updates to specific recognized areas in one undoable edit (used when
+ * `update_ocr_accuracy_rules({ action: 'apply_substitutions', includeUserEdited: true })`
+ * explicitly opts into updating manually edited areas too, `T065`).
+ */
+export function applyAreaTextSubstitutions(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  updates: ReadonlyMap<string, string>,
+): { updatedAreas: number; updatedPages: number } {
+  if (updates.size === 0) return { updatedAreas: 0, updatedPages: 0 };
+  let updatedAreas = 0;
+  let updatedPages = 0;
+  commitProjectEdit(
+    ctx,
+    (project) => {
+      let anyChanged = false;
+      const pages = project.pages.map((page) => {
+        let pageChanged = false;
+        const areas = page.areas.map((area) => {
+          const key = `${page.id}:${area.id}`;
+          const nextText = updates.get(key);
+          if (nextText === undefined || !area.recognition || area.recognition.text === nextText) {
+            return area;
+          }
+          anyChanged = true;
+          pageChanged = true;
+          updatedAreas += 1;
+          return {
+            ...area,
+            recognition: {
+              ...area.recognition,
+              text: nextText,
+            },
+          };
+        });
+        if (pageChanged) updatedPages += 1;
+        return pageChanged ? { ...page, areas } : page;
+      });
+      return anyChanged ? { ...project, pages } : null;
+    },
+    { label: ctx.t('menu.training.applySubstitutions').replace(/&/g, '') },
+  );
+  return { updatedAreas, updatedPages };
+}
+
 export function renameProjectTrainedFont(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   fontId: string,
@@ -5853,6 +5956,8 @@ export async function openFontTrainingCommand(
     autoStartRun?: {
       preset?: 'quick' | 'standard' | 'thorough';
       startFrom?: 'base' | 'previous';
+      baseLanguage?: string;
+      allowSmallDataset?: boolean;
     };
     onRunOutcome?: (outcome: OcrFontTrainingRunOutcome) => void;
   } = {},
@@ -5860,7 +5965,9 @@ export async function openFontTrainingCommand(
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
   // Auto-activate deferred AI Font Training tools when the assistant is already live (no-op if off/disabled).
-  void getAiFeature(ctx.store)?.activateToolGroup('font_training').catch(() => undefined);
+  void getAiFeature(ctx.store)
+    ?.activateToolGroup('font_training')
+    .catch(() => undefined);
   await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
   const activePage = activeOcrPage(ocr);
   const selectedArea = selectedOcrArea(ocr);

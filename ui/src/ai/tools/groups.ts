@@ -82,7 +82,7 @@ export function registerEnableToolGroupMetaTool(
     async ({ group }) => {
       if (!allowed.includes(group)) {
         throw new ToolError(
-          'unavailable',
+          'groupUnavailableInContext',
           `Tool group "${group}" is not available in "${controller.mode}" context.`,
           { hint: `Allowed groups here: ${allowed.join(', ')}.` },
         );

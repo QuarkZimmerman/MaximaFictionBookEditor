@@ -110,11 +110,13 @@ function makeProject(): OcrProjectDocument {
   };
 }
 
-async function setupWorkflowHarness(opts: {
-  proposalDecision?: 'approve' | 'decline';
-  enabledLanguages?: string[];
-  globalRules?: OcrSubstitutionRule[];
-} = {}) {
+async function setupWorkflowHarness(
+  opts: {
+    proposalDecision?: 'approve' | 'decline';
+    enabledLanguages?: string[];
+    globalRules?: OcrSubstitutionRule[];
+  } = {},
+) {
   const globalState = {
     version: 1,
     words: [{ word: 'GlobalWord', language: '' }],
@@ -245,19 +247,34 @@ async function setupWorkflowHarness(opts: {
       globalState.rules = [...p.rules];
       return { ok: true };
     },
+    'ocrProject.applySubstitutionRules': () => ({
+      updatedAreas: 0,
+      updatedPages: 0,
+      project: makeProject(),
+    }),
     'ocrAccuracy.testRules': (params: unknown) => {
-      const { rules } = params as { rules: OcrSubstitutionRule[] };
+      const { sampleText, rules } = params as { sampleText: string; rules: OcrSubstitutionRule[] };
       const ruleErrors: { ruleId: string; message: string }[] = [];
+      let outputText = sampleText;
+      let appliedCount = 0;
       for (const r of rules) {
         if (r.regex) {
           try {
-            new RegExp(r.find);
+            const re = new RegExp(r.find, r.matchCase ? 'g' : 'gi');
+            const replaced = outputText.replace(re, r.replace);
+            if (replaced !== outputText) {
+              outputText = replaced;
+              appliedCount += 1;
+            }
           } catch (e) {
             ruleErrors.push({ ruleId: r.id, message: String(e) });
           }
+        } else if (r.enabled && r.find && outputText.includes(r.find)) {
+          outputText = outputText.split(r.find).join(r.replace);
+          appliedCount += 1;
         }
       }
-      return { outputText: 'sample text 123', ruleErrors };
+      return { outputText, appliedCount, ruleErrors };
     },
   });
 
@@ -312,7 +329,11 @@ async function setupWorkflowHarness(opts: {
     {
       copy,
       selection: {
-        get: () => ({ kind: 'none', anchor: { nodeId: '', offset: 0 }, head: { nodeId: '', offset: 0 } }),
+        get: () => ({
+          kind: 'none',
+          anchor: { nodeId: '', offset: 0 },
+          head: { nodeId: '', offset: 0 },
+        }),
         set: () => {},
       },
       context: () => ({}),
@@ -349,6 +370,24 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     expect(status.result.sourceFileName).toBe('OldScan.pdf');
     expect(status.result.totalPages).toBe(2);
     expect(status.result.totalUncertainWords).toBe(1);
+    expect(status.result.areaCounts).toMatchObject({
+      total: 3,
+      text: 2,
+      notes: 1,
+      unrecognized: 2,
+      stale: 0,
+      userEdited: 0,
+    });
+    expect(
+      (status.result.installedPacksSummary as Array<{ code: string; enabled: boolean }>).find(
+        (p) => p.code === 'deu',
+      )?.enabled,
+    ).toBe(false);
+    expect(
+      (status.result.fb2Readiness as { warnings: string[] }).warnings.some((w) =>
+        w.includes('uncertain word'),
+      ),
+    ).toBe(true);
     expect(status.result.savedTemplateNames).toEqual(['Two Columns']);
     expect(containsRawOsPath(status.result)).toBe(false);
     expect(JSON.stringify(status.result)).not.toContain('/home/secret');
@@ -356,19 +395,27 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
 
     const pages = await catalogue.call('list_ocr_pages', { filter: 'uncertain', limit: 10 });
     expect(pages.isError).toBe(false);
-    expect((pages.result.pages as unknown[]).length).toBe(1);
+    const pageList = pages.result.pages as Array<Record<string, unknown>>;
+    expect(pageList).toHaveLength(1);
+    expect(pageList[0]).toHaveProperty('rotationDeg', 0);
+    expect(pageList[0]).not.toHaveProperty('rotationCw');
     expect(containsRawOsPath(pages.result)).toBe(false);
 
     const words = await catalogue.call('find_ocr_uncertain_words', { maxConfidence: 60 });
     expect(words.isError).toBe(false);
     expect(words.result.total).toBe(1);
-    expect((words.result.items as Array<Record<string, unknown>>)[0]).toMatchObject({
+    const firstWord = (words.result.items as Array<Record<string, unknown>>)[0]!;
+    expect(firstWord).toMatchObject({
       pageNumber: 1,
       areaId: 'a1',
       word: 'quik',
+      conf: 41.2,
     });
+    expect((firstWord.contextSnippet as string).length).toBeLessThanOrEqual(80);
     expect(JSON.stringify(words.result)).not.toContain('"box"');
-    expect(utf8ByteLength(JSON.stringify(words.result))).toBeLessThanOrEqual(MAX_TOOL_RESPONSE_BYTES);
+    expect(utf8ByteLength(JSON.stringify(words.result))).toBeLessThanOrEqual(
+      MAX_TOOL_RESPONSE_BYTES,
+    );
   });
 
   it('enforces non-geometry boundary, preserves recognized text on set_language/apply_template, and groups edits under Undo', async () => {
@@ -407,6 +454,19 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
       });
       expect(setLang.isError).toBe(false);
       expect(setLang.result.recognizedTextPreserved).toBe(true);
+      // Disabled pack 'deu' triggers structured languageIssues + warnings without failing.
+      expect(setLang.result.languageIssues).toEqual([{ code: 'deu', kind: 'disabled' }]);
+      expect((setLang.result.warnings as string[]).length).toBeGreaterThan(0);
+
+      // Malformed language token or unknown project font rejects cleanly.
+      const badLang = await catalogue.call('manage_ocr_areas', {
+        action: 'set_language',
+        pageNumber: 1,
+        areaId: 'a1',
+        language: 'project:does_not_exist',
+      });
+      expect(badLang.isError).toBe(true);
+      expect(badLang.error?.code).toBe('invalidArguments');
     } finally {
       ctx.undo.endGroup();
     }
@@ -417,9 +477,7 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     expect(p1After.cleanup.backgroundNorm).toBe(true);
     expect(p1After.areas[0]!.language).toBe('eng+deu');
     // Existing recognized text MUST remain untouched after set_language.
-    expect(p1After.areas[0]!.recognition?.text).toBe(
-      'The quik brown fox jumps over the lazy dog.',
-    );
+    expect(p1After.areas[0]!.recognition?.text).toBe('The quik brown fox jumps over the lazy dog.');
 
     // One Undo step reverts all grouped workflow edits cleanly.
     expect(ctx.undo.undo()).toBe(true);
@@ -428,17 +486,21 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     expect(p1Undone.cleanup.despeckle).toBe(false);
     expect(p1Undone.areas[0]!.language).toBe('eng');
 
-    // Applying a saved template uses additive mode and keeps existing recognized text intact.
+    // Applying a saved template applies STRICTLY to page 1 (never leaking onto page 2) and keeps recognized text intact.
+    const page2AreasBefore = ctx.store.getState().ocrState!.project.pages[1]!.areas.length;
     const tplRes = await catalogue.call('manage_ocr_areas', {
       action: 'apply_template',
       pageNumber: 1,
       templateName: 'Two Columns',
     });
     expect(tplRes.isError).toBe(false);
-    const afterTpl = ctx.store.getState().ocrState!.project.pages[0]!;
-    expect(afterTpl.areas.find((a) => a.id === 'a1')?.recognition?.text).toBe(
+    expect(tplRes.result.pagesAffected).toBe(1);
+    const afterTplP1 = ctx.store.getState().ocrState!.project.pages[0]!;
+    const afterTplP2 = ctx.store.getState().ocrState!.project.pages[1]!;
+    expect(afterTplP1.areas.find((a) => a.id === 'a1')?.recognition?.text).toBe(
       'The quik brown fox jumps over the lazy dog.',
     );
+    expect(afterTplP2.areas.length).toBe(page2AreasBefore);
   });
 
   it('reports missing/disabled language packs and gates multi-page recognition behind ActionProposalCard', async () => {
@@ -455,10 +517,11 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     });
     expect(missing.isError).toBe(false);
     expect(missing.result.ok).toBe(false);
+    expect(missing.result.languageIssues).toEqual([{ code: 'fra', kind: 'missing' }]);
     expect(missing.result.missingPacks).toEqual(['fra']);
     expect(getRecognizeCalls()).toBe(0);
 
-    // Page 2 area a3 uses installed-but-disabled pack 'deu' -> disabledPacks reported.
+    // Page 2 area a3 uses installed-but-disabled pack 'deu' -> disabledPacks + languageIssues reported.
     const disabled = await catalogue.call('run_ocr_action', {
       action: 'recognize_area',
       pageNumber: 2,
@@ -466,6 +529,7 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     });
     expect(disabled.isError).toBe(false);
     expect(disabled.result.ok).toBe(false);
+    expect(disabled.result.languageIssues).toEqual([{ code: 'deu', kind: 'disabled' }]);
     expect(disabled.result.disabledPacks).toEqual(['deu']);
     expect(getRecognizeCalls()).toBe(0);
 
@@ -520,7 +584,36 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     expect((eff.result.rules as unknown[]).length).toBe(2);
     expect(containsRawOsPath(eff.result)).toBe(false);
 
-    // FB2 assembly gates behind proposal card and runs via document transition guard.
+    // apply_substitutions honors includeUserEdited: true on manually edited areas.
+    actions.updateOcrState(ctx.store, (prev) => ({
+      ...prev,
+      project: {
+        ...prev.project,
+        pages: prev.project.pages.map((p, idx) =>
+          idx !== 0
+            ? p
+            : {
+                ...p,
+                areas: p.areas.map((a) =>
+                  a.id !== 'a1' || !a.recognition
+                    ? a
+                    : { ...a, recognition: { ...a.recognition, userEdited: true } },
+                ),
+              },
+        ),
+      },
+    }));
+    const appliedEdited = await catalogue.call('update_ocr_accuracy_rules', {
+      action: 'apply_substitutions',
+      includeUserEdited: true,
+    });
+    expect(appliedEdited.isError).toBe(false);
+    expect(appliedEdited.result.updatedAreas).toBe(1);
+    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas[0]!.recognition?.text).toContain(
+      'quick',
+    );
+
+    // FB2 assembly gates behind proposal card (with uncertain/metadata warnings) and runs via document transition guard.
     const gen = await catalogue.call('propose_ocr_generate_fb2', {
       rejoinHyphens: true,
       mergeParagraphs: true,
@@ -530,6 +623,7 @@ describe('Feature 028 US3 — Manual OCR Workflow MCP tools', () => {
     expect(gen.result.generated).toBe(true);
     expect(proposals).toHaveLength(2);
     expect(proposals[1]!.kind).toBe('ocr_generate_fb2');
+    expect(proposals[1]!.warnings.some((w) => w.includes('uncertain word'))).toBe(true);
     expect(getGenerateCalls()).toBe(1);
     expect(didUseTransition()).toBe(true);
   });

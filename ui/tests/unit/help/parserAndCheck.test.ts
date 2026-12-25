@@ -188,7 +188,12 @@ describe('tools/help-check.mjs — corpus parity, links, size, and coverage drif
     tempDirs.push(tmp);
     const manifestPath = path.join(tmp, 'manifest.json');
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-      topics: { id: string; related: string[]; coversCommands: string[]; coversSettings: string[] }[];
+      topics: {
+        id: string;
+        related: string[];
+        coversCommands: string[];
+        coversSettings: string[];
+      }[];
     };
     manifest.topics[0]!.related.push('does-not-exist-topic');
     manifest.topics[0]!.coversCommands = manifest.topics[0]!.coversCommands.filter(

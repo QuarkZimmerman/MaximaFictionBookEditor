@@ -573,9 +573,9 @@
     "batchEmpty": "Batch Conversion assistant ready. Ask to configure formats, naming patterns, OCR options, run a batch job, or diagnose the latest conversion report.",
     "batchPlaceholder": "Describe the batch conversion settings or ask about the latest report…",
     "proposal": {
-      "approve": "Approve & Run",
-      "approveApply": "Approve & Apply",
-      "approveDelete": "Approve & Delete",
+      "approve": "Approve and Run",
+      "approveApply": "Approve and Apply",
+      "approveDelete": "Approve and Delete",
       "decline": "Decline",
       "titles": {
         "ocr_recognize_scope": "Confirm Multi-Page OCR Recognition",

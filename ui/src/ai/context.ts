@@ -234,6 +234,8 @@ export interface WorkingContext {
   mode?: CatalogueContext;
   /** Feature 028: currently active deferred tool groups (e.g. 'tables', 'scripts', 'font_training'). */
   activeToolGroups?: DeferredToolGroup[];
+  /** Feature 028: true in Manual OCR mode when the Font Training deferred group is active. */
+  fontTrainingActive?: boolean;
   /** Feature 022: active payload filename in Package mode (e.g. "My Book.pdf"). */
   packageFileName?: string;
   /** Feature 022: 'fbd' while in Package mode. */
@@ -469,6 +471,10 @@ export interface WorkingContextInput {
   packageFileName?: string;
   /** Feature 025: privacy-safe Manual OCR context (basename only, page counts, active area stats). */
   ocr?: OcrWorkingContextData;
+  /** Feature 028: active deferred tool groups in the current session. */
+  activeToolGroups?: DeferredToolGroup[];
+  /** Feature 028: whether Font Training tools are currently active in Manual OCR mode. */
+  fontTrainingActive?: boolean;
 }
 
 /** The `selection` member of the context for a snapshot (null → `kind: 'none'`). */
@@ -535,9 +541,11 @@ export function buildWorkingContext(input: WorkingContextInput): WorkingContext 
           fileKind: 'fbd' as const,
         }
       : {}),
+    ...(input.activeToolGroups ? { activeToolGroups: [...input.activeToolGroups] } : {}),
     ...(isOcr
       ? {
           mode: 'ocr' as const,
+          fontTrainingActive: Boolean(input.fontTrainingActive),
           sourceFileName: sanitizeSourceFileName(input.ocr?.sourceFileName ?? ''),
           pageNumber: input.ocr?.pageNumber ?? 0,
           totalPages: input.ocr?.totalPages ?? 0,

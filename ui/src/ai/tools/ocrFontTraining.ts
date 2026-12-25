@@ -34,7 +34,11 @@ export interface OcrFontTrainingCatalogueDeps {
     baseLanguage?: string;
     action: 'collect_lines' | 'update_lines' | 'remove_lines' | 'validate_dataset';
     targets?: { pageNumber: number; areaId?: string }[];
-    updates?: { lineId: string; groundTruth?: string; status?: 'pending' | 'confirmed' | 'excluded' }[];
+    updates?: {
+      lineId: string;
+      groundTruth?: string;
+      status?: 'pending' | 'confirmed' | 'excluded';
+    }[];
     lineIds?: string[];
     mode?: 'area' | 'project';
   }): Promise<Record<string, unknown>>;

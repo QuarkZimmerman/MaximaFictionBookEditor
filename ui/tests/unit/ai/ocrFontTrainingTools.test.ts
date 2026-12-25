@@ -62,7 +62,13 @@ function makeProjectWithFont(): OcrProjectDocument {
         sourcePage: 1,
         split: { kind: 'none', ratio: 0.5 },
         transform: { rotationCw: 0, skewDeg: 0, crop: { left: 0, top: 0, right: 0, bottom: 0 } },
-        cleanup: { backgroundNorm: false, despeckle: false, brightness: 0, contrast: 0, invert: false },
+        cleanup: {
+          backgroundNorm: false,
+          despeckle: false,
+          brightness: 0,
+          contrast: 0,
+          invert: false,
+        },
         ignored: false,
         hasEmbeddedText: false,
         areas: [
@@ -215,7 +221,11 @@ async function setupFontTrainingHarness(opts: { proposalDecision?: 'approve' | '
     {
       copy,
       selection: {
-        get: () => ({ kind: 'none', anchor: { nodeId: '', offset: 0 }, head: { nodeId: '', offset: 0 } }),
+        get: () => ({
+          kind: 'none',
+          anchor: { nodeId: '', offset: 0 },
+          head: { nodeId: '', offset: 0 },
+        }),
         set: () => {},
       },
       context: () => ({}),
@@ -261,16 +271,45 @@ describe('Feature 028 US4 — Deferred OCR Font Training MCP tools', () => {
     expect(state.isError).toBe(false);
     expect(containsRawOsPath(state.result)).toBe(false);
     expect(JSON.stringify(state.result)).not.toContain('model.traineddata');
-    const packs = state.result.installedPacks as Array<{ code: string; trainable: boolean }>;
-    expect(packs.find((p) => p.code === 'rus')?.trainable).toBe(true);
-    expect(packs.find((p) => p.code === 'eng')?.trainable).toBe(false);
+    expect(state.result.projectDefaultLanguage).toBe('rus');
+    const fonts = state.result.fonts as Array<{
+      id: string;
+      iterations: Array<{ sampleComparisons: unknown[] }>;
+    }>;
+    expect(fonts).toHaveLength(1);
+    expect(fonts[0]!.iterations[0]!.sampleComparisons).toEqual([]);
+    const packs = state.result.basePacks as Array<{
+      code: string;
+      name: string;
+      enabled: boolean;
+      trainable: boolean;
+      modelPrecision: string;
+    }>;
+    expect(packs.find((p) => p.code === 'rus')).toMatchObject({
+      code: 'rus',
+      trainable: true,
+      modelPrecision: 'best',
+    });
+    expect(packs.find((p) => p.code === 'eng')).toMatchObject({
+      code: 'eng',
+      trainable: false,
+      modelPrecision: 'fast',
+    });
 
-    // list_ocr_training_lines flags Latin 'I' as unsupported under 'rus' without exposing image paths.
+    // list_ocr_training_lines flags Latin 'I' as unsupported under 'rus' with full counts and zero image paths.
     const lines = await catalogue.call('list_ocr_training_lines', {
       fontId: 'pf_ru1',
       status: 'unsupported',
     });
     expect(lines.isError).toBe(false);
+    expect(lines.result.baseLanguage).toBe('rus');
+    expect(lines.result.counts).toMatchObject({
+      total: 2,
+      confirmed: 2,
+      pending: 0,
+      excluded: 0,
+      unsupported: 1,
+    });
     expect(lines.result.total).toBe(1);
     expect((lines.result.lines as Array<Record<string, unknown>>)[0]).toMatchObject({
       lineId: 'l2',
@@ -304,17 +343,47 @@ describe('Feature 028 US4 — Deferred OCR Font Training MCP tools', () => {
     });
     expect(valArea.isError).toBe(false);
     expect(valArea.result.ok).toBe(true);
+    expect(valArea.result.modelPrecision).toBe('best');
     expect(valArea.result.unsupportedChars).toEqual([]);
+    expect(valArea.result.advice).toEqual([]);
 
-    // Fast-only pack 'eng' is rejected before showing any training proposal.
-    const fastRefused = await catalogue.call('propose_ocr_font_training_run', {
+    // Trained font refuses switching to another base language ('eng') before showing proposal.
+    const mismatchRefused = await catalogue.call('propose_ocr_font_training_run', {
       fontId: 'pf_ru1',
       baseLanguage: 'eng',
       mode: 'area',
     });
-    expect(fastRefused.isError).toBe(false);
-    expect(fastRefused.result.ok).toBe(false);
-    expect(fastRefused.result.trainableBasePack).toBe(false);
+    expect(mismatchRefused.isError).toBe(false);
+    expect(mismatchRefused.result.ok).toBe(false);
+
+    // Excluding the only Cyrillic line leaves 0 usable confirmed lines -> pre-validation refuses without proposal.
+    await catalogue.call('edit_ocr_training_dataset', {
+      fontId: 'pf_ru1',
+      action: 'update_lines',
+      updates: [
+        { lineId: 'l1', status: 'excluded' },
+        { lineId: 'l2', status: 'confirmed' },
+      ],
+    });
+    const allUnsupported = await catalogue.call('propose_ocr_font_training_run', {
+      fontId: 'pf_ru1',
+      baseLanguage: 'rus',
+      mode: 'area',
+    });
+    expect(allUnsupported.isError).toBe(false);
+    expect(allUnsupported.result.ok).toBe(false);
+    expect(allUnsupported.result.usableConfirmedCount).toBe(0);
+    expect(allUnsupported.result.unsupportedChars).toEqual(['I']);
+
+    // Restore l1 confirmed and exclude l2 so project mode fails strictly on 10-line threshold.
+    await catalogue.call('edit_ocr_training_dataset', {
+      fontId: 'pf_ru1',
+      action: 'update_lines',
+      updates: [
+        { lineId: 'l1', status: 'confirmed' },
+        { lineId: 'l2', status: 'excluded' },
+      ],
+    });
 
     // Project mode requires 10 confirmed lines (only 1 confirmed -> refused before proposal).
     const tooFew = await catalogue.call('propose_ocr_font_training_run', {
@@ -345,6 +414,40 @@ describe('Feature 028 US4 — Deferred OCR Font Training MCP tools', () => {
     expect(proposals).toHaveLength(1);
     expect(proposals[0]!.kind).toBe('ocr_start_font_training');
 
+    // Declining or failing validation on an untrained font with a different baseLanguage MUST NOT mutate font.baseLanguage (`T080`).
+    actions.updateOcrState(ctx.store, (prev) => ({
+      ...prev,
+      project: {
+        ...prev.project,
+        trainedFonts: [
+          ...(prev.project.trainedFonts ?? []),
+          {
+            id: 'pf_draft',
+            name: 'Untrained Font',
+            baseLanguage: 'rus',
+            modelEntry: '',
+            hasModel: false,
+            iteration: 0,
+            baselineCer: -1,
+            trainedCer: -1,
+            samples: [makeTrainingSample('ld1', 'Привет', 'confirmed', 0.1)],
+            history: [],
+          },
+        ],
+      },
+    }));
+    const refusedFastBase = await catalogue.call('propose_ocr_font_training_run', {
+      fontId: 'pf_draft',
+      baseLanguage: 'eng',
+      mode: 'area',
+    });
+    expect(refusedFastBase.isError).toBe(false);
+    expect(refusedFastBase.result.ok).toBe(false);
+    expect(
+      ctx.store.getState().ocrState!.project.trainedFonts?.find((f) => f.id === 'pf_draft')
+        ?.baseLanguage,
+    ).toBe('rus');
+
     // Rename & assign_to_areas work directly and preserve existing recognized text.
     const renamed = await catalogue.call('manage_ocr_trained_font', {
       fontId: 'pf_ru1',
@@ -374,6 +477,8 @@ describe('Feature 028 US4 — Deferred OCR Font Training MCP tools', () => {
     expect(declinedDel.result).toEqual({ approved: false, declined: true });
     expect(proposals).toHaveLength(2);
     expect(proposals[1]!.kind).toBe('ocr_delete_referenced_font');
-    expect(ctx.store.getState().ocrState!.project.trainedFonts).toHaveLength(1);
+    expect(
+      ctx.store.getState().ocrState!.project.trainedFonts?.some((f) => f.id === 'pf_ru1'),
+    ).toBe(true);
   });
 });

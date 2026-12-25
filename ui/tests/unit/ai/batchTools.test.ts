@@ -52,7 +52,7 @@ function makePersisted(overrides: Partial<BatchPersistedSettings> = {}): BatchPe
     ocrAutoDetect: true,
     ocrLanguages: ['eng', 'rus'],
     namingMode: 'source',
-    namingPattern: '{author} - {title}',
+    namingPattern: '%a% - %t%',
     namingTransliteration: 'auto',
     zipOverrides: {},
     exportSettings: {},
@@ -70,7 +70,10 @@ describe('Feature 028 US5 — Batch Conversion MCP tools & privacy bridge', () =
     opts: {
       folderPick?: string | null;
       proposalDecision?: 'approve' | 'decline';
-      onModalOpen?: (options: { autoStart?: boolean; onReportReady?: (r: BatchReport | null) => void }) => void;
+      onModalOpen?: (options: {
+        autoStart?: boolean;
+        onReportReady?: (r: BatchReport | null) => void;
+      }) => void;
     } = {},
   ) {
     let saved: BatchPersistedSettings = structuredClone(persistedInit);
@@ -158,20 +161,54 @@ describe('Feature 028 US5 — Batch Conversion MCP tools & privacy bridge', () =
       expect(cfg.result.destinationFolderLabel).toBe('OutEpub');
       expect(containsRawOsPath(cfg.result)).toBe(false);
 
-      // Update options and custom naming pattern.
+      // Update options and valid custom naming pattern.
       const upd = await h.catalogue.call('update_batch_config', {
         direction: 'fb2ToExport',
         exportFormat: 'mobi',
         overwrite: true,
         namingMode: 'custom',
-        namingPattern: '{author} - {title}',
+        namingPattern: '%a% - %t%',
         namingTransliteration: 'transliterate',
       });
       expect(upd.isError).toBe(false);
+      expect(upd.result.saved).toBe(true);
       expect(getSaved().exportFormat).toBe('mobi');
       expect(getSaved().overwrite).toBe(true);
       expect(getSaved().namingMode).toBe('custom');
       expect(containsRawOsPath(upd.result)).toBe(false);
+
+      // Forbidden filename characters and unsupported placeholders return explicit validationError.
+      const badChars = await h.catalogue.call('update_batch_config', {
+        namingMode: 'custom',
+        namingPattern: '%a%/%t%',
+      });
+      expect(badChars.isError).toBe(false);
+      expect(badChars.result.saved).toBe(false);
+      expect(String(badChars.result.validationError)).toContain('forbidden');
+
+      const badPlaceholder = await h.catalogue.call('update_batch_config', {
+        namingMode: 'custom',
+        namingPattern: '{author} - {title}',
+      });
+      expect(badPlaceholder.isError).toBe(false);
+      expect(badPlaceholder.result.saved).toBe(false);
+      expect(String(badPlaceholder.result.validationError)).toContain('{author}');
+
+      // Missing OCR language pack is diagnosed even when another installed pack is present.
+      const badOcr = await h.catalogue.call('update_batch_config', {
+        direction: 'importToFb2',
+        importFormats: { pdf: true },
+        pdfUseOcr: true,
+        ocrAutoDetect: false,
+        ocrLanguages: ['eng', 'deu'],
+      });
+      expect(badOcr.isError).toBe(false);
+      expect((badOcr.result.config as Record<string, unknown>).ocrPackIssues).toEqual([
+        { code: 'deu', kind: 'missing' },
+      ]);
+      expect(String((badOcr.result.config as Record<string, unknown>).validationError)).toContain(
+        'deu',
+      );
 
       // Strict schema refuses AI-injected filesystem paths.
       const injected = await h.catalogue.call('update_batch_config', {
@@ -193,6 +230,7 @@ describe('Feature 028 US5 — Batch Conversion MCP tools & privacy bridge', () =
       const res = await h.catalogue.call('request_batch_folder_selection', { target: 'source' });
       expect(res.isError).toBe(false);
       expect(res.result.selected).toBe(true);
+      expect(res.result.configured).toBe(true);
       expect(res.result.folderLabel).toBe('SciFi');
       expect(getSaved().sourceDir).toBe('C:\\Users\\Alice\\PrivateBooks\\SciFi');
       expect(containsRawOsPath(res.result)).toBe(false);
@@ -216,7 +254,8 @@ describe('Feature 028 US5 — Batch Conversion MCP tools & privacy bridge', () =
         {
           displayPath: 'sub/broken.fb2',
           sourcePath: '/home/alice/secret/MyBooks/sub/broken.fb2',
-          reason: 'Malformed XML at /home/alice/secret/MyBooks/sub/broken.fb2',
+          reason:
+            'Malformed XML at /private/var/secret/broken.fb2 and \\\\nas\\books\\a.fb2 and file:///C:/Users/Alice/a.fb2',
         },
       ],
       warnings: [],
@@ -238,14 +277,54 @@ describe('Feature 028 US5 — Batch Conversion MCP tools & privacy bridge', () =
       expect(runOut.result.approved).toBe(true);
       expect(containsRawOsPath(runOut.result)).toBe(false);
 
-      // get_batch_report groups failures, scrubs raw OS paths, and bounds payloads <= 16 KB.
+      // get_batch_report groups failures, scrubs raw OS paths (incl. UNC, file://, /private, C:/), and bounds payloads <= 16 KB.
       const reportOut = await h.catalogue.call('get_batch_report', { filter: 'failed' });
       expect(reportOut.isError).toBe(false);
       expect(containsRawOsPath(reportOut.result)).toBe(false);
       expect(utf8ByteLength(JSON.stringify(reportOut.result))).toBeLessThanOrEqual(
         MAX_TOOL_RESPONSE_BYTES,
       );
-      expect(reportOut.result.totals).toMatchObject({ total: 3, converted: 2, failed: 1 });
+      expect(reportOut.result.totals).toMatchObject({
+        total: 3,
+        converted: 2,
+        failed: 1,
+        ocrPagesTotal: 0,
+      });
+      expect((reportOut.result.items as Array<Record<string, unknown>>)[0]).toMatchObject({
+        displayPath: 'sub/broken.fb2',
+        status: 'failed',
+      });
+    } finally {
+      await h.catalogue.close();
+    }
+  });
+
+  it('does not return a stale report when an approved batch dialog is cancelled before producing a report', async () => {
+    const staleReport: BatchReport = {
+      startedAtIso: '2026-12-25T09:00:00Z',
+      finishedAtIso: '2026-12-25T09:00:02Z',
+      durationMs: 2000,
+      cancelled: false,
+      config: makePersisted() as unknown as BatchReport['config'],
+      counts: { total: 1, converted: 1, fixed: 0, skipped: 0, failed: 0, cancelled: 0 },
+      fixed: [],
+      skipped: [],
+      failed: [],
+      warnings: [],
+    };
+    saveLatestBatchReport(staleReport);
+    const { bridge } = createRuntime(makePersisted(), {
+      proposalDecision: 'approve',
+      onModalOpen: () => {
+        // Simulates closing/cancelling before onReportReady fires.
+      },
+    });
+    const h = await harness({ mode: 'batch', batch: bridge });
+    try {
+      const runOut = await h.catalogue.call('propose_batch_run', {});
+      expect(runOut.isError).toBe(false);
+      expect(runOut.result.cancelled).toBe(true);
+      expect((runOut.result.report as { hasReport: boolean }).hasReport).toBe(false);
     } finally {
       await h.catalogue.close();
     }

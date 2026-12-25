@@ -8,10 +8,7 @@
  */
 
 import type { AiBridgeRuntime } from '@/ai/assistant';
-import type {
-  OcrFontTrainingCatalogueDeps,
-  OcrWorkflowCatalogueDeps,
-} from '@/ai/catalogue';
+import type { OcrFontTrainingCatalogueDeps, OcrWorkflowCatalogueDeps } from '@/ai/catalogue';
 import {
   setOcrConfirmDiscardHandler,
   switchView,

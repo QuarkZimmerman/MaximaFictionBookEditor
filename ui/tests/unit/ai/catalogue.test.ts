@@ -2486,7 +2486,11 @@ describe('feature 006: the table tools and the cells selection (T173)', () => {
   it('run_script of a needsSelection script is not refused selectionRequired on a cells selection', async () => {
     await h.catalogue.close();
     const fake = fakeScripts();
-    h = await harness({ document: tablesBook(), scripts: fake, activeGroups: ['tables', 'scripts'] });
+    h = await harness({
+      document: tablesBook(),
+      scripts: fake,
+      activeGroups: ['tables', 'scripts'],
+    });
     h.setSelection({
       kind: 'cells',
       anchor: { nodeId: 'tAr1c1', offset: 0 },

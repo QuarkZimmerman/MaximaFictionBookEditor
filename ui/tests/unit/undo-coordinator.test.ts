@@ -331,6 +331,35 @@ describe('UndoCoordinator snapshot entries', () => {
     expect(undo.undoDepth).toBe(1);
     expect(undo.canRedo).toBe(false);
   });
+
+  it('joins an open beginGroup so mixed view + snapshot mutations undo and roll back atomically', () => {
+    const log: string[] = [];
+    const undo = new UndoCoordinator();
+    const page = makeView(undo, 'page', log);
+    const snapState = { value: 'after' };
+
+    undo.beginGroup('AI OCR turn');
+    page.edit('wf-step');
+    undo.recordSnapshot('page', 'AI OCR turn', snapshot(snapState, 'before', 'after', log));
+    undo.endGroup();
+
+    // One undo reverts BOTH the snapshot and the preceding view edit together.
+    expect(undo.undo()).toBe(true);
+    expect(snapState.value).toBe('before');
+    expect(undo.canUndo).toBe(false);
+
+    // One redo replays BOTH together.
+    expect(undo.redo()).toBe(true);
+    expect(snapState.value).toBe('after');
+
+    // Rolling back an open group reverts view + snapshot entries without leaving redo history.
+    undo.beginGroup('Cancelled AI turn');
+    page.edit('cancelled-wf');
+    undo.recordSnapshot('page', 'Cancelled AI turn', snapshot(snapState, 'after', 'aborted', log));
+    expect(undo.rollbackGroup()).toBe(2);
+    expect(snapState.value).toBe('after');
+    expect(undo.canRedo).toBe(false);
+  });
 });
 
 describe('ArrayHistoryAdapter', () => {

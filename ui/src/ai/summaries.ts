@@ -342,7 +342,9 @@ export function callSummary(
     case 'propose_batch_run':
       return t('ai.activity.summary.proposeBatchRun');
     case 'get_batch_report':
-      return t('ai.activity.summary.getBatchReport', { filter: asString(args.filter) || 'summary' });
+      return t('ai.activity.summary.getBatchReport', {
+        filter: asString(args.filter) || 'summary',
+      });
     // US6: the script tools name the script id or the resource URI - never a file's content.
     case 'list_scripts': {
       // Feature 007: what the list was narrowed to.

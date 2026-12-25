@@ -577,6 +577,8 @@ describe('sourceToolGate', () => {
       'read_resource',
       'validate',
       'replace_selection',
+      'search_help',
+      'read_help_topic',
     ]);
     for (const name of SOURCE_TEXT_MODE_TOOL_NAMES) expect(gate(name, source)).toBeNull();
     for (const name of [

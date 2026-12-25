@@ -8,7 +8,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 
-import { HelpDialog, renderSafeInlineText } from '@/features/help/viewer/HelpDialog';
+import { HelpDialog } from '@/features/help/viewer/HelpDialog';
+import { renderSafeInlineText } from '@/features/help/viewer/renderInlineText';
 import { changeLanguage, initI18n } from '@/i18n';
 
 beforeAll(async () => {

@@ -7,7 +7,7 @@
  * splitting — zero HTML injection or `dangerouslySetInnerHTML`.
  */
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { tip } from '@/app/tooltips';
@@ -25,41 +25,12 @@ import {
 } from '@/features/help/search';
 
 import './HelpDialog.css';
+import { renderSafeInlineText } from './renderInlineText';
 
 export interface HelpDialogProps {
   initialTopicId?: string;
   initialContext?: HelpContextTag;
   onClose: () => void;
-}
-
-/**
- * Renders plain text with safe inline `` `code` `` and `**bold**` spans only (never HTML).
- */
-export function renderSafeInlineText(text: string): ReactNode[] {
-  const parts: ReactNode[] = [];
-  const tokenRe = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g;
-  let lastIndex = 0;
-  let key = 0;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(<Fragment key={key++}>{text.slice(lastIndex, match.index)}</Fragment>);
-    }
-    if (match[1] !== undefined) {
-      parts.push(
-        <code key={key++} className="mfbe-help-code">
-          {match[1]}
-        </code>,
-      );
-    } else if (match[2] !== undefined) {
-      parts.push(<strong key={key++}>{match[2]}</strong>);
-    }
-    lastIndex = tokenRe.lastIndex;
-  }
-  if (lastIndex < text.length) {
-    parts.push(<Fragment key={key++}>{text.slice(lastIndex)}</Fragment>);
-  }
-  return parts;
 }
 
 export function HelpDialog({
@@ -117,26 +88,26 @@ export function HelpDialog({
       .filter((e): e is HelpIndexEntry => e !== undefined);
   }, [categories, entries, entryById, initialContext, language, query, selectedCategory]);
 
-  useEffect(() => {
-    if (visibleEntries.length === 0) return;
-    if (!selectedTopicId || !visibleEntries.some((e) => e.id === selectedTopicId)) {
-      setSelectedTopicId(visibleEntries[0]!.id);
+  const activeTopicId = useMemo(() => {
+    if (visibleEntries.length === 0) return selectedTopicId;
+    if (selectedTopicId && visibleEntries.some((e) => e.id === selectedTopicId)) {
+      return selectedTopicId;
     }
+    return visibleEntries[0]!.id;
   }, [selectedTopicId, visibleEntries]);
 
   useEffect(() => {
-    if (!selectedTopicId) {
-      setTopic(null);
-      return;
-    }
+    if (!activeTopicId) return;
     let cancelled = false;
-    void readHelpTopicsByIds([selectedTopicId], language).then((res) => {
+    void readHelpTopicsByIds([activeTopicId], language).then((res) => {
       if (!cancelled) setTopic(res.topics[0] ?? null);
     });
     return () => {
       cancelled = true;
     };
-  }, [language, selectedTopicId]);
+  }, [activeTopicId, language]);
+
+  const activeTopic = activeTopicId && topic?.id === activeTopicId ? topic : null;
 
   const jumpToRelated = (relatedId: string) => {
     setQuery('');
@@ -230,7 +201,7 @@ export function HelpDialog({
                 type="button"
                 className="mfbe-help-topic-btn"
                 data-testid={`help-topic-item-${entry.id}`}
-                aria-pressed={selectedTopicId === entry.id}
+                aria-pressed={activeTopicId === entry.id}
                 onClick={() => setSelectedTopicId(entry.id)}
               >
                 <span className="mfbe-help-topic-title">{entry.title}</span>
@@ -241,20 +212,20 @@ export function HelpDialog({
         </div>
 
         <article className="mfbe-help-detail" data-testid="help-topic-detail">
-          {!topic ? (
+          {!activeTopic ? (
             <p className="mfbe-help-empty">{t('dialog.help.emptyState')}</p>
           ) : (
             <>
               <h2 className="mfbe-help-detail-title" data-testid="help-topic-title">
-                {topic.title}
+                {activeTopic.title}
               </h2>
               <p className="mfbe-help-detail-summary" data-testid="help-topic-summary">
-                {topic.summary}
+                {activeTopic.summary}
               </p>
 
               <section className="mfbe-help-section" data-testid="help-section-what-it-is">
                 <h3>{t('dialog.help.sectionWhatItIs')}</h3>
-                {topic.whatItIs.map((para, idx) => (
+                {activeTopic.whatItIs.map((para, idx) => (
                   <p key={idx}>{renderSafeInlineText(para)}</p>
                 ))}
               </section>
@@ -262,17 +233,17 @@ export function HelpDialog({
               <section className="mfbe-help-section" data-testid="help-section-how-to-use">
                 <h3>{t('dialog.help.sectionHowToUse')}</h3>
                 <ol className="mfbe-help-steps">
-                  {topic.howToUse.map((step, idx) => (
+                  {activeTopic.howToUse.map((step, idx) => (
                     <li key={idx}>{renderSafeInlineText(step)}</li>
                   ))}
                 </ol>
               </section>
 
-              {topic.options && topic.options.length > 0 ? (
+              {activeTopic.options && activeTopic.options.length > 0 ? (
                 <section className="mfbe-help-section" data-testid="help-section-options">
                   <h3>{t('dialog.help.sectionOptions')}</h3>
                   <ul className="mfbe-help-options">
-                    {topic.options.map((opt, idx) => (
+                    {activeTopic.options.map((opt, idx) => (
                       <li key={idx}>
                         <strong>{opt.name}</strong>
                         {': '}
@@ -283,22 +254,22 @@ export function HelpDialog({
                 </section>
               ) : null}
 
-              {topic.tips && topic.tips.length > 0 ? (
+              {activeTopic.tips && activeTopic.tips.length > 0 ? (
                 <section className="mfbe-help-section" data-testid="help-section-tips">
                   <h3>{t('dialog.help.sectionTips')}</h3>
                   <ul className="mfbe-help-tips">
-                    {topic.tips.map((tipItem, idx) => (
+                    {activeTopic.tips.map((tipItem, idx) => (
                       <li key={idx}>{renderSafeInlineText(tipItem)}</li>
                     ))}
                   </ul>
                 </section>
               ) : null}
 
-              {topic.related.length > 0 ? (
+              {activeTopic.related.length > 0 ? (
                 <section className="mfbe-help-section" data-testid="help-section-related">
                   <h3>{t('dialog.help.sectionRelated')}</h3>
                   <div className="mfbe-help-related-list">
-                    {topic.related.map((relId) => {
+                    {activeTopic.related.map((relId) => {
                       const target = entryById.get(relId);
                       return (
                         <button

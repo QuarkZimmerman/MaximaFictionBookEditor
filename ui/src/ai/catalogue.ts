@@ -346,6 +346,7 @@ export type ToolErrorCode =
   | 'textOnly'
   | 'tooLarge'
   | 'unavailable'
+  | 'groupUnavailableInContext'
   | 'runNotConfirmed'
   /** Feature 006 (FR-052): a gate - the user's command would ask before removing link targets. */
   | 'confirmationRequired'
@@ -740,9 +741,7 @@ export interface Catalogue {
   /** Deferred specialized tool groups currently active in this catalogue instance. */
   activeGroups(): DeferredToolGroup[];
   /** Activates an allowed deferred tool group and refreshes the client tool listing. */
-  activateGroup(
-    group: DeferredToolGroup,
-  ): Promise<{ activated: boolean; unlockedTools: string[] }>;
+  activateGroup(group: DeferredToolGroup): Promise<{ activated: boolean; unlockedTools: string[] }>;
   /** Calls a tool with the model's arguments (a JSON string or an object), never throws. */
   call(
     name: string,
@@ -894,9 +893,14 @@ export async function createCatalogue(
   ): Promise<{ activated: boolean; unlockedTools: string[] }> => {
     if (!allowedGroups.includes(group)) {
       throw new ToolError(
-        'unavailable',
+        'groupUnavailableInContext',
         `Tool group "${group}" is not available in "${mode}" context.`,
-        { hint: allowedGroups.length > 0 ? `Allowed groups: ${allowedGroups.join(', ')}.` : 'No deferred groups exist in this context.' },
+        {
+          hint:
+            allowedGroups.length > 0
+              ? `Allowed groups: ${allowedGroups.join(', ')}.`
+              : 'No deferred groups exist in this context.',
+        },
       );
     }
     if (activeSet.has(group)) {
@@ -997,6 +1001,26 @@ export async function createCatalogue(
           new ToolError('unavailable', closed.message, closed.hint ? { hint: closed.hint } : {}),
         );
       }
+    }
+    // Return the contracted `groupUnavailableInContext` code before the MCP SDK's narrowed
+    // enum schema validation turns a cross-context group name into `invalidArguments`.
+    if (
+      name === 'enable_tool_group' &&
+      typeof parsed.group === 'string' &&
+      !allowedGroups.includes(parsed.group as DeferredToolGroup)
+    ) {
+      return failure(
+        new ToolError(
+          'groupUnavailableInContext',
+          `Tool group "${parsed.group}" is not available in "${mode}" context.`,
+          {
+            hint:
+              allowedGroups.length > 0
+                ? `Allowed groups: ${allowedGroups.join(', ')}.`
+                : 'No deferred groups exist in this context.',
+          },
+        ),
+      );
     }
     let result: CallToolResult;
     try {

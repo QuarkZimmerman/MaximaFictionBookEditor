@@ -946,6 +946,7 @@ export function AiPanel() {
           <ActionProposalCard
             proposal={pendingProposal}
             onDecision={(decision) => resolveActionProposal(store, decision)}
+            isModalOpen={() => ctx.dialogs.isModalOpen === true}
           />
         ) : null}
       </div>

@@ -53,11 +53,7 @@ function readThread(store: AppStore, thread: AiPanelContext): AssistantConversat
   return thread === 'batch' ? ai.batchConversation : ai.conversation;
 }
 
-function writeThread(
-  store: AppStore,
-  thread: AiPanelContext,
-  next: AssistantConversation,
-): void {
+function writeThread(store: AppStore, thread: AiPanelContext, next: AssistantConversation): void {
   actions.updateAi(
     store,
     thread === 'batch' ? { batchConversation: next } : { conversation: next },

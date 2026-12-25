@@ -177,7 +177,8 @@ export class AiFeature {
       if (
         (state.editorMode !== previous.editorMode ||
           state.ai.panelContext !== previous.ai.panelContext) &&
-        state.ai.on
+        state.ai.on &&
+        !this.module?.isDocumentTransitionInProgress?.()
       ) {
         this.module?.syncCatalogueMode?.(this.store);
       }
@@ -187,7 +188,7 @@ export class AiFeature {
           previous.editorMode === 'package' &&
           state.packageState?.packageId !== undefined &&
           state.packageState?.packageId === previous.packageState?.packageId;
-        if (!samePackageSwitch) {
+        if (!samePackageSwitch && !this.module?.isDocumentTransitionInProgress?.()) {
           // After the notification round: the clearing is a store update of its own.
           void Promise.resolve().then(() => this.onDocumentReplaced());
         }
@@ -443,16 +444,30 @@ export class AiFeature {
    * conversation is cleared (FR-045) - the panel stays open and empty.
    */
   private async onDocumentReplaced(): Promise<void> {
-    if (this.requestRunning()) await this.cancelAndWait();
+    if (this.module?.isDocumentTransitionInProgress?.()) return;
+    if (this.requestRunning() && this.store.getState().ai.panelContext !== 'batch') {
+      await this.cancelAndWait();
+    }
     const state = this.store.getState();
     if (!state.ai.on) return;
-    const { conversation } = state.ai;
+    const { conversation, activeToolGroups } = state.ai;
     const empty =
       conversation.docId === null &&
       conversation.messages.length === 0 &&
       conversation.activity.length === 0 &&
       conversation.droppedTurns === 0;
-    if (!empty) actions.updateAi(this.store, { conversation: emptyConversation() });
+    if (!empty || activeToolGroups.length > 0) {
+      actions.updateAi(this.store, {
+        ...(!empty ? { conversation: emptyConversation() } : {}),
+        ...(activeToolGroups.length > 0 ? { activeToolGroups: [] } : {}),
+      });
+    }
+    // Rebuild the workspace catalogue for the new document/project so prior deferred groups
+    // (tables, scripts, font_training) never leak across documents (data-model §2.2), without
+    // disturbing an active Batch Conversion catalogue.
+    if (state.ai.panelContext !== 'batch') {
+      this.module?.syncCatalogueMode?.(this.store, { forceRebuild: true });
+    }
   }
 
   /**

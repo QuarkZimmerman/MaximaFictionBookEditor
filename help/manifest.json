@@ -691,7 +691,12 @@
       "category": "ai-and-settings",
       "order": 4,
       "contexts": ["settings", "global"],
-      "related": ["settings-hotkeys", "views-and-navigation", "maxima-library-integration"],
+      "related": [
+        "settings-hotkeys",
+        "data-locations-and-portable",
+        "troubleshooting-and-diagnostics",
+        "views-and-navigation"
+      ],
       "coversCommands": ["tools.settings"],
       "coversSettings": ["settings.other"]
     },
@@ -703,6 +708,29 @@
       "related": ["settings-general", "views-and-navigation"],
       "coversCommands": [],
       "coversSettings": ["settings.hotkeys"]
+    },
+    {
+      "id": "data-locations-and-portable",
+      "category": "ai-and-settings",
+      "order": 6,
+      "contexts": ["settings", "global"],
+      "related": ["settings-general", "troubleshooting-and-diagnostics", "overview-and-modes"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "troubleshooting-and-diagnostics",
+      "category": "ai-and-settings",
+      "order": 7,
+      "contexts": ["global", "settings", "fb2", "ocr"],
+      "related": [
+        "data-locations-and-portable",
+        "source-xml-editing",
+        "ai-assistant-overview",
+        "manual-ocr-recognition"
+      ],
+      "coversCommands": [],
+      "coversSettings": []
     }
   ],
   "coverageAllowlist": [

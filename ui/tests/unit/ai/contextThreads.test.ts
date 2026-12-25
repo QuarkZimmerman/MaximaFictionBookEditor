@@ -58,8 +58,16 @@ function makeHarness(): { store: AppStore; services: AppServices } {
 describe('Feature 028 US1 — separate conversation threads, switcher locking & proposal card', () => {
   it('keeps workspace and Batch Conversion conversation threads isolated in memory', () => {
     const { store } = makeHarness();
-    appendMessage(store, { requestId: 'r1', role: 'user', text: 'Proofread chapter 1' }, 'workspace');
-    appendMessage(store, { requestId: 'r2', role: 'user', text: 'Convert folder to EPUB' }, 'batch');
+    appendMessage(
+      store,
+      { requestId: 'r1', role: 'user', text: 'Proofread chapter 1' },
+      'workspace',
+    );
+    appendMessage(
+      store,
+      { requestId: 'r2', role: 'user', text: 'Convert folder to EPUB' },
+      'batch',
+    );
 
     expect(store.getState().ai.conversation.messages).toHaveLength(1);
     expect(store.getState().ai.conversation.messages[0]?.text).toBe('Proofread chapter 1');
@@ -139,5 +147,16 @@ describe('Feature 028 US1 — separate conversation threads, switcher locking & 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onDecision).toHaveBeenCalledTimes(3);
     expect(onDecision).toHaveBeenLastCalledWith('decline');
+
+    // Escape must NOT decline a background proposal when a modal dialog (e.g., Help) sits on top.
+    rerender(
+      createElement(ActionProposalCard, {
+        proposal,
+        onDecision,
+        isModalOpen: () => true,
+      }),
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onDecision).toHaveBeenCalledTimes(3);
   });
 });

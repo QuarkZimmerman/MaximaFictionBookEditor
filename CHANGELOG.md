@@ -12,6 +12,8 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Export and install trained fonts for reuse across books in other projects
 - Actionable offline prompts for missing, disabled, and external fast-only OCR language packs
 - Extended Scan Cleanup filters plus Global and Per-Project OCR word lists and substitution rules
+- Offline trilingual Help (F1 / Help Contents) with compact AI Help lookup and CI coverage checks
+- Context-scoped AI Assistant for Manual OCR workflows, deferred Font Training, and Batch Conversion
 - Reorganized File -> New, OCR submenus, OCR Training menu, unified Cover-as-Image, and v3 schema
 
 ### Added
@@ -92,6 +94,40 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - **Maxima Library TXT Metadata Recognition**: TXT import now recognizes Maxima Library exports
   (`Made with Maxima Library ...`) in addition to Maxima Fiction Book Editor exports so book
   metadata, annotations, and note blocks round-trip cleanly from the website.
+- **Built-in Offline Trilingual Help & AI-Assisted Help** (feature 028):
+  - Adds *Help -> Help Contents…* (`F1`) backed by a bundled offline 45-topic knowledge base
+    across 10 categories in English, Russian, and Ukrainian (each topic explaining *What it is*,
+    *How to use it*, *Options*, and *Tips* within a strict `4 KB` chunk budget), working fully
+    offline even when the AI Assistant is set to *Disabled*.
+  - Gives the AI Assistant compact, bounded `search_help` and `read_help_topic` tools in every
+    context so it can answer "what is this?" and "how do I do X?" questions accurately without
+    dumping full documentation into the prompt, guarded in CI against command/settings drift by
+    `tools/help-check.mjs`.
+- **Context-Scoped AI Assistant for Manual OCR, Font Training, and Batch Conversion** (feature 028):
+  - **Strict Context Isolation & Deferred Tool Groups**: isolates MCP tool catalogues across
+    **FB2 Editing**, **FBD ZIP Package**, **Manual OCR**, and **Batch Conversion** contexts
+    (`CATALOGUE_VERSION = 4`), keeps specialized groups (`tables` when a book has no tables,
+    `scripts` in FB2, and `font_training` in Manual OCR) deferred until activated on demand via
+    `enable_tool_group` (auto-activating `font_training` when the Font Training dialog opens),
+    and uses reusable inline in-chat **Action Proposal Cards** to confirm heavy, global,
+    destructive, or disk-affecting actions.
+  - **AI-Assisted Manual OCR Workflows**: adds 9 non-geometry Manual OCR tools covering project
+    status, paginated page lists, uncertain-word inspection, page rotation/deskew/cleanup/roles,
+    area metadata/reordering/templates (preserving existing recognized text), single- and
+    confirmed multi-page layout analysis and recognition with missing/disabled pack diagnostics,
+    regex-validated Project and Global OCR accuracy rules, and confirmed FB2 assembly, with
+    single-request Undo grouping and zero scan-image/PDF/OS-path transmission.
+  - **AI-Assisted OCR Font Training**: adds 5 deferred Font Training tools to inspect project
+    fonts and `best`-vs-`fast` base packs, review line datasets (flagging unsupported script
+    characters), collect/edit/validate training lines, manage fonts, and launch the interactive
+    *Train Custom Book Font* dialog (progress + visual Before/After Keep/Discard) after in-chat
+    confirmation, returning compact text-only summaries.
+  - **AI-Assisted Batch Conversion**: adds a **Workspace | Batch Conversion** context switcher
+    (with isolated in-memory chat threads) to the AI panel and 5 privacy-safe Batch tools
+    (`get_batch_config`, `update_batch_config`, `request_batch_folder_selection` via native folder
+    picker exposing leaf folder names only, `propose_batch_run` launching the strictly modal
+    *Tools -> Batch Converter…* dialog, and bounded grouped `get_batch_report` summaries) without
+    ever transmitting raw OS filesystem paths.
 
 ### Changed
 

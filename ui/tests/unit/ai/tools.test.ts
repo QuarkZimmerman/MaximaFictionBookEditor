@@ -119,7 +119,7 @@ describe('the Source view gate through the catalogue (US5, ai-catalogue §8)', (
           (SOURCE_TEXT_MODE_TOOL_NAMES as readonly string[]).includes(tool.function.name),
         )
         .map((tool) => tool.function.name);
-      // The six of §8.4, `read_resource` (US6) among them, in the catalogue's order.
+      // The six of §8.4, `read_resource` (US6) and universal Help tools (feature 028), in catalogue order.
       expect(offered).toEqual([
         'get_context',
         'get_selection',
@@ -127,6 +127,8 @@ describe('the Source view gate through the catalogue (US5, ai-catalogue §8)', (
         'get_schema',
         'read_resource',
         'replace_selection',
+        'search_help',
+        'read_help_topic',
       ]);
       expect(
         chatToolsMembers(

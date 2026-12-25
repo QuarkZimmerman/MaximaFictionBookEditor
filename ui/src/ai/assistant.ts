@@ -383,10 +383,7 @@ let pendingProposalSlot: {
 } | null = null;
 
 /** Resolves the currently displayed in-chat ActionProposalCard (`approve` or `decline`). */
-export function resolveActionProposal(
-  store: AppStore,
-  decision: AiActionProposalDecision,
-): void {
+export function resolveActionProposal(store: AppStore, decision: AiActionProposalDecision): void {
   const slot = pendingProposalSlot;
   pendingProposalSlot = null;
   if (store.getState().ai.pendingProposal !== null) {
@@ -424,7 +421,11 @@ export interface AiBridgeRuntime {
   isCancelled: () => boolean;
   requestProposal: (spec: ActionProposalSpec) => Promise<AiActionProposalDecision>;
   /** Builds a `ToolError` without forcing lazy domain chunks (`ocr-editor`, `batch-converter`) to import `ai-assistant`. */
-  toolError?: (code: string, message: string, extra?: { hint?: string; expected?: string }) => Error;
+  toolError?: (
+    code: string,
+    message: string,
+    extra?: { hint?: string; expected?: string },
+  ) => Error;
   /** Allows an approved transition tool (e.g., `propose_ocr_generate_fb2`) to replace the active document without cancelling the current AI turn. */
   runWithDocumentTransition?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
@@ -461,6 +462,7 @@ export function setBatchAiBridgeFactory(factory: BatchAiBridgeFactory | null): v
 export function startAssistant(store: AppStore): void {
   const state = store.getState();
   if (state.ai.on) return;
+  const initialGroups = initialActiveGroupsOf(state, workspaceModeOf(state));
   actions.updateAi(store, {
     on: true,
     loaded: true,
@@ -468,7 +470,7 @@ export function startAssistant(store: AppStore): void {
     conversation: emptyConversation(),
     batchConversation: emptyConversation(),
     panelContext: 'workspace',
-    activeToolGroups: [],
+    activeToolGroups: initialGroups,
     pendingProposal: null,
     panelFocus: false,
   });
@@ -507,11 +509,15 @@ let catalogueGeneration = 0;
 let cataloguePromise: Promise<Catalogue> | null = null;
 let catalogueMode: CatalogueMode = 'fb2';
 
-function catalogueModeOf(state: AppState): CatalogueMode {
-  if (state.ai.panelContext === 'batch') return 'batch';
+function workspaceModeOf(state: AppState): CatalogueMode {
   if (state.editorMode === 'package') return 'package';
   if (state.editorMode === 'ocr') return 'ocr';
   return 'fb2';
+}
+
+function catalogueModeOf(state: AppState): CatalogueMode {
+  if (state.ai.panelContext === 'batch') return 'batch';
+  return workspaceModeOf(state);
 }
 
 function initialActiveGroupsOf(state: AppState, mode: CatalogueMode): DeferredToolGroup[] {
@@ -526,18 +532,27 @@ function initialActiveGroupsOf(state: AppState, mode: CatalogueMode): DeferredTo
   return [...groups];
 }
 
-/** Rebuilds the MCP catalogue when workspace mode or panel context switches while AI is on. */
-export function syncCatalogueMode(store: AppStore): void {
+/** Rebuilds the MCP catalogue when workspace mode, panel context, or open document changes while AI is on. */
+export function syncCatalogueMode(store: AppStore, options: { forceRebuild?: boolean } = {}): void {
   const state = store.getState();
   if (!state.ai.on) return;
   const wantedMode = catalogueModeOf(state);
-  if (cataloguePromise && catalogueMode === wantedMode) {
+  if (!options.forceRebuild && cataloguePromise && catalogueMode === wantedMode) {
     if (wantedMode === 'fb2' && documentHasTable(state.document)) {
       void activateToolGroup(store, 'tables').catch(() => {});
     }
     return;
   }
-  void openCatalogue(store).catch(() => {});
+  if (options.forceRebuild) {
+    const nextGroups = initialActiveGroupsOf(state, wantedMode);
+    const same =
+      nextGroups.length === state.ai.activeToolGroups.length &&
+      nextGroups.every((group, index) => state.ai.activeToolGroups[index] === group);
+    if (!same) {
+      actions.updateAi(store, { activeToolGroups: nextGroups });
+    }
+  }
+  void openCatalogue(store, { forceRebuild: options.forceRebuild }).catch(() => {});
 }
 
 /**
@@ -596,11 +611,16 @@ function unboundDeps(): CatalogueDeps {
  * every request until `closeCatalogue`; `store.ai.catalogue` holds it once connected. An
  * instance whose turn-on ended while it was being built is closed at once.
  */
-function openCatalogue(store: AppStore): Promise<Catalogue> {
+function openCatalogue(
+  store: AppStore,
+  options: { modeOverride?: CatalogueMode; forceRebuild?: boolean } = {},
+): Promise<Catalogue> {
   const state = store.getState();
-  const wantedMode = catalogueModeOf(state);
-  if (cataloguePromise && catalogueMode === wantedMode) return cataloguePromise;
-  if (cataloguePromise && catalogueMode !== wantedMode) {
+  const wantedMode = options.modeOverride ?? catalogueModeOf(state);
+  if (!options.forceRebuild && cataloguePromise && catalogueMode === wantedMode) {
+    return cataloguePromise;
+  }
+  if (cataloguePromise) {
     closeCatalogue();
   }
   catalogueMode = wantedMode;
@@ -703,6 +723,11 @@ export async function startRequest(
   }
   if (isRunLocked(state) || active) return { kind: 'failed', failure: { kind: 'busy' } };
   if (!options.instruction.trim()) return { kind: 'failed', failure: { kind: 'internal' } };
+  // "Ask AI..." always targets the workspace document; switch the panel out of Batch context so
+  // the workspace catalogue and conversation are used instead of leaking Batch tools.
+  if (options.origin === 'popup' && state.ai.panelContext === 'batch') {
+    actions.updateAi(store, { panelContext: 'workspace' });
+  }
   let target: ActiveTarget;
   try {
     const resolved = await resolveActiveTarget(rpc, state.settings, state.ai.customModels);
@@ -717,9 +742,7 @@ export async function startRequest(
   const again = store.getState();
   if (
     !again.ai.on ||
-    (isBatch
-      ? again.ai.panelContext !== 'batch'
-      : !again.document || again.docId !== state.docId)
+    (isBatch ? again.ai.panelContext !== 'batch' : !again.document || again.docId !== state.docId)
   ) {
     return { kind: 'cancelled' };
   }
@@ -730,8 +753,26 @@ export async function startRequest(
   try {
     return await run.execute();
   } finally {
+    const transitioned = run.documentTransitionAllowed();
     if (active === run) active = null;
+    if (transitioned && store.getState().ai.on) {
+      const nextState = store.getState();
+      const nextDocId = nextState.docId;
+      const conv = nextState.ai.conversation;
+      actions.updateAi(store, {
+        activeToolGroups: [],
+        ...(nextDocId && conv.docId !== nextDocId
+          ? { conversation: { ...conv, docId: nextDocId } }
+          : {}),
+      });
+      syncCatalogueMode(store, { forceRebuild: true });
+    }
   }
+}
+
+/** True while an approved AI transition tool (e.g. `propose_ocr_generate_fb2`) is replacing the document. */
+export function isDocumentTransitionInProgress(): boolean {
+  return active?.documentTransitionAllowed() ?? false;
 }
 
 /** Cancels the running request (Escape in the popup, the banner's Cancel, `ai.cancel`). */
@@ -745,6 +786,7 @@ export interface AssistantModule {
   startAssistant: typeof startAssistant;
   stopAssistant: typeof stopAssistant;
   syncCatalogueMode?: typeof syncCatalogueMode;
+  isDocumentTransitionInProgress?: typeof isDocumentTransitionInProgress;
   activateToolGroup?: typeof activateToolGroup;
   resolveActionProposal?: typeof resolveActionProposal;
   startRequest: typeof startRequest;
@@ -1152,6 +1194,16 @@ class RequestRun {
   private allowDocumentTransition = false;
   /** True while reversible OCR workflow tool mutations of this request share one Undo group (FR-021). */
   private ocrUndoGroupOpen = false;
+  /** Count of OCR workflow/font-training mutations performed in this request. */
+  private ocrWorkflowMutationCount = 0;
+  /** Count of undoable project-scoped OCR workflow/font-training mutations in this request. */
+  private ocrUndoableMutationCount = 0;
+  /** Count of mutating Batch actions performed in this request (prevents false `claimedChange`). */
+  private batchActionCount = 0;
+
+  documentTransitionAllowed(): boolean {
+    return this.allowDocumentTransition;
+  }
 
   constructor(
     private readonly ctx: CommandContext,
@@ -1527,6 +1579,12 @@ class RequestRun {
     });
     if (this.cancelled) return { kind: 'cancelled' };
 
+    const catalogue = await openCatalogue(store, { modeOverride: workspaceModeOf(state) });
+    if (this.cancelled) return { kind: 'cancelled' };
+    if (catalogue.mode === 'fb2' && documentHasTable(session.before)) {
+      await catalogue.activateGroup('tables');
+    }
+    const activeGroups = catalogue.activeGroups();
     // The working context and the system prompt (ai-catalogue §2), built once per request -
     // rebuilt only when the outline is cut (§6.12 step 4). The Description view counts as the
     // Body view here: the working copy is the model and every tool is available (§6 step 3).
@@ -1544,6 +1602,8 @@ class RequestRun {
       caret: isRestricted ? null : (this.caret ?? source?.caret?.ref ?? null),
       request: { kind: this.kind, source: options.origin },
       preExistingErrors: session.preExistingErrors,
+      activeToolGroups: activeGroups,
+      ...(isOcr ? { fontTrainingActive: activeGroups.includes('font_training') } : {}),
       ...(!isRestricted && source ? { sourceWellFormed: source.wellFormed } : {}),
       ...(isPackage
         ? { mode: 'package' as const, packageFileName: activePkgEntry?.fileName ?? '' }
@@ -1563,11 +1623,6 @@ class RequestRun {
         : modelSelectionOf(this.selection ?? sourceSelection, this.caret),
     );
     this.holder = holder;
-    const catalogue = await openCatalogue(store);
-    if (this.cancelled) return { kind: 'cancelled' };
-    if (catalogue.mode === 'fb2' && documentHasTable(session.before)) {
-      await catalogue.activateGroup('tables');
-    }
     const bridgeRuntime: AiBridgeRuntime = {
       ctx: this.ctx,
       requestId: this.id,
@@ -1575,9 +1630,14 @@ class RequestRun {
       requestProposal: (spec) => requestActionProposal(store, this.id, spec),
       toolError: (code, message, extra) => new ToolError(code as never, message, extra),
       runWithDocumentTransition: async (fn) => {
+        const beforeDocId = store.getState().docId;
         this.allowDocumentTransition = true;
         try {
-          return await fn();
+          const res = await fn();
+          // Keep the transition flag armed only if the document actually transitioned; a cancelled
+          // generation dialog returns null with `docId` unchanged (`T082`).
+          this.allowDocumentTransition = store.getState().docId !== beforeDocId;
+          return res;
         } catch (error) {
           this.allowDocumentTransition = false;
           throw error;
@@ -1597,17 +1657,25 @@ class RequestRun {
     catalogue.rebind({
       copy: session.copy,
       selection: holder,
-      context: () =>
-        (isOcr && this.ocrDraft && this.context
-          ? {
-              ...this.context,
-              activeArea: this.ocrDraft.activeAreaSummary(),
-              ...(this.ocrDraft.referencedAreaSummaries().length > 0
-                ? { referencedAreas: this.ocrDraft.referencedAreaSummaries() }
-                : {}),
-            }
-          : this.context) as unknown as Record<string, unknown>,
-      changesInThisRequest: () => session.changesInThisRequest,
+      context: () => {
+        const liveGroups = catalogue.activeGroups();
+        const base =
+          isOcr && this.ocrDraft && this.context
+            ? {
+                ...this.context,
+                activeArea: this.ocrDraft.activeAreaSummary(),
+                ...(this.ocrDraft.referencedAreaSummaries().length > 0
+                  ? { referencedAreas: this.ocrDraft.referencedAreaSummaries() }
+                  : {}),
+              }
+            : this.context;
+        return {
+          ...(base ?? {}),
+          activeToolGroups: liveGroups,
+          ...(isOcr ? { fontTrainingActive: liveGroups.includes('font_training') } : {}),
+        } as unknown as Record<string, unknown>;
+      },
+      changesInThisRequest: () => session.changesInThisRequest + this.ocrWorkflowMutationCount,
       startedAt: this.startedAt,
       fragmentToXml: (nodes) => this.toXml(docId, nodes as unknown as ModelNodeJson[]),
       fragmentFromXml: async (xml, parent) => {
@@ -2260,7 +2328,108 @@ class RequestRun {
     const summary = resultSummary(t, summarised, outcome.result, doc, { part });
     if (summary) updateActivity(store, entry, { summary }, this.thread);
     this.activity('tool.result', { name: call.name, summary: summary ?? call.name });
+    this.trackDirectToolMutation(call.name, summarised.args, outcome.result);
     return outcome;
+  }
+
+  /**
+   * Tracks successful direct mutations executed outside `WorkingCopy` (`ocrWorkflow`,
+   * `ocrFontTraining`, and `batch` tools) so Undo buttons enable and `claimedChange` is never
+   * raised falsely.
+   */
+  private trackDirectToolMutation(
+    name: string,
+    args: Record<string, unknown>,
+    result: Record<string, unknown>,
+  ): void {
+    if (result.declined === true || result.ok === false || result.approved === false) return;
+    if (this.thread === 'batch') {
+      if (
+        name === 'update_batch_config' ||
+        (name === 'request_batch_folder_selection' && result.selected === true) ||
+        name === 'propose_batch_run'
+      ) {
+        this.batchActionCount += 1;
+      }
+      return;
+    }
+    let mutated = false;
+    let undoable = false;
+    switch (name) {
+      case 'prepare_ocr_pages': {
+        const count = Number(result.updatedPages ?? result.pagesAffected ?? 0);
+        mutated = count > 0;
+        undoable = mutated;
+        break;
+      }
+      case 'manage_ocr_areas': {
+        const count =
+          result.pagesAffected !== undefined
+            ? Number(result.pagesAffected)
+            : result.pagesCleared !== undefined
+              ? Number(result.pagesCleared)
+              : 1;
+        mutated = count > 0;
+        undoable = mutated;
+        break;
+      }
+      case 'run_ocr_action': {
+        const count =
+          result.recognizedAreas !== undefined
+            ? Number(result.recognizedAreas)
+            : result.pagesProcessed !== undefined
+              ? Number(result.pagesProcessed)
+              : 1;
+        mutated = count > 0;
+        undoable = mutated;
+        break;
+      }
+      case 'manage_ocr_trained_font': {
+        const count = result.assignedAreas !== undefined ? Number(result.assignedAreas) : 1;
+        mutated = count > 0;
+        undoable = mutated;
+        break;
+      }
+      case 'update_ocr_accuracy_rules': {
+        const count = args.action === 'apply_substitutions' ? Number(result.updatedAreas ?? 0) : 1;
+        mutated = count > 0;
+        undoable = mutated && args.scope !== 'global';
+        break;
+      }
+      case 'edit_ocr_training_dataset':
+        if (args.action !== 'validate_dataset') {
+          const count =
+            result.addedCount !== undefined
+              ? Number(result.addedCount)
+              : result.updatedCount !== undefined
+                ? Number(result.updatedCount)
+                : result.removedCount !== undefined
+                  ? Number(result.removedCount)
+                  : 0;
+          mutated = count > 0;
+          undoable = mutated;
+        }
+        break;
+      case 'propose_ocr_font_training_run':
+        if (result.decision === 'kept') {
+          mutated = true;
+          undoable = true;
+        }
+        break;
+      case 'propose_ocr_generate_fb2':
+        if (result.approved === true && result.generated === true) {
+          mutated = true;
+          undoable = false;
+        }
+        break;
+      default:
+        break;
+    }
+    if (!mutated) return;
+    this.ocrWorkflowMutationCount += 1;
+    if (undoable) this.ocrUndoableMutationCount += 1;
+    this.changesByTool.set(name, (this.changesByTool.get(name) ?? 0) + 1);
+    this.placedChanges.push({ place: 'ocr', fields: [] });
   }
 
   /**
@@ -2327,13 +2496,12 @@ class RequestRun {
       ? registeredBatchBridgeFactory(bridgeRuntime)
       : await loadBatchAiBridge(bridgeRuntime);
     if (this.cancelled) return { kind: 'cancelled' };
-    catalogue.rebind({
-      ...unboundDeps(),
-      context: () => this.context as unknown as Record<string, unknown>,
-      startedAt: this.startedAt,
-      helpLanguage: () => store.getState().uiLanguage,
-      batch: batchDeps,
-    });
+    const batchRebind = unboundDeps();
+    batchRebind.context = () => this.context as unknown as Record<string, unknown>;
+    batchRebind.startedAt = this.startedAt;
+    batchRebind.helpLanguage = () => store.getState().uiLanguage;
+    batchRebind.batch = batchDeps;
+    catalogue.rebind(batchRebind);
     this.catalogue = catalogue;
 
     this.turns = historyTurns(store.getState().ai.batchConversation.messages, this.id);
@@ -2375,7 +2543,9 @@ class RequestRun {
             messages: [systemMessage, ...turnMessages(kept), ...own],
             ...toolsMembers,
           }).length;
-          return kept.length < remaining.length && fitsContext(nextUnits, this.knownContextLength());
+          return (
+            kept.length < remaining.length && fitsContext(nextUnits, this.knownContextLength())
+          );
         });
         this.droppedTurns += Math.max(1, trimmed.dropped);
         this.activity('history.trimmed', { turns: this.droppedTurns });
@@ -2503,6 +2673,13 @@ class RequestRun {
       }
 
       const cutOff = result.action === 'cutOff';
+      if (this.batchActionCount > 0) {
+        return {
+          kind: isQuestion(message.text) ? 'askedBack' : 'answered',
+          text: message.text,
+          ...(cutOff ? { cutOff: true } : {}),
+        };
+      }
       return this.wordsOnly(message.text, cutOff);
     }
   }
@@ -2926,10 +3103,48 @@ class RequestRun {
 
   /* ------------------------------------------------------------- the end */
 
+  /** Finalizes an OCR turn whose mutations came from direct workflow tools rather than WorkingCopy. */
+  private finishOcrWorkflowOnly(text: string | undefined, cutOff: boolean): RequestOutcome {
+    const recordedEntries = this.ocrUndoGroupOpen ? this.ctx.undo.openGroupEntries : 0;
+    if (this.ocrUndoGroupOpen) {
+      this.ocrUndoGroupOpen = false;
+      this.ctx.undo.endGroup();
+    }
+    // Emit `committed` (enabling AiPanel's Undo button) only when this turn actually pushed >= 1
+    // undo entry onto the stack, so Undo never binds to an unrelated prior manual edit (`T084`).
+    if (!this.allowDocumentTransition && this.ocrUndoableMutationCount > 0 && recordedEntries > 0) {
+      this.places = summarisePlaces(this.placedChanges, {
+        descriptionChanged: false,
+        bodiesChanged: false,
+      });
+      return {
+        kind: 'committed',
+        ...(text === undefined ? {} : { text }),
+        ...(cutOff ? { cutOff: true } : {}),
+        undo: { label: undoLabel(this.options.instruction) },
+        changes: this.places,
+      };
+    }
+    const finalText = text ?? '';
+    return {
+      kind: isQuestion(finalText) ? 'askedBack' : 'answered',
+      text: finalText,
+      ...(cutOff ? { cutOff: true } : {}),
+    };
+  }
+
   /** A text answer: committed when changes were made (review C5), else `answered` / `askedBack`. */
   private async textEnd(text: string, cutOff: boolean): Promise<RequestOutcome> {
     const session = this.session!;
+    // A confirmed document transition (e.g. `propose_ocr_generate_fb2`) already replaced `docId`;
+    // skip `session.commit()` so earlier staged edits do not resolve as `'lost'` -> `'cancelled'` (`T082`).
+    if (this.allowDocumentTransition) {
+      return this.finishOcrWorkflowOnly(text, cutOff);
+    }
     if (session.changesInThisRequest > 0) return this.commit(text, cutOff, null);
+    if (this.ocrWorkflowMutationCount > 0) {
+      return this.finishOcrWorkflowOnly(text, cutOff);
+    }
     return this.wordsOnly(text, cutOff);
   }
 
@@ -2972,13 +3187,9 @@ class RequestRun {
     this.publish({ state: 'committing' });
     // The Source view (US5, §8.3): the text path's one `doc.fromXml` with the binary store
     // asserted, the structured path's re-render, the caret at the first change.
-    // Manual OCR mode (feature 025): publish staged Description and/or OCR area text atomically
-    // under one single undoable snapshot.
-    // Close any OCR workflow undo group before committing staged text/description edits.
-    if (this.ocrUndoGroupOpen) {
-      this.ocrUndoGroupOpen = false;
-      this.ctx.undo.endGroup();
-    }
+    // Manual OCR mode (feature 025 / 028): publish staged Description and/or OCR area text
+    // inside the still-open OCR undo group so workflow mutations + text/description edits share
+    // one atomic Undo step (FR-021).
     let result;
     if (this.source) {
       result = await commitSource({
@@ -3018,6 +3229,10 @@ class RequestRun {
     }
     switch (result.kind) {
       case 'committed':
+        if (this.ocrUndoGroupOpen) {
+          this.ocrUndoGroupOpen = false;
+          this.ctx.undo.endGroup();
+        }
         if (!this.source && !this.ocrDraft) this.selectReplacement(split, replacement);
         // Where the changes went (FR-106): the places known per change, the unknown ones
         // decided by the diff of the document before and after.
@@ -3035,6 +3250,9 @@ class RequestRun {
           changes: this.places,
         };
       case 'unchanged':
+        if (this.ocrWorkflowMutationCount > 0) {
+          return this.finishOcrWorkflowOnly(text, cutOff);
+        }
         if (text === undefined) return this.nothingToChange();
         return this.wordsOnly(text, cutOff);
       case 'lost':
@@ -3077,7 +3295,11 @@ class RequestRun {
     const committed = this.ocrCommitted;
     const { store, rpc } = this;
     if (!committed) {
-      if (phase === 'discard' && store.getState().document !== doc) {
+      if (
+        phase === 'discard' &&
+        !this.allowDocumentTransition &&
+        store.getState().document !== doc
+      ) {
         actions.updateDocument(store, doc);
       }
       return;
@@ -3166,7 +3388,12 @@ class RequestRun {
     resolveActionProposal(store, 'decline');
     if (this.ocrUndoGroupOpen) {
       this.ocrUndoGroupOpen = false;
-      this.ctx.undo.endGroup();
+      if (outcome.kind === 'committed' || this.allowDocumentTransition) {
+        this.ctx.undo.endGroup();
+      } else {
+        // Atomically revert any in-turn OCR workflow mutations when a request cancels or fails (FR-021).
+        this.ctx.undo.rollbackGroup();
+      }
     }
     if (this.batchTimer) {
       clearInterval(this.batchTimer);
@@ -3280,7 +3507,7 @@ class RequestRun {
       exchanges: this.exchanges,
       validations: (session?.validations ?? []).map((v) => ({ durationMs: v.durationMs })),
       fromXmlCalls: this.fromXmlCalls,
-      changes: session?.changesInThisRequest ?? 0,
+      changes: (session?.changesInThisRequest ?? 0) + this.ocrWorkflowMutationCount,
       ...(outcome.kind === 'committed' && this.places ? { places: this.places } : {}),
       ...((outcome.kind === 'answered' || outcome.kind === 'askedBack') && outcome.claimedChange
         ? { claimedChange: true }

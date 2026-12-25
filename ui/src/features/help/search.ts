@@ -10,13 +10,7 @@ import type { UiLanguage } from '@/rpc/types';
 
 export type HelpLanguage = UiLanguage;
 export type HelpContextTag =
-  | 'global'
-  | 'fb2'
-  | 'package'
-  | 'ocr'
-  | 'font_training'
-  | 'batch'
-  | 'settings';
+  'global' | 'fb2' | 'package' | 'ocr' | 'font_training' | 'batch' | 'settings';
 
 export interface HelpCategoryInfo {
   id: string;
@@ -225,7 +219,6 @@ export function rankHelpIndex(
   }
 
   const totalMatches = ranked.length;
-  const includeCategories = !queryText || totalMatches === 0;
   let matches: HelpSearchMatch[] = ranked.slice(0, limit).map((entry) => ({
     id: entry.id,
     category: entry.category,
@@ -236,14 +229,19 @@ export function rankHelpIndex(
   }));
   let truncated = totalMatches > matches.length;
 
-  const buildPayload = (slice: HelpSearchMatch[]): HelpSearchResult => ({
-    language,
-    activeContext,
-    ...(includeCategories ? { categories: [...categories] } : {}),
-    matches: slice,
-    totalMatches,
-    truncated: truncated || slice.length < totalMatches,
-  });
+  const buildPayload = (slice: HelpSearchMatch[]): HelpSearchResult => {
+    const isTruncated = truncated || slice.length < totalMatches;
+    // Include top-level categories whenever browsing, finding zero matches, or returning a truncated slice.
+    const includeCategories = !queryText || totalMatches === 0 || isTruncated;
+    return {
+      language,
+      activeContext,
+      ...(includeCategories ? { categories: [...categories] } : {}),
+      matches: slice,
+      totalMatches,
+      truncated: isTruncated,
+    };
+  };
 
   // Enforce <= 8 KB ceiling on AI search responses (contracts/help-format.md §4); local viewer is unbounded.
   while (
