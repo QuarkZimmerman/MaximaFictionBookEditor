@@ -26,20 +26,20 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   backed by Tesseract 5.5.6's offline LSTM fine-tuning engine (`mfbe-pdf-reader --train-font`):
   - **Editable Font Combobox & Smart Defaults**: preselects the area's or most recently trained
     project font (or pre-fills an editable auto-generated name on projects with no fonts yet),
-    infers the base language from the area's explicit/detected language or book/Settings languages
-    via an always-visible searchable language picker (changing language refreshes the matching font,
-    base pack selection, and unedited area prefill), creates typed new fonts automatically after
-    confirmation when starting training, and lets users designate any trained font as the **Project
-    Default** (`Auto (<Font Name>)`) without modifying already-recognized area text.
-  - **Full Book & Per-Area Refinement Modes**: open *OCR Training -> Train Custom Font…* to train a
-    book-wide custom font across pages/areas (`10` lines minimum, `30+` recommended), or launch
-    *Train Font…* on a specific text area to refine recognition from as few as `1` line (with a
-    gentle step budget below `10` lines to reduce overfitting); adjust or add manual line crops,
-    transcribe or correct lines (editing a line auto-confirms it immediately, with *Confirm All* for
-    already-accurate lines and `Enter` to advance), and exclude or reorder lines while checking
-    per-line base-pack `unicharset` unsupported-character warnings with one-click base-language
-    switching (preserving edited lines) and optional *Combine with this area's language* on apply
-    for mixed-script areas.
+    infers the base language(s) from the area's explicit/detected language or book/Settings
+    languages via always-visible searchable language pickers, creates typed new fonts automatically
+    after confirmation when starting training, and lets users designate one **Project Default**
+    trained font per base language (substituting only its own base language inside `Auto` without
+    dropping other enabled OCR languages or modifying already-recognized area text).
+  - **Full Book, Per-Area Isolated, & Multi-Language Font Training**: open *OCR Training -> Train
+    Custom Font…* to train a book-wide custom font across pages/areas (`10` lines minimum, `30+`
+    recommended), or launch *Train Font…* on a specific text area to refine strictly that area's
+    extracted lines from as few as `1` line (with a gentle step budget below `10` lines and Project
+    Default unchecked by default in per-area mode); adjust or add manual line crops, transcribe or
+    correct lines (editing a line auto-confirms it immediately, with *Confirm All* and `Enter` to
+    advance), and train up to 4 languages/fonts in a single coordinated multi-pass run (with live
+    cross-script detection, `+ Add language` / one-click multi-font prompting, per-font
+    Before-vs-After review cards, and combined area language assignment on apply).
   - **Multi-Language Areas & Project Default OCR Languages**: combine up to 4 installed language
     packs and/or trained project fonts on a single text/notes area via *Multiple languages…* in the
     area language picker, context menu, and Verification Pane (e.g., `rus + eng` or

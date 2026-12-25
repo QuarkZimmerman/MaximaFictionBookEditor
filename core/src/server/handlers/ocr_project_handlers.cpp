@@ -183,38 +183,74 @@ struct ResolvedAreaLanguageSpec {
     std::string effective_lang;
     std::string base_langs;
     std::vector<ResolvedAreaProjectFont> project_fonts;
+    // Per-base-language default trained fonts substituted into Auto mode candidates when
+    // `effective_lang == "auto"` so other enabled OCR languages remain active.
+    std::vector<ResolvedAreaProjectFont> auto_default_fonts;
 };
 
 ResolvedAreaLanguageSpec resolve_area_language_spec(const ocr_project::OcrProjectDocument& project,
                                                     const fs::path& scratch_dir,
                                                     const std::string& requested_lang) {
     ResolvedAreaLanguageSpec out;
-    std::string raw = requested_lang;
-    if (raw.empty() || raw == "auto") {
-        if (!project.default_language.empty() && project.default_language != "auto") {
-            raw = project.default_language;
-        } else if (!project.default_trained_font_id.empty()) {
-            raw = "project:" + project.default_trained_font_id;
-        } else {
-            out.effective_lang = "auto";
-            return out;
-        }
-    }
-
     auto strip_custom_suffix = [](std::string code) {
         if (const auto sep = code.find_first_of("_.-"); sep != std::string::npos && sep > 0) {
             code.resize(sep);
         }
         return code;
     };
-
-    std::vector<std::string> eff_tokens;
-    std::vector<std::string> base_tokens;
     auto push_unique = [](std::vector<std::string>& vec, const std::string& v) {
         if (!v.empty() && std::find(vec.begin(), vec.end(), v) == vec.end()) {
             vec.push_back(v);
         }
     };
+    auto join_plus = [](const std::vector<std::string>& items) {
+        std::string joined;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i > 0) {
+                joined.push_back('+');
+            }
+            joined += items[i];
+        }
+        return joined;
+    };
+
+    std::string raw = requested_lang;
+    if (raw.empty() || raw == "auto") {
+        if (!project.default_language.empty() && project.default_language != "auto") {
+            raw = project.default_language;
+        } else {
+            out.effective_lang = "auto";
+            std::vector<std::string> default_ids = project.default_trained_font_ids;
+            if (default_ids.empty() && !project.default_trained_font_id.empty()) {
+                default_ids.push_back(project.default_trained_font_id);
+            }
+            // Leave `out.base_langs` empty in Auto mode so global word lists remain active for
+            // all enabled languages rather than being narrowed to only the trained default fonts.
+            std::unordered_set<std::string> seen_bases;
+            for (const std::string& fid : default_ids) {
+                for (const auto& f : project.trained_fonts) {
+                    if (f.id != fid || !f.has_model || f.model_entry.empty()) {
+                        continue;
+                    }
+                    const fs::path p = scratch_dir / platform::path_from_utf8(f.model_entry);
+                    std::error_code ec;
+                    if (!fs::is_regular_file(p, ec)) {
+                        continue;
+                    }
+                    if (!f.base_language.empty() && !seen_bases.insert(f.base_language).second) {
+                        continue;
+                    }
+                    out.auto_default_fonts.push_back(ResolvedAreaProjectFont{
+                        f.id, platform::utf8_from_path(p), f.base_language});
+                    break;
+                }
+            }
+            return out;
+        }
+    }
+
+    std::vector<std::string> eff_tokens;
+    std::vector<std::string> base_tokens;
 
     const std::string_view raw_sv(raw);
     std::size_t start = 0;
@@ -288,23 +324,19 @@ ResolvedAreaLanguageSpec resolve_area_language_spec(const ocr_project::OcrProjec
         start = plus + 1;
     }
 
-    auto join_plus = [](const std::vector<std::string>& items) {
-        std::string joined;
-        for (std::size_t i = 0; i < items.size(); ++i) {
-            if (i > 0) {
-                joined.push_back('+');
-            }
-            joined += items[i];
-        }
-        return joined;
-    };
-
     out.effective_lang = eff_tokens.empty() ? std::string("auto") : join_plus(eff_tokens);
     out.base_langs = join_plus(base_tokens);
     return out;
 }
 
 void attach_resolved_project_fonts(json& req, const ResolvedAreaLanguageSpec& resolved) {
+    if (!resolved.auto_default_fonts.empty()) {
+        json auto_arr = json::array();
+        for (const auto& pf : resolved.auto_default_fonts) {
+            auto_arr.push_back(json{{"id", pf.id}, {"path", pf.path}, {"baseLang", pf.base_lang}});
+        }
+        req["autoDefaultFonts"] = std::move(auto_arr);
+    }
     if (resolved.project_fonts.empty()) {
         return;
     }
@@ -343,6 +375,54 @@ bool area_spec_matches_skip_set(const std::string& raw_area_lang, const std::str
         start = plus + 1;
     }
     return false;
+}
+
+bool is_safe_training_image_entry(std::string_view entry) {
+    if (entry.empty()) {
+        return true;
+    }
+    if (entry.size() > 256 || entry.rfind("fonts/", 0) != 0) {
+        return false;
+    }
+    if (entry.find('\\') != std::string_view::npos || entry.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (unsigned char c : entry) {
+        if (c < 0x20 || c == 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<std::vector<ocr_project::OcrTrainingSampleLine>> parse_override_training_samples(
+    const json& params) {
+    if (!params.contains("samples") || params["samples"].is_null()) {
+        return std::nullopt;
+    }
+    if (!params["samples"].is_array()) {
+        throw rpc::invalid_params("samples must be an array");
+    }
+    std::vector<ocr_project::OcrTrainingSampleLine> out;
+    out.reserve(params["samples"].size());
+    for (const auto& item : params["samples"]) {
+        if (!item.is_object()) {
+            throw rpc::invalid_params("each training sample must be an object");
+        }
+        auto line = ocr_project::training_sample_line_from_json(item);
+        line.id = trim_copy(line.id);
+        if (line.id.empty()) {
+            throw rpc::invalid_params("training sample line id must be non-empty");
+        }
+        if (line.status != "pending" && line.status != "confirmed" && line.status != "excluded") {
+            line.status = "pending";
+        }
+        if (!is_safe_training_image_entry(line.image_entry)) {
+            throw rpc::invalid_params("invalid training sample imageEntry: " + line.image_entry);
+        }
+        out.push_back(std::move(line));
+    }
+    return out;
 }
 
 std::string iso_utc_now() {
@@ -3426,14 +3506,22 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         "ocrProject.validateTraining", [&services](const json& params, rpc::RpcContext& ctx) {
             auto session = require_session(services, params);
             const std::string font_id = rpc::params::string(params, "fontId");
+            if (!is_safe_asset_id(font_id)) {
+                throw rpc::invalid_params("invalid fontId");
+            }
             const std::string start_from = rpc::params::string_or(params, "startFrom", "base");
+            const bool allow_draft = rpc::params::boolean_or(params, "allowDraft", false);
+            const std::string base_language_override =
+                trim_copy(rpc::params::string_or(params, "baseLanguage", ""));
+            auto override_samples = parse_override_training_samples(params);
             services.refresh_layers();
             const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
             const std::string custom_folder = services.settings.get_string("ocr.folder");
             const ocr::CatalogReport catalog = ocr::build_catalog(services.layers, custom_folder);
 
             const std::string job_id =
-                ctx.jobs.start([session, font_id, start_from, catalog,
+                ctx.jobs.start([session, font_id, start_from, allow_draft, base_language_override,
+                                override_samples = std::move(override_samples), catalog,
                                 enabled = ocr_opts.languages](rpc::JobControl& control) -> json {
                     control.check_cancelled();
                     const auto snap = session->project_snapshot();
@@ -3444,13 +3532,30 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                             break;
                         }
                     }
-                    if (font_ptr == nullptr) {
+                    ocr_project::OcrProjectTrainedFont working_font;
+                    if (font_ptr != nullptr) {
+                        working_font = *font_ptr;
+                        if (!base_language_override.empty() && !working_font.has_model) {
+                            working_font.base_language = base_language_override;
+                        }
+                    } else if (allow_draft) {
+                        if (base_language_override.empty()) {
+                            throw rpc::invalid_params(
+                                "baseLanguage is required when allowDraft is true");
+                        }
+                        working_font.id = font_id;
+                        working_font.base_language = base_language_override;
+                        working_font.has_model = false;
+                    } else {
                         throw rpc::RpcError(rpc::codes::kOcrFontNotFound,
                                             "Project trained font not found: " + font_id,
                                             json{{"fontId", font_id}});
                     }
+                    if (override_samples.has_value()) {
+                        working_font.samples = *override_samples;
+                    }
                     const auto val = ocr_project::validate_font_training(
-                        *font_ptr, session->scratch_dir(), start_from, catalog, enabled);
+                        working_font, session->scratch_dir(), start_from, catalog, enabled);
                     json unsupported_lines = json::array();
                     for (const auto& ul : val.unsupported_lines) {
                         unsupported_lines.push_back(json{{"id", ul.id}, {"chars", ul.chars}});
@@ -3477,6 +3582,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const std::string preset = rpc::params::string_or(params, "preset", "standard");
         const bool allow_small_dataset =
             rpc::params::boolean_or(params, "allowSmallDataset", false);
+        auto override_samples = parse_override_training_samples(params);
         int max_steps_override = 0;
 #ifdef MFBE_TEST_HOOKS
         if (services.test_hooks && params.contains("maxSteps") && params["maxSteps"].is_number()) {
@@ -3489,7 +3595,9 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         const ocr::CatalogReport catalog = ocr::build_catalog(services.layers, custom_folder);
 
         const std::string job_id = ctx.jobs.start([&services, session, font_id, start_from, preset,
-                                                   allow_small_dataset, max_steps_override, catalog,
+                                                   allow_small_dataset,
+                                                   override_samples = std::move(override_samples),
+                                                   max_steps_override, catalog,
                                                    enabled = ocr_opts.languages](
                                                       rpc::JobControl& control) -> json {
             control.check_cancelled();
@@ -3507,8 +3615,13 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                                     json{{"fontId", font_id}});
             }
 
-            const auto val = ocr_project::validate_font_training(*font_ptr, session->scratch_dir(),
-                                                                 start_from, catalog, enabled);
+            ocr_project::OcrProjectTrainedFont working_font = *font_ptr;
+            if (override_samples.has_value()) {
+                working_font.samples = *override_samples;
+            }
+
+            const auto val = ocr_project::validate_font_training(
+                working_font, session->scratch_dir(), start_from, catalog, enabled);
             if (val.base_status == "notTrainable") {
                 throw rpc::RpcError(rpc::codes::kOcrPackNotTrainable,
                                     "Base language pack is compact fast-only and cannot be trained",
@@ -3557,12 +3670,12 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
             req.job_id = control.id();
             req.candidate_id = "cand_" + ocr_project::generate_page_uuid().substr(0, 12);
             req.start_from =
-                (start_from == "previous" && font_ptr->has_model) ? "previous" : "base";
+                (start_from == "previous" && working_font.has_model) ? "previous" : "base";
             req.preset = preset;
             req.allow_small_dataset = allow_small_dataset;
             req.max_steps_override = max_steps_override;
             req.start_model_path = val.start_model_path;
-            req.font = *font_ptr;
+            req.font = std::move(working_font);
             // Drop confirmed lines with unsupported base-pack characters before splitting
             // train/eval so a usable line cannot be stranded alone in eval while train empties.
             if (!val.unsupported_lines.empty()) {
@@ -3719,11 +3832,47 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
         font_ptr->trained_cer = cand->record.trained_cer;
         font_ptr->history.push_back(cand->record);
         if (set_as_default) {
+            // Update per-base-language default trained fonts so setting a Russian default font
+            // keeps any English/other-language default font and leaves Auto's other enabled
+            // languages intact (only replacing the matching base language).
+            std::vector<std::string> next_defaults;
+            bool replaced_default = false;
+            for (const std::string& existing_id : project.default_trained_font_ids) {
+                if (existing_id == font_id) {
+                    if (!replaced_default) {
+                        next_defaults.push_back(font_id);
+                        replaced_default = true;
+                    }
+                    continue;
+                }
+                bool same_base = false;
+                if (!font_ptr->base_language.empty()) {
+                    for (const auto& f : project.trained_fonts) {
+                        if (f.id == existing_id && f.base_language == font_ptr->base_language) {
+                            same_base = true;
+                            break;
+                        }
+                    }
+                }
+                if (same_base) {
+                    if (!replaced_default) {
+                        next_defaults.push_back(font_id);
+                        replaced_default = true;
+                    }
+                } else {
+                    next_defaults.push_back(existing_id);
+                }
+            }
+            if (!replaced_default) {
+                next_defaults.push_back(font_id);
+            }
+            project.default_trained_font_ids = std::move(next_defaults);
             project.default_trained_font_id = font_id;
+
             const std::string target_tok = "project:" + font_id;
-            if (project.default_language.find('+') != std::string::npos) {
+            if (!project.default_language.empty() && project.default_language != "auto") {
                 // Upgrade matching base-language or same-base trained-font token inside an
-                // existing multi-language project default so secondary packs are preserved.
+                // explicit project defaultLanguage so secondary packs are always preserved.
                 std::vector<std::string> next_tokens;
                 bool placed = false;
                 const std::string_view def_sv(project.default_language);
@@ -3778,8 +3927,6 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     joined += next_tokens[i];
                 }
                 project.default_language = std::move(joined);
-            } else {
-                project.default_language.clear();
             }
         }
         ocr_project::normalize_project(project);
@@ -4013,12 +4160,28 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                     std::string base_lang = resolved.base_langs;
                     if (active_lang.empty() || active_lang == "auto") {
                         // Map stored FB2 ISO detected_lang (e.g. "ru" -> "rus") when area is Auto.
-                        active_lang = area.recognition->detected_lang;
-                        for (const auto& kp : ocr::known_language_packs()) {
-                            if (kp.fb2_lang == active_lang) {
-                                active_lang = kp.code;
-                                base_lang = kp.code;
-                                break;
+                        // Use non-wildcard sentinel `"und"` when detected_lang is empty so
+                        // `language_matches_scope` does not treat `("", "")` as wildcard and leak
+                        // language-scoped global rules onto numeric/symbol-only Auto areas.
+                        base_lang.clear();
+                        active_lang = trim_copy(area.recognition->detected_lang);
+                        if (active_lang.empty()) {
+                            active_lang = "und";
+                        } else {
+                            for (const auto& kp : ocr::known_language_packs()) {
+                                if (kp.fb2_lang == active_lang) {
+                                    active_lang = kp.code;
+                                    base_lang = kp.code;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!base_lang.empty()) {
+                            for (const auto& pf : resolved.auto_default_fonts) {
+                                if (!pf.base_lang.empty() && pf.base_lang == base_lang) {
+                                    active_lang = "project:" + pf.id;
+                                    break;
+                                }
                             }
                         }
                     }

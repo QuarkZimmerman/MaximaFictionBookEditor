@@ -2,6 +2,7 @@
 // v2 backward-compatibility upgrade signal, >v3 rejection (1129), line extraction, unicharset
 // validation, real LSTMTrainer execution (train, stop-best, cancel, Iteration 2 continuation),
 // in-session Undo (restoreFontModel), and Export / Install to OCR Folder.
+#include "ocr_project/ocr_project_worker.hpp"
 #include "pdf/import/reader_process.hpp"
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
@@ -614,13 +615,28 @@ TEST_CASE(
 
     json proj_default = reloaded_proj;
     proj_default["defaultTrainedFontId"] = "pf_book";
+    proj_default["defaultTrainedFontIds"] = json::array({"pf_book"});
     proj_default["pages"][0]["areas"][0]["language"] = "auto";
     proj_default["pages"][0]["areas"][0]["recognition"] = nullptr;
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", proj_default}})
                 .contains("result"));
-    const json rec_default =
+    // Because Auto retains script detection and enabled languages when defaultTrainedFontIds is
+    // set, recognizing the Cyrillic page 1 with only `eng` enabled reports a Cyrillic disabled
+    // languageIssue unless `ignoreDetectedScriptMismatch` is passed.
+    const json rec_default_mismatch =
         fx.run_job("ocrProject.recognizeArea",
                    {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+    REQUIRE(rec_default_mismatch.contains("result"));
+    REQUIRE(rec_default_mismatch["result"].contains("languageIssue"));
+    CHECK(rec_default_mismatch["result"]["languageIssue"].value("kind", "") == "disabled");
+    CHECK(rec_default_mismatch["result"]["languageIssue"].value("detectedScript", "") ==
+          "cyrillic");
+
+    const json rec_default =
+        fx.run_job("ocrProject.recognizeArea", {{"sessionId", sid2},
+                                                {"pageId", page1_id},
+                                                {"areaId", area1_id},
+                                                {"ignoreDetectedScriptMismatch", true}});
     INFO("rec_default: " << rec_default.dump());
     REQUIRE(rec_default.contains("result"));
     CHECK_FALSE(rec_default["result"].contains("languageIssue"));
@@ -687,8 +703,10 @@ TEST_CASE(
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid2}, {"project", dangling_proj}})
                 .contains("result"));
     const json rec_dangling =
-        fx.run_job("ocrProject.recognizeArea",
-                   {{"sessionId", sid2}, {"pageId", page1_id}, {"areaId", area1_id}});
+        fx.run_job("ocrProject.recognizeArea", {{"sessionId", sid2},
+                                                {"pageId", page1_id},
+                                                {"areaId", area1_id},
+                                                {"ignoreDetectedScriptMismatch", true}});
     INFO("rec_dangling: " << rec_dangling.dump());
     REQUIRE(rec_dangling.contains("result"));
     CHECK_FALSE(rec_dangling["result"].contains("languageIssue"));
@@ -1496,7 +1514,8 @@ TEST_CASE("Multi-language areas and project defaultLanguage recognize mixed Cyri
     CHECK(applied_en["result"]["project"].value("defaultLanguage", "") ==
           "rus+deu+fra+project:pf_en_mix");
 
-    // Also verify single-language `defaultLanguage` clears cleanly on `setAsDefault: true`.
+    // Verify single-language explicit `defaultLanguage` upgrades cleanly to `project:pf_en_mix`
+    // while per-base-language `defaultTrainedFontIds` preserves other base languages too.
     proj = applied_en["result"]["project"];
     proj["defaultLanguage"] = "eng";
     REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
@@ -1514,8 +1533,10 @@ TEST_CASE("Multi-language areas and project defaultLanguage recognize mixed Cyri
                                                 {"candidateId", tr_en2["result"]["candidateId"]},
                                                 {"setAsDefault", true}});
     REQUIRE(applied_en2.contains("result"));
-    CHECK(applied_en2["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(applied_en2["result"]["project"].value("defaultLanguage", "") == "project:pf_en_mix");
     CHECK(applied_en2["result"]["project"].value("defaultTrainedFontId", "") == "pf_en_mix");
+    REQUIRE(applied_en2["result"]["project"].contains("defaultTrainedFontIds"));
+    CHECK(applied_en2["result"]["project"]["defaultTrainedFontIds"].size() == 2);
 
     // Simultaneous multi-project-font recognition (`project:pf_ru_mix+project:pf_en_mix`)!
     proj = applied_en2["result"]["project"];
@@ -1659,4 +1680,566 @@ TEST_CASE("Multi-language areas and project defaultLanguage recognize mixed Cyri
     CHECK(fb2_dump.find("I_EN") != std::string::npos);
 
     fx.call("ocrProject.close", {{"sessionId", sid2}});
+}
+
+TEST_CASE(
+    "Auto per-base-language default font substitution preserves English, plus draft "
+    "validation and trainFont sample overrides",
+    "[ocr][training][rpc][027]") {
+    test::TempDir work{"mfbe-027-auto-sub"};
+    const fs::path custom_ocr_dir = work.path() / "user_ocr";
+    fs::create_directories(custom_ocr_dir);
+    synthesize_trainable_pack(bundled_ocr_pack("rus.traineddata"),
+                              custom_ocr_dir / "rus.traineddata");
+    // Keep real high-accuracy `eng.traineddata` so Auto mode recognizes real English text cleanly
+    // while substituting our trained `pf_ru` model for Russian.
+    fs::copy_file(bundled_ocr_pack("eng.traineddata"), custom_ocr_dir / "eng.traineddata",
+                  fs::copy_options::overwrite_existing);
+
+    FontTrainingRpcFixture fx;
+    REQUIRE(fx.call("settings.set", {{"patch",
+                                      {{"ocr",
+                                        {{"folder", platform::utf8_from_path(custom_ocr_dir)},
+                                         {"enabledLanguages", {"rus", "eng"}}}}}}})
+                .contains("result"));
+
+    // Open Russian page 1 and append a pure English page from `scan-en-10p.pdf` so page 1 is
+    // Cyrillic and page 3 is Latin.
+    const json created =
+        fx.run_job("ocrProject.createFromPdf",
+                   {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    const json added_en = fx.run_job(
+        "ocrProject.insertFiles",
+        {{"sessionId", sid},
+         {"paths", json::array({platform::utf8_from_path(ocr_fixture("scan-en-10p.pdf"))})},
+         {"insertIndex", 2}});
+    REQUIRE(added_en.contains("result"));
+    json proj = added_en["result"]["project"];
+    REQUIRE(proj["pages"].size() >= 3);
+    const std::string p1_id = proj["pages"][0]["id"].get<std::string>();
+    const std::string p2_id = proj["pages"][2]["id"].get<std::string>();
+
+    proj["pages"][0]["areas"] = json::array({
+        {{"id", "a_ru"},
+         {"type", "text"},
+         {"rect", {{"x", 0.03}, {"y", 0.03}, {"w", 0.94}, {"h", 0.94}}},
+         {"order", 1},
+         {"language", "auto"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    proj["pages"][2]["areas"] = json::array({
+        {{"id", "a_en"},
+         {"type", "text"},
+         {"rect", {{"x", 0.03}, {"y", 0.03}, {"w", 0.94}, {"h", 0.94}}},
+         {"order", 1},
+         {"language", "auto"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    // 1. Extract draft training lines from Russian page 1 and English page 2 into a shared storage
+    //    font ID without creating any project font yet.
+    const json ext_ru =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_shared"},
+                    {"targets", json::array({{{"pageId", p1_id}, {"areaId", "a_ru"}}})},
+                    {"prefillRawOcr", false},
+                    {"allowDraft", true}});
+    REQUIRE(ext_ru.contains("result"));
+    REQUIRE(!ext_ru["result"]["lines"].empty());
+    json ru_line = ext_ru["result"]["lines"][0];
+    ru_line["text"] = "Привет";
+    ru_line["status"] = "confirmed";
+
+    const json ext_en =
+        fx.run_job("ocrProject.extractTrainingLines",
+                   {{"sessionId", sid},
+                    {"fontId", "pf_shared"},
+                    {"targets", json::array({{{"pageId", p2_id}, {"areaId", "a_en"}}})},
+                    {"prefillRawOcr", false},
+                    {"allowDraft", true}});
+    REQUIRE(ext_en.contains("result"));
+    REQUIRE(!ext_en["result"]["lines"].empty());
+    json en_line = ext_en["result"]["lines"][0];
+    en_line["text"] = "Hello";
+    en_line["status"] = "confirmed";
+
+    // 2. Validate uncommitted draft with `allowDraft: true` + `samples` override (no mutation!).
+    const json val_draft =
+        fx.run_job("ocrProject.validateTraining", {{"sessionId", sid},
+                                                   {"fontId", "pf_draft_en"},
+                                                   {"startFrom", "base"},
+                                                   {"allowDraft", true},
+                                                   {"baseLanguage", "eng"},
+                                                   {"samples", json::array({en_line})}});
+    REQUIRE(val_draft.contains("result"));
+    CHECK(val_draft["result"].value("ok", false));
+    CHECK(val_draft["result"].value("baseStatus", "") == "trainable");
+    CHECK(val_draft["result"].value("confirmedCount", 0) == 1);
+    CHECK(val_draft["result"].value("usableConfirmedCount", 0) == 1);
+
+    // `allowDraft: true` must not mutate `project.trainedFonts`, `allowDraft: false` still rejects
+    // missing fonts with `1138`, and `allowDraft: true` without `baseLanguage` is invalid params.
+    const json val_missing_nodraft =
+        fx.run_job("ocrProject.validateTraining", {{"sessionId", sid},
+                                                   {"fontId", "pf_draft_en"},
+                                                   {"startFrom", "base"},
+                                                   {"allowDraft", false}});
+    REQUIRE(val_missing_nodraft.contains("error"));
+    CHECK(val_missing_nodraft["error"].value("code", 0) == rpc::codes::kOcrFontNotFound);
+
+    const json val_draft_nobase =
+        fx.run_job("ocrProject.validateTraining", {{"sessionId", sid},
+                                                   {"fontId", "pf_draft_en"},
+                                                   {"startFrom", "base"},
+                                                   {"allowDraft", true},
+                                                   {"samples", json::array({en_line})}});
+    REQUIRE(val_draft_nobase.contains("error"));
+    CHECK(val_draft_nobase["error"].value("code", 0) == rpc::codes::kInvalidParams);
+
+    // Path traversal inside override `samples[].imageEntry` is rejected by BOTH validate & train.
+    json bad_line = en_line;
+    bad_line["imageEntry"] = "fonts/../../etc/passwd";
+    const json bad_val =
+        fx.call("ocrProject.validateTraining", {{"sessionId", sid},
+                                                {"fontId", "pf_draft_en"},
+                                                {"startFrom", "base"},
+                                                {"allowDraft", true},
+                                                {"baseLanguage", "eng"},
+                                                {"samples", json::array({bad_line})}});
+    REQUIRE(bad_val.contains("error"));
+
+    // 3. Create two project fonts (`pf_ru` with an unrelated old sample that has Latin `I`, and
+    //    `pf_en` with zero stored samples), and train BOTH using `samples` overrides referencing
+    //    the shared `pf_shared` line PNGs!
+    json stale_area1_line = en_line;
+    stale_area1_line["id"] = "ln_stale_area1";
+    stale_area1_line["text"] = "I";
+    stale_area1_line["status"] = "confirmed";
+    proj["trainedFonts"] = json::array({
+        {{"id", "pf_ru"},
+         {"name", "Russian Auto Font"},
+         {"baseLanguage", "rus"},
+         {"modelEntry", ""},
+         {"hasModel", false},
+         {"iteration", 0},
+         {"baselineCer", -1.0},
+         {"trainedCer", -1.0},
+         {"samples", json::array({stale_area1_line})},
+         {"history", json::array()}},
+        {{"id", "pf_en"},
+         {"name", "English Auto Font"},
+         {"baseLanguage", "eng"},
+         {"modelEntry", ""},
+         {"hasModel", false},
+         {"iteration", 0},
+         {"baselineCer", -1.0},
+         {"trainedCer", -1.0},
+         {"samples", json::array()},
+         {"history", json::array()}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    const json bad_train = fx.call("ocrProject.trainFont", {{"sessionId", sid},
+                                                            {"fontId", "pf_en"},
+                                                            {"startFrom", "base"},
+                                                            {"preset", "quick"},
+                                                            {"allowSmallDataset", true},
+                                                            {"samples", json::array({bad_line})}});
+    REQUIRE(bad_train.contains("error"));
+
+    // Training `pf_ru` with `samples: [ru_line]` isolates it from `stale_area1_line` ("I")!
+    const json tr_ru = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                           {"fontId", "pf_ru"},
+                                                           {"startFrom", "base"},
+                                                           {"preset", "quick"},
+                                                           {"allowSmallDataset", true},
+                                                           {"samples", json::array({ru_line})},
+                                                           {"maxSteps", 2}});
+    REQUIRE(tr_ru.contains("result"));
+    CHECK(tr_ru["result"].value("trainLines", 0) == 1);
+
+    const json applied_ru =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_ru"},
+                                                {"candidateId", tr_ru["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_ru.contains("result"));
+    // Setting Russian default font in pure Auto mode MUST leave defaultLanguage empty so Auto
+    // preserves English (`eng`) alongside substituting `pf_ru` for `rus`.
+    CHECK(applied_ru["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(applied_ru["result"]["project"].value("defaultTrainedFontId", "") == "pf_ru");
+    CHECK(applied_ru["result"]["project"]["defaultTrainedFontIds"] == json::array({"pf_ru"}));
+
+    // Configure global language-scoped word list & substitution rules to verify T093:
+    // Auto mode with `defaultTrainedFontIds = ["pf_ru"]` MUST NOT drop `eng` global words or
+    // leak `rus`-scoped rules onto English / empty-detectedLang Auto areas.
+    REQUIRE(fx.call("ocrAccuracy.saveGlobal",
+                    {{"version", 1},
+                     {"words", json::array({{{"word", "AutoEngWord"}, {"language", "eng"}}})},
+                     {"rules", json::array({{{"id", "sr_ru_auto"},
+                                             {"find", "Chapter"},
+                                             {"replace", "RUS_LEAK"},
+                                             {"matchCase", true},
+                                             {"regex", false},
+                                             {"enabled", true},
+                                             {"language", "rus"}},
+                                            {{"id", "sr_en_auto"},
+                                             {"find", "Chapter"},
+                                             {"replace", "EN_OK"},
+                                             {"matchCase", true},
+                                             {"regex", false},
+                                             {"enabled", true},
+                                             {"language", "eng"}},
+                                            {{"id", "sr_all_auto"},
+                                             {"find", "ALL_TAG"},
+                                             {"replace", "ALL_OK"},
+                                             {"matchCase", true},
+                                             {"regex", false},
+                                             {"enabled", true},
+                                             {"language", "all"}}})}})
+                .contains("result"));
+
+    auto list_staged_auto_fonts = [&](const std::string& session_id) {
+        std::set<std::string> names;
+        const fs::path tess_dir = fx.data.path() / "ocr-editor" / session_id / "tessdata";
+        std::error_code dir_ec;
+        if (fs::is_directory(tess_dir, dir_ec)) {
+            for (const auto& entry : fs::directory_iterator(tess_dir, dir_ec)) {
+                const std::string fn = platform::utf8_from_path(entry.path().filename());
+                if (fn.rfind("mfbe_pf_", 0) == 0 && fn.ends_with(".traineddata")) {
+                    names.insert(fn);
+                }
+            }
+        }
+        return names;
+    };
+
+    // Recognizing Auto on Russian Page 1 stages and runs `pf_ru` (`ru`), AND recognizing Auto on
+    // English Page 2 STILL succeeds with `eng` (`en`) without leaking Russian substitution rules!
+    CHECK(list_staged_auto_fonts(sid).empty());
+    const json rec_p1 = fx.run_job("ocrProject.recognizeArea",
+                                   {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_ru"}});
+    REQUIRE(rec_p1.contains("result"));
+    REQUIRE_FALSE(rec_p1["result"].contains("languageIssue"));
+    REQUIRE(rec_p1["result"].contains("recognition"));
+    CHECK(rec_p1["result"]["recognition"].value("detectedLang", "") == "ru");
+    CHECK(list_staged_auto_fonts(sid).size() == 1);
+
+    const json rec_p2 = fx.run_job("ocrProject.recognizeArea",
+                                   {{"sessionId", sid}, {"pageId", p2_id}, {"areaId", "a_en"}});
+    REQUIRE(rec_p2.contains("result"));
+    REQUIRE_FALSE(rec_p2["result"].contains("languageIssue"));
+    REQUIRE(rec_p2["result"].contains("recognition"));
+    CHECK(rec_p2["result"]["recognition"].value("detectedLang", "") == "en");
+    CHECK(rec_p2["result"]["recognition"].value("text", "").find("RUS_LEAK") == std::string::npos);
+
+    // T093: verify the staged Auto user-words file includes `AutoEngWord` (NOT filtered out by
+    // Russian default font `pf_ru`).
+    bool found_auto_eng_word = false;
+    {
+        const fs::path tess_dir = fx.data.path() / "ocr-editor" / sid / "tessdata";
+        std::error_code dir_ec;
+        if (fs::is_directory(tess_dir, dir_ec)) {
+            for (const auto& entry : fs::directory_iterator(tess_dir, dir_ec)) {
+                const std::string fn = platform::utf8_from_path(entry.path().filename());
+                if (fn.rfind("words_", 0) == 0 && fn.ends_with(".txt")) {
+                    std::ifstream in(entry.path(), std::ios::binary);
+                    std::string content((std::istreambuf_iterator<char>(in)),
+                                        std::istreambuf_iterator<char>());
+                    if (content.find("AutoEngWord") != std::string::npos) {
+                        found_auto_eng_word = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(found_auto_eng_word);
+
+    // T093 + T104: applySubstitutionRules on Auto areas with `defaultTrainedFontIds = ["pf_ru"]`:
+    // English Auto area (`detectedLang: "en"`) applies `eng` rule (`EN_OK`), NOT `rus`
+    // (`RUS_LEAK`), and an Auto area with empty `detectedLang` (`""`) applies only `"all"` global
+    // rules (`ALL_OK`) without leaking `"rus"` or `"eng"` language-scoped rules.
+    proj = applied_ru["result"]["project"];
+    proj["pages"][0]["areas"][0]["recognition"] = {
+        {"text", "Chapter ALL_TAG"}, {"source", "ocr"}, {"detectedLang", ""},
+        {"userEdited", false},       {"stale", false},  {"uncertainWords", json::array()}};
+    proj["pages"][2]["areas"][0]["recognition"] = {
+        {"text", "Chapter"},   {"source", "ocr"}, {"detectedLang", "en"},
+        {"userEdited", false}, {"stale", false},  {"uncertainWords", json::array()}};
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json sub_auto = fx.call("ocrProject.applySubstitutionRules", {{"sessionId", sid}});
+    REQUIRE(sub_auto.contains("result"));
+    CHECK(sub_auto["result"]["project"]["pages"][0]["areas"][0]["recognition"].value("text", "") ==
+          "Chapter ALL_OK");
+    CHECK(sub_auto["result"]["project"]["pages"][2]["areas"][0]["recognition"].value("text", "") ==
+          "EN_OK");
+
+    // 4. Now train `pf_en` against the shared `en_line` and set it as Project Default too:
+    //    BOTH `pf_ru` and `pf_en` remain active per-base-language defaults!
+    const json tr_en = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                           {"fontId", "pf_en"},
+                                                           {"startFrom", "base"},
+                                                           {"preset", "quick"},
+                                                           {"allowSmallDataset", true},
+                                                           {"samples", json::array({en_line})},
+                                                           {"maxSteps", 2}});
+    REQUIRE(tr_en.contains("result"));
+    const json applied_en =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_en"},
+                                                {"candidateId", tr_en["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_en.contains("result"));
+    CHECK(applied_en["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(applied_en["result"]["project"]["defaultTrainedFontIds"] ==
+          json::array({"pf_ru", "pf_en"}));
+
+    // 5. Replacing a same-base default (`pf_ru2`, base `rus`) replaces `pf_ru` while preserving
+    //    `pf_en` in `defaultTrainedFontIds`!
+    proj = applied_en["result"]["project"];
+    proj["trainedFonts"].push_back({{"id", "pf_ru2"},
+                                    {"name", "Russian Auto Font 2"},
+                                    {"baseLanguage", "rus"},
+                                    {"modelEntry", ""},
+                                    {"hasModel", false},
+                                    {"iteration", 0},
+                                    {"baselineCer", -1.0},
+                                    {"trainedCer", -1.0},
+                                    {"samples", json::array()},
+                                    {"history", json::array()}});
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+    const json tr_ru2 = fx.run_job("ocrProject.trainFont", {{"sessionId", sid},
+                                                            {"fontId", "pf_ru2"},
+                                                            {"startFrom", "base"},
+                                                            {"preset", "quick"},
+                                                            {"allowSmallDataset", true},
+                                                            {"samples", json::array({ru_line})},
+                                                            {"maxSteps", 2}});
+    REQUIRE(tr_ru2.contains("result"));
+    const json applied_ru2 =
+        fx.call("ocrProject.applyTrainedFont", {{"sessionId", sid},
+                                                {"fontId", "pf_ru2"},
+                                                {"candidateId", tr_ru2["result"]["candidateId"]},
+                                                {"setAsDefault", true}});
+    REQUIRE(applied_ru2.contains("result"));
+    CHECK(applied_ru2["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(applied_ru2["result"]["project"].value("defaultTrainedFontId", "") == "pf_ru2");
+    CHECK(applied_ru2["result"]["project"]["defaultTrainedFontIds"] ==
+          json::array({"pf_ru2", "pf_en"}));
+
+    // Embedded default font (`pf_ru2`) remains usable on Auto Russian Page 1 even when its base
+    // pack `rus` is disabled in Settings (`enabledLanguages: ["eng"]`).
+    REQUIRE(fx.call("settings.set", {{"patch", {{"ocr", {{"enabledLanguages", {"eng"}}}}}}})
+                .contains("result"));
+    const json rec_p1_disabled_base = fx.run_job(
+        "ocrProject.recognizeArea", {{"sessionId", sid}, {"pageId", p1_id}, {"areaId", "a_ru"}});
+    REQUIRE(rec_p1_disabled_base.contains("result"));
+    REQUIRE_FALSE(rec_p1_disabled_base["result"].contains("languageIssue"));
+    CHECK(rec_p1_disabled_base["result"]["recognition"].value("detectedLang", "") == "ru");
+
+    REQUIRE(fx.call("settings.set", {{"patch", {{"ocr", {{"enabledLanguages", {"rus", "eng"}}}}}}})
+                .contains("result"));
+
+    // Clear recognitions and verify v3 save/reopen + `generateFb2` on-the-fly Auto recognition
+    // with `defaultTrainedFontIds = ["pf_ru2", "pf_en"]` and `defaultLanguage == ""`.
+    proj = applied_ru2["result"]["project"];
+    proj["pages"][0]["areas"][0]["recognition"] = nullptr;
+    proj["pages"][2]["areas"][0]["recognition"] = nullptr;
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", proj}})
+                .contains("result"));
+
+    const fs::path v3_zip = work.path() / "auto-sub-v3.fb2ocr";
+    REQUIRE(fx.run_job("ocrProject.save",
+                       {{"sessionId", sid}, {"path", platform::utf8_from_path(v3_zip)}})
+                .contains("result"));
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+
+    const json reopened =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v3_zip)}});
+    REQUIRE(reopened.contains("result"));
+    const std::string sid2 = reopened["result"].value("sessionId", "");
+    CHECK(reopened["result"]["project"].value("defaultLanguage", "") == "");
+    CHECK(reopened["result"]["project"]["defaultTrainedFontIds"] ==
+          json::array({"pf_ru2", "pf_en"}));
+
+    const json gen_auto = fx.run_job("ocrProject.generateFb2", {{"sessionId", sid2}});
+    REQUIRE(gen_auto.contains("result"));
+    CHECK(gen_auto["result"]["summary"].value("areasRecognizedOnFly", 0) == 2);
+
+    // T105: Direct `OcrInteractiveWorker` (`--interactive-pages`) test exercising `T095`'s
+    // `is_regular_file` filter & enabled-pack fallback for missing and directory `autoDefaultFonts`
+    // entries (bypassing `ocr_project_handlers.cpp`'s pre-filter).
+    {
+        const fs::path worker_scratch = work.path() / "t105_worker_scratch";
+        fs::create_directories(worker_scratch / "pages");
+        const fs::path dir_as_font = work.path() / "not_a_file_dir";
+        fs::create_directories(dir_as_font);
+        const std::string p1_img_entry =
+            reopened["result"]["project"]["pages"][0].value("imageEntry", "");
+        const fs::path src_p1_png =
+            fx.data.path() / "ocr-editor" / sid2 / platform::path_from_utf8(p1_img_entry);
+        REQUIRE(fs::is_regular_file(src_p1_png));
+        fs::copy_file(src_p1_png, worker_scratch / "pages" / "p1.png",
+                      fs::copy_options::overwrite_existing);
+
+        pdf_import::ReaderOcrOptions w_opts;
+        w_opts.enabled = true;
+        w_opts.dirs = {custom_ocr_dir, fs::path(MFBE_RESOURCES_SOURCE_DIR) / "ocr"};
+        w_opts.languages = {"eng"};  // `rus` is installed but disabled
+
+        ocr_project::OcrInteractiveWorker worker(fs::path{}, worker_scratch, fs::path{}, w_opts);
+        REQUIRE(worker.start().opened);
+
+        const auto make_req = [&](const std::string& bad_path, const json& enabled_langs) {
+            return json{
+                {"op", "recognize-area"},
+                {"imageEntry", "pages/p1.png"},
+                {"dpi", 300},
+                {"transform",
+                 {{"rotationCw", 0},
+                  {"skewDeg", 0.0},
+                  {"crop", {{"left", 0.0}, {"top", 0.0}, {"right", 0.0}, {"bottom", 0.0}}}}},
+                {"cleanup",
+                 {{"backgroundNorm", false},
+                  {"despeckle", false},
+                  {"brightness", 0},
+                  {"contrast", 0},
+                  {"invert", false},
+                  {"adaptiveBinarize", false},
+                  {"binarizeThreshold", 0},
+                  {"strokeWeight", 0}}},
+                {"rect", {{"x", 0.03}, {"y", 0.03}, {"w", 0.94}, {"h", 0.94}}},
+                {"ignoredMasks", json::array()},
+                {"language", "auto"},
+                {"enabledLanguages", enabled_langs},
+                {"autoDefaultFonts",
+                 json::array({{{"id", "pf_bad"}, {"path", bad_path}, {"baseLang", "rus"}}})}};
+        };
+
+        const std::string missing_path =
+            platform::utf8_from_path(work.path() / "missing.traineddata");
+        const std::string dir_path = platform::utf8_from_path(dir_as_font);
+
+        // 1. With `rus` disabled, missing and directory `autoDefaultFonts` entries are ignored ->
+        //    OSD reports `languageIssue { kind: "disabled", source: "auto", code: "rus" }`
+        //    (FR-016).
+        for (const std::string& bad_path : {missing_path, dir_path}) {
+            const json reply = worker.request(make_req(bad_path, json::array({"eng"})));
+            REQUIRE(reply.value("ok", false));
+            REQUIRE(reply.contains("languageIssue"));
+            CHECK(reply["languageIssue"].value("kind", "") == "disabled");
+            CHECK(reply["languageIssue"].value("source", "") == "auto");
+            CHECK(reply["languageIssue"].value("code", "") == "rus");
+        }
+
+        // 2. With `rus` enabled, missing and directory `autoDefaultFonts` entries fall back cleanly
+        //    to enabled `rus` and report `usedPack == "rus"` (never stale `"project:pf_bad"`).
+        w_opts.languages = {"rus", "eng"};
+        worker.set_ocr_config(w_opts);
+        for (const std::string& bad_path : {missing_path, dir_path}) {
+            const json reply = worker.request(make_req(bad_path, json::array({"rus", "eng"})));
+            REQUIRE(reply.value("ok", false));
+            REQUIRE_FALSE(reply.contains("languageIssue"));
+            CHECK(reply.value("usedPack", "") == "rus");
+            CHECK(reply.value("usedBaseLang", "") == "rus");
+            CHECK(reply.value("detectedLang", "") == "ru");
+        }
+
+        worker.stop();
+    }
+
+    fx.call("ocrProject.close", {{"sessionId", sid2}});
+}
+
+TEST_CASE("defaultTrainedFontIds normalization, XML/JSON legacy migration, and clearing edge cases",
+          "[ocr][training][project][027]") {
+    auto make_font = [](const std::string& id, const std::string& base, bool has_model) {
+        ocr_project::OcrProjectTrainedFont f;
+        f.id = id;
+        f.name = id;
+        f.base_language = base;
+        f.has_model = has_model;
+        if (has_model) {
+            f.model_entry = "fonts/" + id + ".traineddata";
+            f.iteration = 1;
+        }
+        return f;
+    };
+
+    // 1. Legacy XML with only `default-font-id` migrates cleanly into `default_trained_font_ids`.
+    const std::string legacy_xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<fb2ocr-project version="3" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="legacy.pdf">
+  <pages/>
+  <trained-fonts default-font-id="  pf_ru  ">
+    <font id="pf_ru" name="Ru" base-language="rus" model-entry="fonts/pf_ru.traineddata" has-model="true" iteration="1"/>
+  </trained-fonts>
+</fb2ocr-project>)";
+    auto parsed_legacy = ocr_project::parse_project_xml(legacy_xml);
+    REQUIRE(parsed_legacy.ok);
+    ocr_project::normalize_project(parsed_legacy.project);
+    CHECK(parsed_legacy.project.default_trained_font_id == "pf_ru");
+    CHECK(parsed_legacy.project.default_trained_font_ids == std::vector<std::string>{"pf_ru"});
+
+    // 2. Explicit empty `default-font-ids=""` in XML MUST NOT resurrect stale `default-font-id`.
+    const std::string cleared_xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<fb2ocr-project version="3" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="cleared.pdf">
+  <pages/>
+  <trained-fonts default-font-id="pf_ru" default-font-ids="">
+    <font id="pf_ru" name="Ru" base-language="rus" model-entry="fonts/pf_ru.traineddata" has-model="true" iteration="1"/>
+  </trained-fonts>
+</fb2ocr-project>)";
+    auto parsed_cleared = ocr_project::parse_project_xml(cleared_xml);
+    REQUIRE(parsed_cleared.ok);
+    ocr_project::normalize_project(parsed_cleared.project);
+    CHECK(parsed_cleared.project.default_trained_font_id.empty());
+    CHECK(parsed_cleared.project.default_trained_font_ids.empty());
+
+    // 3. Explicit empty JSON `defaultTrainedFontIds: []` clears defaults even if stale
+    //    `defaultTrainedFontId` is still present, and explicit subset drops removed legacy ID.
+    ocr_project::OcrProjectDocument base_doc;
+    base_doc.trained_fonts = {make_font("pf_ru", "rus", true), make_font("pf_en", "eng", true)};
+    json j_cleared = ocr_project::to_json(base_doc);
+    j_cleared["defaultTrainedFontId"] = "pf_ru";
+    j_cleared["defaultTrainedFontIds"] = json::array();
+    ocr_project::OcrProjectDocument from_j_cleared = ocr_project::project_from_json(j_cleared);
+    ocr_project::normalize_project(from_j_cleared);
+    CHECK(from_j_cleared.default_trained_font_id.empty());
+    CHECK(from_j_cleared.default_trained_font_ids.empty());
+
+    json j_subset = ocr_project::to_json(base_doc);
+    j_subset["defaultTrainedFontId"] = "pf_ru";
+    j_subset["defaultTrainedFontIds"] = json::array({" pf_en "});
+    ocr_project::OcrProjectDocument from_j_subset = ocr_project::project_from_json(j_subset);
+    ocr_project::normalize_project(from_j_subset);
+    CHECK(from_j_subset.default_trained_font_ids == std::vector<std::string>{"pf_en"});
+    CHECK(from_j_subset.default_trained_font_id == "pf_en");
+
+    // 4. `normalize_project` trims whitespace, prunes missing/untrained fonts, and deduplicates
+    //    same-base-language defaults while preserving distinct base languages.
+    ocr_project::OcrProjectDocument dirty_doc;
+    dirty_doc.trained_fonts = {
+        make_font("pf_ru1", "rus", true),
+        make_font("pf_ru2", "rus", true),
+        make_font("pf_untrained", "deu", false),
+        make_font("pf_en1", "eng", true),
+    };
+    dirty_doc.default_trained_font_id = "  pf_ru1 ";
+    dirty_doc.default_trained_font_ids = {" pf_missing ", "pf_untrained", " pf_ru1 ",
+                                          "pf_ru2",       "pf_en1",       "pf_en1"};
+    ocr_project::normalize_project(dirty_doc);
+    CHECK(dirty_doc.default_trained_font_ids == std::vector<std::string>{"pf_ru1", "pf_en1"});
+    CHECK(dirty_doc.default_trained_font_id == "pf_ru1");
 }

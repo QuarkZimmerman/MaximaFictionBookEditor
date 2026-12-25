@@ -1301,6 +1301,20 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                     }
                 }
             }
+            if (req.contains("autoDefaultFonts") && req["autoDefaultFonts"].is_array()) {
+                for (const auto& item : req["autoDefaultFonts"]) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    InteractiveProjectFontSpec spec;
+                    spec.id = item.value("id", std::string{});
+                    spec.path = item.value("path", std::string{});
+                    spec.base_lang = item.value("baseLang", std::string{});
+                    if (!spec.id.empty() && !spec.path.empty()) {
+                        rec_opts.auto_default_fonts.push_back(std::move(spec));
+                    }
+                }
+            }
             rec_opts.user_words_file = req.value("userWordsFile", std::string{});
             rec_opts.ignore_detected_script_mismatch =
                 req.value("ignoreDetectedScriptMismatch", false);

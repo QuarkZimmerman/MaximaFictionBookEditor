@@ -182,6 +182,9 @@ struct OcrProjectDocument {
     std::string description_xml;
     std::vector<OcrProjectTrainedFont> trained_fonts;
     std::string default_trained_font_id;
+    // Per-base-language default trained fonts (at most one per base_language) substituted into
+    // `Auto` recognition without dropping other enabled languages.
+    std::vector<std::string> default_trained_font_ids;
     std::string default_language;
     OcrProjectAccuracyConfig accuracy{};
 };

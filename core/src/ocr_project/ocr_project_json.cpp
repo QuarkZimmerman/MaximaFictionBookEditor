@@ -810,6 +810,7 @@ json to_json(const OcrProjectDocument& doc) {
                 {"descriptionXml", doc.description_xml},
                 {"trainedFonts", std::move(trained_fonts)},
                 {"defaultTrainedFontId", doc.default_trained_font_id},
+                {"defaultTrainedFontIds", doc.default_trained_font_ids},
                 {"defaultLanguage", doc.default_language},
                 {"accuracy", to_json(doc.accuracy)}};
 }
@@ -856,6 +857,25 @@ OcrProjectDocument project_from_json(const json& j) {
         }
     }
     doc.default_trained_font_id = trim_copy(j.value("defaultTrainedFontId", std::string{}));
+    if (j.contains("defaultTrainedFontIds") && j["defaultTrainedFontIds"].is_array()) {
+        for (const auto& item : j["defaultTrainedFontIds"]) {
+            if (item.is_string()) {
+                const std::string fid = trim_copy(item.get<std::string>());
+                if (!fid.empty()) {
+                    doc.default_trained_font_ids.push_back(fid);
+                }
+            }
+        }
+        // Treat an explicitly supplied `defaultTrainedFontIds` array as authoritative so clearing
+        // or updating it does not get resurrected by a stale legacy `defaultTrainedFontId`.
+        if (!doc.default_trained_font_id.empty() &&
+            std::find(doc.default_trained_font_ids.begin(), doc.default_trained_font_ids.end(),
+                      doc.default_trained_font_id) == doc.default_trained_font_ids.end()) {
+            doc.default_trained_font_id.clear();
+        }
+    } else if (!doc.default_trained_font_id.empty()) {
+        doc.default_trained_font_ids.push_back(doc.default_trained_font_id);
+    }
     doc.default_language = trim_copy(j.value("defaultLanguage", std::string{}));
     if (j.contains("accuracy") && j["accuracy"].is_object()) {
         doc.accuracy = project_accuracy_from_json(j["accuracy"]);
@@ -1161,9 +1181,46 @@ void normalize_project(OcrProjectDocument& doc) {
                                 : -1.0;
         }
     }
-    if (!doc.default_trained_font_id.empty() &&
-        !fonts_with_models.contains(doc.default_trained_font_id)) {
-        doc.default_trained_font_id.clear();
+    // Normalize per-base-language default trained fonts: keep only existing fonts with trained
+    // models and at most one default font per base_language, syncing legacy
+    // default_trained_font_id.
+    {
+        doc.default_trained_font_id = trim_copy(doc.default_trained_font_id);
+        std::vector<std::string> merged;
+        merged.reserve(doc.default_trained_font_ids.size() + 1);
+        for (const auto& raw_id : doc.default_trained_font_ids) {
+            const std::string fid = trim_copy(raw_id);
+            if (!fid.empty()) {
+                merged.push_back(fid);
+            }
+        }
+        // Seed from legacy `default_trained_font_id` only when `default_trained_font_ids` is empty
+        // so direct callers/legacy XML keep migrating cleanly without resurrecting removed IDs.
+        if (merged.empty() && !doc.default_trained_font_id.empty()) {
+            merged.push_back(doc.default_trained_font_id);
+        }
+        std::vector<std::string> normalized_ids;
+        std::set<std::string> seen_ids;
+        std::set<std::string> seen_bases;
+        for (const auto& fid : merged) {
+            if (!fonts_with_models.contains(fid) || !seen_ids.insert(fid).second) {
+                continue;
+            }
+            const auto bit = font_base_by_id.find(fid);
+            const std::string base = bit != font_base_by_id.end() ? bit->second : std::string{};
+            if (!base.empty() && !seen_bases.insert(base).second) {
+                continue;
+            }
+            normalized_ids.push_back(fid);
+        }
+        doc.default_trained_font_ids = std::move(normalized_ids);
+        if (doc.default_trained_font_ids.empty()) {
+            doc.default_trained_font_id.clear();
+        } else if (std::find(doc.default_trained_font_ids.begin(),
+                             doc.default_trained_font_ids.end(),
+                             doc.default_trained_font_id) == doc.default_trained_font_ids.end()) {
+            doc.default_trained_font_id = doc.default_trained_font_ids.front();
+        }
     }
     auto normalize_lang_spec = [&](std::string_view raw,
                                    const std::string& empty_fallback) -> std::string {

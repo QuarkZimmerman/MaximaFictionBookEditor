@@ -33,13 +33,17 @@ function findReaderBinary(): string {
   throw new Error(`mfbe-pdf-reader binary not found (tried ${candidates.join(', ')})`);
 }
 
-function synthesizeTrainableEng(outPath: string): void {
+function synthesizeTrainablePack(code: string, outPath: string): void {
   const reader = findReaderBinary();
-  const baseEng = path.join(BUNDLED_OCR, 'eng.traineddata');
-  execFileSync(reader, ['--test-make-trainable-model', baseEng, '--out', outPath], {
+  const basePack = path.join(BUNDLED_OCR, `${code}.traineddata`);
+  execFileSync(reader, ['--test-make-trainable-model', basePack, '--out', outPath], {
     stdio: 'pipe',
     timeout: 30_000,
   });
+}
+
+function synthesizeTrainableEng(outPath: string): void {
+  synthesizeTrainablePack('eng', outPath);
 }
 
 // Builds a minimal uncompressed ZIP archive (STORE) holding project.xml + pages/p1.png for testing
@@ -627,6 +631,125 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(page.locator('[data-testid^="ocr-verify-lang-"]').first()).toHaveValue(
         'rus+eng',
       );
+    } finally {
+      await core
+        .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })
+        .catch(() => {});
+      await core.rpc('ocr.list').catch(() => {});
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Trains Russian + English fonts in one click on a mixed area, omits Up/Down, keeps Project Default unchecked, and isolates a second area', async ({
+    core,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-027-multifont-'));
+    try {
+      const customOcrDir = path.join(tmp, 'ocr');
+      mkdirSync(customOcrDir, { recursive: true });
+      synthesizeTrainablePack('rus', path.join(customOcrDir, 'rus.traineddata'));
+      synthesizeTrainablePack('eng', path.join(customOcrDir, 'eng.traineddata'));
+
+      await core.rpc('settings.set', {
+        patch: { ocr: { folder: customOcrDir, enabledLanguages: ['rus', 'eng'] } },
+      });
+      await core.openApp(page);
+
+      // Load `heading-ru-roman-i.png` (2 lines: Cyrillic heading + Latin Roman numeral I).
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newOcrProject').click();
+      const addDialog = page.getByTestId('ocr-add-pages-dialog');
+      await expect(addDialog).toBeVisible({ timeout: 20_000 });
+      await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('heading-ru-roman-i.png')] });
+      await page.getByTestId('ocr-add-pages-choose-files').click();
+      await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
+      await page.getByTestId('ocr-add-pages-confirm').click();
+      await expect(addDialog).toBeHidden({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
+      await waitForPageImageLoaded(page);
+
+      // Draw Area #1 (both lines) and set explicit `rus`, then draw Area #2 (top heading only).
+      await drawTextArea(page, 0.02, 0.02, 0.98, 0.98);
+      await page.getByTestId('ocr-tb-tool-select').click();
+      await page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first().click();
+      await page.getByTestId('ocr-tb-area-lang').selectOption('rus');
+
+      await drawTextArea(page, 0.04, 0.04, 0.96, 0.45);
+
+      // Select Area #1 and open per-area Train Font… from its Verification Pane card.
+      const trainButtons = page.locator('[data-testid^="ocr-verify-train-"]');
+      await expect(trainButtons).toHaveCount(2, { timeout: 15_000 });
+      await trainButtons.first().click();
+
+      const dlg = page.getByTestId('ocr-font-training-dialog');
+      await expect(dlg).toBeVisible({ timeout: 15_000 });
+      const lineInputs = page.locator('[data-testid^="ocr-training-line-input-"]');
+      await expect(lineInputs).toHaveCount(2, { timeout: 20_000 });
+
+      // Useless Up / Down buttons must not be rendered.
+      await expect(page.locator('[data-testid^="ocr-training-line-up-"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid^="ocr-training-line-down-"]')).toHaveCount(0);
+
+      // Transcribe line 1 as Cyrillic and line 2 as Latin `I` -> live cross-script banner appears.
+      await lineInputs.nth(0).fill('ШЛЕЗВИГ-ГОЛЬШТЕЙН');
+      await lineInputs.nth(1).fill('I');
+      await expect(page.getByTestId('ocr-training-banner-add-lang')).toBeVisible({
+        timeout: 10_000,
+      });
+
+      // Click Start Training -> prompt offers "Train Both Fonts" -> creates both new fonts ->
+      // runs both passes back-to-back into multi-font Before/After Review!
+      await page.getByTestId('ocr-training-start-btn').click();
+      const crossPrompt = page.getByTestId('ocr-training-cross-script-prompt');
+      await expect(crossPrompt).toBeVisible({ timeout: 10_000 });
+      await crossPrompt.getByRole('button', { name: /Train Both/i }).click();
+
+      const createConfirm = page.getByTestId('ocr-training-create-confirm-dialog');
+      await expect(createConfirm).toBeVisible({ timeout: 10_000 });
+      await createConfirm.getByRole('button', { name: /Yes/i }).click();
+
+      await expect(page.getByTestId('ocr-font-training-review')).toBeVisible({ timeout: 90_000 });
+      await expect(page.locator('[data-testid^="ocr-training-review-card-"]')).toHaveCount(2);
+      // Area-focus mode keeps Project Default UNCHECKED by default (A2), while Apply-to-Area is checked.
+      await expect(page.getByTestId('ocr-training-review-set-default')).not.toBeChecked();
+      await expect(page.getByTestId('ocr-training-combine-area-checkbox')).toBeChecked();
+      // Keep & Apply applies both trained fonts to Area #1.
+      const cardCheckboxes = page.locator('[data-testid^="ocr-training-review-include-"]');
+      for (let i = 0; i < (await cardCheckboxes.count()); i += 1) {
+        if (!(await cardCheckboxes.nth(i).isChecked())) {
+          await cardCheckboxes.nth(i).check();
+        }
+      }
+      await page.getByTestId('ocr-training-review-apply').click();
+      await expect(dlg).toBeHidden({ timeout: 15_000 });
+
+      const area1Lang = page.locator('[data-testid^="ocr-verify-lang-"]').first();
+      await expect(area1Lang).toHaveValue(/^project:pf_[^+]+\+project:pf_[^+]+$/);
+
+      // Verify via Project Trained Fonts manager that BOTH applied fonts persisted their 1
+      // confirmed training line in Core (proving multi-font Keep & Apply syncs samples atomically).
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-manageTrainedFonts').click();
+      const mgr = page.getByTestId('ocr-trained-fonts-dialog');
+      await expect(mgr).toBeVisible({ timeout: 15_000 });
+      const fontRows = page.locator('[data-testid^="ocr-trained-font-row-"]');
+      await expect(fontRows).toHaveCount(2, { timeout: 10_000 });
+      await expect(fontRows.nth(0)).toContainText('1 confirmed line');
+      await expect(fontRows.nth(1)).toContainText('1 confirmed line');
+      await page.getByTestId('ocr-trained-fonts-close').click();
+      await expect(mgr).toBeHidden({ timeout: 10_000 });
+
+      // Open Train Font… on Area #2 (only the top heading line) -> strict area-focus isolation:
+      // Area #1's lines (2 lines including "I") MUST NOT leak into Area #2's dialog!
+      await trainButtons.nth(1).click();
+      await expect(dlg).toBeVisible({ timeout: 15_000 });
+      await expect(lineInputs).toHaveCount(1, { timeout: 20_000 });
+      await expect(lineInputs.first()).not.toHaveValue('I');
+      await page.getByTestId('ocr-training-close-btn').click();
+      await expect(dlg).toBeHidden({ timeout: 10_000 });
     } finally {
       await core
         .rpc('settings.set', { patch: { ocr: { folder: '', enabledLanguages: ['eng', 'rus'] } } })

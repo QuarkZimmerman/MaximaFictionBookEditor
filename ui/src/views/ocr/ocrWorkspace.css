@@ -2725,3 +2725,66 @@
   padding-top: 4px;
   border-top: 1px solid var(--mfbe-color-border);
 }
+
+/* ------------------------------------------------------------------------ */
+/* Feature 027 (Multi-Font Training & Area Isolation)                       */
+/* ------------------------------------------------------------------------ */
+
+.mfbe-ocr-training-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mfbe-ocr-training-target-row {
+  align-items: center;
+}
+
+.mfbe-ocr-training-warning-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mfbe-ocr-training-route-chip {
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.14));
+  color: var(--mfbe-color-fg);
+  border: 1px solid var(--mfbe-color-accent);
+  font-weight: 600;
+}
+
+.mfbe-ocr-training-pass-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.14));
+  border: 1px solid var(--mfbe-color-accent);
+  color: var(--mfbe-color-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mfbe-ocr-training-review-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mfbe-ocr-training-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 4px;
+  background: var(--mfbe-color-chrome-bg);
+}
+
+.mfbe-ocr-training-review-card-head {
+  font-weight: 600;
+  color: var(--mfbe-color-fg);
+}

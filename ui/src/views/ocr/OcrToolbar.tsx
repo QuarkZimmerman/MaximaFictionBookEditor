@@ -58,8 +58,13 @@ export function OcrToolbar() {
   const recognizableAreas = hasRecognizableOcrAreas(ocrState);
   const pageCleanupActive = hasActiveOcrCleanup(page?.cleanup);
   const projectDefaultSpec = resolveProjectDefaultLanguageSpec(ocrState.project);
+  const hasExplicitDefaultLang = Boolean(ocrState.project.defaultLanguage?.trim());
   const projectDefaultLabel = projectDefaultSpec
-    ? formatLanguageSpecDisplay(ocrState.project, projectDefaultSpec).label
+    ? hasExplicitDefaultLang
+      ? formatLanguageSpecDisplay(ocrState.project, projectDefaultSpec).label
+      : t('ocrTraining.area.languageAutoDefaultFont', {
+          name: formatLanguageSpecDisplay(ocrState.project, projectDefaultSpec).label,
+        })
     : t('ocrEditor.area.languageAuto');
 
   const clearTip = anyAreas

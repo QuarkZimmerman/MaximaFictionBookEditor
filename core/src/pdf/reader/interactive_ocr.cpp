@@ -26,6 +26,7 @@
 #include <string_view>
 #include <tesseract/baseapi.h>
 #include <tesseract/publictypes.h>
+#include <unordered_set>
 
 namespace mfbe::pdf_reader {
 namespace {
@@ -955,20 +956,58 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         return res;
     }
 
-    // Auto mode: intersect enabled languages with installed packs.
-    if (staged.empty()) {
-        res.error_code = "ocrNoLanguages";
-        res.error_message = "No OCR language packs are installed";
-        return res;
+    // Auto mode: intersect enabled languages with installed packs, substituting any per-base
+    // project default trained font in place of its base language so other enabled languages remain
+    // active for script detection and scoring.
+    struct AutoCandidate {
+        std::string base_lang;
+        std::string report_pack;
+        std::string font_path;
+    };
+    std::unordered_map<std::string, InteractiveProjectFontSpec> auto_default_by_base;
+    for (const auto& pf : opts.auto_default_fonts) {
+        std::error_code ec;
+        if (!pf.id.empty() && !pf.path.empty() && !pf.base_lang.empty() &&
+            std::filesystem::is_regular_file(platform::path_from_utf8(pf.path), ec)) {
+            auto_default_by_base.emplace(pf.base_lang, pf);
+        }
     }
-    std::vector<std::string> candidates;
+
+    std::vector<std::string> base_candidates;
     for (const std::string& lang : enabled_list) {
         if (is_in_list(staged, lang)) {
-            candidates.push_back(lang);
+            base_candidates.push_back(lang);
+        }
+    }
+    if (base_candidates.empty()) {
+        base_candidates = staged;
+    }
+
+    std::vector<AutoCandidate> candidates;
+    std::unordered_set<std::string> placed_bases;
+    for (const std::string& lang : base_candidates) {
+        if (!placed_bases.insert(lang).second) {
+            continue;
+        }
+        if (const auto it = auto_default_by_base.find(lang); it != auto_default_by_base.end()) {
+            candidates.push_back(AutoCandidate{lang, "project:" + it->second.id, it->second.path});
+        } else {
+            candidates.push_back(AutoCandidate{lang, lang, {}});
+        }
+    }
+    // Embedded default project fonts (verified present on disk above) remain usable even on
+    // machines where their base pack is currently disabled or uninstalled.
+    for (const auto& pf : opts.auto_default_fonts) {
+        const auto it = auto_default_by_base.find(pf.base_lang);
+        if (it != auto_default_by_base.end() && it->second.id == pf.id &&
+            placed_bases.insert(pf.base_lang).second) {
+            candidates.push_back(AutoCandidate{pf.base_lang, "project:" + pf.id, pf.path});
         }
     }
     if (candidates.empty()) {
-        candidates = staged;
+        res.error_code = "ocrNoLanguages";
+        res.error_message = "No OCR language packs are installed";
+        return res;
     }
 
     // Run OSD script detection before single-candidate shortcut so Auto mode catches pages whose
@@ -986,9 +1025,9 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     }
 
     if (!osd_script.empty() && osd_script != "other") {
-        std::vector<std::string> script_matches;
+        std::vector<AutoCandidate> script_matches;
         for (const auto& c : candidates) {
-            if (ocr::language_info_for_code(c).script == osd_script) {
+            if (ocr::language_info_for_code(c.base_lang).script == osd_script) {
                 script_matches.push_back(c);
             }
         }
@@ -997,7 +1036,7 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         } else if (!opts.ignore_detected_script_mismatch) {
             std::vector<std::string> disabled_matches;
             for (const auto& p : staged) {
-                if (!is_in_list(candidates, p) &&
+                if (!placed_bases.contains(p) &&
                     ocr::language_info_for_code(p).script == osd_script) {
                     disabled_matches.push_back(p);
                 }
@@ -1018,19 +1057,44 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         }
     }
 
+    struct ResolvedAutoCandidate {
+        std::string tess_code;
+        std::string report_pack;
+    };
+    auto resolve_candidate_tess = [&](const AutoCandidate& c) -> ResolvedAutoCandidate {
+        if (!c.font_path.empty()) {
+            const std::string staged_code = stage_project_font(c.font_path);
+            if (!staged_code.empty()) {
+                return ResolvedAutoCandidate{staged_code, c.report_pack};
+            }
+            // Fall back to base pack only when both installed and enabled (FR-016), reporting the
+            // actual base pack instead of a stale `"project:<id>"` token.
+            if (is_in_list(staged, c.base_lang) &&
+                (enabled_list.empty() || is_in_list(enabled_list, c.base_lang))) {
+                return ResolvedAutoCandidate{c.base_lang, c.base_lang};
+            }
+            return ResolvedAutoCandidate{};
+        }
+        return ResolvedAutoCandidate{c.base_lang, c.report_pack};
+    };
+
     if (candidates.size() == 1) {
-        auto* api = get_or_create_api(candidates.front(), opts.user_words_file);
+        const AutoCandidate& only = candidates.front();
+        const auto resolved_cand = resolve_candidate_tess(only);
+        auto* api = resolved_cand.tess_code.empty()
+                        ? nullptr
+                        : get_or_create_api(resolved_cand.tess_code, opts.user_words_file);
         if (api == nullptr) {
             res.error_code = "ocrInitFailed";
-            res.error_message = "Failed to initialize Tesseract for " + candidates.front();
+            res.error_message = "Failed to initialize Tesseract for " + only.report_pack;
             return res;
         }
         AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
         res.ok = true;
         res.text = std::move(pass.text);
-        res.detected_lang = ocr::language_info_for_code(candidates.front()).fb2_lang;
-        res.used_pack = candidates.front();
-        res.used_base_lang = candidates.front();
+        res.detected_lang = ocr::language_info_for_code(only.base_lang).fb2_lang;
+        res.used_pack = resolved_cand.report_pack;
+        res.used_base_lang = only.base_lang;
         res.mean_conf = pass.mean_conf;
         res.uncertain_words = std::move(pass.uncertain_words);
         return res;
@@ -1038,22 +1102,28 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
 
     // Auto mode across multiple enabled packs: probe candidate packs and pick the highest scorer.
     AreaPassOutput best_pass;
-    std::string best_pack = candidates.front();
+    AutoCandidate best_cand = candidates.front();
+    std::string best_report_pack = best_cand.report_pack;
     OcrCandidateScore best_score;
     bool have_best = false;
 
-    for (const std::string& cand : candidates) {
-        auto* api = get_or_create_api(cand, opts.user_words_file);
+    for (const AutoCandidate& cand : candidates) {
+        const auto resolved_cand = resolve_candidate_tess(cand);
+        if (resolved_cand.tess_code.empty()) {
+            continue;
+        }
+        auto* api = get_or_create_api(resolved_cand.tess_code, opts.user_words_file);
         if (api == nullptr) {
             continue;
         }
         AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
-        const auto ev = evaluate_ocr_candidate(pass.text, cand, pass.mean_conf, pass.plain_ratio,
-                                               pass.word_count);
+        const auto ev = evaluate_ocr_candidate(pass.text, cand.base_lang, pass.mean_conf,
+                                               pass.plain_ratio, pass.word_count);
         if (!have_best || ev.total_score > best_score.total_score) {
             have_best = true;
             best_score = ev;
-            best_pack = cand;
+            best_cand = cand;
+            best_report_pack = resolved_cand.report_pack;
             best_pass = std::move(pass);
         }
         // Fast exit when a pack yields very crisp high-confidence matching text.
@@ -1071,9 +1141,9 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
 
     res.ok = true;
     res.text = std::move(best_pass.text);
-    res.detected_lang = ocr::language_info_for_code(best_pack).fb2_lang;
-    res.used_pack = best_pack;
-    res.used_base_lang = best_pack;
+    res.detected_lang = ocr::language_info_for_code(best_cand.base_lang).fb2_lang;
+    res.used_pack = best_report_pack;
+    res.used_base_lang = best_cand.base_lang;
     res.mean_conf = best_pass.mean_conf;
     res.uncertain_words = std::move(best_pass.uncertain_words);
     return res;

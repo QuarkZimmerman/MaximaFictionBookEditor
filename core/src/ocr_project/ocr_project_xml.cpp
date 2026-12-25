@@ -207,6 +207,17 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
             out += " default-font-id=\"" +
                    xml::escape_attribute(sanitize_xml10(doc.default_trained_font_id)) + "\"";
         }
+        if (!doc.default_trained_font_ids.empty()) {
+            std::string joined_ids;
+            for (std::size_t i = 0; i < doc.default_trained_font_ids.size(); ++i) {
+                if (i > 0) {
+                    joined_ids.push_back(',');
+                }
+                joined_ids += doc.default_trained_font_ids[i];
+            }
+            out +=
+                " default-font-ids=\"" + xml::escape_attribute(sanitize_xml10(joined_ids)) + "\"";
+        }
         out += ">\n";
         for (const auto& font : doc.trained_fonts) {
             out += "    <font id=\"" + xml::escape_attribute(sanitize_xml10(font.id)) +
@@ -494,7 +505,40 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
         } else if (name_eq(child->name, "description-xml")) {
             doc.description_xml = node_text_content(child);
         } else if (name_eq(child->name, "trained-fonts")) {
-            doc.default_trained_font_id = get_attr_str(child, "default-font-id");
+            auto trim_id = [](std::string s) {
+                std::size_t a = 0;
+                std::size_t b = s.size();
+                while (a < b && std::isspace(static_cast<unsigned char>(s[a])) != 0)
+                    ++a;
+                while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1])) != 0)
+                    --b;
+                return s.substr(a, b - a);
+            };
+            doc.default_trained_font_id = trim_id(get_attr_str(child, "default-font-id"));
+            const auto raw_ids_opt = get_attr(child, "default-font-ids");
+            if (raw_ids_opt.has_value()) {
+                const std::string& raw_ids = *raw_ids_opt;
+                std::size_t pos = 0;
+                while (pos <= raw_ids.size()) {
+                    const std::size_t comma = raw_ids.find(',', pos);
+                    std::string part =
+                        trim_id(comma == std::string::npos ? raw_ids.substr(pos)
+                                                           : raw_ids.substr(pos, comma - pos));
+                    if (!part.empty()) {
+                        doc.default_trained_font_ids.push_back(std::move(part));
+                    }
+                    if (comma == std::string::npos) {
+                        break;
+                    }
+                    pos = comma + 1;
+                }
+                if (!doc.default_trained_font_id.empty() &&
+                    std::find(doc.default_trained_font_ids.begin(),
+                              doc.default_trained_font_ids.end(),
+                              doc.default_trained_font_id) == doc.default_trained_font_ids.end()) {
+                    doc.default_trained_font_id.clear();
+                }
+            }
             for (xmlNodePtr fn = child->children; fn != nullptr; fn = fn->next) {
                 if (fn->type != XML_ELEMENT_NODE || !name_eq(fn->name, "font")) {
                     continue;

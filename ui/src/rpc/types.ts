@@ -2881,7 +2881,14 @@ export interface RpcMethods {
     result: { lines: OcrTrainingSampleLine[] };
   };
   'ocrProject.validateTraining': {
-    params: { sessionId: string; fontId: string; startFrom: 'base' | 'previous' };
+    params: {
+      sessionId: string;
+      fontId: string;
+      startFrom: 'base' | 'previous';
+      allowDraft?: boolean;
+      baseLanguage?: string;
+      samples?: OcrTrainingSampleLine[];
+    };
     result: MaybeJob<OcrValidateTrainingResult>;
   };
   'ocrProject.trainFont': {
@@ -2891,6 +2898,7 @@ export interface RpcMethods {
       startFrom: 'base' | 'previous';
       preset: OcrTrainingPreset;
       allowSmallDataset?: boolean;
+      samples?: OcrTrainingSampleLine[];
     };
     result: MaybeJob<OcrTrainFontResult>;
   };
@@ -3187,6 +3195,7 @@ export interface OcrProjectDocument {
   descriptionXml: string;
   trainedFonts?: OcrProjectTrainedFont[];
   defaultTrainedFontId?: string;
+  defaultTrainedFontIds?: string[];
   defaultLanguage?: string;
   accuracy?: OcrProjectAccuracyConfig;
 }

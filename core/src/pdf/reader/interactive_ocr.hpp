@@ -41,6 +41,9 @@ struct InteractiveRecognizeOptions {
     std::string project_font_path;
     std::string project_font_base_lang;
     std::vector<InteractiveProjectFontSpec> project_fonts;
+    // Per-base-language project default trained fonts substituted into Auto mode candidates so
+    // enabling a Russian trained default font never drops English or other enabled languages.
+    std::vector<InteractiveProjectFontSpec> auto_default_fonts;
     std::string user_words_file;
     bool ignore_detected_script_mismatch = false;
     std::vector<std::string> enabled_languages;

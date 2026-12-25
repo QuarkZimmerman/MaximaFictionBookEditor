@@ -126,8 +126,10 @@ import {
   combineLanguageTokens,
   formatLanguageSpec,
   generateProjectFontId,
+  getDefaultProjectTrainedFonts,
   isMultiLanguageSpec,
   isValidPackCode,
+  mergeAdditiveTrainingLines,
   MULTI_LANGUAGE_PICKER_VALUE,
   parseLanguageTokens,
   parseProjectFontId,
@@ -537,41 +539,45 @@ interface EditProjectOptions {
   coalesceKey?: string;
 }
 
+const undoReplayQueues = new WeakMap<AppStore, Promise<void>>();
+
 function wireUndoReplay(ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc'>): void {
   const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
-  undoCtrl.setReplayHandler((bumpedPages, fontModelRestore) => {
-    const syncAndBump = () => {
+  undoCtrl.setReplayHandler((bumpedPages, fontModelRestores) => {
+    const runReplay = async () => {
+      if (fontModelRestores && fontModelRestores.length > 0 && ctx.rpc) {
+        const sessionId = ctx.store.getState().ocrState?.sessionId;
+        if (sessionId) {
+          // Restore every scratch `.traineddata` sequentially before pushing updated project
+          // metadata so core never observes `hasModel === true` before all model files are on disk.
+          for (const restore of fontModelRestores) {
+            await ctx.rpc
+              .call('ocrProject.restoreFontModel', {
+                sessionId,
+                fontId: restore.fontId,
+                revisionToken: restore.revisionToken,
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
       if (bumpedPages.length > 0 && ctx.rpc) {
-        void flushAndBumpPages(ctx, bumpedPages).catch(() => undefined);
+        await flushAndBumpPages(ctx, bumpedPages).catch(() => undefined);
       } else {
         if (bumpedPages.length > 0) {
           bumpRenderRevisions(ctx.store, bumpedPages);
         }
-        if (fontModelRestore && ctx.rpc) {
-          void flushSyncState(ctx).catch(() => undefined);
+        if (fontModelRestores && fontModelRestores.length > 0 && ctx.rpc) {
+          await flushSyncState(ctx).catch(() => undefined);
         } else {
           scheduleSyncState(ctx);
         }
       }
     };
 
-    if (fontModelRestore && ctx.rpc) {
-      const sessionId = ctx.store.getState().ocrState?.sessionId;
-      if (sessionId) {
-        // Restore scratch `.traineddata` before pushing updated project metadata so core never
-        // observes a `hasModel === true` project without its matching model file on disk.
-        void ctx.rpc
-          .call('ocrProject.restoreFontModel', {
-            sessionId,
-            fontId: fontModelRestore.fontId,
-            revisionToken: fontModelRestore.revisionToken,
-          })
-          .catch(() => undefined)
-          .then(syncAndBump);
-        return;
-      }
-    }
-    syncAndBump();
+    const prev = undoReplayQueues.get(ctx.store) ?? Promise.resolve();
+    const next = prev.then(runReplay, runReplay);
+    undoReplayQueues.set(ctx.store, next);
   });
 }
 
@@ -3473,22 +3479,37 @@ export function setProjectDefaultLanguage(
   return commitProjectEdit(
     ctx,
     (project) => {
-      const currentSpec = resolveProjectDefaultLanguageSpec(project);
-      if (normalized === currentSpec && (project.defaultLanguage ?? '') === normalized) {
+      const currentExplicit = formatLanguageSpec(parseLanguageTokens(project.defaultLanguage), '');
+      // When staying in pure Auto mode (`defaultLanguage === ''`), preserve per-base default fonts.
+      if (normalized === '' && currentExplicit === '') {
         return null;
       }
-      const singleFontId = parseProjectFontId(normalized);
-      let nextDefaultTrainedFontId = '';
-      if (singleFontId) {
-        const font = (project.trainedFonts ?? []).find((f) => f.id === singleFontId);
-        if (font?.hasModel) {
-          nextDefaultTrainedFontId = singleFontId;
+      if (normalized === currentExplicit && (project.defaultLanguage ?? '') === normalized) {
+        return null;
+      }
+      const tokens = parseLanguageTokens(normalized);
+      const nextDefaultIds: string[] = [];
+      const seenBases = new Set<string>();
+      for (const tok of tokens) {
+        const fid = parseProjectFontId(tok);
+        if (!fid) continue;
+        const font = (project.trainedFonts ?? []).find((f) => f.id === fid);
+        const baseKey = font?.baseLanguage.trim().toLowerCase() ?? '';
+        if (
+          font?.hasModel &&
+          !nextDefaultIds.includes(fid) &&
+          (!baseKey || !seenBases.has(baseKey))
+        ) {
+          if (baseKey) seenBases.add(baseKey);
+          nextDefaultIds.push(fid);
         }
       }
+      const nextDefaultTrainedFontId = nextDefaultIds[0] ?? '';
       return {
         ...project,
         defaultLanguage: normalized,
         defaultTrainedFontId: nextDefaultTrainedFontId,
+        defaultTrainedFontIds: nextDefaultIds,
       };
     },
     { label: ctx.t('ocrTraining.multiLang.projectTitle') },
@@ -3500,7 +3521,9 @@ export async function openProjectLanguagesCommand(ctx: CommandContext): Promise<
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return false;
   await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
-  const initialSpec = resolveProjectDefaultLanguageSpec(ocr.project);
+  // Seed only from explicit `project.defaultLanguage` so projects in Auto mode with per-base
+  // `defaultTrainedFontIds` stay in Auto-detect mode instead of turning into a fixed override.
+  const initialSpec = formatLanguageSpec(parseLanguageTokens(ocr.project.defaultLanguage), '');
   const picked = await showOcrMultiLanguageDialog(ctx.dialogs, {
     ctx,
     mode: 'project',
@@ -5192,25 +5215,52 @@ export function setProjectDefaultTrainedFont(
     (project) => {
       const nextId = fontId ?? '';
       const currentId = project.defaultTrainedFontId ?? '';
+      const currentIds = getDefaultProjectTrainedFonts(project).map((f) => f.id);
       const currentDefLang = project.defaultLanguage ?? '';
       if (nextId) {
         const font = (project.trainedFonts ?? []).find((f) => f.id === nextId);
         if (!font || !font.hasModel) return null;
-        // Preserve secondary languages when upgrading an existing multi-language project default
-        // (e.g., `rus+eng` or `project:pf_old+eng` -> `project:<fontId>+eng`); otherwise clear
-        // single-language `defaultLanguage` so `defaultTrainedFontId` takes effect cleanly.
-        const nextDefLang = isMultiLanguageSpec(currentDefLang)
+        // Maintain one default trained font per base language so designating a Russian font
+        // preserves an English default font and leaves Auto's other enabled languages active.
+        const nextIds: string[] = [];
+        let placed = false;
+        for (const existingId of currentIds) {
+          if (existingId === nextId) {
+            if (!placed) {
+              nextIds.push(nextId);
+              placed = true;
+            }
+            continue;
+          }
+          const existingFont = (project.trainedFonts ?? []).find((f) => f.id === existingId);
+          if (existingFont && existingFont.baseLanguage === font.baseLanguage) {
+            if (!placed) {
+              nextIds.push(nextId);
+              placed = true;
+            }
+          } else {
+            nextIds.push(existingId);
+          }
+        }
+        if (!placed) nextIds.push(nextId);
+        // Only modify `defaultLanguage` when the project already has an explicit language override;
+        // when empty, keep it empty so Auto stays active across all enabled Settings languages.
+        const nextDefLang = currentDefLang
           ? combineLanguageTokens(currentDefLang, projectFontLanguageCode(nextId), project)
           : '';
-        if (nextId === currentId && nextDefLang === currentDefLang) return null;
+        const sameIds =
+          nextIds.length === currentIds.length && nextIds.every((id, i) => id === currentIds[i]);
+        if (nextId === currentId && sameIds && nextDefLang === currentDefLang) return null;
         return {
           ...project,
           defaultTrainedFontId: nextId,
+          defaultTrainedFontIds: nextIds,
           defaultLanguage: nextDefLang,
         };
       }
       const targetClearId = clearFontId || currentId;
       const prevFont = (project.trainedFonts ?? []).find((f) => f.id === targetClearId);
+      const nextIds = targetClearId ? currentIds.filter((id) => id !== targetClearId) : [];
       const nextDefLang =
         targetClearId && isMultiLanguageSpec(currentDefLang)
           ? replaceProjectFontTokenInSpec(
@@ -5222,11 +5272,17 @@ export function setProjectDefaultTrainedFont(
           : targetClearId && currentDefLang === projectFontLanguageCode(targetClearId)
             ? ''
             : currentDefLang;
-      const nextDefaultId = !targetClearId || currentId === targetClearId ? '' : currentId;
-      if (nextDefaultId === currentId && nextDefLang === currentDefLang) return null;
+      const nextDefaultId =
+        targetClearId && currentId !== targetClearId && nextIds.includes(currentId)
+          ? currentId
+          : (nextIds[0] ?? '');
+      const sameIds =
+        nextIds.length === currentIds.length && nextIds.every((id, i) => id === currentIds[i]);
+      if (nextDefaultId === currentId && sameIds && nextDefLang === currentDefLang) return null;
       return {
         ...project,
         defaultTrainedFontId: nextDefaultId,
+        defaultTrainedFontIds: nextIds,
         defaultLanguage: nextDefLang,
       };
     },
@@ -5274,12 +5330,20 @@ export function deleteProjectTrainedFont(
       const nextDefaultLanguage = parseLanguageTokens(project.defaultLanguage).includes(targetRef)
         ? replaceProjectFontTokenInSpec(project.defaultLanguage, fontId, target.baseLanguage, '')
         : (project.defaultLanguage ?? '');
+      const nextDefaultIds = getDefaultProjectTrainedFonts(project)
+        .map((f) => f.id)
+        .filter((id) => id !== fontId);
       return {
         ...project,
         pages,
         trainedFonts: fonts.filter((f) => f.id !== fontId),
         defaultTrainedFontId:
-          project.defaultTrainedFontId === fontId ? '' : (project.defaultTrainedFontId ?? ''),
+          project.defaultTrainedFontId &&
+          project.defaultTrainedFontId !== fontId &&
+          nextDefaultIds.includes(project.defaultTrainedFontId)
+            ? project.defaultTrainedFontId
+            : (nextDefaultIds[0] ?? ''),
+        defaultTrainedFontIds: nextDefaultIds,
         defaultLanguage: nextDefaultLanguage,
       };
     },
@@ -5341,71 +5405,176 @@ export function updateProjectFontSamples(
   );
 }
 
+export interface ApplyTrainedFontBatchItem {
+  fontId: string;
+  candidateId: string;
+  trainedSamples?: readonly OcrTrainingSampleLine[];
+}
+
+export interface ApplyTrainedFontBatchResult {
+  appliedFontIds: string[];
+  error?: unknown;
+}
+
 /**
- * Applies an accepted font-training candidate via `ocrProject.applyTrainedFont` and records an
- * in-session Undo/Redo step backed by `ocrProject.restoreFontModel` (`FR-008`).
+ * Applies one or more accepted font-training candidates atomically: flushes pending `syncState`
+ * before each RPC, merges each font's trained sample lines, applies any optional area language
+ * update, syncs the final state to Core, and records a single Undo/Redo entry carrying every
+ * font's scratch revision pair (`FR-008`, RC-6).
+ */
+export async function applyTrainedFontBatch(
+  ctx: CommandContext,
+  params: {
+    items: readonly ApplyTrainedFontBatchItem[];
+    setAsDefault?: boolean;
+    areaLanguageUpdate?: { pageId: string; areaId: string; language: string };
+  },
+): Promise<ApplyTrainedFontBatchResult> {
+  const rpc = ctx.rpc;
+  const initialOcr = ctx.store.getState().ocrState;
+  if (!rpc || !initialOcr || params.items.length === 0) {
+    return { appliedFontIds: [] };
+  }
+
+  wireUndoReplay(ctx);
+  await flushSyncState(ctx);
+  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
+  const before = undoCtrl.capture();
+  if (!before) return { appliedFontIds: [] };
+
+  const sessionId = initialOcr.sessionId;
+  const appliedFontIds: string[] = [];
+  const revisionPairs: Array<{
+    fontId: string;
+    beforeRevisionToken?: string | null;
+    afterRevisionToken?: string | null;
+  }> = [];
+  let latestProject = ctx.store.getState().ocrState?.project ?? initialOcr.project;
+  let caughtError: unknown = undefined;
+
+  const commitStoreSnapshot = (proj: OcrProjectDocument, syncedToCore: boolean) => {
+    actions.updateOcrState(ctx.store, (prev) => ({
+      ...prev,
+      project: proj,
+      sourceFileName: proj.sourceFileName,
+      modified: true,
+      aiReferencedAreas: pruneOcrAiAreaRefs(proj, prev.aiReferencedAreas),
+    }));
+    if (syncedToCore) {
+      const ch = syncChannelFor(ctx.store);
+      if (ch.timer !== null) {
+        clearTimeout(ch.timer);
+        ch.timer = null;
+      }
+      ch.lastSyncedSessionId = sessionId;
+      ch.lastSyncedProject = proj;
+    }
+  };
+
+  for (let i = 0; i < params.items.length; i += 1) {
+    const item = params.items[i]!;
+    const beforeFont = (latestProject.trainedFonts ?? []).find((f) => f.id === item.fontId);
+    try {
+      const res = await rpc.call('ocrProject.applyTrainedFont', {
+        sessionId,
+        fontId: item.fontId,
+        candidateId: item.candidateId,
+        ...(params.setAsDefault ? { setAsDefault: true } : {}),
+      });
+      appliedFontIds.push(item.fontId);
+      const beforeToken =
+        res.previousRevisionToken !== undefined && res.previousRevisionToken !== null
+          ? res.previousRevisionToken
+          : !beforeFont?.hasModel
+            ? '__none__'
+            : null;
+      const afterToken = res.currentRevisionToken ?? null;
+      if (beforeToken || afterToken) {
+        revisionPairs.push({
+          fontId: item.fontId,
+          beforeRevisionToken: beforeToken,
+          afterRevisionToken: afterToken,
+        });
+      }
+      latestProject = res.project;
+      const hasSamplesToMerge = Boolean(item.trainedSamples && item.trainedSamples.length > 0);
+      if (hasSamplesToMerge) {
+        const samplesToMerge = item.trainedSamples!;
+        const byId = new Map(samplesToMerge.map((line) => [line.id, line]));
+        latestProject = {
+          ...latestProject,
+          trainedFonts: (latestProject.trainedFonts ?? []).map((f) => {
+            if (f.id !== item.fontId) return f;
+            const existingIds = new Set(f.samples.map((line) => line.id));
+            const updatedExisting = f.samples.map((line) => byId.get(line.id) ?? line);
+            const unseen = samplesToMerge.filter((line) => !existingIds.has(line.id));
+            return { ...f, samples: mergeAdditiveTrainingLines(updatedExisting, unseen).merged };
+          }),
+        };
+      }
+      commitStoreSnapshot(latestProject, !hasSamplesToMerge);
+      // Flush merged samples to Core before applying the next candidate so Core's snapshot keeps
+      // every earlier font's samples intact.
+      if (hasSamplesToMerge && i < params.items.length - 1) {
+        await flushSyncState(ctx);
+      }
+    } catch (error) {
+      caughtError = error;
+      break;
+    }
+  }
+
+  if (appliedFontIds.length > 0) {
+    if (!caughtError && params.areaLanguageUpdate) {
+      const { pageId, areaId, language } = params.areaLanguageUpdate;
+      const normalized = formatLanguageSpec(parseLanguageTokens(language), 'auto');
+      let areaChanged = false;
+      const nextPages = latestProject.pages.map((page) => {
+        if (page.id !== pageId) return page;
+        const nextAreas = page.areas.map((area) => {
+          if (area.id !== areaId || (area.type !== 'text' && area.type !== 'notes')) return area;
+          if (area.language === normalized) return area;
+          areaChanged = true;
+          return { ...area, language: normalized };
+        });
+        return areaChanged ? { ...page, areas: nextAreas } : page;
+      });
+      if (areaChanged) {
+        latestProject = { ...latestProject, pages: nextPages };
+        commitStoreSnapshot(latestProject, false);
+      }
+    }
+    await flushSyncState(ctx).catch(() => undefined);
+    const after = undoCtrl.capture();
+    if (after) {
+      undoCtrl.record(
+        ctx.t('ocrTraining.trainer.reviewApplyButton'),
+        before,
+        after,
+        [],
+        undefined,
+        revisionPairs.length > 0 ? revisionPairs : undefined,
+      );
+    }
+  }
+
+  return caughtError !== undefined ? { appliedFontIds, error: caughtError } : { appliedFontIds };
+}
+
+/**
+ * Applies a single accepted font-training candidate via `ocrProject.applyTrainedFont` and records
+ * an in-session Undo/Redo step backed by `ocrProject.restoreFontModel` (`FR-008`).
  */
 export async function applyTrainedFontIteration(
   ctx: CommandContext,
   params: { fontId: string; candidateId: string; setAsDefault?: boolean },
 ): Promise<boolean> {
-  const rpc = ctx.rpc;
-  const ocr = ctx.store.getState().ocrState;
-  if (!rpc || !ocr) return false;
-
-  wireUndoReplay(ctx);
-  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
-  const before = undoCtrl.capture();
-  if (!before) return false;
-
-  const beforeFont = (ocr.project.trainedFonts ?? []).find((f) => f.id === params.fontId);
-  const res = await rpc.call('ocrProject.applyTrainedFont', {
-    sessionId: ocr.sessionId,
-    fontId: params.fontId,
-    candidateId: params.candidateId,
-    ...(params.setAsDefault ? { setAsDefault: true } : {}),
+  const outcome = await applyTrainedFontBatch(ctx, {
+    items: [{ fontId: params.fontId, candidateId: params.candidateId }],
+    setAsDefault: params.setAsDefault,
   });
-
-  actions.updateOcrState(ctx.store, (prev) => ({
-    ...prev,
-    project: res.project,
-    sourceFileName: res.project.sourceFileName,
-    modified: true,
-    aiReferencedAreas: pruneOcrAiAreaRefs(res.project, prev.aiReferencedAreas),
-  }));
-
-  // Core just generated `res.project`, so mark the sync channel up to date to avoid a redundant echo.
-  const ch = syncChannelFor(ctx.store);
-  ch.lastSyncedSessionId = ocr.sessionId;
-  ch.lastSyncedProject = res.project;
-
-  const after = undoCtrl.capture();
-  if (after) {
-    const beforeToken =
-      res.previousRevisionToken !== undefined && res.previousRevisionToken !== null
-        ? res.previousRevisionToken
-        : !beforeFont?.hasModel
-          ? '__none__'
-          : null;
-    const afterToken = res.currentRevisionToken ?? null;
-    const revisionPair =
-      beforeToken || afterToken
-        ? {
-            fontId: params.fontId,
-            beforeRevisionToken: beforeToken,
-            afterRevisionToken: afterToken,
-          }
-        : undefined;
-    undoCtrl.record(
-      ctx.t('ocrTraining.trainer.reviewApplyButton'),
-      before,
-      after,
-      [],
-      undefined,
-      revisionPair,
-    );
-  }
-  return true;
+  if (outcome.error !== undefined) throw outcome.error;
+  return outcome.appliedFontIds.length > 0;
 }
 
 /**
@@ -5555,6 +5724,7 @@ export function createOcrFontTrainingWorkspaceActions(
     updateFontSamples: (fontId, updater, opts) =>
       updateProjectFontSamples(ctx, fontId, updater, opts),
     applyTrainedFont: (params) => applyTrainedFontIteration(ctx, params),
+    applyTrainedFontBatch: (params) => applyTrainedFontBatch(ctx, params),
     setAreaLanguage: (pageId, areaId, language) => setAreaLanguage(ctx, pageId, areaId, language),
     exportFont: (font) => exportProjectTrainedFont(ctx, font),
     installFont: (font) => promptAndInstallProjectTrainedFont(ctx, font),
