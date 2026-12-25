@@ -60,7 +60,7 @@ export function BodyView({ editable = true }: BodyViewProps) {
   }, [controller, nbspChar]);
 
   useEffect(() => {
-    controller.setTranslate((key, vars) => t(key, vars));
+    controller.setTranslate((key, vars) => (vars ? t(key, vars) : t(key)));
   }, [controller, t]);
 
   useEffect(() => {

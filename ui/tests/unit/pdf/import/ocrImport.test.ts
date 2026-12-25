@@ -100,7 +100,7 @@ describe('OCR refusal reason formatting', () => {
   it('localizes ocrNoLanguages, ocrLanguageDisabled, ocrLanguageMissing, and ocrUnreadable', async () => {
     const i18n = await initI18n({ language: 'en', mode: 'test', react: false });
     const ctx = {
-      t: (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts),
+      t: (key: string, opts?: Record<string, unknown>) => (opts ? i18n.t(key, opts) : i18n.t(key)),
     } as unknown as CommandContext;
 
     const noLang = new RpcError(RpcErrorCode.pdfImportFailed, '', {

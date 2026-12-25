@@ -43,6 +43,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url)).replace(/\\/g, '/
 const aiRawFolders = [`${repoRoot}docs/scripting/`, `${repoRoot}scripts/`];
 const aiPackages = [
   '@modelcontextprotocol/',
+  '@opentelemetry/',
   'zod/',
   'eventsource/',
   'eventsource-parser/',
