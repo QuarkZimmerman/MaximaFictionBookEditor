@@ -277,9 +277,9 @@ test.describe('Feature 027 US3 - Language pack prompts, importPack, and Settings
       await baseLangInput.fill('cat');
       await page.getByTestId('ocr-training-base-lang-option-cat').click();
       await page.getByTestId('ocr-training-validate-btn').click();
-      const createConfirm = page.getByTestId('ocr-training-create-confirm-dialog');
-      await expect(createConfirm).toBeVisible({ timeout: 10_000 });
-      await createConfirm.getByRole('button', { name: /Yes/i }).click();
+      // Draft validation (`allowDraft: true`) checks base pack trainability directly without
+      // prompting to create an empty font first.
+      await expect(page.getByTestId('ocr-training-create-confirm-dialog')).toHaveCount(0);
       await expect(prompt).toBeVisible({ timeout: 15_000 });
       await expect(prompt).toHaveAttribute('data-mode', 'notTrainable');
       await expect(prompt).toHaveAttribute('data-code', 'cat');
