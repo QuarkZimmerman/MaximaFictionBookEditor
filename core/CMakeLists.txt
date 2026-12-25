@@ -136,7 +136,7 @@ endif()
 target_link_libraries(mfbe_core PRIVATE PkgConfig::POPPLER PkgConfig::LCMS2 Freetype::Freetype)
 
 if(WIN32)
-  target_link_libraries(mfbe_core PRIVATE ws2_32 shell32 ole32 bcrypt)
+  target_link_libraries(mfbe_core PRIVATE ws2_32 shell32 ole32 bcrypt winmm)
 elseif(APPLE)
   find_package(OpenSSL REQUIRED)
   target_link_libraries(mfbe_core PRIVATE "-framework CoreFoundation" OpenSSL::Crypto)

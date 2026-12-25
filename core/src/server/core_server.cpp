@@ -178,6 +178,7 @@ Services::Services(CoreServerOptions opts, platform::Dirs dirs_, fs::path resour
 }
 
 Services::~Services() {
+    about_audio.stop();
     // The validator hook must not outlive the catalogue owner.
     genres::install_genre_validator(nullptr);
 }

@@ -840,7 +840,20 @@ def collect_data(problems: list[str]) -> list[Component]:
         "installed as share/mfbe/resources/ocr/ with LICENSE.txt",
         group="aggregate",
     )
-    components = [schema, en_us, ru_ru, uk_ua, fbe, ca_bundle, noto, dejavu, whatwg, ocr_packs]
+    audio_dir = REPO / "resources" / "audio"
+    audio_sha = read_commit(audio_dir / "NOTICE.txt", r"SHA-256:\s*([0-9a-f]{64})")
+    about_audio = component(
+        'About dialog audio track ("Zog nit keyn mol")',
+        f"SHA-256 {audio_sha}",
+        "public-domain",
+        audio_dir / "NOTICE.txt",
+        "read at run time by the OS built-in audio player when Help > About is open (aggregate, GPLv3 section 5); "
+        "installed as share/mfbe/resources/audio/ with NOTICE.txt",
+        group="aggregate",
+    )
+    if not (audio_dir / "about.mp3").is_file():
+        about_audio.problems.append("resources/audio/about.mp3 missing")
+    components = [schema, en_us, ru_ru, uk_ua, fbe, ca_bundle, noto, dejavu, whatwg, ocr_packs, about_audio]
 
     # Every README row with a licence must be covered by one of the components above (substring
     # match on the licence cell - keep the keys distinct: "MPL-2.0" is the CA bundle, "MPL-1.1"
@@ -849,6 +862,7 @@ def collect_data(problems: list[str]) -> list[Component]:
         "BSD 2-clause": schema, "SCOWL": en_us, "BSD-style": ru_ru, "MPL-1.1": uk_ua,
         "MPL-2.0": ca_bundle, "GPL-3.0-only (original editor)": fbe, "project licence": fbe,
         "OFL-1.1": noto, "Bitstream-Vera": dejavu, "Apache-2.0": ocr_packs,
+        "public-domain": about_audio,
     }
     for path_cell, licence_cell in rows:
         if licence_cell in ("-", ""):

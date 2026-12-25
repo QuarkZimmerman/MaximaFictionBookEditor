@@ -398,6 +398,7 @@ describe('OcrFontTrainingDialog (T028)', () => {
     // Validate confirms creating the new project font automatically (with forked lines)
     await user.click(screen.getByTestId('ocr-training-validate-btn'));
     await waitFor(() => expect(forkCalls).toHaveLength(1));
+    expect(dialogs.shown[0]?.text).toContain('Project font "Italic Titles" (for Russian (rus))');
     expect(screen.getByTestId('ocr-training-line-ln_forked_1')).toBeInTheDocument();
 
     // Extract lines from the completely unrecognized area
@@ -2646,6 +2647,9 @@ describe('Multi-font training, area-focus isolation, and per-base Auto defaults 
     // 3. Click Start Training -> prompts "Train Both Fonts" -> creates both fonts -> runs 2 passes!
     fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
     await waitFor(() => expect(screen.getByTestId('ocr-font-training-review')).toBeInTheDocument());
+    expect(dialogs.shown[1]?.text).toContain('New project fonts do not exist yet:');
+    expect(dialogs.shown[1]?.text).toContain('"Russian Font 1" (Russian (rus))');
+    expect(dialogs.shown[1]?.text).toContain('"English Font 1" (English (eng))');
     expect(trainCalls).toHaveLength(2);
     expect(trainCalls[0]?.samples?.map((s) => s.id)).toEqual(['ln_mix_ru']);
     expect(trainCalls[1]?.samples?.map((s) => s.id)).toEqual(['ln_mix_en']);
@@ -4087,5 +4091,364 @@ describe('Multi-font training, area-focus isolation, and per-base Auto defaults 
     expect(enAfterRecrop?.samples[0]?.rect.x).toBeCloseTo(0.15, 3);
     expect(enAfterRecrop?.samples[0]?.manualCrop).toBe(true);
     unmountF3();
+  });
+
+  it('reuses existing Russian Font 1 on Area #2 after Area #1 sets Auto default and clearly identifies only English Font 1 as new in the create confirmation dialog', async () => {
+    const trainCalls: Array<{ fontId: string; startFrom?: string }> = [];
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.extractTrainingLines': (params: unknown) => {
+        const p = params as { targets?: Array<{ areaId: string }> };
+        const areaId = p.targets?.[0]?.areaId ?? '';
+        if (areaId === 'a1') {
+          return {
+            lines: [
+              {
+                ...makeSampleLine('ln_a1_ru', 'Глава первая', 'pending'),
+                areaId: 'a1',
+                imageEntry: 'fonts/pf_a1/lines/ln_a1_ru.png',
+              },
+            ],
+          };
+        }
+        return {
+          lines: [
+            {
+              ...makeSampleLine('ln_a2_ru', 'ШЛЕЗВИГ-ГОЛЬШТЕЙН', 'pending'),
+              areaId: 'a2',
+              imageEntry: 'fonts/pf_a2/lines/ln_a2_ru.png',
+            },
+            {
+              ...makeSampleLine('ln_a2_en', 'Т', 'pending'),
+              areaId: 'a2',
+              imageEntry: 'fonts/pf_a2/lines/ln_a2_en.png',
+            },
+          ],
+        };
+      },
+      'ocrProject.validateTraining': (params: unknown) => {
+        const p = params as { fontId: string; samples?: OcrTrainingSampleLine[] };
+        const liveFonts = ctx.store.getState().ocrState?.project.trainedFonts ?? [];
+        const base = liveFonts.find((f) => f.id === p.fontId)?.baseLanguage ?? 'eng';
+        const cnt = p.samples?.length ?? 1;
+        return {
+          ok: true,
+          baseStatus: 'trainable',
+          baseLanguage: base,
+          confirmedCount: cnt,
+          usableConfirmedCount: cnt,
+          skippedConfirmedCount: 0,
+          trainCount: cnt,
+          evalCount: 0,
+          unsupportedChars: [],
+          unsupportedLines: [],
+        };
+      },
+      'ocrProject.trainFont': (params: unknown) => {
+        const p = params as {
+          fontId: string;
+          startFrom?: string;
+          samples?: OcrTrainingSampleLine[];
+        };
+        trainCalls.push({ fontId: p.fontId, startFrom: p.startFrom });
+        return {
+          fontId: p.fontId,
+          candidateId: `cand_${trainCalls.length}`,
+          baselineCer: 25.0,
+          trainedCer: 2.0,
+          stepsRun: 20,
+          trainLines: p.samples?.length ?? 1,
+          evalLines: 0,
+          stoppedEarly: false,
+          degraded: false,
+          evalSamples: [],
+        };
+      },
+      'ocrProject.applyTrainedFont': (params: unknown) => {
+        const p = params as { fontId: string; candidateId: string; setAsDefault?: boolean };
+        const cur = ctx.store.getState().ocrState!.project;
+        const nextFonts = (cur.trainedFonts ?? []).map((f) =>
+          f.id === p.fontId
+            ? {
+                ...f,
+                hasModel: true,
+                modelEntry: `fonts/${f.id}.traineddata`,
+                iteration: f.iteration + 1,
+              }
+            : f,
+        );
+        const nextDefaultIds = p.setAsDefault
+          ? [...new Set([...(cur.defaultTrainedFontIds ?? []), p.fontId])]
+          : (cur.defaultTrainedFontIds ?? []);
+        return {
+          project: {
+            ...cur,
+            trainedFonts: nextFonts,
+            defaultTrainedFontId: p.setAsDefault ? p.fontId : (cur.defaultTrainedFontId ?? ''),
+            defaultTrainedFontIds: nextDefaultIds,
+          },
+          previousRevisionToken: '__none__',
+          currentRevisionToken: `rev_${trainCalls.length}`,
+        };
+      },
+    });
+
+    // Dialog answers: Area #1 create Russian Font 1 -> 'yes'; Area #2 create English Font 1 -> 'yes'.
+    const dialogs = fakeDialogs(['yes', 'yes']);
+    const ctx = await makeContext({ rpc: rpc.client, dialogs });
+    actions.setSettings(ctx.store, defaultSettings());
+    applyOcrCatalogReport(ctx.store, makeCatalogReport());
+
+    const project = makeProject([
+      makePage('p1', [
+        {
+          id: 'a1',
+          type: 'text',
+          rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.3 },
+          order: 1,
+          language: 'auto',
+          sectionTitle: false,
+          applyPageCleanup: false,
+          recognition: {
+            text: 'Глава первая',
+            source: 'ocr',
+            detectedLang: 'ru',
+            userEdited: false,
+            stale: false,
+            uncertainWords: [],
+          },
+        },
+        {
+          id: 'a2',
+          type: 'text',
+          rect: { x: 0.1, y: 0.5, w: 0.8, h: 0.3 },
+          order: 2,
+          language: 'auto',
+          sectionTitle: false,
+          applyPageCleanup: false,
+          recognition: {
+            text: 'ШЛЕЗВИГ-ГОЛЬШТЕЙН\nТ',
+            source: 'ocr',
+            detectedLang: 'ru',
+            userEdited: false,
+            stale: false,
+            uncertainWords: [],
+          },
+        },
+      ]),
+    ]);
+    attachOcrSession(ctx.store, project, 'a1');
+
+    // Step 1: Area #1 creates Russian Font 1 and sets it as Project Default for Auto areas.
+    let closedA1 = false;
+    const { unmount: unmountA1 } = render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        initialPageId="p1"
+        initialAreaId="a1"
+        mode="area"
+        onClose={() => {
+          closedA1 = true;
+        }}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-line-input-ln_a1_ru')).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId('ocr-training-line-confirm-ln_a1_ru'));
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() => expect(screen.getByTestId('ocr-font-training-review')).toBeInTheDocument());
+    expect(dialogs.shown).toHaveLength(1);
+    expect(dialogs.shown[0]!.text).toContain('Russian Font 1');
+    expect(dialogs.shown[0]!.text).toContain('Russian (rus)');
+    fireEvent.click(screen.getByTestId('ocr-training-review-set-default'));
+    fireEvent.click(screen.getByTestId('ocr-training-review-apply'));
+    await waitFor(() => expect(closedA1).toBe(true));
+    unmountA1();
+
+    const ruFontId = ctx.store.getState().ocrState!.project.trainedFonts![0]!.id;
+
+    // Step 2: Area #2 opens with Russian Font 1 auto-selected as EXISTING (no draft pill), user
+    // fixes `Т` -> `I`, confirms both lines, adds English (`English Font 1` draft), and trains.
+    const { unmount: unmountA2 } = render(
+      <OcrFontTrainingDialog
+        ctx={ctx}
+        workspace={createOcrFontTrainingWorkspaceActions(ctx)}
+        initialPageId="p1"
+        initialAreaId="a2"
+        mode="area"
+        onClose={() => undefined}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-line-input-ln_a2_en')).toBeInTheDocument(),
+    );
+    expect((screen.getByTestId('ocr-training-font-input') as HTMLInputElement).value).toBe(
+      'Russian Font 1',
+    );
+    expect(screen.queryByTestId('ocr-training-draft-badge')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ocr-training-line-confirm-ln_a2_ru'));
+    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_a2_en'), {
+      target: { value: 'I' },
+    });
+    fireEvent.click(screen.getByTestId('ocr-training-add-lang-btn'));
+    expect((screen.getByTestId('ocr-training-font-input-1') as HTMLInputElement).value).toBe(
+      'English Font 1',
+    );
+    expect(screen.getByTestId('ocr-training-draft-badge-1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() => expect(screen.getByTestId('ocr-font-training-review')).toBeInTheDocument());
+
+    // Confirmation dialog explicitly states Russian Font 1 is an EXISTING font to update and ONLY
+    // English Font 1 (English (eng)) does not exist yet.
+    expect(dialogs.shown).toHaveLength(2);
+    const secondPrompt = dialogs.shown[1]!.text;
+    expect(secondPrompt).toContain('Existing project font(s) to update: "Russian Font 1"');
+    expect(secondPrompt).toContain(
+      'New project font "English Font 1" (for English (eng)) does not exist yet',
+    );
+
+    const finalFonts = ctx.store.getState().ocrState!.project.trainedFonts ?? [];
+    expect(finalFonts.map((f) => f.name)).toEqual(['Russian Font 1', 'English Font 1']);
+    expect(trainCalls).toHaveLength(3);
+    expect(trainCalls[1]).toEqual({ fontId: ruFontId, startFrom: 'previous' });
+    expect(trainCalls[2]?.startFrom).toBe('base');
+    unmountA2();
+
+    // Step 3: Existing Russian Font 1 + 2 new draft fonts (English + Greek) exercises the
+    // multi-draft + existing confirmation wording (`confirmCreateMultiFontsWithExistingText`).
+    const multiDialogs = fakeDialogs(['yes']);
+    const multiRpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.extractTrainingLines': {
+        lines: [
+          {
+            ...makeSampleLine('ln_m_ru', 'Глава', 'pending'),
+            areaId: 'a1',
+            imageEntry: 'fonts/pf_ru_only/lines/ln_m_ru.png',
+          },
+          {
+            ...makeSampleLine('ln_m_en', 'Title', 'pending'),
+            areaId: 'a1',
+            imageEntry: 'fonts/pf_ru_only/lines/ln_m_en.png',
+          },
+          {
+            ...makeSampleLine('ln_m_el', 'Αλφα', 'pending'),
+            areaId: 'a1',
+            imageEntry: 'fonts/pf_ru_only/lines/ln_m_el.png',
+          },
+        ],
+      },
+      'ocrProject.validateTraining': (params: unknown) => {
+        const p = params as { fontId: string; samples?: OcrTrainingSampleLine[] };
+        const liveFonts = multiCtx.store.getState().ocrState?.project.trainedFonts ?? [];
+        const base = liveFonts.find((f) => f.id === p.fontId)?.baseLanguage ?? 'eng';
+        const cnt = p.samples?.length ?? 1;
+        return {
+          ok: true,
+          baseStatus: 'trainable',
+          baseLanguage: base,
+          confirmedCount: cnt,
+          usableConfirmedCount: cnt,
+          skippedConfirmedCount: 0,
+          trainCount: cnt,
+          evalCount: 0,
+          unsupportedChars: [],
+          unsupportedLines: [],
+        };
+      },
+      'ocrProject.trainFont': (params: unknown) => {
+        const p = params as { fontId: string; samples?: OcrTrainingSampleLine[] };
+        return {
+          fontId: p.fontId,
+          candidateId: `cand_multi_${p.fontId}`,
+          baselineCer: 20.0,
+          trainedCer: 2.0,
+          stepsRun: 10,
+          trainLines: p.samples?.length ?? 1,
+          evalLines: 0,
+          stoppedEarly: false,
+          degraded: false,
+          evalSamples: [],
+        };
+      },
+    });
+    const multiCtx = await makeContext({ rpc: multiRpc.client, dialogs: multiDialogs });
+    actions.setSettings(multiCtx.store, defaultSettings());
+    const baseReport = makeCatalogReport();
+    applyOcrCatalogReport(multiCtx.store, {
+      ...baseReport,
+      packs: [
+        ...baseReport.packs,
+        {
+          code: 'ell',
+          fb2Lang: 'el',
+          script: 'greek',
+          layer: 'user',
+          path: '/user/ocr/ell.traineddata',
+          sizeBytes: 12 * 1024 * 1024,
+          overridesBundled: false,
+          bundled: false,
+          modelPrecision: 'best',
+          trainable: true,
+        },
+      ],
+    });
+    const multiProj = makeProject([
+      makePage('p1', [
+        {
+          id: 'a1',
+          type: 'text',
+          rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.3 },
+          order: 1,
+          language: 'project:pf_ru_only+eng+ell',
+          sectionTitle: false,
+          applyPageCleanup: false,
+          recognition: null,
+        },
+      ]),
+    ]);
+    multiProj.trainedFonts = [
+      {
+        id: 'pf_ru_only',
+        name: 'Russian Font 1',
+        baseLanguage: 'rus',
+        modelEntry: 'fonts/pf_ru_only.traineddata',
+        hasModel: true,
+        iteration: 1,
+        baselineCer: 15,
+        trainedCer: 3,
+        samples: [],
+        history: [],
+      },
+    ];
+    attachOcrSession(multiCtx.store, multiProj, 'a1');
+    const { unmount: unmountMulti } = render(
+      <OcrFontTrainingDialog
+        ctx={multiCtx}
+        workspace={createOcrFontTrainingWorkspaceActions(multiCtx)}
+        initialPageId="p1"
+        initialAreaId="a1"
+        mode="area"
+        onClose={() => undefined}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ocr-training-line-input-ln_m_el')).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId('ocr-training-confirm-all-btn'));
+    fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
+    await waitFor(() => expect(screen.getByTestId('ocr-font-training-review')).toBeInTheDocument());
+    expect(multiDialogs.shown).toHaveLength(1);
+    expect(multiDialogs.shown[0]!.text).toContain(
+      'Existing project font(s) to update: "Russian Font 1" (Russian (rus)).',
+    );
+    expect(multiDialogs.shown[0]!.text).toContain('New project fonts do not exist yet:');
+    expect(multiDialogs.shown[0]!.text).toContain('"English Font 1" (English (eng))');
+    expect(multiDialogs.shown[0]!.text).toContain('Greek (ell)');
+    unmountMulti();
   });
 });

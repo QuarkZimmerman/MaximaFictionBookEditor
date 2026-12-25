@@ -46,6 +46,8 @@ Upstream sources:
 | `dictionaries/SOURCES.txt` | written for this project | - | update SHA, sizes and checksums on refresh |
 | `ocr/eng.traineddata`, `rus.traineddata`, `ukr.traineddata`, `deu.traineddata`, `fra.traineddata`, `spa.traineddata`, `ita.traineddata`, `por.traineddata`, `pol.traineddata`, `bel.traineddata`, `osd.traineddata` | Tesseract `tessdata_best` (10 high-accuracy & trainable languages) and `tessdata` (`osd.traineddata`), pinned commits in `ocr/SOURCES.txt` | Apache-2.0 (aggregated runtime OCR data read by `mfbe-pdf-reader`; notice in `ocr/LICENSE.txt`) | download from pinned URLs in `ocr/SOURCES.txt` and verify SHA-256 sums |
 | `ocr/LICENSE.txt`, `ocr/SOURCES.txt` | Apache-2.0 text from `tesseract-ocr/tessdata_best` and pinned provenance list | - | same |
+| `audio/about.mp3` | Audio track extracted from <https://www.youtube.com/watch?v=N81FRn_PYe0> ("Zog nit keyn mol", transcoded to mono 22.05 kHz 32 kbps MP3); played by the OS built-in audio player when Help > About is open | public-domain (aggregated runtime audio data; notice in `audio/NOTICE.txt`) | transcode with `ffmpeg -vn -ac 1 -ar 22050 -c:a libmp3lame -b:a 32k` and update SHA-256 in `audio/NOTICE.txt` |
+| `audio/NOTICE.txt` | provenance and public-domain notice for `audio/about.mp3` | - | update SHA-256 if `audio/about.mp3` changes |
 | `tools/import_genres.py`, `tools/import_symbols.py`, `tools/import_icons.py` | written for this project (Python 3, ImageMagick 7) | project licence | - |
 | `CMakeLists.txt` | project | project licence | installs this directory (`README.md`, `CMakeLists.txt` and the provenance files excluded; `certs/` excluded on Windows and macOS) |
 

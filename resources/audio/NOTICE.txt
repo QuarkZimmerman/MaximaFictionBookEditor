@@ -1,0 +1,13 @@
+About dialog audio track ("Zog nit keyn mol")
+=============================================
+
+File:        resources/audio/about.mp3
+Title:       "Zog nit keyn mol" (Yiddish Resistance Song)
+Source:      https://www.youtube.com/watch?v=N81FRn_PYe0 (audio stream only)
+Format:      MP3, mono, 22050 Hz, 32 kbps (528659 bytes)
+SHA-256:     4fc859c5da687a06fcd35c869fbff0897466ea1df87b2e299973ad1e68a38e8f
+Licence:     public-domain
+
+This audio track is shipped as a standalone run-time resource read by the
+operating system's built-in audio player when the Help > About dialog is opened
+(never combined into the program).

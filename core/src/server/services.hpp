@@ -9,6 +9,7 @@
 #include "print/queued_print_service.hpp"
 #include "server/ai_state.hpp"
 
+#include <mfbe/about_audio_player.hpp>
 #include <mfbe/clipboard_provider.hpp>
 #include <mfbe/copy_registry.hpp>
 #include <mfbe/core_server.hpp>
@@ -204,6 +205,8 @@ struct Services {
     std::vector<std::string> open_request_acks;
     // Scaled image previews (US7), shared by every document (keyed by docId + binary id).
     images::PreviewCache previews;
+    // Best-effort OS built-in player for Help > About audio; stopped on close or shutdown.
+    platform::AboutAudioPlayer about_audio;
 
     std::chrono::steady_clock::time_point started_at = std::chrono::steady_clock::now();
     int port = 0;

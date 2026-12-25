@@ -4,6 +4,7 @@
 #include "test_support.hpp"
 #include "ws_test_client.hpp"
 
+#include <mfbe/about_audio_player.hpp>
 #include <mfbe/core_server.hpp>
 #include <mfbe/dialog_provider.hpp>
 #include <mfbe/keyboard_layout_provider.hpp>
@@ -293,6 +294,9 @@ TEST_CASE("server: dialogs are unavailable without a provider; queued answers wi
         CHECK(ws.call("test.beeps")["result"]["count"] == 0);
         CHECK(ws.call("app.beep", json{{"kind", "searchWrap"}})["result"] == json::object());
         CHECK(ws.call("test.beeps")["result"]["count"] == 1);
+        // Under test hooks without an explicit audio hook, About audio is a silent no-op.
+        CHECK(ws.call("app.startAboutAudio")["result"] == json{{"started", false}});
+        CHECK(ws.call("app.stopAboutAudio")["result"] == json::object());
         CHECK(ws.call("test.enqueueRelease",
                       json{{"result", {{"tag", "v0.0.9"}}}})["result"]["queued"] == 1);
         CHECK(ws.call("test.enqueueRelease",
@@ -918,4 +922,47 @@ TEST_CASE("test.holdStartup: the next connection's answers wait out the hold (fe
     CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                                 again)
               .count() < 300);
+}
+
+TEST_CASE("app.startAboutAudio and app.stopAboutAudio: lifecycle and shutdown cleanup",
+          "[rpc][server]") {
+    struct HookGuard {
+        ~HookGuard() { platform::AboutAudioPlayer::set_hook_for_tests(nullptr); }
+    } guard;
+
+    std::vector<std::pair<std::string, std::filesystem::path>> events;
+    platform::AboutAudioPlayer::set_hook_for_tests(
+        [&](const std::string& action, const std::filesystem::path& path) {
+            events.emplace_back(action, path);
+        });
+
+    // Direct player check: missing files fail silently without invoking the hook.
+    {
+        platform::AboutAudioPlayer player;
+        CHECK_FALSE(player.start("/definitely/missing/about.mp3"));
+        CHECK(events.empty());
+    }
+
+    // RPC check: app.startAboutAudio resolves bundled resources/audio/about.mp3, app.stopAboutAudio
+    // stops it, and destroying the server triggers stop() cleanly as well.
+    {
+        ServerFixture f(true);
+        test::WsClient ws;
+        REQUIRE(ws.open(f.port(), f.ws_path()) == 101);
+        const json started = ws.call("app.startAboutAudio");
+        REQUIRE(started.contains("result"));
+        CHECK(started["result"]["started"] == true);
+        REQUIRE(events.size() == 1);
+        CHECK(events[0].first == "start");
+        CHECK(events[0].second.filename() == "about.mp3");
+        CHECK(std::filesystem::is_regular_file(events[0].second));
+
+        const json stopped = ws.call("app.stopAboutAudio");
+        CHECK(stopped["result"] == json::object());
+        REQUIRE(events.size() == 2);
+        CHECK(events[1].first == "stop");
+    }
+    // Services::~Services() calls about_audio.stop() on shutdown.
+    REQUIRE(events.size() == 3);
+    CHECK(events[2].first == "stop");
 }

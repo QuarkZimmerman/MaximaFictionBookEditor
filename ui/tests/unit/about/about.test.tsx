@@ -497,4 +497,57 @@ describe('AboutDialog', () => {
     await commands.execute('help.about', ctx);
     expect(ctx.dialogs.custom.map((d) => d.name)).toEqual(['AboutDialog']);
   });
+
+  it('starts OS built-in About audio on open and stops it on close without failing if unavailable', async () => {
+    const calls: string[] = [];
+    const rpc = fakeRpc({
+      'app.info': INFO,
+      'app.openLogFolder': {},
+      'spell.dictionaries': DICTIONARIES,
+      'spell.dictionaryLicense': dictionaryLicense,
+      'app.startAboutAudio': () => {
+        calls.push('start');
+        return { started: true };
+      },
+      'app.stopAboutAudio': () => {
+        calls.push('stop');
+        return {};
+      },
+    });
+    const ctx = await makeContext({ rpc: rpc.client });
+    const { unmount } = render(<AboutDialog ctx={ctx} onClose={vi.fn()} />);
+    await waitFor(() => expect(calls).toEqual(['start']));
+    unmount();
+    await waitFor(() => expect(calls).toEqual(['start', 'stop']));
+    expect(ctx.dialogs.shown).toHaveLength(0);
+
+    // Silent no-op when audio is unavailable (`started: false`) or RPC rejects.
+    const failingRpc = fakeRpc({
+      'app.info': INFO,
+      'app.openLogFolder': {},
+      'spell.dictionaries': DICTIONARIES,
+      'spell.dictionaryLicense': dictionaryLicense,
+      'app.startAboutAudio': rpcError(-32601, 'method not found'),
+      'app.stopAboutAudio': rpcError(-32601, 'method not found'),
+    });
+    const failCtx = await makeContext({ rpc: failingRpc.client });
+    const renderedFail = render(<AboutDialog ctx={failCtx} onClose={vi.fn()} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId('dialog-about')).toBeInTheDocument();
+    expect(failCtx.dialogs.shown).toHaveLength(0);
+    renderedFail.unmount();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(failCtx.dialogs.shown).toHaveLength(0);
+
+    // Silent no-op when no core is attached (`rpc: null`).
+    const noCoreCtx = await makeContext({ rpc: null });
+    const renderedNoCore = render(<AboutDialog ctx={noCoreCtx} onClose={vi.fn()} />);
+    expect(screen.getByTestId('dialog-about')).toBeInTheDocument();
+    renderedNoCore.unmount();
+    expect(noCoreCtx.dialogs.shown).toHaveLength(0);
+  });
 });

@@ -2052,7 +2052,10 @@ export function OcrFontTrainingDialog({
       }
       const answer = await ctx.dialogs.showMessage({
         caption: t('ocrTraining.trainer.confirmCreateFontCaption'),
-        text: t('ocrTraining.trainer.confirmCreateForValidateText', { name: trimmed }),
+        text: t('ocrTraining.trainer.confirmCreateForValidateText', {
+          name: trimmed,
+          language: formatLangCodeLabel(primaryTarget.workingBaseLanguage),
+        }),
         buttons: 'yesNo',
         defaultButton: 'yes',
         icon: 'question',
@@ -2461,19 +2464,42 @@ export function OcrFontTrainingDialog({
       }
     }
 
-    // 5. Confirm creating any new draft font(s) ONCE before validation & training.
+    // 5. Confirm creating any new draft font(s) ONCE before validation & training, explicitly
+    //    separating existing fonts being updated from new font(s) that do not exist yet.
+    const existingPasses = plannedPasses.filter((p) => !p.target.isDraft);
     const draftPasses = plannedPasses.filter((p) => p.target.isDraft);
     const createdByRowKey = new Map<string, OcrProjectTrainedFont>();
     if (draftPasses.length > 0) {
-      const draftNames = draftPasses.map((p) => p.target.row.fontNameInput.trim());
+      const describePass = (pass: PlannedTrainingPass) =>
+        t('ocrTraining.trainer.confirmCreateFontListItem', {
+          name: pass.target.existingFont?.name ?? pass.target.row.fontNameInput.trim(),
+          language: formatLangCodeLabel(pass.target.workingBaseLanguage),
+        });
+      const existingSummary = existingPasses.map(describePass).join(', ');
+      const draftSummary = draftPasses.map(describePass).join(', ');
+      const onlyDraft = draftPasses.length === 1 ? draftPasses[0]! : null;
+      const confirmText = onlyDraft
+        ? existingPasses.length > 0
+          ? t('ocrTraining.trainer.confirmCreateFontWithExistingText', {
+              existing: existingSummary,
+              name: onlyDraft.target.row.fontNameInput.trim(),
+              language: formatLangCodeLabel(onlyDraft.target.workingBaseLanguage),
+            })
+          : t('ocrTraining.trainer.confirmCreateFontText', {
+              name: onlyDraft.target.row.fontNameInput.trim(),
+              language: formatLangCodeLabel(onlyDraft.target.workingBaseLanguage),
+            })
+        : existingPasses.length > 0
+          ? t('ocrTraining.trainer.confirmCreateMultiFontsWithExistingText', {
+              existing: existingSummary,
+              names: draftSummary,
+            })
+          : t('ocrTraining.trainer.confirmCreateMultiFontsText', {
+              names: draftSummary,
+            });
       const answer = await ctx.dialogs.showMessage({
         caption: t('ocrTraining.trainer.confirmCreateFontCaption'),
-        text:
-          draftNames.length === 1
-            ? t('ocrTraining.trainer.confirmCreateFontText', { name: draftNames[0] })
-            : t('ocrTraining.trainer.confirmCreateMultiFontsText', {
-                names: draftNames.join(', '),
-              }),
+        text: confirmText,
         buttons: 'yesNo',
         defaultButton: 'yes',
         icon: 'question',
