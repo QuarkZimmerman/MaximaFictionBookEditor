@@ -20,7 +20,7 @@
   },
   "menu": {
     "file": {
-      "newPackage": "New &Package"
+      "newPackage": "&Package"
     },
     "view": {
       "packageFiles": "Package &Files"

@@ -307,20 +307,6 @@ export function SettingsDialog({
     };
   }, [rpc]);
 
-  const selectPage = useCallback(
-    (next: SettingsPageId) => {
-      if (page === 'maximaLibrary' && next !== 'maximaLibrary') {
-        if (shouldRevertMaximaLibraryOnTabLeave(mlDraft)) {
-          mlTabCancelRef.current?.();
-          setMlDraft(revertMaximaLibraryDraft(mlSaved));
-          mlDirtyRef.current = false;
-        }
-      }
-      setPage(next);
-    },
-    [mlDraft, mlSaved, page],
-  );
-
   const refreshOcrReport = useCallback(async () => {
     if (!rpc) {
       setOcrReportKnown(true);
@@ -335,6 +321,23 @@ export function SettingsDialog({
       setOcrReportKnown(true);
     }
   }, [rpc]);
+
+  const selectPage = useCallback(
+    (next: SettingsPageId) => {
+      if (page === 'maximaLibrary' && next !== 'maximaLibrary') {
+        if (shouldRevertMaximaLibraryOnTabLeave(mlDraft)) {
+          mlTabCancelRef.current?.();
+          setMlDraft(revertMaximaLibraryDraft(mlSaved));
+          mlDirtyRef.current = false;
+        }
+      }
+      setPage(next);
+      if (next === 'ocr') {
+        void refreshOcrReport();
+      }
+    },
+    [mlDraft, mlSaved, page, refreshOcrReport],
+  );
 
   useEffect(() => {
     if (!rpc) return;
@@ -585,7 +588,7 @@ export function SettingsDialog({
       if (patch.other?.dictionariesFolder !== undefined) {
         void getSpellFeature(store).refreshDictionaries(rpc);
       }
-      if (patch.ocr?.folder !== undefined) {
+      if (patch.ocr !== undefined || page === 'ocr') {
         await refreshOcrReport();
       }
     }
@@ -762,6 +765,7 @@ export function SettingsDialog({
               ctx={ctx}
               report={ocrReport}
               reportKnown={ocrReportKnown}
+              onRefreshReport={refreshOcrReport}
             />
           </div>
           <div role="tabpanel" id="settings-page-exports-panel" style={shownIf(page === 'exports')}>

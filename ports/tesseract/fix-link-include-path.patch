@@ -2,7 +2,7 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 68da6c5..781fb97 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -820,7 +820,8 @@ target_include_directories(
+@@ -834,7 +834,8 @@ target_include_directories(
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/textord>
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/viewer>
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/wordrec>

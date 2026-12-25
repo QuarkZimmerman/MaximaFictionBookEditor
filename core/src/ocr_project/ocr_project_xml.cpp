@@ -20,7 +20,7 @@
 namespace mfbe::ocr_project {
 namespace {
 
-constexpr const char* kProjectNs = "urn:mfbe:ocr-project:2";
+constexpr const char* kProjectNs = "urn:mfbe:ocr-project:3";
 
 // Strips ASCII control chars disallowed by XML 1.0 (preserving \t, \n, \r).
 std::string sanitize_xml10(std::string_view s) {
@@ -181,6 +181,10 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
         out +=
             " source-name=\"" + xml::escape_attribute(sanitize_xml10(doc.source_file_name)) + "\"";
     }
+    if (!doc.default_language.empty()) {
+        out += " default-language=\"" +
+               xml::escape_attribute(sanitize_xml10(doc.default_language)) + "\"";
+    }
     out += ">\n";
 
     if (doc.cover.has_value()) {
@@ -195,6 +199,123 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
     if (!doc.description_xml.empty()) {
         out += "  <description-xml>" + xml::escape_text(sanitize_xml10(doc.description_xml)) +
                "</description-xml>\n";
+    }
+
+    if (!doc.trained_fonts.empty()) {
+        out += "  <trained-fonts";
+        if (!doc.default_trained_font_id.empty()) {
+            out += " default-font-id=\"" +
+                   xml::escape_attribute(sanitize_xml10(doc.default_trained_font_id)) + "\"";
+        }
+        if (!doc.default_trained_font_ids.empty()) {
+            std::string joined_ids;
+            for (std::size_t i = 0; i < doc.default_trained_font_ids.size(); ++i) {
+                if (i > 0) {
+                    joined_ids.push_back(',');
+                }
+                joined_ids += doc.default_trained_font_ids[i];
+            }
+            out +=
+                " default-font-ids=\"" + xml::escape_attribute(sanitize_xml10(joined_ids)) + "\"";
+        }
+        out += ">\n";
+        for (const auto& font : doc.trained_fonts) {
+            out += "    <font id=\"" + xml::escape_attribute(sanitize_xml10(font.id)) +
+                   "\" name=\"" + xml::escape_attribute(sanitize_xml10(font.name)) +
+                   "\" base-language=\"" +
+                   xml::escape_attribute(sanitize_xml10(font.base_language)) + "\"";
+            if (font.has_model && !font.model_entry.empty()) {
+                out += " model-entry=\"" + xml::escape_attribute(sanitize_xml10(font.model_entry)) +
+                       "\"";
+            }
+            out += " iteration=\"" + std::to_string(font.iteration) + "\" baseline-cer=\"" +
+                   fmt_double(font.baseline_cer) + "\" trained-cer=\"" +
+                   fmt_double(font.trained_cer) + "\">\n";
+            if (!font.samples.empty()) {
+                out += "      <samples>\n";
+                for (const auto& line : font.samples) {
+                    out += "        <line id=\"" + xml::escape_attribute(sanitize_xml10(line.id)) +
+                           "\"";
+                    if (!line.page_id.empty()) {
+                        out += " page-id=\"" + xml::escape_attribute(sanitize_xml10(line.page_id)) +
+                               "\"";
+                    }
+                    if (!line.area_id.empty()) {
+                        out += " area-id=\"" + xml::escape_attribute(sanitize_xml10(line.area_id)) +
+                               "\"";
+                    }
+                    out += " x=\"" + fmt_double(line.rect.x) + "\" y=\"" + fmt_double(line.rect.y) +
+                           "\" w=\"" + fmt_double(line.rect.w) + "\" h=\"" +
+                           fmt_double(line.rect.h) + "\" image-entry=\"" +
+                           xml::escape_attribute(sanitize_xml10(line.image_entry)) +
+                           "\" status=\"" + xml::escape_attribute(line.status) +
+                           "\" manual-crop=\"" + bool_str(line.manual_crop) + "\">\n";
+                    out += "          <text>" + xml::escape_text(sanitize_xml10(line.text)) +
+                           "</text>\n";
+                    if (!line.raw_ocr_text.empty()) {
+                        out += "          <raw-ocr>" +
+                               xml::escape_text(sanitize_xml10(line.raw_ocr_text)) + "</raw-ocr>\n";
+                    }
+                    out += "        </line>\n";
+                }
+                out += "      </samples>\n";
+            }
+            if (!font.history.empty()) {
+                out += "      <history>\n";
+                for (const auto& r : font.history) {
+                    out += "        <round iteration=\"" + std::to_string(r.iteration) +
+                           "\" timestamp=\"" + xml::escape_attribute(sanitize_xml10(r.timestamp)) +
+                           "\" started-from=\"" + xml::escape_attribute(r.started_from) +
+                           "\" preset=\"" + xml::escape_attribute(r.preset) + "\" steps-run=\"" +
+                           std::to_string(r.steps_run) + "\" train-lines=\"" +
+                           std::to_string(r.train_lines) + "\" eval-lines=\"" +
+                           std::to_string(r.eval_lines) + "\" baseline-cer=\"" +
+                           fmt_double(r.baseline_cer) + "\" trained-cer=\"" +
+                           fmt_double(r.trained_cer) + "\"/>\n";
+                }
+                out += "      </history>\n";
+            }
+            out += "    </font>\n";
+        }
+        out += "  </trained-fonts>\n";
+    }
+
+    const bool has_non_default_accuracy =
+        !doc.accuracy.include_global_words || !doc.accuracy.apply_global_rules ||
+        !doc.accuracy.suppressed_global_rule_ids.empty() || !doc.accuracy.words.empty() ||
+        !doc.accuracy.rules.empty();
+    if (has_non_default_accuracy) {
+        out += "  <accuracy include-global-words=\"" + bool_str(doc.accuracy.include_global_words) +
+               "\" apply-global-rules=\"" + bool_str(doc.accuracy.apply_global_rules) + "\">\n";
+        if (!doc.accuracy.suppressed_global_rule_ids.empty()) {
+            out += "    <suppressed-global-rules>\n";
+            for (const auto& rid : doc.accuracy.suppressed_global_rule_ids) {
+                out +=
+                    "      <rule-ref id=\"" + xml::escape_attribute(sanitize_xml10(rid)) + "\"/>\n";
+            }
+            out += "    </suppressed-global-rules>\n";
+        }
+        if (!doc.accuracy.words.empty()) {
+            out += "    <words>\n";
+            for (const auto& w : doc.accuracy.words) {
+                out += "      <word>" + xml::escape_text(sanitize_xml10(w)) + "</word>\n";
+            }
+            out += "    </words>\n";
+        }
+        if (!doc.accuracy.rules.empty()) {
+            out += "    <substitutions>\n";
+            for (const auto& rule : doc.accuracy.rules) {
+                out += "      <rule id=\"" + xml::escape_attribute(sanitize_xml10(rule.id)) +
+                       "\" match-case=\"" + bool_str(rule.match_case) + "\" regex=\"" +
+                       bool_str(rule.regex) + "\" enabled=\"" + bool_str(rule.enabled) + "\">\n";
+                out += "        <find>" + escape_text_preserving_lf(rule.find) + "</find>\n";
+                out +=
+                    "        <replace>" + escape_text_preserving_lf(rule.replace) + "</replace>\n";
+                out += "      </rule>\n";
+            }
+            out += "    </substitutions>\n";
+        }
+        out += "  </accuracy>\n";
     }
 
     out += "  <pages>\n";
@@ -222,7 +343,10 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                "\" despeckle=\"" + bool_str(page.cleanup.despeckle) + "\" brightness=\"" +
                std::to_string(page.cleanup.brightness) + "\" contrast=\"" +
                std::to_string(page.cleanup.contrast) + "\" invert=\"" +
-               bool_str(page.cleanup.invert) + "\"/>\n";
+               bool_str(page.cleanup.invert) + "\" adaptive-binarize=\"" +
+               bool_str(page.cleanup.adaptive_binarize) + "\" binarize-threshold=\"" +
+               std::to_string(page.cleanup.binarize_threshold) + "\" stroke-weight=\"" +
+               std::to_string(page.cleanup.stroke_weight) + "\"/>\n";
 
         if (page.areas.empty()) {
             out += "      <areas/>\n";
@@ -307,13 +431,15 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
     }
 
     const int version = get_attr_int(root, "version", 0);
+    res.loaded_schema_version = version;
     if (version <= 0) {
         res.error = "missing or invalid schema version on <fb2ocr-project>";
         return res;
     }
     if (version > kProjectSchemaVersion) {
         res.unsupported_version = true;
-        res.error = "unsupported .fb2ocr schema version " + std::to_string(version);
+        res.error = "unsupported .fb2ocr schema version " + std::to_string(version) +
+                    " (maximum supported version is " + std::to_string(kProjectSchemaVersion) + ")";
         return res;
     }
 
@@ -321,6 +447,9 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
     doc.schema_version = version;
     if (auto src_name = get_attr(root, "source-name"); src_name && !src_name->empty()) {
         doc.source_file_name = *src_name;
+    }
+    if (auto def_lang = get_attr(root, "default-language"); def_lang && !def_lang->empty()) {
+        doc.default_language = *def_lang;
     }
 
     for (xmlNodePtr child = root->children; child != nullptr; child = child->next) {
@@ -375,6 +504,170 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
             doc.cover = std::move(cov);
         } else if (name_eq(child->name, "description-xml")) {
             doc.description_xml = node_text_content(child);
+        } else if (name_eq(child->name, "trained-fonts")) {
+            auto trim_id = [](std::string s) {
+                std::size_t a = 0;
+                std::size_t b = s.size();
+                while (a < b && std::isspace(static_cast<unsigned char>(s[a])) != 0)
+                    ++a;
+                while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1])) != 0)
+                    --b;
+                return s.substr(a, b - a);
+            };
+            doc.default_trained_font_id = trim_id(get_attr_str(child, "default-font-id"));
+            const auto raw_ids_opt = get_attr(child, "default-font-ids");
+            if (raw_ids_opt.has_value()) {
+                const std::string& raw_ids = *raw_ids_opt;
+                std::size_t pos = 0;
+                while (pos <= raw_ids.size()) {
+                    const std::size_t comma = raw_ids.find(',', pos);
+                    std::string part =
+                        trim_id(comma == std::string::npos ? raw_ids.substr(pos)
+                                                           : raw_ids.substr(pos, comma - pos));
+                    if (!part.empty()) {
+                        doc.default_trained_font_ids.push_back(std::move(part));
+                    }
+                    if (comma == std::string::npos) {
+                        break;
+                    }
+                    pos = comma + 1;
+                }
+                if (!doc.default_trained_font_id.empty() &&
+                    std::find(doc.default_trained_font_ids.begin(),
+                              doc.default_trained_font_ids.end(),
+                              doc.default_trained_font_id) == doc.default_trained_font_ids.end()) {
+                    doc.default_trained_font_id.clear();
+                }
+            }
+            for (xmlNodePtr fn = child->children; fn != nullptr; fn = fn->next) {
+                if (fn->type != XML_ELEMENT_NODE || !name_eq(fn->name, "font")) {
+                    continue;
+                }
+                OcrProjectTrainedFont font;
+                font.id = get_attr_str(fn, "id");
+                font.name = get_attr_str(fn, "name");
+                font.base_language = get_attr_str(fn, "base-language");
+                font.model_entry = get_attr_str(fn, "model-entry");
+                if (!font.model_entry.empty()) {
+                    if (!is_safe_xml_source_entry(font.model_entry)) {
+                        res.error = "project.xml contains unsafe trained font model path";
+                        return res;
+                    }
+                    font.has_model = true;
+                }
+                font.iteration = std::max(0, get_attr_int(fn, "iteration", 0));
+                font.baseline_cer = get_attr_double(fn, "baseline-cer", -1.0);
+                font.trained_cer = get_attr_double(fn, "trained-cer", -1.0);
+
+                for (xmlNodePtr fc = fn->children; fc != nullptr; fc = fc->next) {
+                    if (fc->type != XML_ELEMENT_NODE) {
+                        continue;
+                    }
+                    if (name_eq(fc->name, "samples")) {
+                        for (xmlNodePtr ln = fc->children; ln != nullptr; ln = ln->next) {
+                            if (ln->type != XML_ELEMENT_NODE || !name_eq(ln->name, "line")) {
+                                continue;
+                            }
+                            OcrTrainingSampleLine line;
+                            line.id = get_attr_str(ln, "id");
+                            line.page_id = get_attr_str(ln, "page-id");
+                            line.area_id = get_attr_str(ln, "area-id");
+                            line.rect.x = get_attr_double(ln, "x", 0.0);
+                            line.rect.y = get_attr_double(ln, "y", 0.0);
+                            line.rect.w = get_attr_double(ln, "w", 0.0);
+                            line.rect.h = get_attr_double(ln, "h", 0.0);
+                            line.image_entry = get_attr_str(ln, "image-entry");
+                            if (!line.image_entry.empty() &&
+                                !is_safe_xml_source_entry(line.image_entry)) {
+                                res.error = "project.xml contains unsafe training line image path";
+                                return res;
+                            }
+                            line.status = get_attr_str(ln, "status", "pending");
+                            line.manual_crop = get_attr_bool(ln, "manual-crop", false);
+                            for (xmlNodePtr lc = ln->children; lc != nullptr; lc = lc->next) {
+                                if (lc->type != XML_ELEMENT_NODE) {
+                                    continue;
+                                }
+                                if (name_eq(lc->name, "text")) {
+                                    line.text = node_text_content(lc);
+                                } else if (name_eq(lc->name, "raw-ocr")) {
+                                    line.raw_ocr_text = node_text_content(lc);
+                                }
+                            }
+                            font.samples.push_back(std::move(line));
+                        }
+                    } else if (name_eq(fc->name, "history")) {
+                        for (xmlNodePtr rn = fc->children; rn != nullptr; rn = rn->next) {
+                            if (rn->type != XML_ELEMENT_NODE || !name_eq(rn->name, "round")) {
+                                continue;
+                            }
+                            OcrTrainingIterationRecord rec;
+                            rec.iteration = std::max(1, get_attr_int(rn, "iteration", 1));
+                            rec.timestamp = get_attr_str(rn, "timestamp");
+                            rec.started_from = get_attr_str(rn, "started-from", "base");
+                            rec.preset = get_attr_str(rn, "preset", "standard");
+                            rec.steps_run = std::max(0, get_attr_int(rn, "steps-run", 0));
+                            rec.train_lines = std::max(0, get_attr_int(rn, "train-lines", 0));
+                            rec.eval_lines = std::max(0, get_attr_int(rn, "eval-lines", 0));
+                            rec.baseline_cer = get_attr_double(rn, "baseline-cer", -1.0);
+                            rec.trained_cer = get_attr_double(rn, "trained-cer", -1.0);
+                            font.history.push_back(std::move(rec));
+                        }
+                    }
+                }
+                doc.trained_fonts.push_back(std::move(font));
+            }
+        } else if (name_eq(child->name, "accuracy")) {
+            doc.accuracy.include_global_words = get_attr_bool(child, "include-global-words", true);
+            doc.accuracy.apply_global_rules = get_attr_bool(child, "apply-global-rules", true);
+            for (xmlNodePtr ac = child->children; ac != nullptr; ac = ac->next) {
+                if (ac->type != XML_ELEMENT_NODE) {
+                    continue;
+                }
+                if (name_eq(ac->name, "suppressed-global-rules")) {
+                    for (xmlNodePtr rn = ac->children; rn != nullptr; rn = rn->next) {
+                        if (rn->type != XML_ELEMENT_NODE || !name_eq(rn->name, "rule-ref")) {
+                            continue;
+                        }
+                        std::string rid = get_attr_str(rn, "id");
+                        if (!rid.empty()) {
+                            doc.accuracy.suppressed_global_rule_ids.push_back(std::move(rid));
+                        }
+                    }
+                } else if (name_eq(ac->name, "words")) {
+                    for (xmlNodePtr wn = ac->children; wn != nullptr; wn = wn->next) {
+                        if (wn->type != XML_ELEMENT_NODE || !name_eq(wn->name, "word")) {
+                            continue;
+                        }
+                        std::string w = node_text_content(wn);
+                        if (!w.empty()) {
+                            doc.accuracy.words.push_back(std::move(w));
+                        }
+                    }
+                } else if (name_eq(ac->name, "substitutions")) {
+                    for (xmlNodePtr rn = ac->children; rn != nullptr; rn = rn->next) {
+                        if (rn->type != XML_ELEMENT_NODE || !name_eq(rn->name, "rule")) {
+                            continue;
+                        }
+                        OcrSubstitutionRule rule;
+                        rule.id = get_attr_str(rn, "id");
+                        rule.match_case = get_attr_bool(rn, "match-case", true);
+                        rule.regex = get_attr_bool(rn, "regex", false);
+                        rule.enabled = get_attr_bool(rn, "enabled", true);
+                        for (xmlNodePtr rc = rn->children; rc != nullptr; rc = rc->next) {
+                            if (rc->type != XML_ELEMENT_NODE) {
+                                continue;
+                            }
+                            if (name_eq(rc->name, "find")) {
+                                rule.find = node_text_content(rc);
+                            } else if (name_eq(rc->name, "replace")) {
+                                rule.replace = node_text_content(rc);
+                            }
+                        }
+                        doc.accuracy.rules.push_back(std::move(rule));
+                    }
+                }
+            }
         } else if (name_eq(child->name, "pages")) {
             for (xmlNodePtr pnode = child->children; pnode != nullptr; pnode = pnode->next) {
                 if (pnode->type != XML_ELEMENT_NODE || !name_eq(pnode->name, "page")) {
@@ -422,6 +715,10 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                         page.cleanup.brightness = get_attr_int(pc, "brightness", 0);
                         page.cleanup.contrast = get_attr_int(pc, "contrast", 0);
                         page.cleanup.invert = get_attr_bool(pc, "invert", false);
+                        page.cleanup.adaptive_binarize =
+                            get_attr_bool(pc, "adaptive-binarize", false);
+                        page.cleanup.binarize_threshold = get_attr_int(pc, "binarize-threshold", 0);
+                        page.cleanup.stroke_weight = get_attr_int(pc, "stroke-weight", 0);
                     } else if (name_eq(pc->name, "areas")) {
                         for (xmlNodePtr an = pc->children; an != nullptr; an = an->next) {
                             if (an->type != XML_ELEMENT_NODE || !name_eq(an->name, "area")) {

@@ -157,6 +157,14 @@ export function AboutDialog({ ctx, onClose }: AboutDialogProps) {
     };
   }, [rpc]);
 
+  useEffect(() => {
+    if (!rpc) return;
+    rpc.call('app.startAboutAudio').catch(() => undefined);
+    return () => {
+      rpc.call('app.stopAboutAudio').catch(() => undefined);
+    };
+  }, [rpc]);
+
   const dictionarySource = (source: string): string => {
     const key = DICTIONARY_SOURCE_KEYS[source];
     return key ? t(key) : source;

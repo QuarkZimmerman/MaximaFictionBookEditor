@@ -182,6 +182,8 @@ export interface DialogProps {
    * (used by Batch Converter during active scan/convert/cancel phases).
    */
   canClose?: () => boolean;
+  /** Optional extra `data-*` attributes applied directly on the dialog root element. */
+  dataAttributes?: Record<`data-${string}`, string | undefined>;
 }
 
 const FOCUSABLE = [
@@ -268,6 +270,7 @@ export function Dialog({
   modeless = false,
   position,
   canClose,
+  dataAttributes,
 }: DialogProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -437,6 +440,7 @@ export function Dialog({
       tabIndex={-1}
       className={`mfbe-dialog${modeless ? ' mfbe-dialog-modeless' : ''}${className ? ` ${className}` : ''}`}
       data-testid={testId}
+      {...dataAttributes}
       onKeyDown={onKeyDown}
     >
       <div

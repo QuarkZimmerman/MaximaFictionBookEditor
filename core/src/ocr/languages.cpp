@@ -234,4 +234,52 @@ std::string normalize_osd_script(std::string_view osd_script) {
     return "other";
 }
 
+const std::vector<KnownLanguagePack>& known_language_packs() {
+    static const std::vector<KnownLanguagePack> sorted = [] {
+        std::vector<KnownLanguagePack> out;
+        const auto& table = known_packs();
+        out.reserve(table.size());
+        for (const auto& [code, info] : table) {
+            out.push_back(KnownLanguagePack{code, info.fb2_lang, info.script});
+        }
+        std::sort(
+            out.begin(), out.end(),
+            [](const KnownLanguagePack& a, const KnownLanguagePack& b) { return a.code < b.code; });
+        return out;
+    }();
+    return sorted;
+}
+
+std::vector<std::string> suggested_packs_for_script(std::string_view script) {
+    const std::string s = to_lower_ascii(script);
+    if (s == "hebrew") {
+        return {"heb"};
+    }
+    if (s == "greek") {
+        return {"ell"};
+    }
+    if (s == "arabic") {
+        return {"ara"};
+    }
+    if (s == "armenian") {
+        return {"hye"};
+    }
+    if (s == "georgian") {
+        return {"kat"};
+    }
+    if (s == "cjk") {
+        return {"jpn", "chi_sim", "chi_tra", "kor"};
+    }
+    if (s == "indic") {
+        return {"hin"};
+    }
+    if (s == "cyrillic") {
+        return {"rus", "ukr", "bel"};
+    }
+    if (s == "latin") {
+        return {"eng", "deu", "fra", "spa"};
+    }
+    return {};
+}
+
 }  // namespace mfbe::ocr

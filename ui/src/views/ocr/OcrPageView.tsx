@@ -26,16 +26,27 @@ import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { addOcrAiAreaRef, requestOcrAiPrompt } from '@/features/ocr/ocrAiChannel';
+import { ocrLanguageDisplayName } from '@/features/ocr/ocrLanguageDisplay';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
   areasAtPoint,
   hitTestAreas,
+  isPageFullCover,
   moveRect,
   rectFromPoints,
   resizeRect,
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
+import {
+  formatLanguageSpecDisplay,
+  isMultiLanguageSpec,
+  MULTI_LANGUAGE_PICKER_VALUE,
+  parseLanguageTokens,
+  projectFontLanguageCode,
+  resolveAreaLanguageBadge,
+  resolveProjectDefaultLanguageSpec,
+} from '@/features/ocr/workspace/ocrFontTrainingHelpers';
 import {
   addAreaWithCoverGuard,
   clearAreasForPageIds,
@@ -45,11 +56,13 @@ import {
   extractEmbeddedText,
   extractPageToPng,
   markPageAsImage,
+  openFontTrainingCommand,
   recognizeArea,
   removeArea,
   reorderArea,
   runCutScopeAction,
   selectArea,
+  selectAreaLanguageWithPrompt,
   setActiveTool,
   setAreaAsCover,
   setAreaLanguage,
@@ -60,11 +73,10 @@ import {
   stepPage,
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
-  toggleFullPageCoverCleanup,
   toggleIgnorePages,
   unsetCover,
   updateAreaRect,
-  useInstalledOcrPacks,
+  useOcrCatalog,
   zoomBy,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
@@ -81,6 +93,7 @@ import {
   OcrIconPointer,
   OcrIconRecognize,
   OcrIconStar,
+  OcrIconTrainFont,
 } from './OcrToolbarIcons';
 import { OcrVerificationPane } from './OcrVerificationPane';
 import './ocrWorkspace.css';
@@ -209,7 +222,7 @@ type DragInteraction =
     };
 
 export function OcrPageView() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const services = useAppServices();
   const ctx = useCommandContext();
   const ocrState = useAppState((s) => s.ocrState, services.store);
@@ -218,7 +231,12 @@ export function OcrPageView() {
     (s) => s.settings?.ai?.mode !== undefined && s.settings.ai.mode !== 'disabled',
     services.store,
   );
-  const installedPacks = useInstalledOcrPacks(services.rpc, services.store);
+  const enabledLanguages = useAppState((s) => s.settings?.ocr?.enabledLanguages, services.store);
+  const {
+    packs: installedPacks,
+    knownPacks,
+    loaded: catalogLoaded,
+  } = useOcrCatalog(services.rpc, services.store);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -277,6 +295,79 @@ export function OcrPageView() {
   const installedCodeSet = useMemo(
     () => new Set(installedPacks.map((pack) => pack.code)),
     [installedPacks],
+  );
+  const enabledCodeSet = useMemo(
+    () => (enabledLanguages ? new Set(enabledLanguages) : null),
+    [enabledLanguages],
+  );
+  const enabledInstalledPacks = useMemo(
+    () =>
+      enabledCodeSet
+        ? installedPacks.filter((pack) => enabledCodeSet.has(pack.code))
+        : installedPacks,
+    [enabledCodeSet, installedPacks],
+  );
+  const disabledInstalledPacks = useMemo(
+    () => (enabledCodeSet ? installedPacks.filter((pack) => !enabledCodeSet.has(pack.code)) : []),
+    [enabledCodeSet, installedPacks],
+  );
+  const uninstalledKnownPacks = useMemo(
+    () =>
+      knownPacks
+        .filter((kp) => !installedCodeSet.has(kp.code))
+        .map((kp) => ({
+          ...kp,
+          displayName: ocrLanguageDisplayName(t, i18n, kp.code, kp.fb2Lang),
+        }))
+        .sort((a, b) => a.displayName.localeCompare(b.displayName, i18n.language || 'en')),
+    [i18n, installedCodeSet, knownPacks, t],
+  );
+  const selectableProjectFonts = useMemo(
+    () => (ocrState?.project.trainedFonts ?? []).filter((font) => font.hasModel),
+    [ocrState?.project.trainedFonts],
+  );
+  const knownLangOptionValues = useMemo(
+    () =>
+      new Set<string>([
+        'auto',
+        ...selectableProjectFonts.map((font) => projectFontLanguageCode(font.id)),
+        ...installedPacks.map((pack) => pack.code),
+        ...uninstalledKnownPacks.map((kp) => kp.code),
+      ]),
+    [installedPacks, selectableProjectFonts, uninstalledKnownPacks],
+  );
+  const projectDefaultSpec = useMemo(
+    () => resolveProjectDefaultLanguageSpec(ocrState?.project),
+    [ocrState?.project],
+  );
+  const autoLanguageLabel = useMemo(() => {
+    if (!projectDefaultSpec) return t('ocrEditor.area.languageAuto');
+    const formatted = formatLanguageSpecDisplay(ocrState?.project, projectDefaultSpec);
+    return t('ocrTraining.area.languageAutoDefaultFont', { name: formatted.label });
+  }, [ocrState?.project, projectDefaultSpec, t]);
+  const resolveSpecLangIssue = useCallback(
+    (areaLanguage: string): { kind: 'missing' | 'disabled'; code: string } | null => {
+      const effectiveSpec =
+        areaLanguage && areaLanguage !== 'auto' ? areaLanguage : projectDefaultSpec;
+      const tokens = parseLanguageTokens(effectiveSpec);
+      let disabledCode: string | null = null;
+      for (const tok of tokens) {
+        if (tok.startsWith('project:')) continue;
+        if (catalogLoaded && !installedCodeSet.has(tok)) {
+          return { kind: 'missing', code: tok };
+        }
+        if (
+          installedCodeSet.has(tok) &&
+          enabledCodeSet !== null &&
+          !enabledCodeSet.has(tok) &&
+          !disabledCode
+        ) {
+          disabledCode = tok;
+        }
+      }
+      return disabledCode ? { kind: 'disabled', code: disabledCode } : null;
+    },
+    [catalogLoaded, enabledCodeSet, installedCodeSet, projectDefaultSpec],
   );
 
   const hasPage = page !== null;
@@ -639,6 +730,17 @@ export function OcrPageView() {
           enabled: !runLocked && page.hasEmbeddedText,
           run: () => void extractEmbeddedText(ctx, page.id, menuArea.id),
         },
+        {
+          id: 'trainFont',
+          label: t('ocrTraining.verification.trainFont'),
+          enabled: !runLocked,
+          run: () =>
+            void openFontTrainingCommand(ctx, {
+              initialPageId: page.id,
+              initialAreaId: menuArea.id,
+              mode: 'area',
+            }),
+        },
       );
       if (aiEnabled) {
         const hasRecognition = menuArea.recognition !== null;
@@ -735,24 +837,105 @@ export function OcrPageView() {
       const langItems: PopupMenuItem[] = [
         {
           id: 'auto',
-          label: t('ocrEditor.area.languageAuto'),
+          label: autoLanguageLabel,
           checked: !menuArea.language || menuArea.language === 'auto',
           enabled: !runLocked,
           run: () => setAreaLanguage(ctx, page.id, menuArea.id, 'auto'),
         },
-        ...installedPacks.map((pack) => {
-          const name = t(`ocr.languages.${pack.code}`, {
-            defaultValue: pack.code.toUpperCase(),
-          });
-          return {
-            id: pack.code,
-            label: `${name} (${pack.code})`,
-            checked: menuArea.language === pack.code,
-            enabled: !runLocked,
-            run: () => setAreaLanguage(ctx, page.id, menuArea.id, pack.code),
-          };
-        }),
+        {
+          id: 'multi',
+          label: t('ocrTraining.multiLang.pickerOption'),
+          checked: isMultiLanguageSpec(menuArea.language),
+          enabled: !runLocked,
+          run: () =>
+            void selectAreaLanguageWithPrompt(
+              ctx,
+              page.id,
+              menuArea.id,
+              MULTI_LANGUAGE_PICKER_VALUE,
+            ),
+        },
       ];
+      if (selectableProjectFonts.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-project-fonts',
+            label: t('ocrTraining.picker.projectFontsGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...selectableProjectFonts.map((font) => {
+            const ref = projectFontLanguageCode(font.id);
+            return {
+              id: ref,
+              label: t('ocrTraining.picker.projectFontOption', {
+                name: font.name,
+                base: font.baseLanguage,
+              }),
+              checked: menuArea.language === ref,
+              enabled: !runLocked,
+              run: () => setAreaLanguage(ctx, page.id, menuArea.id, ref),
+            };
+          }),
+        );
+      }
+      if (enabledInstalledPacks.length > 0) {
+        if (selectableProjectFonts.length > 0) {
+          langItems.push('separator');
+        }
+        langItems.push(
+          ...enabledInstalledPacks.map((pack) => {
+            const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+            return {
+              id: pack.code,
+              label: `${name} (${pack.code})`,
+              checked: menuArea.language === pack.code,
+              enabled: !runLocked,
+              run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, pack.code),
+            };
+          }),
+        );
+      }
+      if (disabledInstalledPacks.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-disabled',
+            label: t('ocrTraining.picker.disabledGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...disabledInstalledPacks.map((pack) => {
+            const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+            return {
+              id: pack.code,
+              label: t('ocrTraining.picker.disabledOption', { name, code: pack.code }),
+              checked: menuArea.language === pack.code,
+              enabled: !runLocked,
+              run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, pack.code),
+            };
+          }),
+        );
+      }
+      if (uninstalledKnownPacks.length > 0) {
+        langItems.push(
+          'separator',
+          {
+            id: 'group-not-installed',
+            label: t('ocrTraining.picker.notInstalledGroup'),
+            enabled: false,
+            run: () => undefined,
+          },
+          ...uninstalledKnownPacks.map((kp) => ({
+            id: kp.code,
+            label: `${kp.displayName} (${kp.code})`,
+            checked: menuArea.language === kp.code,
+            enabled: !runLocked,
+            run: () => void selectAreaLanguageWithPrompt(ctx, page.id, menuArea.id, kp.code),
+          })),
+        );
+      }
       items.push({
         id: 'language',
         label: t('ocrEditor.area.context.languageSubmenu'),
@@ -782,27 +965,27 @@ export function OcrPageView() {
     if (menuArea.type === 'image') {
       const isAreaCover =
         cover?.kind === 'area' && cover.pageId === page.id && cover.areaId === menuArea.id;
-      items.push(
-        'separator',
-        {
+      items.push('separator');
+      if (!isAreaCover) {
+        items.push({
           id: 'applyCleanup',
           label: t('ocrEditor.area.context.toggleApplyCleanup'),
           checked: menuArea.applyPageCleanup,
           enabled: !runLocked,
           run: () => void toggleAreaApplyCleanup(ctx, page.id, menuArea.id),
+        });
+      }
+      items.push({
+        id: 'cover',
+        label: t(
+          isAreaCover ? 'ocrEditor.area.context.unsetCover' : 'ocrEditor.area.context.setCover',
+        ),
+        enabled: !runLocked,
+        run: () => {
+          if (isAreaCover) void unsetCover(ctx);
+          else void setAreaAsCover(ctx, page.id, menuArea.id);
         },
-        {
-          id: 'cover',
-          label: t(
-            isAreaCover ? 'ocrEditor.area.context.unsetCover' : 'ocrEditor.area.context.setCover',
-          ),
-          enabled: !runLocked,
-          run: () => {
-            if (isAreaCover) void unsetCover(ctx);
-            else void setAreaAsCover(ctx, page.id, menuArea.id);
-          },
-        },
-      );
+      });
     }
 
     items.push(
@@ -825,49 +1008,46 @@ export function OcrPageView() {
     return items;
   }, [
     aiEnabled,
+    autoLanguageLabel,
     cover,
     ctx,
-    installedPacks,
+    disabledInstalledPacks,
+    enabledInstalledPacks,
+    i18n,
     menuArea,
     nonIgnoredCount,
     page,
     runLocked,
+    selectableProjectFonts,
     services.commands,
     services.store,
     t,
+    uninstalledKnownPacks,
   ]);
 
   const canvasContextMenuItems = useMemo<PopupMenuItem[]>(() => {
     if (!page) return [];
-    const pageIsCover = cover?.kind === 'page' && cover.pageId === page.id;
-    const items: PopupMenuItem[] = [
-      {
+    const pageIsCover = isPageFullCover(page, cover);
+    const items: PopupMenuItem[] = [];
+    if (!pageIsCover) {
+      items.push({
         id: 'markAsImage',
         label: t('ocrEditor.pages.context.markAsImage'),
         enabled: !runLocked,
         run: () => void markPageAsImage(ctx, page.id),
-      },
-      {
-        id: 'cover',
-        label: t(
-          pageIsCover ? 'ocrEditor.pages.context.unsetCover' : 'ocrEditor.pages.context.setCover',
-        ),
-        enabled: !runLocked,
-        run: () => {
-          if (pageIsCover) void unsetCover(ctx);
-          else void setPageAsCover(ctx, page.id);
-        },
-      },
-    ];
-    if (pageIsCover) {
-      items.push({
-        id: 'coverCleanup',
-        label: t('ocrEditor.pages.context.toggleCoverCleanup'),
-        checked: Boolean(cover.applyPageCleanup),
-        enabled: !runLocked,
-        run: () => void toggleFullPageCoverCleanup(ctx, page.id),
       });
     }
+    items.push({
+      id: 'cover',
+      label: t(
+        pageIsCover ? 'ocrEditor.pages.context.unsetCover' : 'ocrEditor.pages.context.setCover',
+      ),
+      enabled: !runLocked,
+      run: () => {
+        if (pageIsCover) void unsetCover(ctx);
+        else void setPageAsCover(ctx, page.id);
+      },
+    });
     items.push(
       'separator',
       {
@@ -926,7 +1106,8 @@ export function OcrPageView() {
     dpi: pageDpi,
     cleanup: true,
   });
-  const isFullPageCover = cover?.kind === 'page' && cover.pageId === page.id;
+  const isFullPageCover = isPageFullCover(page, cover);
+  const isLegacyPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
   const hasPageAreas = page.areas.length > 0;
 
@@ -939,12 +1120,12 @@ export function OcrPageView() {
     cover.pageId === page.id &&
     cover.areaId === selectedArea.id,
   );
-  const selectedLangMissing = Boolean(
+  const selectedLangIsFallback = Boolean(
     selectedIsTextual &&
     selectedArea &&
     selectedArea.language !== '' &&
     selectedArea.language !== 'auto' &&
-    !installedPacks.some((pack) => pack.code === selectedArea.language),
+    !knownLangOptionValues.has(selectedArea.language),
   );
 
   const hintKey = !hasPageAreas
@@ -1337,23 +1518,86 @@ export function OcrPageView() {
                     value={selectedArea.language || 'auto'}
                     {...tip(t('tip.ocrEditor.areaLanguage'))}
                     onChange={(event) =>
-                      setAreaLanguage(ctx, page.id, selectedArea.id, event.target.value)
+                      void selectAreaLanguageWithPrompt(
+                        ctx,
+                        page.id,
+                        selectedArea.id,
+                        event.target.value,
+                      )
                     }
                   >
-                    <option value="auto">{t('ocrEditor.area.languageAuto')}</option>
-                    {installedPacks.map((pack) => {
-                      const name = t(`ocr.languages.${pack.code}`, {
-                        defaultValue: pack.code.toUpperCase(),
-                      });
-                      return (
-                        <option key={pack.code} value={pack.code}>
-                          {`${name} (${pack.code})`}
-                        </option>
-                      );
-                    })}
-                    {selectedLangMissing ? (
+                    <option value="auto">{autoLanguageLabel}</option>
+                    <option value={MULTI_LANGUAGE_PICKER_VALUE}>
+                      {t('ocrTraining.multiLang.pickerOption')}
+                    </option>
+                    {selectableProjectFonts.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.projectFontsGroup')}
+                        data-testid="ocr-lang-group-project-fonts"
+                      >
+                        {selectableProjectFonts.map((font) => (
+                          <option key={font.id} value={projectFontLanguageCode(font.id)}>
+                            {t('ocrTraining.picker.projectFontOption', {
+                              name: font.name,
+                              base: font.baseLanguage,
+                            })}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {enabledInstalledPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.installedGroup')}
+                        data-testid="ocr-lang-group-installed"
+                      >
+                        {enabledInstalledPacks.map((pack) => {
+                          const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+                          return (
+                            <option key={pack.code} value={pack.code}>
+                              {`${name} (${pack.code})`}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ) : null}
+                    {disabledInstalledPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.disabledGroup')}
+                        data-testid="ocr-lang-group-disabled"
+                      >
+                        {disabledInstalledPacks.map((pack) => {
+                          const name = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
+                          return (
+                            <option key={pack.code} value={pack.code}>
+                              {t('ocrTraining.picker.disabledOption', { name, code: pack.code })}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    ) : null}
+                    {uninstalledKnownPacks.length > 0 ? (
+                      <optgroup
+                        label={t('ocrTraining.picker.notInstalledGroup')}
+                        data-testid="ocr-lang-group-not-installed"
+                      >
+                        {uninstalledKnownPacks.map((kp) => (
+                          <option key={kp.code} value={kp.code}>
+                            {`${kp.displayName} (${kp.code})`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {selectedLangIsFallback ? (
                       <option value={selectedArea.language}>
-                        {t('ocrEditor.area.languageMissing', { code: selectedArea.language })}
+                        {
+                          resolveAreaLanguageBadge(
+                            t,
+                            ocrState.project,
+                            selectedArea.language,
+                            resolveSpecLangIssue(selectedArea.language)?.kind ?? null,
+                            true,
+                          ).label
+                        }
                       </option>
                     ) : null}
                   </select>
@@ -1428,36 +1672,57 @@ export function OcrPageView() {
                       )}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className={`mfbe-ocr-tb-btn${selectedArea.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                    aria-pressed={selectedArea.applyPageCleanup}
-                    data-testid="ocr-tb-area-cleanup"
-                    disabled={runLocked}
-                    {...tip(t('tip.ocrEditor.applyCleanupImage'))}
-                    onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
-                  >
-                    {t('ocrEditor.toolbar.applyCleanupShort')}
-                  </button>
+                  {!selectedIsAreaCover ? (
+                    <button
+                      type="button"
+                      className={`mfbe-ocr-tb-btn${selectedArea.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                      aria-pressed={selectedArea.applyPageCleanup}
+                      data-testid="ocr-tb-area-cleanup"
+                      disabled={runLocked}
+                      {...tip(t('tip.ocrEditor.applyCleanupImage'))}
+                      onClick={() => void toggleAreaApplyCleanup(ctx, page.id, selectedArea.id)}
+                    >
+                      {t('ocrEditor.toolbar.applyCleanupShort')}
+                    </button>
+                  ) : null}
                 </>
               ) : null}
 
               {selectedIsTextual ? (
-                <button
-                  type="button"
-                  className="mfbe-ocr-tb-btn"
-                  data-testid="ocr-tb-area-recognize"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
-                  onClick={() =>
-                    void recognizeArea(ctx, page.id, selectedArea.id, {
-                      reRecognize: selectedArea.recognition !== null,
-                    })
-                  }
-                >
-                  <OcrIconRecognize />
-                  <span>{t('ocrEditor.verification.recognizeNow')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-area-recognize"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrEditor.recognizeSelectedArea'))}
+                    onClick={() =>
+                      void recognizeArea(ctx, page.id, selectedArea.id, {
+                        reRecognize: selectedArea.recognition !== null,
+                      })
+                    }
+                  >
+                    <OcrIconRecognize />
+                    <span>{t('ocrEditor.verification.recognizeNow')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-area-train-font"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrTraining.trainAreaFont'))}
+                    onClick={() =>
+                      void openFontTrainingCommand(ctx, {
+                        initialPageId: page.id,
+                        initialAreaId: selectedArea.id,
+                        mode: 'area',
+                      })
+                    }
+                  >
+                    <OcrIconTrainFont />
+                    <span>{t('ocrTraining.verification.trainFont')}</span>
+                  </button>
+                </>
               ) : null}
 
               <div className="mfbe-ocr-inspector-spacer" />
@@ -1481,17 +1746,19 @@ export function OcrPageView() {
                 <span>{t(hintKey)}</span>
               </div>
               <div className="mfbe-ocr-tb-group">
-                <button
-                  type="button"
-                  className="mfbe-ocr-tb-btn"
-                  data-testid="ocr-tb-mark-page-image"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.markPageAsImage'))}
-                  onClick={() => void markPageAsImage(ctx, page.id)}
-                >
-                  <span className="mfbe-ocr-swatch mfbe-ocr-swatch-image" aria-hidden="true" />
-                  <span>{t('ocrEditor.toolbar.markPageAsImage')}</span>
-                </button>
+                {!isFullPageCover ? (
+                  <button
+                    type="button"
+                    className="mfbe-ocr-tb-btn"
+                    data-testid="ocr-tb-mark-page-image"
+                    disabled={runLocked}
+                    {...tip(t('tip.ocrEditor.markPageAsImage'))}
+                    onClick={() => void markPageAsImage(ctx, page.id)}
+                  >
+                    <span className="mfbe-ocr-swatch mfbe-ocr-swatch-image" aria-hidden="true" />
+                    <span>{t('ocrEditor.toolbar.markPageAsImage')}</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className={`mfbe-ocr-tb-btn${isFullPageCover ? ' mfbe-ocr-tb-btn-active' : ''}`}
@@ -1515,19 +1782,6 @@ export function OcrPageView() {
                     )}
                   </span>
                 </button>
-                {isFullPageCover ? (
-                  <button
-                    type="button"
-                    className={`mfbe-ocr-tb-btn${cover?.applyPageCleanup ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                    aria-pressed={Boolean(cover?.applyPageCleanup)}
-                    data-testid="ocr-tb-area-cleanup"
-                    disabled={runLocked}
-                    {...tip(t('tip.ocrEditor.applyCleanupCover'))}
-                    onClick={() => void toggleFullPageCoverCleanup(ctx, page.id)}
-                  >
-                    {t('ocrEditor.toolbar.applyCleanupShort')}
-                  </button>
-                ) : null}
               </div>
             </div>
           )}
@@ -1576,7 +1830,7 @@ export function OcrPageView() {
                 }}
               />
 
-              {isFullPageCover ? (
+              {isLegacyPageCover ? (
                 <div className="mfbe-ocr-full-cover-badge" data-testid="ocr-page-full-cover-badge">
                   {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
                 </div>
@@ -1592,19 +1846,17 @@ export function OcrPageView() {
                       ? drag.preview
                       : area.rect;
                   const isTextual = area.type === 'text' || area.type === 'notes';
-                  const langMissing =
-                    isTextual &&
-                    area.language !== '' &&
-                    area.language !== 'auto' &&
-                    installedPacks.length > 0 &&
-                    !installedCodeSet.has(area.language);
-                  const langBadge = !isTextual
-                    ? null
-                    : !area.language || area.language === 'auto'
-                      ? t('ocrEditor.area.languageAuto')
-                      : langMissing
-                        ? t('ocrEditor.area.languageMissing', { code: area.language })
-                        : area.language;
+                  const langIssue = isTextual ? resolveSpecLangIssue(area.language) : null;
+                  const langIssueKind: 'missing' | 'disabled' | null = langIssue?.kind ?? null;
+                  const langBadgeInfo = isTextual
+                    ? resolveAreaLanguageBadge(
+                        t,
+                        ocrState.project,
+                        area.language,
+                        langIssueKind,
+                        false,
+                      )
+                    : null;
 
                   return (
                     <div
@@ -1643,12 +1895,33 @@ export function OcrPageView() {
                         <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
                           {t(`ocrEditor.area.types.${area.type}`)}
                         </span>
-                        {langBadge ? (
+                        {langBadgeInfo ? (
                           <span
-                            className={`mfbe-ocr-badge${langMissing ? ' mfbe-ocr-badge-warn' : ''}`}
+                            className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
                             data-testid={`ocr-area-lang-${area.id}`}
+                            data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
                           >
-                            {langBadge}
+                            {langBadgeInfo.label}
+                          </span>
+                        ) : null}
+                        {langIssueKind ? (
+                          <span
+                            className="mfbe-ocr-badge mfbe-ocr-badge-warn"
+                            data-testid="ocr-area-lang-warning"
+                            data-area-id={area.id}
+                            data-issue={langIssueKind}
+                            title={t(
+                              langIssueKind === 'missing'
+                                ? 'tip.ocrTraining.areaLangMissingWarning'
+                                : 'tip.ocrTraining.areaLangDisabledWarning',
+                              { code: langIssue?.code ?? area.language },
+                            )}
+                          >
+                            {t(
+                              langIssueKind === 'missing'
+                                ? 'ocrTraining.area.warningMissing'
+                                : 'ocrTraining.area.warningDisabled',
+                            )}
                           </span>
                         ) : null}
                         {area.type === 'text' && area.sectionTitle ? (

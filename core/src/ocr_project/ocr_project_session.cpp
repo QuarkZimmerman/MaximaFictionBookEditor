@@ -44,7 +44,10 @@ json cleanup_to_req_json(const OcrScanCleanup& cl) {
                 {"despeckle", cl.despeckle},
                 {"brightness", cl.brightness},
                 {"contrast", cl.contrast},
-                {"invert", cl.invert}};
+                {"invert", cl.invert},
+                {"adaptiveBinarize", cl.adaptive_binarize},
+                {"binarizeThreshold", cl.binarize_threshold},
+                {"strokeWeight", cl.stroke_weight}};
 }
 
 }  // namespace
@@ -121,6 +124,36 @@ void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
             }
             if (p.dpi <= 0) {
                 p.dpi = it->second.dpi;
+            }
+        }
+    }
+    // Preserve page image/text and font model/line asset bindings when callers sync partial JSON.
+    std::map<std::string, std::string> font_models_by_id;
+    std::map<std::string, std::map<std::string, std::string>> font_line_entries;
+    for (const auto& f : project_.trained_fonts) {
+        if (f.has_model && !f.model_entry.empty()) {
+            font_models_by_id[f.id] = f.model_entry;
+        }
+        auto& lmap = font_line_entries[f.id];
+        for (const auto& s : f.samples) {
+            if (!s.image_entry.empty()) {
+                lmap[s.id] = s.image_entry;
+            }
+        }
+    }
+    for (auto& f : merged.trained_fonts) {
+        if (f.has_model && f.model_entry.empty()) {
+            if (const auto fit = font_models_by_id.find(f.id); fit != font_models_by_id.end()) {
+                f.model_entry = fit->second;
+            }
+        }
+        if (const auto lmit = font_line_entries.find(f.id); lmit != font_line_entries.end()) {
+            for (auto& s : f.samples) {
+                if (s.image_entry.empty()) {
+                    if (const auto sit = lmit->second.find(s.id); sit != lmit->second.end()) {
+                        s.image_entry = sit->second;
+                    }
+                }
             }
         }
     }
@@ -244,7 +277,8 @@ OcrProjectSession::PreparedRender OcrProjectSession::prepare_or_fast_render(
     const bool cleanup_active =
         prep.effective_cleanup &&
         (page->cleanup.background_norm || page->cleanup.despeckle || page->cleanup.invert ||
-         page->cleanup.brightness != 0 || page->cleanup.contrast != 0);
+         page->cleanup.brightness != 0 || page->cleanup.contrast != 0 ||
+         page->cleanup.adaptive_binarize || page->cleanup.stroke_weight != 0);
     if ((kind == "page" || kind == "page-png") && !prep.crop_rect.has_value() &&
         identity_transform && !cleanup_active && !page->image_entry.empty()) {
         const fs::path raw_png = scratch_dir_ / platform::path_from_utf8(page->image_entry);
@@ -455,10 +489,99 @@ void OcrProjectSession::render_thread_main() {
     }
 }
 
+bool OcrProjectSession::try_begin_training(TrainingControlHooks hooks) {
+    if (cleaned_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    if (active_training_.has_value()) {
+        return false;
+    }
+    active_training_ = std::move(hooks);
+    return true;
+}
+
+bool OcrProjectSession::request_stop_training_best(const std::string& job_id) {
+    std::function<void()> fn;
+    {
+        std::lock_guard<std::mutex> lock(training_mutex_);
+        if (!active_training_.has_value()) {
+            return false;
+        }
+        if (!job_id.empty() && active_training_->job_id != job_id) {
+            return false;
+        }
+        fn = active_training_->stop_best;
+    }
+    if (fn) {
+        fn();
+        return true;
+    }
+    return false;
+}
+
+void OcrProjectSession::finish_training(const std::string& job_id) {
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    if (active_training_.has_value() && (job_id.empty() || active_training_->job_id == job_id)) {
+        active_training_.reset();
+    }
+}
+
+void OcrProjectSession::cancel_active_training() {
+    std::function<void()> fn;
+    {
+        std::lock_guard<std::mutex> lock(training_mutex_);
+        if (active_training_.has_value()) {
+            fn = active_training_->cancel;
+            active_training_.reset();
+        }
+    }
+    if (fn) {
+        fn();
+    }
+}
+
+void OcrProjectSession::put_training_candidate(TrainingCandidate candidate) {
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    const std::string cid = candidate.candidate_id;
+    candidates_[cid] = std::move(candidate);
+}
+
+std::optional<OcrProjectSession::TrainingCandidate> OcrProjectSession::take_training_candidate(
+    const std::string& candidate_id) {
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    const auto it = candidates_.find(candidate_id);
+    if (it == candidates_.end()) {
+        return std::nullopt;
+    }
+    TrainingCandidate out = std::move(it->second);
+    candidates_.erase(it);
+    return out;
+}
+
+std::string OcrProjectSession::record_font_undo_backup(const std::string& font_id,
+                                                       const fs::path& backup_path) {
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    const std::string token = "rev_" + std::to_string(next_undo_rev_++);
+    font_undo_backups_[font_id + ":" + token] = backup_path;
+    return token;
+}
+
+std::optional<fs::path> OcrProjectSession::find_font_undo_backup(
+    const std::string& font_id, const std::string& revision_token) const {
+    std::lock_guard<std::mutex> lock(training_mutex_);
+    const auto it = font_undo_backups_.find(font_id + ":" + revision_token);
+    if (it == font_undo_backups_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 void OcrProjectSession::cleanup() {
     if (cleaned_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
+    cancel_active_training();
     std::vector<PendingRender> dropped;
     {
         std::lock_guard<std::mutex> lock(render_mutex_);

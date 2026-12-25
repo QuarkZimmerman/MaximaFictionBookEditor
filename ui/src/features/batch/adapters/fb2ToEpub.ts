@@ -84,7 +84,10 @@ export async function runFb2ToEpub(params: BatchAdapterContext): Promise<BatchAd
         const pictures = payload as string[];
         const { NameAllocator } = await import('@/features/epub/shared/names');
         const names = new NameAllocator();
-        const placed: [string, { name: string; mediaType: string }][] = [];
+        const placed: [
+          string,
+          { name: string; mediaType: string; width?: number; height?: number },
+        ][] = [];
         for (let i = 0; i < pictures.length; i++) {
           throwIfAborted(signal);
           const binaryId = pictures[i]!;
@@ -96,7 +99,16 @@ export async function runFb2ToEpub(params: BatchAdapterContext): Promise<BatchAd
               docId: activeDocId,
               binaryId,
             });
-            placed.push([binaryId, { name: res.name, mediaType: res.mediaType }]);
+            placed.push([
+              binaryId,
+              {
+                name: res.name,
+                mediaType: res.mediaType,
+                ...(res.width && res.width > 0 && res.height && res.height > 0
+                  ? { width: res.width, height: res.height }
+                  : {}),
+              },
+            ]);
           } catch (error) {
             if (
               !isRpcError(error) ||

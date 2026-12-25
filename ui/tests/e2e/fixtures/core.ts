@@ -93,7 +93,8 @@ export async function fileNew(page: Page): Promise<void> {
   await expect.poll(() => shownDocId(page)).not.toBeNull();
   const before = await shownDocId(page);
   await page.getByTestId('menu-file').click();
-  await page.getByTestId('menu-file-new').click();
+  await page.getByTestId('menu-file-newMenu').hover();
+  await page.getByTestId('menu-file-newMenu-new').click();
   await expect.poll(() => shownDocId(page)).not.toBe(before);
   await expect.poll(() => shownDocId(page)).not.toBeNull();
 }

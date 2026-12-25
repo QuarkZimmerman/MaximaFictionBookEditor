@@ -31,6 +31,8 @@ import { fitPopupInViewport, refitSubmenus, revealItem } from './popupFit';
 
 export interface PopupMenuEntry {
   id: string;
+  /** Optional explicit `data-testid` override; defaults to `${menuTestId}-${id}`. */
+  testId?: string;
   /** Label with an optional `&` accelerator. */
   label: string;
   enabled?: boolean;
@@ -334,7 +336,7 @@ export function PopupMenu({ items, position, onClose, testId, ariaLabel }: Popup
               ) : (
                 renderEntry(
                   child,
-                  `${entryTestId}-${child.id}`,
+                  child.testId ?? `${entryTestId}-${child.id}`,
                   subEntries.indexOf(child) === subHighlighted,
                   true,
                   () => {
@@ -369,15 +371,21 @@ export function PopupMenu({ items, position, onClose, testId, ariaLabel }: Popup
           return <div key={`sep-${index}`} className="mfbe-menu-separator" role="separator" />;
         }
         const current = entries.indexOf(item);
-        return renderEntry(item, `${testId}-${item.id}`, current === highlighted, false, () => {
-          // A move inside the open submenu reaches its entry too, which changes nothing there.
-          if (current !== highlighted) setHighlighted(current);
-          if (opensSubmenu(item)) {
-            if (openSubmenu !== item.id) openSubmenuOf(item, false);
-          } else if (openSubmenu !== null) {
-            closeSubmenu();
-          }
-        });
+        return renderEntry(
+          item,
+          item.testId ?? `${testId}-${item.id}`,
+          current === highlighted,
+          false,
+          () => {
+            // A move inside the open submenu reaches its entry too, which changes nothing there.
+            if (current !== highlighted) setHighlighted(current);
+            if (opensSubmenu(item)) {
+              if (openSubmenu !== item.id) openSubmenuOf(item, false);
+            } else if (openSubmenu !== null) {
+              closeSubmenu();
+            }
+          },
+        );
       })}
     </div>
   );

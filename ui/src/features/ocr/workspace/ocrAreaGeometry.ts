@@ -10,6 +10,7 @@ import type {
   NormalizedRect,
   OcrCoverTarget,
   OcrCropMargins,
+  OcrLogicalPage,
   OcrPageArea,
   OcrPageAreaType,
   OcrPageSplitKind,
@@ -289,6 +290,30 @@ export function changeAreaType(
     areas: reindexReadingOrder(updated),
     cover: nextCover,
   };
+}
+
+/**
+ * True when `page` is marked as a full-page cover — either the unified representation (a single
+ * full-page `image` area marked as `cover.kind === 'area'`) or a legacy `.fb2ocr` `cover.kind === 'page'`.
+ */
+export function isPageFullCover(
+  page: OcrLogicalPage | null | undefined,
+  cover: OcrCoverTarget | null | undefined,
+): boolean {
+  if (!page || !cover || cover.pageId !== page.id) return false;
+  if (cover.kind === 'page') return true;
+  if (cover.kind === 'area' && page.areas.length === 1) {
+    const only = page.areas[0]!;
+    return (
+      only.id === cover.areaId &&
+      only.type === 'image' &&
+      only.rect.x <= 0.001 &&
+      only.rect.y <= 0.001 &&
+      only.rect.w >= 0.999 &&
+      only.rect.h >= 0.999
+    );
+  }
+  return false;
 }
 
 /** Deletes an area, re-indexes reading order `1..K`, and clears `cover` if it pointed to this area. */

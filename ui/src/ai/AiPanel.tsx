@@ -45,7 +45,7 @@ import {
   subscribeOcrAiPrompts,
   type OcrAiPromptRequest,
 } from '@/features/ocr/ocrAiChannel';
-import { activeOcrPage, selectedOcrArea } from '@/features/ocr/ocrSessionModel';
+import { activeOcrPage, fullCoverPageIdOf, selectedOcrArea } from '@/features/ocr/ocrSessionModel';
 import { activePackageEntry } from '@/features/package/packageSessionModel';
 import { getSettingsFeature } from '@/features/settings/apply';
 import { openSettingsDialog } from '@/features/settings/index';
@@ -572,19 +572,17 @@ export function AiPanel() {
 
   const pageHasRecognizedAreas = useMemo(() => {
     if (!activePage || activePage.ignored) return false;
-    const fullCoverId =
-      ocrState?.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
+    const fullCoverId = fullCoverPageIdOf(ocrState?.project);
     if (fullCoverId && activePage.id === fullCoverId) return false;
     return activePage.areas.some(
       (a) => (a.type === 'text' || a.type === 'notes') && a.recognition !== null,
     );
-  }, [activePage, ocrState?.project.cover]);
+  }, [activePage, ocrState?.project]);
 
   const areaPickerItems = useMemo<PopupMenuItem[]>(() => {
     if (!isOcr || !ocrState) return [];
     const pages = ocrState.project.pages;
-    const fullCoverId =
-      ocrState.project.cover?.kind === 'page' ? ocrState.project.cover.pageId : null;
+    const fullCoverId = fullCoverPageIdOf(ocrState.project);
     const attachedKeys = new Set(
       (ocrState.aiReferencedAreas ?? []).map((r) => `${r.pageId}\u0000${r.areaId}`),
     );

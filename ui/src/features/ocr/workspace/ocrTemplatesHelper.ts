@@ -16,6 +16,8 @@ import type {
   OcrUncertainWord,
 } from '@/rpc/types';
 
+import { fullCoverPageIdOf } from '@/features/ocr/ocrSessionModel';
+
 import { clampRect, reindexReadingOrder } from './ocrAreaGeometry';
 
 export type OcrPageScopeKind = 'current' | 'selected' | 'all' | 'range' | 'odd' | 'even';
@@ -155,7 +157,8 @@ function createAreaIdAllocator(project: OcrProjectDocument): () => string {
  * - Zero `templateId` or back-reference properties on pages or areas.
  * - Always skips `ignored` pages and full-page Cover (`cover.kind === 'page'`).
  * - Fresh unique area IDs, fresh cloned `NormalizedRect`, `recognition: null`.
- * - Enforces all type-specific invariants (`sectionTitle`, `language`, `applyPageCleanup`, `order`).
+ * - Templates store geometry and type only (feature 027, FR-012): applied `text`/`notes` areas
+ *   always start as `language: 'auto'`, `sectionTitle: false`, `applyPageCleanup: false`.
  * - In `'replace'` mode, clears `project.cover` if a covered `image` area was on a replaced page.
  */
 export function applyTemplateToPages(
@@ -169,7 +172,7 @@ export function applyTemplateToPages(
   }
 
   const targetSet = new Set(pageIds);
-  const fullCoverPageId = project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const fullCoverPageId = fullCoverPageIdOf(project);
   const nextId = createAreaIdAllocator(project);
 
   const affectedPageIds: string[] = [];
@@ -194,9 +197,9 @@ export function applyTemplateToPages(
           h: tplArea.rect.h,
         }),
         order: 0,
-        language: isTextual ? tplArea.language.trim() || 'auto' : '',
-        sectionTitle: tplArea.type === 'text' ? Boolean(tplArea.sectionTitle) : false,
-        applyPageCleanup: tplArea.type === 'image' ? Boolean(tplArea.applyPageCleanup) : false,
+        language: isTextual ? 'auto' : '',
+        sectionTitle: false,
+        applyPageCleanup: false,
         recognition: null,
       };
     });
@@ -232,23 +235,17 @@ export function applyTemplateToPages(
   };
 }
 
-/** Captures a logical page's current areas into a detached `OcrAreaTemplate` payload. */
+/** Captures a logical page's current areas into a geometry-only detached `OcrAreaTemplate`. */
 export function captureTemplateFromPage(
   page: OcrLogicalPage,
   name: string,
   id: string,
 ): OcrAreaTemplate {
   const ordered = reindexReadingOrder(page.areas);
-  const areas: OcrTemplateArea[] = ordered.map((area) => {
-    const isTextual = area.type === 'text' || area.type === 'notes';
-    return {
-      type: area.type,
-      rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
-      language: isTextual ? area.language.trim() || 'auto' : '',
-      sectionTitle: area.type === 'text' ? Boolean(area.sectionTitle) : false,
-      applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
-    };
-  });
+  const areas: OcrTemplateArea[] = ordered.map((area) => ({
+    type: area.type,
+    rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
+  }));
   return {
     id,
     name: name.trim(),
@@ -420,6 +417,19 @@ export function summarizeOcrProjectForGenerate(
         } else if (cover.areaId && coverPage.areas.some((a) => a.id === cover.areaId)) {
           coverPageNumber = idx + 1;
           coverKind = 'area';
+          if (coverPage.areas.length === 1) {
+            const only = coverPage.areas[0]!;
+            if (
+              only.id === cover.areaId &&
+              only.type === 'image' &&
+              only.rect.x <= 0.001 &&
+              only.rect.y <= 0.001 &&
+              only.rect.w >= 0.999 &&
+              only.rect.h >= 0.999
+            ) {
+              hasFullPageCover = true;
+            }
+          }
         }
       }
     }

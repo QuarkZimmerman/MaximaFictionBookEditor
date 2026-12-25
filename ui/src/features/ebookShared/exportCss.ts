@@ -40,8 +40,6 @@ figcaption { text-align: center; font-style: italic; margin-top: 0.3em; }
 .fb2-valign-top { vertical-align: top; }
 .fb2-valign-middle { vertical-align: middle; }
 .fb2-valign-bottom { vertical-align: bottom; }
-.fb2-cover { text-align: center; margin: 0; padding: 0; }
-.fb2-cover img { max-width: 100%; max-height: 100%; }
 .fb2-title-page { text-align: center; margin-top: 3em; }
 .fb2-title-page p { text-indent: 0; text-align: center; }
 .fb2-book-title { margin: 1em 0; }

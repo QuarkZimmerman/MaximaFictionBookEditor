@@ -70,7 +70,9 @@ test.describe('smoke', () => {
 
     await page.getByTestId('menu-file').click();
     await expect(page.getByTestId('menu-file-popup')).toBeVisible();
-    await expect(page.getByTestId('menu-file-new').locator('.mfbe-menu-label')).toHaveText('New');
+    await expect(page.getByTestId('menu-file-newMenu').locator('.mfbe-menu-label')).toHaveText(
+      'New',
+    );
     await expect(page.getByTestId('menu-file-exit').locator('.mfbe-menu-label')).toHaveText('Exit');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('menu-file-popup')).toBeHidden();

@@ -39,7 +39,12 @@ export {
   isCommandVisibleOutsideOcrMode,
   isOcrMenuVisible,
 } from './ocrModePolicy';
-export { ocrRenderUrl, type OcrRenderKind, type OcrRenderUrlOptions } from './ocrPreviewUrls';
+export {
+  ocrRenderUrl,
+  ocrTrainingLineUrl,
+  type OcrRenderKind,
+  type OcrRenderUrlOptions,
+} from './ocrPreviewUrls';
 export {
   addOcrAiAreaRef,
   clearOcrAiAreaRefs,
@@ -136,10 +141,7 @@ export const OcrFileBridge: OcrFileBridgeApi = {
   },
   async confirmDiscard(ctx) {
     const state = ctx.store.getState();
-    if (
-      state.editorMode !== 'ocr' ||
-      (!state.ocrState?.modified && !state.ocrState?.descriptionUserEdited && !state.modified)
-    ) {
+    if (state.editorMode !== 'ocr') {
       return true;
     }
     const mod = await loadWorkspace();
@@ -818,7 +820,28 @@ export function registerOcrFeature(
       labelKey: 'menu.ocr.markPageAsImage',
       descriptionKey: 'tip.ocrEditor.markPageAsImage',
       visible: inOcrMode,
-      enabled: hasActiveOcrPage,
+      enabled: (ctx) => {
+        if (!hasActiveOcrPage(ctx)) return false;
+        const ocr = ctx.store.getState().ocrState;
+        const page = activeOcrPage(ocr);
+        const cover = ocr?.project.cover;
+        if (!page || !cover || cover.pageId !== page.id) return true;
+        if (cover.kind === 'page') return false;
+        if (cover.kind === 'area' && page.areas.length === 1) {
+          const only = page.areas[0]!;
+          if (
+            only.id === cover.areaId &&
+            only.type === 'image' &&
+            only.rect.x <= 0.001 &&
+            only.rect.y <= 0.001 &&
+            only.rect.w >= 0.999 &&
+            only.rect.h >= 0.999
+          ) {
+            return false;
+          }
+        }
+        return true;
+      },
       run: async (ctx) => {
         const ocr = ctx.store.getState().ocrState;
         if (!ocr?.activePageId) return;
@@ -836,6 +859,7 @@ export function registerOcrFeature(
       checked: (ctx) => {
         const ocr = ctx.store.getState().ocrState;
         if (!ocr?.project.cover) return false;
+        const page = activeOcrPage(ocr);
         const area = selectedOcrArea(ocr);
         if (area?.type === 'image') {
           return (
@@ -844,7 +868,20 @@ export function registerOcrFeature(
             ocr.project.cover.areaId === area.id
           );
         }
-        return ocr.project.cover.kind === 'page' && ocr.project.cover.pageId === ocr.activePageId;
+        if (ocr.project.cover.pageId !== ocr.activePageId) return false;
+        if (ocr.project.cover.kind === 'page') return true;
+        if (ocr.project.cover.kind === 'area' && page && page.areas.length === 1) {
+          const only = page.areas[0]!;
+          return (
+            only.id === ocr.project.cover.areaId &&
+            only.type === 'image' &&
+            only.rect.x <= 0.001 &&
+            only.rect.y <= 0.001 &&
+            only.rect.w >= 0.999 &&
+            only.rect.h >= 0.999
+          );
+        }
+        return false;
       },
       run: async (ctx) => {
         const mod = await loadWorkspace();
@@ -890,6 +927,79 @@ export function registerOcrFeature(
       run: async (ctx) => {
         const mod = await loadWorkspace();
         await mod.runGenerateFb2Command(ctx);
+      },
+    },
+    {
+      id: 'ocr.projectLanguages',
+      group: 'tools',
+      labelKey: 'menu.ocr.projectLanguages',
+      descriptionKey: 'tip.ocrTraining.projectLanguages',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openProjectLanguagesCommand(ctx);
+      },
+    },
+    // Feature 027: Dedicated top-level Training menu commands (Manual OCR mode only)
+    {
+      id: 'ocr.trainFont',
+      group: 'tools',
+      labelKey: 'menu.training.trainFont',
+      descriptionKey: 'tip.ocrTraining.trainFont',
+      visible: inOcrMode,
+      enabled: hasOcrPages,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openFontTrainingCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.manageTrainedFonts',
+      group: 'tools',
+      labelKey: 'menu.training.manageFonts',
+      descriptionKey: 'tip.ocrTraining.manageFonts',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openTrainedFontsCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.projectAccuracy',
+      group: 'tools',
+      labelKey: 'menu.training.projectAccuracy',
+      descriptionKey: 'tip.ocrTraining.projectAccuracy',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openProjectAccuracyCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.globalAccuracy',
+      group: 'tools',
+      labelKey: 'menu.training.globalAccuracy',
+      descriptionKey: 'tip.ocrTraining.globalAccuracy',
+      visible: inOcrMode,
+      enabled: inOcrMode,
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.openGlobalAccuracyCommand(ctx);
+      },
+    },
+    {
+      id: 'ocr.applySubstitutions',
+      group: 'tools',
+      labelKey: 'menu.training.applySubstitutions',
+      descriptionKey: 'tip.ocrTraining.applySubstitutions',
+      visible: inOcrMode,
+      enabled: (ctx) => inOcrMode(ctx) && hasRecognizableOcrAreas(ctx.store.getState().ocrState),
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        await mod.applySubstitutionRulesCommand(ctx);
       },
     },
   ];

@@ -131,7 +131,7 @@ export function NewSplitButton({ size = 24 }: { size?: 16 | 24 }) {
             },
             {
               id: 'ocr',
-              label: t('menu.file.newOcr'),
+              label: t('menu.file.newOcrProject'),
               icon: { url: iconUrl('id_file_new_ocr', 16) },
               enabled: ocrEnabled,
               run: () => {

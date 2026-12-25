@@ -20,6 +20,17 @@ struct LanguageInfo {
     std::string script;
 };
 
+struct KnownLanguagePack {
+    std::string code;
+    std::string fb2_lang;
+    std::string script;
+};
+
+struct TraineddataCapability {
+    std::string model_precision = "unknown";  // "best" | "fast" | "legacy" | "unknown"
+    bool trainable = false;                   // true iff model_precision == "best"
+};
+
 struct LanguagePack {
     std::string code;
     std::string fb2_lang;
@@ -29,6 +40,8 @@ struct LanguagePack {
     std::uint64_t size_bytes = 0;
     bool overrides_bundled = false;
     bool bundled = false;
+    std::string model_precision = "unknown";  // "best" | "fast" | "legacy" | "unknown"
+    bool trainable = false;
 };
 
 struct PassedOver {
@@ -39,6 +52,7 @@ struct PassedOver {
 
 struct CatalogReport {
     std::vector<LanguagePack> packs;
+    std::vector<KnownLanguagePack> known_packs;
     bool osd_available = false;
     std::optional<resources::LayerName> osd_layer;
     std::filesystem::path osd_path;
@@ -61,9 +75,21 @@ LanguageInfo language_info_for_code(std::string_view code);
 // Normalizes Tesseract OSD script names ("Latin", "Cyrillic", "Han", ...) to our script families.
 std::string normalize_osd_script(std::string_view osd_script);
 
+// Canonical list of ~120 known Tesseract language packs sorted by code (for Manual OCR's
+// "Not installed" picker group).
+const std::vector<KnownLanguagePack>& known_language_packs();
+
+// Canonical starter pack code suggestions when OSD detects a script with no installed pack.
+std::vector<std::string> suggested_packs_for_script(std::string_view script);
+
 // Checks a .traineddata file's size and TessdataManager binary header.
 // Returns "" if valid, otherwise "unreadable", "empty", or "corrupt".
 std::string validate_traineddata_file(const std::filesystem::path& path);
+
+// O(1) binary inspection of TessdataManager entries 17/21/22 and the 28-byte LSTM trailer
+// (`TF_INT_MODE = 1`) to classify trainable float (`best`) vs quantized (`fast`) vs `legacy`
+// without linking Tesseract into mfbe_core.
+TraineddataCapability inspect_traineddata_capability(const std::filesystem::path& path);
 
 // Rebuilds the layered OCR catalog fresh from disk (settings > user > portable > bundled).
 CatalogReport build_catalog(const resources::ResourceLayers& layers,
@@ -73,6 +99,7 @@ CatalogReport build_catalog(const resources::ResourceLayers& layers,
 // (settings > user > portable > bundled) for passing as repeated --ocr-dir flags.
 std::vector<std::filesystem::path> active_ocr_dirs(const resources::ResourceLayers& layers);
 
+nlohmann::json to_json(const KnownLanguagePack& pack);
 nlohmann::json to_json(const LanguagePack& pack);
 nlohmann::json to_json(const PassedOver& item);
 nlohmann::json to_json(const CatalogReport& report);

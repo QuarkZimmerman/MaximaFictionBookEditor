@@ -282,4 +282,135 @@ describe('the EPUB pages', () => {
     );
     expect(textOf(withoutHistory.files, 'EPUB/text/history.xhtml')).toBe('');
   });
+
+  it('renders portrait and landscape raster covers in a full-screen zero-margin SVG wrapper with OPF properties="svg"', () => {
+    const portraitPics = new Map<string, PlacedPicture>([
+      [
+        'cover',
+        { name: 'EPUB/images/cover.jpg', mediaType: 'image/jpeg', width: 800, height: 1216 },
+      ],
+    ]);
+    const portraitDoc = book([
+      { type: 'section', attrs: { nodeId: id() }, content: [title('One'), p('Body.')] },
+    ]);
+    const portraitBuilt = buildEpub({
+      document: portraitDoc,
+      pictures: portraitPics,
+      modified: new Date('2026-11-10T00:00:00Z'),
+      fallbackTitle: 'F',
+    });
+    const portraitCover = textOf(portraitBuilt.files, 'EPUB/text/cover.xhtml');
+    expect(portraitCover).not.toContain('../style.css');
+    expect(portraitCover).not.toContain('<link rel="stylesheet"');
+    expect(portraitCover).toContain('<style type="text/css">');
+    expect(portraitCover).toContain('@page { margin: 0; padding: 0; }');
+    expect(portraitCover).toContain(
+      '<div class="fb2-cover" epub:type="cover">' +
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"' +
+        ' version="1.1" width="100%" height="100%" viewBox="0 0 800 1216"' +
+        ' preserveAspectRatio="xMidYMid meet" role="img" aria-label="Cover">' +
+        '<image width="800" height="1216" xlink:href="../images/cover.jpg"/></svg></div>',
+    );
+    const portraitOpf = textOf(portraitBuilt.files, 'EPUB/package.opf');
+    expect(portraitOpf).toContain(
+      '<item id="p-cover" href="text/cover.xhtml" media-type="application/xhtml+xml" properties="svg"/>',
+    );
+    expect(verifyEpub(portraitBuilt.files, ['EPUB/images/cover.jpg'])).toEqual([]);
+
+    // Landscape cover dimensions can also come from Document.binaries metadata when omitted on PlacedPicture.
+    const landscapeDoc = book([
+      { type: 'section', attrs: { nodeId: id() }, content: [title('One'), p('Body.')] },
+    ]);
+    landscapeDoc.binaries = [
+      {
+        id: 'cover',
+        contentType: 'image/png',
+        size: 1024,
+        width: 1200,
+        height: 800,
+        decodable: true,
+        willConvert: false,
+        referenceCount: 1,
+      },
+    ];
+    const landscapePics = new Map<string, PlacedPicture>([
+      ['cover', { name: 'EPUB/images/cover.png', mediaType: 'image/png' }],
+    ]);
+    const landscapeBuilt = buildEpub({
+      document: landscapeDoc,
+      pictures: landscapePics,
+      modified: new Date('2026-11-10T00:00:00Z'),
+      fallbackTitle: 'F',
+    });
+    const landscapeCover = textOf(landscapeBuilt.files, 'EPUB/text/cover.xhtml');
+    expect(landscapeCover).not.toContain('../style.css');
+    expect(landscapeCover).toContain('viewBox="0 0 1200 800"');
+    expect(landscapeCover).toContain(
+      '<image width="1200" height="800" xlink:href="../images/cover.png"/>',
+    );
+    expect(textOf(landscapeBuilt.files, 'EPUB/package.opf')).toContain(
+      '<item id="p-cover" href="text/cover.xhtml" media-type="application/xhtml+xml" properties="svg"/>',
+    );
+    expect(verifyEpub(landscapeBuilt.files, ['EPUB/images/cover.png'])).toEqual([]);
+  });
+
+  it('falls back to <img> without OPF properties="svg" when cover dimensions are unavailable or vector', () => {
+    for (const coverPic of [
+      { name: 'EPUB/images/cover.jpg', mediaType: 'image/jpeg' },
+      { name: 'EPUB/images/cover.svg', mediaType: 'image/svg+xml', width: 800, height: 1200 },
+    ] satisfies PlacedPicture[]) {
+      const built = buildEpub({
+        document: book([
+          { type: 'section', attrs: { nodeId: id() }, content: [title('One'), p('Body.')] },
+        ]),
+        pictures: new Map([['cover', coverPic]]),
+        modified: new Date('2026-11-10T00:00:00Z'),
+        fallbackTitle: 'F',
+      });
+      const cover = textOf(built.files, 'EPUB/text/cover.xhtml');
+      expect(cover).not.toContain('../style.css');
+      expect(cover).toContain('<style type="text/css">');
+      expect(cover).toContain('@page { margin: 0; padding: 0; }');
+      expect(cover).not.toContain('<svg');
+      expect(cover).toContain(
+        `<div class="fb2-cover" epub:type="cover"><img src="../images/${coverPic.name.split('/').pop()}" alt="Cover"/></div>`,
+      );
+      const opf = textOf(built.files, 'EPUB/package.opf');
+      expect(opf).toContain(
+        '<item id="p-cover" href="text/cover.xhtml" media-type="application/xhtml+xml"/>',
+      );
+      expect(opf).not.toContain('properties="svg"');
+      expect(verifyEpub(built.files, [coverPic.name])).toEqual([]);
+    }
+  });
+
+  it('catches a broken xlink:href target in verifyEpub()', () => {
+    const built = buildEpub({
+      document: book([
+        { type: 'section', attrs: { nodeId: id() }, content: [title('One'), p('Body.')] },
+      ]),
+      pictures: new Map([
+        [
+          'cover',
+          { name: 'EPUB/images/cover.jpg', mediaType: 'image/jpeg', width: 800, height: 1216 },
+        ],
+      ]),
+      modified: new Date('2026-11-10T00:00:00Z'),
+      fallbackTitle: 'F',
+    });
+    const broken = built.files.map((file) =>
+      file.name === 'EPUB/text/cover.xhtml'
+        ? {
+            ...file,
+            text: file.text.replace(
+              'xlink:href="../images/cover.jpg"',
+              'xlink:href="../images/missing.jpg"',
+            ),
+          }
+        : file,
+    );
+    expect(verifyEpub(broken, ['EPUB/images/cover.jpg'])).toEqual([
+      'EPUB/text/cover.xhtml: ../images/missing.jpg names no file of the EPUB',
+    ]);
+  });
 });

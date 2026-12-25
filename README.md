@@ -3,9 +3,11 @@
 A cross-platform editor for FictionBook 2 (FB2) e-books — a modern
 re-implementation of the classic FictionBook Editor (FBE) with the same views,
 menus and dialogs: **Description** (metadata form), **Body** (structured
-text editor), **Source** (XML, with FB2 tag completion), Document Tree, spell checking
-(English, Russian and Ukrainian built in, more languages from a folder), the Words tool, user
-scripts, and an optional AI assistant that changes the book on request (release 0.0.5).
+text editor), **Source** (XML, with FB2 tag completion), **Styles**, **Preview**,
+Document Tree, spell checking (English, Russian and Ukrainian built in, more
+languages from a folder), the Words tool, user scripts, offline e-book format
+conversion, batch processing, offline OCR with custom font training, and an
+optional AI assistant.
 
 - Platforms: Windows 10/11 (x64), Linux from Ubuntu 22.04 (X11 and Wayland),
   macOS (best effort).
@@ -16,8 +18,41 @@ scripts, and an optional AI assistant that changes the book on request (release 
 - Licence: GNU General Public License version 3 (GPL-3.0-only, see `LICENSE`), the licence of
   the original FictionBook Editor, whose material this editor includes.
 
-> Status: under active development. Release packages are produced by the release workflow
-> for every tag (see below); until the first release, build from source.
+> Status: under active development. Release packages are published on the
+> [Releases page](https://github.com/QuarkZimmerman/MaximaFictionBookEditor/releases)
+> for every tag (see below), or you can build from source.
+
+## Highlights
+
+- **FB2 editing & book tools**: structured **Body** editor (with book stylesheets and tables),
+  **Description** metadata form, **Source** XML editor (with FB2 2.1 validation and tag
+  completion), **Styles** view, reader **Preview**, Document Tree, Hunspell spell checking,
+  the Words tool, and sandboxed user scripts.
+- **Offline import & export**:
+  - **Import to FB2**: EPUB, MOBI / KF8 (`AZW3`, `AZW`, `PRC`), PDF (searchable text and
+    scanned PDFs), DOCX / legacy DOC / ODT / RTF, Markdown, and TXT — bare or inside ZIP
+    archives, with companion `.fbd` metadata support and reversible round-trip for files
+    exported by the editor.
+  - **Export from FB2**: EPUB 3.3, PDF/A-2U, MOBI 7 / KF8 (`AZW3`), DOCX / ODT, Markdown,
+    and TXT (standalone or packaged in ZIP archives with `.fbd`), plus **FBD ZIP Package**
+    mode for managing non-FB2 e-books with FBD descriptions and covers.
+- **Offline OCR & Manual OCR Editor**: automatic offline OCR for scanned and mixed PDFs
+  (with 10 bundled European language packs and custom OCR folders), plus an interactive
+  **Manual OCR Editor** mode for scanned PDFs, image folders, and ZIP archives (`.fb2ocr`
+  projects) featuring layout areas (Text, Notes, Image, Ignored), scan cleanup and page tools,
+  reusable Area Templates, a Verification Pane with spellcheck, multi-iteration custom font
+  training (exportable and reusable across books), and Global / Per-Project word lists and
+  substitution rules.
+- **Batch Converter**: unattended multi-core folder conversion (*Tools > Batch Converter…*)
+  between FB2 / FB2.ZIP and EPUB, MOBI / KF8, PDF, DOCX / ODT / DOC / RTF, Markdown, and TXT
+  with custom filename patterns and conversion reports.
+- **Optional AI assistant**: edits books in plain words, inspects and runs scripts, and
+  assists in Manual OCR and Package modes, with every change schema-checked and wrapped in one
+  undo step. Works with bundled free services, your own API key, or a local model server, and
+  can be switched off completely in Settings.
+
+See [`CHANGELOG.md`](CHANGELOG.md) for the full version history and [`docs/using.md`](docs/using.md)
+for the user guide.
 
 ## Install
 
@@ -35,31 +70,17 @@ Packages for every platform are attached to each release on the
 
 Step-by-step instructions, the first-launch notes for macOS and Windows SmartScreen, the
 Linux sandbox notes and the location of the per-user folders (settings, genres, scripts,
-dictionaries, log) are in [`docs/installing.md`](docs/installing.md). Settings and user data
-
-Using the editor: [docs/using.md](docs/using.md).
-live outside the installation and survive upgrades and uninstalls. Spelling dictionaries for
-other languages are a folder copy away: put a Hunspell `.aff`/`.dic` pair (the dictionaries
-LibreOffice and Firefox use) into the dictionaries folder that *Settings > View > Open
-dictionaries folder* opens, or choose a folder of your own, and apply the settings
+dictionaries, OCR packs, log) are in [`docs/installing.md`](docs/installing.md). Settings and
+user data live outside the installation and survive upgrades and uninstalls. Spelling
+dictionaries for other languages are a folder copy away: put a Hunspell `.aff`/`.dic` pair
+(the dictionaries LibreOffice and Firefox use) into the dictionaries folder that *Settings >
+View > Open dictionaries folder* opens, or choose a folder of your own, and apply the settings
 ([`docs/installing.md`, "Spelling dictionaries"](docs/installing.md#spelling-dictionaries)).
+
+Using the editor: [`docs/using.md`](docs/using.md).
 
 Open a book from the command line with `mfbe book.fb2`; a running instance receives the file
 instead of a second window starting.
-
-Release 0.0.5 adds an optional AI assistant: tell it in plain words what to change in the open
-book - in the Body view or in the Source view - and it makes the change, which is checked
-against the FB2 2.1 schema before it reaches the document. Two free services that need no
-account and no key are bundled (OVHcloud AI Endpoints first), and your own service and key or
-a model server on your own computer work as well; *View > AI Assistant* turns it on and opens
-the panel, *Ask AI...* in the context menu takes one instruction for the selection, every
-request is one undo step, and *Disabled* in Settings removes the assistant from the editor
-altogether. Release 0.0.4 (the third feedback batch) brought back the annotation and history
-blocks and the Document Tree divider and added the other person roles, the description import
-and FBD export, the proposed file name, the caret carried between Body and Source, "Restore
-position" and the keyboard-layout switch on open — see [`CHANGELOG.md`](CHANGELOG.md),
-[`docs/releases/0.0.5.md`](docs/releases/0.0.5.md) and
-[`docs/releases/0.0.4.md`](docs/releases/0.0.4.md).
 
 The keys are FictionBook Editor's (*Settings > Hotkeys*; Ctrl+S always saves the book). Of the
 browser engine the editor runs in, only its zoom (Ctrl+plus, Ctrl+minus, Ctrl+0, Ctrl+mouse
@@ -76,8 +97,8 @@ nothing ([`docs/parity-matrix.md`](docs/parity-matrix.md) §6a).
 
 The interface is available in English, Russian and Ukrainian (Settings > View; a change takes
 effect after the restart the editor offers); the feature set is the same on every platform.
-The editor works fully offline and sends no telemetry. Exactly two things ever use the
-network, both only on your action, never on the editor's own initiative:
+The editor works fully offline and sends no telemetry. Only three opt-in features ever use
+the network, and only on your action, never on the editor's own initiative:
 
 - **The check for a new version** - Help > Check for new version, and the same single request
   at start-up on the schedule chosen in Settings > Other > Version check (once a month by
@@ -91,11 +112,15 @@ network, both only on your action, never on the editor's own initiative:
   parts of the book the assistant reads - never images, never the whole book on its own,
   never identifiers or settings). The assistant is off at every start, and *Disabled* on the
   same page switches it off completely - no entry, no panel, no request, no code path of the
-  feature. The requests honour the proxy of the environment variables (`https_proxy`,
-  `http_proxy`, `all_proxy`, `no_proxy`) and verify certificates through the system store on
-  Windows and macOS and, on Linux, through `SSL_CERT_FILE` / `CURL_CA_BUNDLE`, the
-  distribution's bundle or the Mozilla bundle the Linux packages ship
-  (`docs/releases/0.0.5.md`, "Known limitations").
+  feature.
+- **Maxima Library Lookup** - disabled by default; when configured with an encrypted Access
+  Token in *Settings > Maxima Library*, queries the Maxima Library service on demand to look
+  up author, series, and publisher metadata in the Description view.
+
+Network requests honour the proxy environment variables (`https_proxy`, `http_proxy`,
+`all_proxy`, `no_proxy`) and verify certificates through the system store on Windows and
+macOS and, on Linux, through `SSL_CERT_FILE` / `CURL_CA_BUNDLE`, the distribution's bundle or
+the Mozilla bundle the Linux packages ship.
 
 ## Build from source
 

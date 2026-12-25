@@ -48,8 +48,8 @@ describe('App shell', () => {
     const { user } = await renderApp();
     await user.click(screen.getByTestId('menu-file'));
     const popup = screen.getByTestId('menu-file-popup');
-    expect(within(popup).getByTestId('menu-file-new')).toHaveTextContent('New');
-    expect(within(popup).getByTestId('menu-file-new')).toHaveAttribute('aria-disabled', 'true'); // no core
+    expect(within(popup).getByTestId('menu-file-newMenu')).toHaveTextContent('New');
+    expect(within(popup).getByTestId('menu-file-newMenu')).toHaveAttribute('aria-disabled', 'true'); // no core
     expect(within(popup).getByTestId('menu-file-exit')).not.toHaveAttribute('aria-disabled');
     expect(within(popup).getByTestId('menu-file-import')).toHaveTextContent('Import');
     expect(within(popup).getByTestId('menu-file-recent')).toHaveTextContent('Recent Files');
@@ -220,10 +220,8 @@ describe('App shell', () => {
   it('submenus open with ArrowRight and show their entries', async () => {
     const { user } = await renderApp();
     await user.keyboard('{Alt>}f{/Alt}');
-    // New, New Package, New Manual OCR Project, Open, Open OCR Project, Save, Save As, Validate, (sep), Import
-    await user.keyboard(
-      '{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}',
-    );
+    // New (submenu), Open, Open OCR Project, Save, Save As, Validate, (sep), Import
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
     expect(screen.getByTestId('menu-file-import')).toHaveClass('mfbe-menu-item-highlighted');
     await user.keyboard('{ArrowRight}');
     expect(screen.getByTestId('menu-file-import-popup')).toBeInTheDocument();

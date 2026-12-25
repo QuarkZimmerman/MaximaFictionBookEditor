@@ -1561,7 +1561,10 @@ async function checkSaveAsDialog(page) {
   const docIdOf = async () => ((await bodyView.count()) > 0 ? await bodyView.getAttribute('data-doc-id') : null);
   const docBefore = await docIdOf();
   await page.locator('[data-testid="menu-file"]').click();
-  const item = page.locator('[data-testid="menu-file-new"]');
+  const newMenu = page.locator('[data-testid="menu-file-newMenu"]');
+  await newMenu.waitFor({ state: 'visible', timeout: timeoutMs });
+  await newMenu.click();
+  const item = page.locator('[data-testid="menu-file-newMenu-new"]');
   await item.waitFor({ state: 'visible', timeout: timeoutMs });
   await item.click();
   await waitUntil(

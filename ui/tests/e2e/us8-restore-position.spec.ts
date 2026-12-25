@@ -309,7 +309,8 @@ async function openViaRecent(page: Page, file: string): Promise<void> {
 async function fileNew(page: Page, options: { modified?: boolean } = {}): Promise<void> {
   const before = await openDocId(page);
   await page.getByTestId('menu-file').click();
-  await page.getByTestId('menu-file-new').click();
+  await page.getByTestId('menu-file-newMenu').hover();
+  await page.getByTestId('menu-file-newMenu-new').click();
   if (options.modified) {
     const prompt = page.getByTestId('dialog-save-changes');
     await expect(prompt).toBeVisible();

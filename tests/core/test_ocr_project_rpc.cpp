@@ -678,3 +678,124 @@ TEST_CASE(
 
     fx.call("ocrProject.close", {{"sessionId", sid}});
 }
+
+TEST_CASE("ocrProject languageIssue detection for missing/disabled packs and batch deduplication",
+          "[ocr][rpc][027]") {
+    OcrRpcFixture fx;
+
+    // 1. ocr.report exposes knownPacks and modelPrecision/trainable on installed packs.
+    const json report = fx.call("ocr.report");
+    REQUIRE(report.contains("result"));
+    REQUIRE(report["result"]["knownPacks"].is_array());
+    CHECK(report["result"]["knownPacks"].size() >= 10);
+    REQUIRE(report["result"]["packs"].is_array());
+    REQUIRE_FALSE(report["result"]["packs"].empty());
+    for (const auto& lp : report["result"]["packs"]) {
+        CHECK(lp.contains("modelPrecision"));
+        CHECK(lp.contains("trainable"));
+    }
+
+    // 2. Disable `rus` in settings while keeping `eng` enabled.
+    REQUIRE(fx.call("settings.set", {{"patch", {{"ocr", {{"enabledLanguages", {"eng"}}}}}}})
+                .contains("result"));
+
+    // 3. Create OCR project from scanned bilingual PDF.
+    const json created =
+        fx.run_job("ocrProject.createFromPdf",
+                   {{"path", platform::utf8_from_path(ocr_fixture("scan-bilingual-ru-en.pdf"))}});
+    REQUIRE(created.contains("result"));
+    const std::string sid = created["result"].value("sessionId", "");
+    REQUIRE_FALSE(sid.empty());
+    json project = created["result"]["project"];
+    const std::string page1_id = project["pages"][0]["id"].get<std::string>();
+
+    // Configure 3 text areas: two explicitly assigned missing `heb` and one disabled `rus`.
+    project["pages"][0]["areas"] = json::array({
+        {{"id", "a_heb_1"},
+         {"type", "text"},
+         {"rect", {{"x", 0.05}, {"y", 0.05}, {"w", 0.40}, {"h", 0.25}}},
+         {"order", 1},
+         {"language", "heb"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+        {{"id", "a_heb_2"},
+         {"type", "text"},
+         {"rect", {{"x", 0.05}, {"y", 0.35}, {"w", 0.40}, {"h", 0.25}}},
+         {"order", 2},
+         {"language", "heb"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+        {{"id", "a_rus_1"},
+         {"type", "text"},
+         {"rect", {{"x", 0.05}, {"y", 0.65}, {"w", 0.40}, {"h", 0.25}}},
+         {"order", 3},
+         {"language", "rus"},
+         {"sectionTitle", false},
+         {"applyPageCleanup", false},
+         {"recognition", nullptr}},
+    });
+    REQUIRE(fx.call("ocrProject.syncState", {{"sessionId", sid}, {"project", project}})
+                .contains("result"));
+
+    // 4. recognizeArea on explicit missing pack returns languageIssue {missing, explicit, heb}.
+    const json rec_missing =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid}, {"pageId", page1_id}, {"areaId", "a_heb_1"}});
+    REQUIRE(rec_missing.contains("result"));
+    CHECK_FALSE(rec_missing["result"].contains("recognition"));
+    REQUIRE(rec_missing["result"]["languageIssue"].is_object());
+    CHECK(rec_missing["result"]["languageIssue"].value("kind", "") == "missing");
+    CHECK(rec_missing["result"]["languageIssue"].value("source", "") == "explicit");
+    CHECK(rec_missing["result"]["languageIssue"].value("code", "") == "heb");
+
+    // 5. recognizeArea on installed-but-disabled pack returns languageIssue {disabled, explicit,
+    // rus}.
+    const json rec_disabled =
+        fx.run_job("ocrProject.recognizeArea",
+                   {{"sessionId", sid}, {"pageId", page1_id}, {"areaId", "a_rus_1"}});
+    REQUIRE(rec_disabled.contains("result"));
+    CHECK_FALSE(rec_disabled["result"].contains("recognition"));
+    REQUIRE(rec_disabled["result"]["languageIssue"].is_object());
+    CHECK(rec_disabled["result"]["languageIssue"].value("kind", "") == "disabled");
+    CHECK(rec_disabled["result"]["languageIssue"].value("source", "") == "explicit");
+    CHECK(rec_disabled["result"]["languageIssue"].value("code", "") == "rus");
+
+    const json targets = json::array({
+        {{"pageId", page1_id}, {"areaId", "a_heb_1"}},
+        {{"pageId", page1_id}, {"areaId", "a_heb_2"}},
+        {{"pageId", page1_id}, {"areaId", "a_rus_1"}},
+    });
+
+    // 6. recognizeScope pre-checks missing `heb` once with affectedAreas == 2.
+    const json scope_missing =
+        fx.run_job("ocrProject.recognizeScope", {{"sessionId", sid}, {"targets", targets}});
+    REQUIRE(scope_missing.contains("result"));
+    REQUIRE(scope_missing["result"]["languageIssue"].is_object());
+    CHECK(scope_missing["result"]["languageIssue"].value("kind", "") == "missing");
+    CHECK(scope_missing["result"]["languageIssue"].value("code", "") == "heb");
+    CHECK(scope_missing["result"]["languageIssue"].value("affectedAreas", 0) == 2);
+
+    // 7. Skipping `heb` advances batch check to disabled `rus` (affectedAreas == 1).
+    const json scope_disabled =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid}, {"targets", targets}, {"skipLanguageCodes", {"heb"}}});
+    REQUIRE(scope_disabled.contains("result"));
+    REQUIRE(scope_disabled["result"]["languageIssue"].is_object());
+    CHECK(scope_disabled["result"]["languageIssue"].value("kind", "") == "disabled");
+    CHECK(scope_disabled["result"]["languageIssue"].value("code", "") == "rus");
+    CHECK(scope_disabled["result"]["languageIssue"].value("affectedAreas", 0) == 1);
+
+    // 8. Enabling `rus` and skipping `heb` completes batch recognition cleanly for `a_rus_1`.
+    REQUIRE(fx.call("settings.set", {{"patch", {{"ocr", {{"enabledLanguages", {"eng", "rus"}}}}}}})
+                .contains("result"));
+    const json scope_done =
+        fx.run_job("ocrProject.recognizeScope",
+                   {{"sessionId", sid}, {"targets", targets}, {"skipLanguageCodes", {"heb"}}});
+    REQUIRE(scope_done.contains("result"));
+    CHECK_FALSE(scope_done["result"].contains("languageIssue"));
+    CHECK(scope_done["result"].value("recognized", 0) == 1);
+
+    fx.call("ocrProject.close", {{"sessionId", sid}});
+}

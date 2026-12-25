@@ -86,7 +86,34 @@ public:
 
     OcrInteractiveWorker& worker() { return *worker_; }
 
-    // Shuts down worker and deletes session scratch folder. Safe to call more than once.
+    // Feature 027 (T009, T025): registers an active font-training job's stop/cancel hooks so
+    // session close, mode switch, or client disconnect terminates the trainer subprocess cleanly.
+    struct TrainingControlHooks {
+        std::string job_id;
+        std::function<void()> stop_best;
+        std::function<void()> cancel;
+    };
+    bool try_begin_training(TrainingControlHooks hooks);
+    bool request_stop_training_best(const std::string& job_id);
+    void finish_training(const std::string& job_id);
+    void cancel_active_training();
+
+    // Feature 027: candidate training outputs pending user Keep/Discard review and scratch undo
+    // backups of previous active font models (kept while the session remains open).
+    struct TrainingCandidate {
+        std::string candidate_id;
+        std::string font_id;
+        std::filesystem::path model_path;
+        OcrTrainingIterationRecord record;
+    };
+    void put_training_candidate(TrainingCandidate candidate);
+    std::optional<TrainingCandidate> take_training_candidate(const std::string& candidate_id);
+    std::string record_font_undo_backup(const std::string& font_id,
+                                        const std::filesystem::path& backup_path);
+    std::optional<std::filesystem::path> find_font_undo_backup(
+        const std::string& font_id, const std::string& revision_token) const;
+
+    // Shuts down worker, cancels active training, and deletes session scratch folder.
     void cleanup();
 
 private:
@@ -151,6 +178,11 @@ private:
     std::thread render_thread_;
 
     std::unique_ptr<OcrInteractiveWorker> worker_;
+    mutable std::mutex training_mutex_;
+    std::optional<TrainingControlHooks> active_training_;
+    std::map<std::string, TrainingCandidate> candidates_;
+    std::map<std::string, std::filesystem::path> font_undo_backups_;
+    std::uint64_t next_undo_rev_ = 1;
     std::atomic<bool> cleaned_{false};
 };
 

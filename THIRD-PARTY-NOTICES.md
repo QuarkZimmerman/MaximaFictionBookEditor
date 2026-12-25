@@ -49,12 +49,13 @@ each copyright file) and in the npm registry; they are not repeated here.
 | nlohmann-json | 3.12.0 | MIT | `build/vcpkg_installed/<triplet>/share/nlohmann-json/copyright` |  |
 | openjpeg | 2.5.4 | BSD-2-Clause | `build/vcpkg_installed/<triplet>/share/openjpeg/copyright` | transitive dependency |
 | openssl | 3.6.5 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/openssl/copyright` | transitive dependency |
+| pcre2 | 10.50 | BSD-3-Clause WITH PCRE2-exception | `build/vcpkg_installed/<triplet>/share/pcre2/copyright` |  |
 | platform-folders | 4.3.0 | MIT | `build/vcpkg_installed/<triplet>/share/platform-folders/copyright` |  |
 | poppler | 26.4.0 | GPL-2.0-or-later | `build/vcpkg_installed/<triplet>/share/poppler/copyright` | copyleft: used under GPL-3.0 |
 | spdlog | 1.17.0 | MIT | `build/vcpkg_installed/<triplet>/share/spdlog/copyright` |  |
 | stb | 2026-08-02 | Unlicense AND MIT | `build/vcpkg_installed/<triplet>/share/stb/copyright` |  |
 | stduuid | 1.2.3 | MIT | `build/vcpkg_installed/<triplet>/share/stduuid/copyright` |  |
-| tesseract | 5.5.4 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/tesseract/copyright` |  |
+| tesseract | 5.5.6 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/tesseract/copyright` |  |
 | tiff | 4.7.2 | libtiff | `build/vcpkg_installed/<triplet>/share/tiff/copyright` |  |
 | usockets | 0.8.8 | Apache-2.0 | `build/vcpkg_installed/<triplet>/share/usockets/copyright` | transitive dependency |
 | uwebsockets | 20.81.0 | Apache-2.0 AND MIT | `build/vcpkg_installed/<triplet>/share/uwebsockets/copyright` |  |
@@ -291,11 +292,12 @@ distributed and are therefore not listed.
 | @fontsource/noto-sans-math | 5.3.0 | OFL-1.1 | `ui/public/fonts/OFL-1.1.txt` | font files shipped as separate files of the interface and read at run time by the Markdown import to draw pictures of special characters; not combined into the program (aggregate, GPLv3 section 5; feature 010, PD2); the OFL text ships as ui/public/fonts/OFL-1.1.txt |
 | @fontsource/noto-sans-symbols | 5.3.0 | OFL-1.1 | `ui/public/fonts/OFL-1.1.txt` | font files shipped as separate files of the interface and read at run time by the Markdown import to draw pictures of special characters; not combined into the program (aggregate, GPLv3 section 5; feature 010, PD2); the OFL text ships as ui/public/fonts/OFL-1.1.txt |
 | @fontsource/noto-sans-symbols-2 | 5.3.0 | OFL-1.1 | `ui/public/fonts/OFL-1.1.txt` | font files shipped as separate files of the interface and read at run time by the Markdown import to draw pictures of special characters; not combined into the program (aggregate, GPLv3 section 5; feature 010, PD2); the OFL text ships as ui/public/fonts/OFL-1.1.txt |
+| About dialog audio track ("Zog nit keyn mol") | SHA-256 4fc859c5da68 | public-domain | `resources/audio/NOTICE.txt` | read at run time by the OS built-in audio player when Help > About is open (aggregate, GPLv3 section 5); installed as share/mfbe/resources/audio/ with NOTICE.txt |
 | DejaVu Sans Mono (book, oblique, bold, bold oblique) | DejaVu fonts 2.37 | Bitstream-Vera | `resources/fonts/DejaVu-LICENSE.txt` | read at run time by the PDF export for code and embedded as subsets in its files; not combined into the program (aggregate); the notice holds the Bitstream Vera and Arev terms and DejaVu's public-domain changes; installed as share/mfbe/resources/fonts/DejaVu-LICENSE.txt |
 | Hunspell dictionary uk_UA (dict_uk) | dict_uk release v6.8.6 | MPL-1.1 | `resources/dictionaries/uk_UA.txt` | uk_UA.aff and uk_UA.dic are read at run time by Hunspell and not combined into the program (aggregate, GPLv3 section 5; decision D16); the upstream generator notice also names GPL-3.0-or-later and LGPL-2.1-or-later; notice installed as share/mfbe/resources/dictionaries/uk_UA.txt and shown in About |
 | Mozilla CA certificate bundle (cacert.pem, as published by the curl project) | Mozilla root store as of 2026-10-20; SHA-256 796f1389bfea | MPL-2.0 | `resources/certs/cacert.NOTICE.txt` | cacert.pem is read at run time by libcurl, on Linux only and only when neither the environment nor the distribution provides a CA bundle, and is not combined into the program (aggregate, GPLv3 section 5; decision D16); the Linux packages ship it with its notice as share/mfbe/resources/certs/, Windows and macOS use the system stores and carry nothing of it; the notice is shown in About on Linux; the MPL-2.0 text is resources/certs/MPL-2.0.txt, exported next to the notice |
 | Noto fonts (Noto Serif, Noto Sans, and their Georgian and Armenian families), static instances | notofonts.github.io commit 4cf78353cd16 | OFL-1.1 | `resources/fonts/OFL.txt` | read at run time by the PDF export and embedded as subsets in the PDF files it writes; not combined into the program (aggregate, GPLv3 section 5); installed as share/mfbe/resources/fonts/ with OFL.txt |
-| Tesseract OCR language packs (tessdata_fast: eng, rus, ukr, deu, fra, spa, ita, por, pol, bel; tessdata: osd) | tessdata_fast 874164186573, tessdata ced78752cc61 | Apache-2.0 | `resources/ocr/LICENSE.txt` | read at run time by mfbe-pdf-reader for offline PDF OCR (aggregate, GPLv3 section 5); installed as share/mfbe/resources/ocr/ with LICENSE.txt |
+| Tesseract OCR language packs (tessdata_best: eng, rus, ukr, deu, fra, spa, ita, por, pol, bel; tessdata: osd) | tessdata_best e12c65a91594, tessdata ced78752cc61 | Apache-2.0 | `resources/ocr/LICENSE.txt` | read at run time by mfbe-pdf-reader for offline PDF OCR and font training (aggregate, GPLv3 section 5); installed as share/mfbe/resources/ocr/ with LICENSE.txt |
 
 Data files the editor's libraries read at run time and that are never combined into the
 program: aggregates in the sense of GPLv3 section 5 (constitution principle VI, decision
@@ -335,6 +337,7 @@ ship with the Linux packages only (resources/certs/, refreshed by tools/refresh-
 | BSD-2-Clause AND libpng-2.0 | 1 |
 | BSD-3-Clause AND IJG | 1 |
 | BSD-3-Clause AND ISC AND curl | 1 |
+| BSD-3-Clause WITH PCRE2-exception | 1 |
 | BSD-style | 1 |
 | Bitstream-Vera | 1 |
 | CC0-1.0 | 1 |
@@ -350,4 +353,5 @@ ship with the Linux packages only (resources/certs/, refreshed by tools/refresh-
 | bzip2-1.0.6 | 1 |
 | libpng-2.0 | 1 |
 | libtiff | 1 |
+| public-domain | 1 |
 

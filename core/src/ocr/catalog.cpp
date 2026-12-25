@@ -60,10 +60,25 @@ std::int32_t read_le32(const unsigned char* p) {
     return static_cast<std::int32_t>(v);
 }
 
+std::int32_t read_be32(const unsigned char* p) {
+    const std::uint32_t v =
+        (static_cast<std::uint32_t>(p[0]) << 24) | (static_cast<std::uint32_t>(p[1]) << 16) |
+        (static_cast<std::uint32_t>(p[2]) << 8) | static_cast<std::uint32_t>(p[3]);
+    return static_cast<std::int32_t>(v);
+}
+
 std::int64_t read_le64(const unsigned char* p) {
     std::uint64_t v = 0;
     for (int i = 0; i < 8; ++i) {
         v |= static_cast<std::uint64_t>(p[i]) << (i * 8);
+    }
+    return static_cast<std::int64_t>(v);
+}
+
+std::int64_t read_be64(const unsigned char* p) {
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+        v = (v << 8) | static_cast<std::uint64_t>(p[i]);
     }
     return static_cast<std::int64_t>(v);
 }
@@ -130,6 +145,101 @@ std::string validate_traineddata_file(const fs::path& path) {
         return "corrupt";
     }
     return {};
+}
+
+TraineddataCapability inspect_traineddata_capability(const fs::path& path) {
+    // TessdataType indices from tesseract/ccutil/tessdatamanager.h:
+    // TESSDATA_LSTM = 17, TESSDATA_LSTM_UNICHARSET = 21, TESSDATA_LSTM_RECODER = 22.
+    constexpr std::int32_t kTessdataLstm = 17;
+    constexpr std::int32_t kTessdataLstmUnicharset = 21;
+    constexpr std::int32_t kTessdataLstmRecoder = 22;
+    constexpr std::int32_t kTfIntModeBit = 1;
+    constexpr std::int64_t kLstmTrailerBytes = 28;
+
+    TraineddataCapability cap;
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    if (ec || size < kMinTraineddataBytes) {
+        return cap;
+    }
+
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return cap;
+    }
+    unsigned char count_buf[4]{};
+    if (!in.read(reinterpret_cast<char*>(count_buf), sizeof(count_buf))) {
+        return cap;
+    }
+    std::int32_t count = read_le32(count_buf);
+    bool swap = false;
+    if (count < 1 || count > kMaxTessdataEntries) {
+        const std::int32_t swapped = read_be32(count_buf);
+        if (swapped < 1 || swapped > kMaxTessdataEntries) {
+            return cap;
+        }
+        count = swapped;
+        swap = true;
+    }
+    const std::uint64_t header_bytes = 4ull + static_cast<std::uint64_t>(count) * 8ull;
+    if (size <= header_bytes) {
+        return cap;
+    }
+
+    std::vector<unsigned char> offsets_buf(static_cast<std::size_t>(count) * 8);
+    if (!in.read(reinterpret_cast<char*>(offsets_buf.data()),
+                 static_cast<std::streamsize>(offsets_buf.size()))) {
+        return cap;
+    }
+
+    std::vector<std::int64_t> offsets(static_cast<std::size_t>(count), -1);
+    for (std::int32_t i = 0; i < count; ++i) {
+        const unsigned char* ptr = offsets_buf.data() + static_cast<std::size_t>(i) * 8;
+        offsets[static_cast<std::size_t>(i)] = swap ? read_be64(ptr) : read_le64(ptr);
+    }
+
+    if (count <= kTessdataLstm || offsets[kTessdataLstm] < 0) {
+        cap.model_precision = "legacy";
+        cap.trainable = false;
+        return cap;
+    }
+    if (count <= kTessdataLstmRecoder || offsets[kTessdataLstmUnicharset] < 0 ||
+        offsets[kTessdataLstmRecoder] < 0) {
+        cap.model_precision = "unknown";
+        cap.trainable = false;
+        return cap;
+    }
+
+    const std::int64_t lstm_start = offsets[kTessdataLstm];
+    std::int64_t lstm_end = static_cast<std::int64_t>(size);
+    for (std::int32_t i = kTessdataLstm + 1; i < count; ++i) {
+        if (offsets[static_cast<std::size_t>(i)] >= 0) {
+            lstm_end = offsets[static_cast<std::size_t>(i)];
+            break;
+        }
+    }
+    if (lstm_end < lstm_start + kLstmTrailerBytes || static_cast<std::uint64_t>(lstm_end) > size) {
+        cap.model_precision = "unknown";
+        cap.trainable = false;
+        return cap;
+    }
+
+    // When entries 17, 21, and 22 are present, LSTMRecognizer::Serialize writes a fixed 28-byte
+    // trailer at the end of entry 17 starting with int32_t training_flags_ (bit 0 = TF_INT_MODE).
+    in.seekg(static_cast<std::streamoff>(lstm_end - kLstmTrailerBytes));
+    unsigned char flags_buf[4]{};
+    if (!in || !in.read(reinterpret_cast<char*>(flags_buf), sizeof(flags_buf))) {
+        return cap;
+    }
+    const std::int32_t training_flags = swap ? read_be32(flags_buf) : read_le32(flags_buf);
+    if ((training_flags & kTfIntModeBit) != 0) {
+        cap.model_precision = "fast";
+        cap.trainable = false;
+    } else {
+        cap.model_precision = "best";
+        cap.trainable = true;
+    }
+    return cap;
 }
 
 CatalogReport build_catalog(const resources::ResourceLayers& layers,
@@ -255,6 +365,7 @@ CatalogReport build_catalog(const resources::ResourceLayers& layers,
             const LanguageInfo info = language_info_for_code(stem);
             const std::uint64_t sz = fs::file_size(entry.path(), ec);
             const bool is_bundled_code = bundled_codes.contains(key);
+            const TraineddataCapability cap = inspect_traineddata_capability(entry.path());
             LanguagePack pack;
             pack.code = stem;
             pack.fb2_lang = info.fb2_lang;
@@ -265,6 +376,8 @@ CatalogReport build_catalog(const resources::ResourceLayers& layers,
             pack.bundled = is_bundled_code;
             pack.overrides_bundled =
                 is_bundled_code && layer.layer != resources::LayerName::bundled;
+            pack.model_precision = cap.model_precision;
+            pack.trainable = cap.trainable;
             by_code_lower.emplace(key, std::move(pack));
         }
     }
@@ -273,6 +386,7 @@ CatalogReport build_catalog(const resources::ResourceLayers& layers,
     for (auto& [_, pack] : by_code_lower) {
         report.packs.push_back(std::move(pack));
     }
+    report.known_packs = known_language_packs();
     return report;
 }
 
@@ -288,6 +402,14 @@ std::vector<fs::path> active_ocr_dirs(const resources::ResourceLayers& layers) {
     return dirs;
 }
 
+nlohmann::json to_json(const KnownLanguagePack& pack) {
+    return nlohmann::json{
+        {"code", pack.code},
+        {"fb2Lang", pack.fb2_lang},
+        {"script", pack.script},
+    };
+}
+
 nlohmann::json to_json(const LanguagePack& pack) {
     return nlohmann::json{
         {"code", pack.code},
@@ -298,6 +420,8 @@ nlohmann::json to_json(const LanguagePack& pack) {
         {"sizeBytes", pack.size_bytes},
         {"overridesBundled", pack.overrides_bundled},
         {"bundled", pack.bundled},
+        {"modelPrecision", pack.model_precision},
+        {"trainable", pack.trainable},
     };
 }
 
@@ -314,12 +438,17 @@ nlohmann::json to_json(const CatalogReport& report) {
     for (const auto& p : report.packs) {
         packs.push_back(to_json(p));
     }
+    nlohmann::json known = nlohmann::json::array();
+    for (const auto& kp : report.known_packs) {
+        known.push_back(to_json(kp));
+    }
     nlohmann::json passed = nlohmann::json::array();
     for (const auto& po : report.passed_over) {
         passed.push_back(to_json(po));
     }
     return nlohmann::json{
         {"packs", std::move(packs)},
+        {"knownPacks", std::move(known)},
         {"osdAvailable", report.osd_available},
         {"osdLayer", report.osd_layer ? nlohmann::json(resources::to_string(*report.osd_layer))
                                       : nlohmann::json(nullptr)},

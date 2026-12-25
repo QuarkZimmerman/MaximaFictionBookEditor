@@ -1,4 +1,4 @@
-# Russian-environment journey of the Windows editor (feature 002). A standard user with a Cyrillic
+﻿# Russian-environment journey of the Windows editor (feature 002). A standard user with a Cyrillic
 # name, Russian regional formats and Russian display language starts the editor with a book whose
 # name and folder have Cyrillic letters as the command-line argument, as Explorer starts it for an
 # opened book. The release build has no test hooks: the run uses the command line, the DevTools
@@ -897,8 +897,10 @@ function Save-ThroughNativeDialog([string]$ExpectedName, [string]$TypedName, [st
 # Save As again with "Новая книга.fb2" typed into the dialog.
 function Save-NewDocumentThroughDialog {
     Press-Element 'menu-file'
-    Wait-Until 'the File menu open' { Test-Element 'menu-file-new' }
-    Click-Element 'menu-file-new'
+    Wait-Until 'the File menu open' { Test-Element 'menu-file-newMenu' }
+    Click-Element 'menu-file-newMenu'
+    Wait-Until 'the File > New submenu open' { Test-Element 'menu-file-newMenu-new' }
+    Click-Element 'menu-file-newMenu-new'
     Wait-Until "the new document '$untitled'" {
         (Get-CdpValue $script:cdp 'document.title').StartsWith("$untitled - ", [StringComparison]::Ordinal)
     }

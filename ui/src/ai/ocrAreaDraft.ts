@@ -367,7 +367,20 @@ export class OcrAreaTextDraft {
 
   private isFullPageCover(page: OcrLogicalPage): boolean {
     const cover = this.beforeProject?.cover;
-    return cover?.kind === 'page' && cover.pageId === page.id;
+    if (!cover || cover.pageId !== page.id) return false;
+    if (cover.kind === 'page') return true;
+    if (cover.kind === 'area' && page.areas.length === 1) {
+      const only = page.areas[0]!;
+      return (
+        only.id === cover.areaId &&
+        only.type === 'image' &&
+        only.rect.x <= 0.001 &&
+        only.rect.y <= 0.001 &&
+        only.rect.w >= 0.999 &&
+        only.rect.h >= 0.999
+      );
+    }
+    return false;
   }
 
   private resolveTarget(

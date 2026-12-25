@@ -266,6 +266,22 @@ void register_app_handlers(rpc::RpcRouter& router, Services& services) {
         return json::object();
     });
 
+    // Help > About easter-egg audio: plays resources/audio/about.mp3 through the OS built-in
+    // player at default volume, silently doing nothing when unavailable or under test hooks
+    // (unless a test explicitly installs an AboutAudioPlayer hook).
+    router.add_method("app.startAboutAudio", [&services](const json&, rpc::RpcContext&) {
+        const auto audio_path = services.resources_dir / "audio" / "about.mp3";
+        const bool started =
+            (!services.test_hooks || platform::AboutAudioPlayer::has_test_hook()) &&
+            services.about_audio.start(audio_path);
+        return json{{"started", started}};
+    });
+
+    router.add_method("app.stopAboutAudio", [&services](const json&, rpc::RpcContext&) {
+        services.about_audio.stop();
+        return json::object();
+    });
+
     router.add_method("app.setUiLanguage", [&services](const json& params, rpc::RpcContext& ctx) {
         const std::string lang = rpc::params::string(params, "lang");
         if (lang != "en" && lang != "ru" && lang != "uk" && lang != "system") {

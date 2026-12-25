@@ -120,11 +120,20 @@ test.describe('US1 (feature 012) - the EPUB export', () => {
     expect(opf).toContain('<meta property="schema:accessibilityHazard">none</meta>');
     expect(opf).not.toContain('dcterms:conformsTo');
     expect(opf).toContain('properties="cover-image"');
+    expect(opf).toContain(
+      '<item id="p-cover" href="text/cover.xhtml" media-type="application/xhtml+xml" properties="svg"/>',
+    );
     expect(opf).toContain('<meta name="cover" content=');
     expect(opf).toContain('<reference type="text"');
     expect(opf).toContain('mfbe:fb2-description');
 
     // D8-D12: the pages.
+    const cover = entry(target, 'EPUB/text/cover.xhtml');
+    expect(cover).not.toContain('../style.css');
+    expect(cover).toContain('<style type="text/css">');
+    expect(cover).toContain('@page { margin: 0; padding: 0; }');
+    expect(cover).toContain('preserveAspectRatio="xMidYMid meet"');
+    expect(cover).toMatch(/<image width="\d+" height="\d+" xlink:href="\.\.\/images\//);
     const title = entry(target, 'EPUB/text/title.xhtml');
     expect(title).toContain('The Series #3');
     expect(title).toContain('The annotation of the reference book.');

@@ -22,7 +22,8 @@ const SEPARATOR = '='.repeat(40);
 const CLOSING = '-'.repeat(40);
 const NOTE_WORDS = Object.values(TXT_WORDS).map((w) => w.note);
 const MARKER = new RegExp(`^-{2,} (?:${NOTE_WORDS.join('|')}) (.+?) -{2,}$`);
-const MADE_WITH = /^Made with Maxima Fiction Book Editor \S+$/;
+// Accept exports created by either Maxima Fiction Book Editor or the Maxima Library website.
+const MADE_WITH = /^Made with Maxima (?:Fiction Book Editor|Library)(?: \S+)?$/;
 
 type Label = keyof typeof RECORD_WORDS;
 /** Every English label of the record, singular and plural, to its field. */

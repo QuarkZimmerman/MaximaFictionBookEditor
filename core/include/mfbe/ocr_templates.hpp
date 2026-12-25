@@ -12,12 +12,11 @@
 
 namespace mfbe::ocr_project {
 
+// Geometry-only area template entry (Feature 027, FR-024): templates capture recurring area
+// rectangles and types only, never language, section-title, or per-image cleanup metadata.
 struct OcrTemplateArea {
     std::string type = "text";  // "text" | "notes" | "image" | "ignored"
     NormalizedRect rect{};
-    std::string language = "auto";
-    bool section_title = false;
-    bool apply_page_cleanup = false;
 };
 
 struct OcrAreaTemplate {

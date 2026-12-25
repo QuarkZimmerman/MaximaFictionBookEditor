@@ -151,7 +151,8 @@ async function openViaDialog(core: CoreHandle, page: Page, file: string): Promis
     // The book is open already: File > Open would only bring it to the front (feature 008,
     // FR-017), so it is closed first to be read from the file again.
     await page.getByTestId('menu-file').click();
-    await page.getByTestId('menu-file-new').click();
+    await page.getByTestId('menu-file-newMenu').hover();
+    await page.getByTestId('menu-file-newMenu-new').click();
     const prompt = page.getByTestId('dialog-save-changes');
     await expect
       .poll(async () => (await prompt.count()) > 0 || !(await page.title()).startsWith(name))

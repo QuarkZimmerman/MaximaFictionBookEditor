@@ -112,7 +112,8 @@ test.describe('US1 (feature 009) - a backup of the previous version when saving'
     const before = read(file);
     await editBody(page, 'ASKED5');
     await page.getByTestId('menu-file').click();
-    await page.getByTestId('menu-file-new').click();
+    await page.getByTestId('menu-file-newMenu').hover();
+    await page.getByTestId('menu-file-newMenu-new').click();
     await expect(page.getByTestId('dialog-save-changes')).toBeVisible();
     await page.getByTestId('dialog-save-changes-button-yes').click();
     await expect.poll(() => read(file).includes('ASKED5')).toBe(true);

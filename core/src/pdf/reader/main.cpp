@@ -4,6 +4,7 @@
 // follows no action and writes nothing outside the folder it is given.
 #include "mfbe/utf8_paths.hpp"
 #include "mfbe/version.hpp"
+#include "pdf/reader/font_trainer.hpp"
 #include "pdf/reader/interactive_mode.hpp"
 #include "pdf/reader/interactive_pages_mode.hpp"
 #include "pdf/reader/ocr.hpp"
@@ -145,6 +146,11 @@ int main(int argc, char** argv) {
     bool interactive_pages = false;
     bool import_ocr_pages = false;
     bool inspect_pdf = false;
+    bool train_font = false;
+    std::string manifest;
+#ifdef MFBE_TEST_HOOKS
+    std::string test_make_trainable_base;
+#endif
     bool has_password_stdin = false;
     bool stop_before_ocr = false;
     mfbe::pdf_reader::OcrOptions ocr_opts;
@@ -169,6 +175,10 @@ int main(int argc, char** argv) {
             inspect_pdf = true;
             continue;
         }
+        if (std::strcmp(argv[i], "--train-font") == 0) {
+            train_font = true;
+            continue;
+        }
         if (std::strcmp(argv[i], "--password-stdin") == 0) {
             has_password_stdin = true;
             continue;
@@ -188,6 +198,14 @@ int main(int argc, char** argv) {
         } else if (flag == "--out") {
             out = value;
             ++i;
+        } else if (flag == "--manifest") {
+            manifest = value;
+            ++i;
+#ifdef MFBE_TEST_HOOKS
+        } else if (flag == "--test-make-trainable-model") {
+            test_make_trainable_base = value;
+            ++i;
+#endif
         } else if (flag == "--quality") {
             quality = std::clamp(std::atoi(value.c_str()), 1, 100);
             ++i;
@@ -219,6 +237,23 @@ int main(int argc, char** argv) {
             ocr_opts.threads = std::clamp(std::atoi(value.c_str()), 1, 8);
             ++i;
         }
+    }
+#ifdef MFBE_TEST_HOOKS
+    if (!test_make_trainable_base.empty()) {
+        if (out.empty()) {
+            return usage();
+        }
+        return mfbe::pdf_reader::make_test_trainable_model(
+            mfbe::platform::path_from_utf8(test_make_trainable_base),
+            mfbe::platform::path_from_utf8(out));
+    }
+#endif
+    if (train_font) {
+        if (manifest.empty() || out.empty()) {
+            return usage();
+        }
+        return mfbe::pdf_reader::run_font_trainer(mfbe::platform::path_from_utf8(manifest),
+                                                  mfbe::platform::path_from_utf8(out));
     }
     if (interactive_pages) {
         if (out.empty()) {

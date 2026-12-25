@@ -258,10 +258,60 @@ describe('i18n catalogue completeness', () => {
     it(`uses unique & accelerators within each menu and dialog in ${language}`, () => {
       const flat = catalogue(language);
       const groupOf = (key: string): string | null => {
-        // Feature 017: the File menu's Import and Export submenus are menus of their own, as
-        // tools/i18n-check.mjs groups them (ui/src/app/menus.ts).
+        // File menu's New, Import, and Export submenus and OCR menu's 5 submenus are menus of
+        // their own, matching tools/i18n-check.mjs (ui/src/app/menus.ts).
+        if (
+          key === 'menu.file.new' ||
+          key === 'menu.file.newPackage' ||
+          key === 'menu.file.newOcrProject'
+        ) {
+          return 'menu.file.new';
+        }
         const fileSubmenu = /^menu\.file\.(import|export)[A-Z]/.exec(key);
         if (fileSubmenu) return `menu.file.${fileSubmenu[1]}`;
+        if (key.startsWith('menu.ocr.')) {
+          const sub = key.slice('menu.ocr.'.length);
+          if (sub.startsWith('tool')) return 'menu.ocr.tools';
+          if (
+            sub === 'analyzeLayout' ||
+            sub === 'recognizeArea' ||
+            sub === 'reRecognizeArea' ||
+            sub === 'extractEmbeddedText' ||
+            sub === 'recognizeScope'
+          ) {
+            return 'menu.ocr.recognition';
+          }
+          if (sub === 'saveTemplate' || sub === 'manageTemplates' || sub === 'clearAreas') {
+            return 'menu.ocr.areasTemplates';
+          }
+          if (
+            sub === 'rotateCw' ||
+            sub === 'rotateCcw' ||
+            sub === 'rotate180' ||
+            sub === 'autoRotate' ||
+            sub === 'autoDeskew' ||
+            sub === 'splitPage' ||
+            sub === 'scanCleanup' ||
+            sub === 'resetPageTransforms'
+          ) {
+            return 'menu.ocr.pageTransforms';
+          }
+          if (
+            sub === 'addPages' ||
+            sub === 'insertPagesBefore' ||
+            sub === 'insertPagesAfter' ||
+            sub === 'insertPageClipboard' ||
+            sub === 'replacePageImage' ||
+            sub === 'extractPagePng' ||
+            sub === 'copyPageImage' ||
+            sub === 'deletePages' ||
+            sub === 'toggleIgnorePage' ||
+            sub === 'markPageAsImage' ||
+            sub === 'toggleCover'
+          ) {
+            return 'menu.ocr.pages';
+          }
+        }
         const menu = /^menu\.([^.]+)\.(.+)$/.exec(key);
         if (menu) return menu[2] === 'caption' ? 'menubar' : `menu.${menu[1]}`;
         if (key.startsWith('scripting.menu.')) return 'menu.scripts';

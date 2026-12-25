@@ -12,18 +12,20 @@ import { useTranslation } from 'react-i18next';
 import type { CommandContext } from '@/app/commands';
 import { tip } from '@/app/tooltips';
 import { ExternalLink } from '@/dialogs/ExternalLink';
+import { OCR_TESSDATA_BEST_URL, ocrLanguageDisplayName } from '@/features/ocr/ocrLanguageDisplay';
 import { RpcError } from '@/rpc/client';
 import {
   RpcErrorCode,
   type OcrCatalogReport,
   type OcrDefaultPageView,
+  type OcrLanguagePack,
   type Settings,
 } from '@/rpc/types';
 
 import { CheckField, GroupBox } from './controls';
 import { OCR_IMPORT_DPI_RANGE, parseIntegerField } from './model';
 
-export const OCR_DOWNLOAD_URL = 'https://tesseract-ocr.github.io/tessdoc/Data-Files.html';
+export const OCR_DOWNLOAD_URL = OCR_TESSDATA_BEST_URL;
 
 export interface OcrPageProps {
   draft: Settings;
@@ -31,6 +33,18 @@ export interface OcrPageProps {
   ctx: CommandContext;
   report: OcrCatalogReport | null;
   reportKnown: boolean;
+  onRefreshReport?: () => Promise<void> | void;
+}
+
+type PrecisionBadgeKind = 'best' | 'fast' | 'legacy' | 'unknown';
+
+function packPrecisionKind(pack: OcrLanguagePack): PrecisionBadgeKind | null {
+  if (pack.trainable === true || pack.modelPrecision === 'best') return 'best';
+  if (pack.modelPrecision === 'fast') return 'fast';
+  if (pack.modelPrecision === 'legacy') return 'legacy';
+  if (pack.modelPrecision === 'unknown') return 'unknown';
+  if (pack.trainable === false) return 'fast';
+  return null;
 }
 
 function fileNameOf(filePath: string): string {
@@ -48,9 +62,17 @@ function formatPackSize(bytes: number, t: TFunction): string {
   return t('ocr.settings.packSizeB', { size: String(bytes) });
 }
 
-export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPageProps) {
-  const { t } = useTranslation();
+export function OcrPage({
+  draft,
+  onChange,
+  ctx,
+  report,
+  reportKnown,
+  onRefreshReport,
+}: OcrPageProps) {
+  const { t, i18n } = useTranslation();
   const rpc = ctx.rpc;
+  const [refreshing, setRefreshing] = useState(false);
   const folder = draft.ocr?.folder ?? '';
   const autoDetect = draft.ocr?.autoDetect ?? true;
   const enabledLanguages = draft.ocr?.enabledLanguages ?? ['eng', 'rus'];
@@ -115,6 +137,16 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
       await rpc.call('resources.openOcrFolder');
     } catch (error) {
       await reportFolderError(error);
+    }
+  };
+
+  const refreshCatalog = async () => {
+    if (!rpc || !onRefreshReport || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefreshReport();
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -197,6 +229,18 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
           >
             {t('ocr.settings.openFolder')}
           </button>
+          {onRefreshReport ? (
+            <button
+              type="button"
+              className="mfbe-button"
+              disabled={!rpc || refreshing}
+              onClick={() => void refreshCatalog()}
+              data-testid="settings-ocr-refresh"
+              {...tip(t('tip.settings.ocr.refresh'))}
+            >
+              {t('ocr.settings.refresh')}
+            </button>
+          ) : null}
         </div>
         {folderProblem ? (
           <div className="mfbe-settings-ai-warning" data-testid="settings-ocr-folder-problem">
@@ -296,10 +340,9 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
             {report.packs.length > 0 ? (
               <ul className="mfbe-settings-ocr-list" data-testid="settings-ocr-languages-list">
                 {report.packs.map((pack) => {
-                  const label = t(`ocr.languages.${pack.code}`, {
-                    defaultValue: pack.code.toUpperCase(),
-                  });
+                  const label = ocrLanguageDisplayName(t, i18n, pack.code, pack.fb2Lang);
                   const checked = enabledLanguages.includes(pack.code);
+                  const precision = packPrecisionKind(pack);
                   return (
                     <li
                       key={pack.code}
@@ -319,6 +362,17 @@ export function OcrPage({ draft, onChange, ctx, report, reportKnown }: OcrPagePr
                         </span>
                       </label>
                       <span className="mfbe-settings-ocr-meta">
+                        {precision ? (
+                          <span
+                            className={`mfbe-settings-ocr-precision mfbe-settings-ocr-precision-${precision}`}
+                            data-role="precision"
+                            data-precision={precision}
+                            data-testid={`settings-ocr-precision-${pack.code}`}
+                            title={t(`tip.settings.ocr.precision.${precision}`)}
+                          >
+                            {t(`ocr.settings.precision.${precision}`)}
+                          </span>
+                        ) : null}
                         <span className="mfbe-settings-note" data-role="layer">
                           {t(`ocr.settings.layer.${pack.layer}`, { defaultValue: pack.layer })}
                         </span>

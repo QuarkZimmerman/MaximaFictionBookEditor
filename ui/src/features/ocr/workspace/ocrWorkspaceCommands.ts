@@ -10,8 +10,6 @@
  * `contracts/rpc-api.md` §3.3 so the core session never observes stale areas or transforms.
  */
 
-import { useEffect, useSyncExternalStore } from 'react';
-
 import type { CommandContext } from '@/app/commands';
 import { startModalJob } from '@/app/modalJob';
 import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
@@ -43,16 +41,19 @@ import {
   type OcrCoverTarget,
   type OcrCropMargins,
   type OcrImportPdfMetadata,
-  type OcrLanguagePack,
+  type OcrLanguageIssue,
   type OcrLogicalPage,
   type OcrPageArea,
   type OcrPageAreaType,
   type OcrPageRotationCw,
   type OcrProjectCreateFromPdfResult,
   type OcrProjectDocument,
+  type OcrProjectAccuracyConfig,
   type OcrProjectOpenResult,
+  type OcrProjectTrainedFont,
   type OcrProjectViewState,
   type OcrScanCleanup,
+  type OcrTrainingSampleLine,
 } from '@/rpc/types';
 import {
   resolveOcrInsertIndex,
@@ -61,21 +62,58 @@ import {
 } from '@/views/ocr/ocrAddPagesOrdering';
 import {
   openOcrScanCleanupPopover,
+  showOcrAccuracyDialog,
   showOcrAddPagesDialog,
   showOcrAutoAnalyzeConflictDialog,
   showOcrEmptyProjectDialog,
+  showOcrFontTrainingDialog,
   showOcrGenerateFb2Dialog,
+  showOcrLanguagePackDialog,
+  showOcrMultiLanguageDialog,
   showOcrScopeDialog,
   showOcrTemplatesDialog,
+  showOcrTrainedFontsDialog,
 } from '@/views/ocr/ocrDialogLaunchers';
+import type {
+  OcrAccuracyDialogTab,
+  OcrAccuracyWorkspaceActions,
+} from '@/views/ocr/OcrAccuracyDialog';
+import type {
+  ActiveFontTrainingRegistration,
+  OcrFontTrainingWorkspaceActions,
+} from '@/views/ocr/OcrFontTrainingDialog';
+import type {
+  OcrLanguagePackDialogOptions,
+  OcrLanguagePackDialogOutcome,
+} from '@/views/ocr/OcrLanguagePackDialog';
+import type { OcrTrainedFontsWorkspaceActions } from '@/views/ocr/OcrTrainedFontsDialog';
 import { resetSourceSession } from '@/views/source/sourceSession';
 
+import {
+  applyOcrCatalogReport,
+  ensureOcrCatalogLoaded,
+  getInstalledOcrPacks,
+  getKnownOcrPacks,
+  getOcrCatalogReport,
+  refreshInstalledOcrPacks,
+  refreshOcrCatalog,
+  useInstalledOcrPacks,
+  useOcrCatalog,
+  type OcrCatalogSnapshot,
+} from './ocrCatalogStore';
+
+import {
+  appendUniqueProjectWord,
+  normalizeProjectAccuracy,
+  projectAccuracyEquals,
+} from './ocrAccuracyHelpers';
 import {
   changeAreaType,
   clampRect,
   createArea,
   cropAreas,
   deleteArea,
+  isPageFullCover,
   markAreaRecognitionStale,
   markPageRecognitionsStale,
   moveAreaOrder,
@@ -84,6 +122,23 @@ import {
   rotateArea90Ccw,
   rotateArea90Cw,
 } from './ocrAreaGeometry';
+import {
+  combineLanguageTokens,
+  formatLanguageSpec,
+  generateProjectFontId,
+  getDefaultProjectTrainedFonts,
+  isMultiLanguageSpec,
+  isValidPackCode,
+  mergeAdditiveTrainingLines,
+  MULTI_LANGUAGE_PICKER_VALUE,
+  parseLanguageTokens,
+  parseProjectFontId,
+  projectFontLanguageCode,
+  replaceProjectFontTokenInSpec,
+  resolveProjectDefaultLanguageSpec,
+  sanitizeTrainedPackCode,
+  validateProjectFontName,
+} from './ocrFontTrainingHelpers';
 import {
   computeDeletedOcrPages,
   computeRelativeMoveSlot,
@@ -112,6 +167,9 @@ const DEFAULT_CLEANUP: OcrScanCleanup = {
   brightness: 0,
   contrast: 0,
   invert: false,
+  adaptiveBinarize: false,
+  binarizeThreshold: 0,
+  strokeWeight: 0,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -177,7 +235,10 @@ function bumpRenderRevisions(store: AppStore, pageIds: readonly string[]): void 
 }
 
 function fullCoverPageIdOf(project: OcrProjectDocument): string | null {
-  return project.cover?.kind === 'page' ? project.cover.pageId : null;
+  const cover = project.cover;
+  if (!cover) return null;
+  const page = project.pages.find((p) => p.id === cover.pageId);
+  return isPageFullCover(page, cover) ? cover.pageId : null;
 }
 
 function activePageNumberOf(project: OcrProjectDocument, activePageId: string): number {
@@ -354,6 +415,37 @@ function closeActiveCleanupPopover(store: AppStore): void {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Active Font Training job tracker (close / mode-switch guard, FR-006)     */
+/* ------------------------------------------------------------------------ */
+
+const activeFontTrainingByStore = new WeakMap<AppStore, ActiveFontTrainingRegistration>();
+
+/** Returns true while a custom font training job is executing for `store`. */
+export function isFontTrainingActive(store: AppStore): boolean {
+  return activeFontTrainingByStore.has(store);
+}
+
+/** Registers or clears the active custom font training job handle for `store`. */
+export function setActiveFontTraining(
+  store: AppStore,
+  handle: ActiveFontTrainingRegistration | null,
+): void {
+  if (handle) {
+    activeFontTrainingByStore.set(store, handle);
+  } else {
+    activeFontTrainingByStore.delete(store);
+  }
+}
+
+/** Cancels any active font training job for `store` and clears its registration cleanly. */
+export async function cancelActiveFontTraining(store: AppStore): Promise<void> {
+  const active = activeFontTrainingByStore.get(store);
+  if (!active) return;
+  activeFontTrainingByStore.delete(store);
+  await active.cancel().catch(() => undefined);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Verification Pane uncertain-word focus channel (T040 / T041)             */
 /* ------------------------------------------------------------------------ */
 
@@ -416,109 +508,20 @@ function emitUncertainFocus(
 }
 
 /* ------------------------------------------------------------------------ */
-/* Installed OCR language pack cache (refreshed live on `settings.changed`) */
+/* Live OCR catalog cache re-exports (backed by `ocrCatalogStore.ts`)       */
 /* ------------------------------------------------------------------------ */
 
-interface OcrPacksStore {
-  packs: readonly OcrLanguagePack[];
-  loaded: boolean;
-  rpc: RpcClient | null;
-  listeners: Set<() => void>;
-  unsubStore: () => void;
-  lastOcrSettingsRef: unknown;
-}
-
-const EMPTY_PACKS: readonly OcrLanguagePack[] = [];
-const packsByStore = new WeakMap<AppStore, OcrPacksStore>();
-
-function packsStoreFor(store: AppStore): OcrPacksStore {
-  let entry = packsByStore.get(store);
-  if (!entry) {
-    const created: OcrPacksStore = {
-      packs: EMPTY_PACKS,
-      loaded: false,
-      rpc: null,
-      listeners: new Set(),
-      lastOcrSettingsRef: store.getState().settings?.ocr,
-      unsubStore: () => undefined,
-    };
-    created.unsubStore = store.subscribe((state) => {
-      const nextOcrSettings = state.settings?.ocr;
-      if (nextOcrSettings !== created.lastOcrSettingsRef) {
-        created.lastOcrSettingsRef = nextOcrSettings;
-        if (created.rpc && state.editorMode === 'ocr') {
-          void refreshInstalledOcrPacks(created.rpc, store);
-        }
-      }
-    });
-    packsByStore.set(store, created);
-    entry = created;
-  }
-  return entry;
-}
-
-export function getInstalledOcrPacks(store: AppStore): readonly OcrLanguagePack[] {
-  return packsStoreFor(store).packs;
-}
-
-export async function refreshInstalledOcrPacks(
-  rpc: RpcClient | null,
-  store: AppStore,
-): Promise<readonly OcrLanguagePack[]> {
-  const entry = packsStoreFor(store);
-  entry.rpc = rpc;
-  if (!rpc) return entry.packs;
-  try {
-    const report = await rpc.call('ocr.report');
-    entry.packs = report.packs ?? EMPTY_PACKS;
-    entry.loaded = true;
-    for (const listener of [...entry.listeners]) listener();
-  } catch {
-    // Keep last known packs if `ocr.report` is temporarily unavailable.
-  }
-  return entry.packs;
-}
-
-async function ensureInstalledPacksLoaded(
-  rpc: RpcClient | null,
-  store: AppStore,
-): Promise<OcrPacksStore> {
-  const entry = packsStoreFor(store);
-  if (rpc && !entry.loaded) {
-    await refreshInstalledOcrPacks(rpc, store);
-  }
-  return entry;
-}
-
-function attachOcrPacksRpc(store: AppStore, rpc: RpcClient | null): void {
-  const entry = packsStoreFor(store);
-  entry.rpc = rpc;
-  if (rpc && !entry.loaded) {
-    void refreshInstalledOcrPacks(rpc, store);
-  }
-}
-
-/** React hook providing the live installed OCR packs, refreshing automatically on `settings.changed`. */
-export function useInstalledOcrPacks(
-  rpc: RpcClient | null,
-  store: AppStore,
-): readonly OcrLanguagePack[] {
-  useEffect(() => {
-    attachOcrPacksRpc(store, rpc);
-  }, [rpc, store]);
-
-  return useSyncExternalStore(
-    (listener) => {
-      const entry = packsStoreFor(store);
-      entry.listeners.add(listener);
-      return () => {
-        entry.listeners.delete(listener);
-      };
-    },
-    () => packsStoreFor(store).packs,
-    () => EMPTY_PACKS,
-  );
-}
+export {
+  applyOcrCatalogReport,
+  getInstalledOcrPacks,
+  getKnownOcrPacks,
+  getOcrCatalogReport,
+  refreshInstalledOcrPacks,
+  refreshOcrCatalog,
+  useInstalledOcrPacks,
+  useOcrCatalog,
+  type OcrCatalogSnapshot,
+};
 
 /* ------------------------------------------------------------------------ */
 /* Project edit transaction helper (records Undo + sync)                    */
@@ -536,17 +539,45 @@ interface EditProjectOptions {
   coalesceKey?: string;
 }
 
+const undoReplayQueues = new WeakMap<AppStore, Promise<void>>();
+
 function wireUndoReplay(ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc'>): void {
   const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
-  undoCtrl.setReplayHandler((bumpedPages) => {
-    if (bumpedPages.length > 0 && ctx.rpc) {
-      void flushAndBumpPages(ctx, bumpedPages).catch(() => undefined);
-    } else {
-      if (bumpedPages.length > 0) {
-        bumpRenderRevisions(ctx.store, bumpedPages);
+  undoCtrl.setReplayHandler((bumpedPages, fontModelRestores) => {
+    const runReplay = async () => {
+      if (fontModelRestores && fontModelRestores.length > 0 && ctx.rpc) {
+        const sessionId = ctx.store.getState().ocrState?.sessionId;
+        if (sessionId) {
+          // Restore every scratch `.traineddata` sequentially before pushing updated project
+          // metadata so core never observes `hasModel === true` before all model files are on disk.
+          for (const restore of fontModelRestores) {
+            await ctx.rpc
+              .call('ocrProject.restoreFontModel', {
+                sessionId,
+                fontId: restore.fontId,
+                revisionToken: restore.revisionToken,
+              })
+              .catch(() => undefined);
+          }
+        }
       }
-      scheduleSyncState(ctx);
-    }
+      if (bumpedPages.length > 0 && ctx.rpc) {
+        await flushAndBumpPages(ctx, bumpedPages).catch(() => undefined);
+      } else {
+        if (bumpedPages.length > 0) {
+          bumpRenderRevisions(ctx.store, bumpedPages);
+        }
+        if (fontModelRestores && fontModelRestores.length > 0 && ctx.rpc) {
+          await flushSyncState(ctx).catch(() => undefined);
+        } else {
+          scheduleSyncState(ctx);
+        }
+      }
+    };
+
+    const prev = undoReplayQueues.get(ctx.store) ?? Promise.resolve();
+    const next = prev.then(runReplay, runReplay);
+    undoReplayQueues.set(ctx.store, next);
   });
 }
 
@@ -645,6 +676,7 @@ function scheduleViewStateSave(store: AppStore): void {
 }
 
 async function closePriorSessionBeforeOcrEntry(ctx: CommandContext): Promise<void> {
+  await cancelActiveFontTraining(ctx.store);
   closeActiveCleanupPopover(ctx.store);
   resetUncertainFocus(ctx.store);
   const state = ctx.store.getState();
@@ -691,6 +723,7 @@ async function enterOcrSession(
       : never;
     project: OcrProjectDocument;
     viewState?: OcrProjectViewState | null;
+    upgradedFromOlderFormat?: boolean;
   },
   projectPath: string | null,
   fb2TreeWasVisible: boolean,
@@ -700,6 +733,7 @@ async function enterOcrSession(
   ctx.undo.clear();
 
   const loaded = loadedDocument(opened.document);
+  const upgradedDirty = Boolean(opened.upgradedFromOlderFormat);
   const ocrState = createOcrUiState({
     sessionId: opened.sessionId,
     docId: opened.docId,
@@ -709,6 +743,7 @@ async function enterOcrSession(
     defaultPageView: ctx.store.getState().settings?.ocr?.defaultPageView,
     restoredViewState: projectPath ? (opened.viewState ?? null) : null,
     descriptionUserEdited: Boolean(projectPath) && hasNonEmptyOcrDescription(loaded),
+    initialDirty: upgradedDirty,
   });
 
   ctx.store.setState({
@@ -726,7 +761,9 @@ async function enterOcrSession(
     },
   });
   actions.setDocument(ctx.store, loaded);
-  actions.setModified(ctx.store, false);
+  // Older `.fb2ocr` versions open marked modified (Save enabled, no undo entry) so users can save
+  // directly into the latest format (FR-011).
+  actions.setModified(ctx.store, upgradedDirty);
 
   resetSyncChannel(ctx.store, opened.sessionId, opened.project, loaded);
   resetViewStateChannel(ctx.store, ctx.rpc);
@@ -913,11 +950,24 @@ export async function openProject(ctx: CommandContext, path: string): Promise<bo
       if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
         return false;
       }
+      let openErrorText = ctx.t('ocrEditor.errors.openFailed', {
+        path,
+        reason: errorMessage(error),
+      });
+      if (error instanceof RpcError && error.code === RpcErrorCode.ocrProjectUnsupportedVersion) {
+        const data = error.data as { version?: number; maxSupportedVersion?: number } | undefined;
+        const version = typeof data?.version === 'number' ? data.version : undefined;
+        const max =
+          typeof data?.maxSupportedVersion === 'number' ? data.maxSupportedVersion : undefined;
+        if (version !== undefined && max !== undefined) {
+          openErrorText =
+            version > max
+              ? ctx.t('ocrEditor.errors.unsupportedNewerVersion', { path, version, max })
+              : ctx.t('ocrEditor.errors.unsupportedLegacyVersion', { path, version });
+        }
+      }
       await ctx.dialogs.showMessage({
-        text: ctx.t('ocrEditor.errors.openFailed', {
-          path,
-          reason: errorMessage(error),
-        }),
+        text: openErrorText,
         caption: ctx.t('dialog.error.caption'),
         icon: 'error',
         testId: 'ocr-open-failed',
@@ -1034,6 +1084,18 @@ export async function confirmDiscardOcrProject(
   const state = ctx.store.getState();
   const ocr = state.ocrState;
   if (!ocr) return true;
+  if (isFontTrainingActive(ctx.store)) {
+    const stopAnswer = await ctx.dialogs.showMessage({
+      text: ctx.t('ocrTraining.closeGuard.message'),
+      caption: ctx.t('ocrTraining.closeGuard.caption'),
+      buttons: 'yesNo',
+      defaultButton: 'no',
+      icon: 'warning',
+      testId: 'ocr-training-close-confirm',
+    });
+    if (stopAnswer !== 'yes') return false;
+    await cancelActiveFontTraining(ctx.store);
+  }
   // Feature 026 (FR-003): empty 0-page OCR projects cannot be saved; untouched ones leave silently,
   // while ones with edited Description prompt Discard / Cancel.
   if (ocr.project.pages.length === 0) {
@@ -1066,6 +1128,7 @@ export async function confirmDiscardOcrProject(
 
 /** Closes the active OCR session on core and restores FB2 workspace state (`treeVisible`, `editorMode`). */
 export async function closeOcrToFb2(ctx: CommandContext): Promise<void> {
+  await cancelActiveFontTraining(ctx.store);
   closeActiveCleanupPopover(ctx.store);
   resetUncertainFocus(ctx.store);
   const ocr = ctx.store.getState().ocrState;
@@ -1235,7 +1298,8 @@ export async function addAreaWithCoverGuard(
 ): Promise<string | null> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return null;
-  const isFullCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
+  const targetPage = ocr.project.pages.find((p) => p.id === pageId);
+  const isFullCover = isPageFullCover(targetPage, ocr.project.cover);
   if (!isFullCover) {
     return addArea(ctx, pageId, type, rect);
   }
@@ -1258,16 +1322,17 @@ export async function addAreaWithCoverGuard(
       const idx = project.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return null;
       const page = project.pages[idx]!;
+      const wasFullCover = isPageFullCover(page, project.cover);
+      const baseAreas = wasFullCover ? [] : page.areas;
       const area = createArea({
         id: createdId,
         type,
         rect,
-        existingAreas: page.areas,
+        existingAreas: baseAreas,
       });
       const pages = project.pages.slice();
-      pages[idx] = { ...page, areas: reindexReadingOrder([...page.areas, area]) };
-      const nextCover =
-        project.cover?.kind === 'page' && project.cover.pageId === pageId ? null : project.cover;
+      pages[idx] = { ...page, areas: reindexReadingOrder([...baseAreas, area]) };
+      const nextCover = wasFullCover ? null : project.cover;
       return { ...project, pages, cover: nextCover };
     },
     {
@@ -1308,25 +1373,28 @@ export async function markPageAsImage(
   const page = ocr.project.pages.find((p) => p.id === pageId);
   if (!page) return null;
 
-  const isFullPageCover = ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === pageId;
-  if (!isFullPageCover && isAlreadySingleFullPageImage(page)) {
+  const isFullPageCover = isPageFullCover(page, ocr.project.cover);
+  if (isFullPageCover) {
+    if (ocr.activePageId === pageId && page.areas.length === 1) {
+      selectArea(ctx.store, page.areas[0]!.id);
+    }
+    return page.areas[0]?.id ?? null;
+  }
+  if (isAlreadySingleFullPageImage(page)) {
     if (ocr.activePageId === pageId) {
       selectArea(ctx.store, page.areas[0]!.id);
     }
     return page.areas[0]!.id;
   }
 
-  if (page.areas.length > 0 || isFullPageCover) {
+  if (page.areas.length > 0) {
     const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
-    const text =
-      page.areas.length > 0
-        ? ctx.t(
-            hasEdited
-              ? 'ocrEditor.dialogs.markPageImageClearEdited'
-              : 'ocrEditor.dialogs.markPageImageClear',
-            { count: page.areas.length },
-          )
-        : ctx.t('ocrEditor.dialogs.markPageImageUnsetCover');
+    const text = ctx.t(
+      hasEdited
+        ? 'ocrEditor.dialogs.markPageImageClearEdited'
+        : 'ocrEditor.dialogs.markPageImageClear',
+      { count: page.areas.length },
+    );
     const answer = await ctx.dialogs.showMessage({
       text,
       caption: ctx.t('ocrEditor.pages.context.markAsImage'),
@@ -1710,14 +1778,53 @@ export async function setAreaAsCover(
   pageId: string,
   areaId: string,
 ): Promise<void> {
-  const page = ctx.store.getState().ocrState?.project.pages.find((p) => p.id === pageId);
+  const ocr = ctx.store.getState().ocrState;
+  const page = ocr?.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!area || area.type !== 'image') return;
-  await applyCoverTarget(
+  if (!ocr || !page || !area || area.type !== 'image') return;
+  const prevCover = ocr.project.cover;
+  const affectedPages = new Set<string>([pageId]);
+  if (prevCover?.pageId) affectedPages.add(prevCover.pageId);
+  const bumped = [...affectedPages];
+  const nextCover: OcrCoverTarget = {
+    kind: 'area',
+    pageId,
+    areaId,
+    applyPageCleanup: false,
+  };
+  const changed = commitProjectEdit(
     ctx,
-    { kind: 'area', pageId, areaId, applyPageCleanup: area.applyPageCleanup },
-    ctx.t('ocrEditor.area.context.setCover'),
+    (project) => {
+      const pIdx = project.pages.findIndex((p) => p.id === pageId);
+      if (pIdx < 0) return null;
+      const targetPage = project.pages[pIdx]!;
+      const targetArea = targetPage.areas.find((a) => a.id === areaId);
+      if (!targetArea || targetArea.type !== 'image') return null;
+      const sameCover =
+        project.cover?.kind === nextCover.kind &&
+        project.cover?.pageId === nextCover.pageId &&
+        project.cover?.areaId === nextCover.areaId &&
+        project.cover?.applyPageCleanup === false;
+      if (sameCover && !targetArea.applyPageCleanup) return null;
+      const pages = targetArea.applyPageCleanup
+        ? project.pages.map((p, i) =>
+            i === pIdx
+              ? {
+                  ...p,
+                  areas: p.areas.map((a) =>
+                    a.id === areaId ? { ...a, applyPageCleanup: false } : a,
+                  ),
+                }
+              : p,
+          )
+        : project.pages;
+      return { ...project, pages, cover: nextCover };
+    },
+    { label: ctx.t('ocrEditor.area.context.setCover'), bumpedPages: bumped },
   );
+  if (changed && bumped.length > 0) {
+    await flushAndBumpPages(ctx, bumped);
+  }
 }
 
 export async function setPageAsCover(
@@ -1727,15 +1834,13 @@ export async function setPageAsCover(
   const ocr = ctx.store.getState().ocrState;
   const page = ocr?.project.pages.find((p) => p.id === pageId);
   if (!ocr || !page) return false;
-  if (
-    ocr.project.cover?.kind === 'page' &&
-    ocr.project.cover.pageId === pageId &&
-    page.areas.length === 0
-  ) {
+  if (isPageFullCover(page, ocr.project.cover)) {
     return true;
   }
 
-  if (page.areas.length > 0) {
+  // Promote an existing single full-page Image area directly to Cover without clearing prompt.
+  const alreadyFullImage = isAlreadySingleFullPageImage(page);
+  if (!alreadyFullImage && page.areas.length > 0) {
     const hasEdited = page.areas.some((a) => a.recognition?.userEdited === true);
     const answer = await ctx.dialogs.showMessage({
       text: ctx.t(
@@ -1758,28 +1863,31 @@ export async function setPageAsCover(
   if (prevCover?.pageId) affectedPages.add(prevCover.pageId);
   const bumped = [...affectedPages];
 
-  const nextCover: OcrCoverTarget = {
-    kind: 'page',
-    pageId,
-    areaId: null,
-    applyPageCleanup: false,
-  };
+  const createdId = nextAreaId(latest.project);
   const changed = commitProjectEdit(
     ctx,
     (project) => {
       const idx = project.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return null;
       const target = project.pages[idx]!;
-      const sameCover =
-        project.cover?.kind === nextCover.kind &&
-        project.cover?.pageId === nextCover.pageId &&
-        project.cover?.areaId === nextCover.areaId &&
-        project.cover?.applyPageCleanup === nextCover.applyPageCleanup;
-      if (sameCover && target.areas.length === 0) return null;
-      const pages =
-        target.areas.length > 0
-          ? project.pages.map((p, i) => (i === idx ? { ...p, areas: [] } : p))
-          : project.pages;
+      const reuseExisting = isAlreadySingleFullPageImage(target);
+      const coverAreaId = reuseExisting ? target.areas[0]!.id : createdId;
+      const coverArea: OcrPageArea = reuseExisting
+        ? { ...target.areas[0]!, applyPageCleanup: false }
+        : createArea({
+            id: createdId,
+            type: 'image',
+            rect: { x: 0, y: 0, w: 1, h: 1 },
+            existingAreas: [],
+          });
+      const nextCover: OcrCoverTarget = {
+        kind: 'area',
+        pageId,
+        areaId: coverAreaId,
+        applyPageCleanup: false,
+      };
+      const pages = project.pages.slice();
+      pages[idx] = { ...target, areas: [coverArea] };
       return { ...project, pages, cover: nextCover };
     },
     {
@@ -1805,6 +1913,7 @@ export async function toggleCoverForSelection(
 ): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr || !ocr.activePageId) return;
+  const page = activeOcrPage(ocr);
   const area = selectedOcrArea(ocr);
   if (area && area.type === 'image') {
     const isSame =
@@ -1815,9 +1924,7 @@ export async function toggleCoverForSelection(
     else await setAreaAsCover(ctx, ocr.activePageId, area.id);
     return;
   }
-  const isSamePage =
-    ocr.project.cover?.kind === 'page' && ocr.project.cover.pageId === ocr.activePageId;
-  if (isSamePage) await unsetCover(ctx);
+  if (isPageFullCover(page, ocr.project.cover)) await unsetCover(ctx);
   else await setPageAsCover(ctx, ocr.activePageId);
 }
 
@@ -2764,10 +2871,11 @@ export async function openAddPagesDialog(
 
   const insertedIds = res.insertedPages.map((p) => p.id);
   const finalProject = res.project;
+  // Activate and select only the first newly inserted page; multi-selection stays a manual user action.
   commitProjectEdit(ctx, () => finalProject, {
     label: ctx.t('ocrEditor.addPages.undoLabel'),
     activePageId: insertedIds[0],
-    selectedPageIds: insertedIds,
+    selectedPageIds: insertedIds[0] ? [insertedIds[0]] : [],
     selectedAreaId: null,
     bumpedPages: insertedIds,
   });
@@ -3202,13 +3310,23 @@ export function updatePageCleanup(
         brightness: Math.round(clampNumber(patch.brightness ?? page.cleanup.brightness, -50, 50)),
         contrast: Math.round(clampNumber(patch.contrast ?? page.cleanup.contrast, -50, 50)),
         invert: patch.invert ?? page.cleanup.invert,
+        adaptiveBinarize: patch.adaptiveBinarize ?? Boolean(page.cleanup.adaptiveBinarize),
+        binarizeThreshold: Math.round(
+          clampNumber(patch.binarizeThreshold ?? page.cleanup.binarizeThreshold ?? 0, -50, 50),
+        ),
+        strokeWeight: Math.round(
+          clampNumber(patch.strokeWeight ?? page.cleanup.strokeWeight ?? 0, -2, 2),
+        ),
       };
       if (
         nextCleanup.backgroundNorm === page.cleanup.backgroundNorm &&
         nextCleanup.despeckle === page.cleanup.despeckle &&
         nextCleanup.brightness === page.cleanup.brightness &&
         nextCleanup.contrast === page.cleanup.contrast &&
-        nextCleanup.invert === page.cleanup.invert
+        nextCleanup.invert === page.cleanup.invert &&
+        nextCleanup.adaptiveBinarize === Boolean(page.cleanup.adaptiveBinarize) &&
+        nextCleanup.binarizeThreshold === (page.cleanup.binarizeThreshold ?? 0) &&
+        nextCleanup.strokeWeight === (page.cleanup.strokeWeight ?? 0)
       ) {
         return null;
       }
@@ -3248,6 +3366,9 @@ export async function applyCleanupToPages(
     brightness: Math.round(clampNumber(cleanup.brightness, -50, 50)),
     contrast: Math.round(clampNumber(cleanup.contrast, -50, 50)),
     invert: Boolean(cleanup.invert),
+    adaptiveBinarize: Boolean(cleanup.adaptiveBinarize),
+    binarizeThreshold: Math.round(clampNumber(cleanup.binarizeThreshold ?? 0, -50, 50)),
+    strokeWeight: Math.round(clampNumber(cleanup.strokeWeight ?? 0, -2, 2)),
   };
 
   const changed = commitProjectEdit(
@@ -3284,27 +3405,240 @@ export async function resetPageCleanup(
 }
 
 /* ------------------------------------------------------------------------ */
-/* Single-area & scoped recognition, embedded text & uncertain navigation   */
+/* Language pack prompts, readiness guards & recognition (US3, FR-015..018) */
 /* ------------------------------------------------------------------------ */
 
-async function ensureLanguagesInstalled(
+function languageIssueDedupeKey(issue: OcrLanguageIssue): string {
+  const candidates = (issue.candidateCodes ?? []).join(',');
+  return `${issue.kind}:${issue.source}:${issue.code}:${issue.detectedScript ?? ''}:${candidates}`;
+}
+
+/**
+ * Opens `OcrLanguagePackDialog` for a missing, installed-but-disabled, or non-trainable pack
+ * and refreshes the live catalog whenever the user enables, imports, or re-checks successfully.
+ */
+export async function promptLanguagePackIssue(
   ctx: CommandContext,
-  languages: readonly string[],
-): Promise<boolean> {
-  const explicit = [...new Set(languages.filter((lang) => lang && lang !== 'auto'))];
-  if (explicit.length === 0) return true;
-  const packsStore = await ensureInstalledPacksLoaded(ctx.rpc, ctx.store);
-  if (!packsStore.loaded) return true;
-  const installed = new Set(packsStore.packs.map((p) => p.code));
-  const missing = explicit.find((code) => !installed.has(code));
-  if (!missing) return true;
-  await ctx.dialogs.showMessage({
-    text: ctx.t('ocrEditor.errors.missingLanguagePack', { code: missing }),
-    caption: ctx.t('dialog.error.caption'),
-    icon: 'warning',
-    testId: 'ocr-missing-language-pack',
+  options: OcrLanguagePackDialogOptions,
+): Promise<OcrLanguagePackDialogOutcome> {
+  const outcome = await showOcrLanguagePackDialog(ctx.dialogs, { ...options, ctx });
+  if (outcome === 'enabled' || outcome === 'imported' || outcome === 'recheckOk') {
+    await refreshOcrCatalog(ctx.rpc, ctx.store);
+  }
+  return outcome;
+}
+
+/**
+ * Verifies that every pack in an area or project language specification (single pack or
+ * `+`-separated multi-language spec) is installed and enabled. Prompts via `OcrLanguagePackDialog`
+ * when any component pack is missing or disabled; returns `true` iff all packs are ready.
+ */
+export async function ensureAreaLanguageReady(ctx: CommandContext, code: string): Promise<boolean> {
+  const tokens = parseLanguageTokens(code);
+  if (tokens.length === 0) return true;
+  let catalog = await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  for (const tok of tokens) {
+    if (tok.startsWith('project:')) continue;
+    const installed = catalog.loaded ? catalog.packs.some((p) => p.code === tok) : true;
+    if (!installed) {
+      const outcome = await promptLanguagePackIssue(ctx, {
+        mode: 'missing',
+        code: tok,
+        source: 'explicit',
+      });
+      if (outcome !== 'imported' && outcome !== 'recheckOk' && outcome !== 'enabled') {
+        return false;
+      }
+      catalog = await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+      continue;
+    }
+    const enabledList = ctx.store.getState().settings?.ocr?.enabledLanguages;
+    if (enabledList && !enabledList.includes(tok)) {
+      const outcome = await promptLanguagePackIssue(ctx, {
+        mode: 'disabled',
+        code: tok,
+        source: 'explicit',
+      });
+      if (outcome !== 'enabled' && outcome !== 'imported' && outcome !== 'recheckOk') {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Sets or clears `project.defaultLanguage` (`T072`), inherited by all `Auto` areas while strictly
+ * preserving every area's existing recognized text.
+ */
+export function setProjectDefaultLanguage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  languageSpec: string,
+): boolean {
+  const normalized = formatLanguageSpec(parseLanguageTokens(languageSpec), '');
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const currentExplicit = formatLanguageSpec(parseLanguageTokens(project.defaultLanguage), '');
+      // When staying in pure Auto mode (`defaultLanguage === ''`), preserve per-base default fonts.
+      if (normalized === '' && currentExplicit === '') {
+        return null;
+      }
+      if (normalized === currentExplicit && (project.defaultLanguage ?? '') === normalized) {
+        return null;
+      }
+      const tokens = parseLanguageTokens(normalized);
+      const nextDefaultIds: string[] = [];
+      const seenBases = new Set<string>();
+      for (const tok of tokens) {
+        const fid = parseProjectFontId(tok);
+        if (!fid) continue;
+        const font = (project.trainedFonts ?? []).find((f) => f.id === fid);
+        const baseKey = font?.baseLanguage.trim().toLowerCase() ?? '';
+        if (
+          font?.hasModel &&
+          !nextDefaultIds.includes(fid) &&
+          (!baseKey || !seenBases.has(baseKey))
+        ) {
+          if (baseKey) seenBases.add(baseKey);
+          nextDefaultIds.push(fid);
+        }
+      }
+      const nextDefaultTrainedFontId = nextDefaultIds[0] ?? '';
+      return {
+        ...project,
+        defaultLanguage: normalized,
+        defaultTrainedFontId: nextDefaultTrainedFontId,
+        defaultTrainedFontIds: nextDefaultIds,
+      };
+    },
+    { label: ctx.t('ocrTraining.multiLang.projectTitle') },
+  );
+}
+
+/** Opens the Project Default OCR Languages dialog (`OCR -> Recognition -> Project OCR Languages...`). */
+export async function openProjectLanguagesCommand(ctx: CommandContext): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  // Seed only from explicit `project.defaultLanguage` so projects in Auto mode with per-base
+  // `defaultTrainedFontIds` stay in Auto-detect mode instead of turning into a fixed override.
+  const initialSpec = formatLanguageSpec(parseLanguageTokens(ocr.project.defaultLanguage), '');
+  const picked = await showOcrMultiLanguageDialog(ctx.dialogs, {
+    ctx,
+    mode: 'project',
+    initialSpec,
   });
-  return false;
+  if (!picked) return false;
+  if (picked.languageSpec) {
+    const ready = await ensureAreaLanguageReady(ctx, picked.languageSpec);
+    if (!ready) return false;
+  }
+  return setProjectDefaultLanguage(ctx, picked.languageSpec);
+}
+
+/** Opens the per-area Multi-Language picker dialog for `(pageId, areaId)`. */
+export async function openAreaMultiLanguageDialog(
+  ctx: CommandContext,
+  pageId: string,
+  areaId: string,
+): Promise<boolean> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return false;
+  const page = ocr.project.pages.find((p) => p.id === pageId);
+  const area = page?.areas.find((a) => a.id === areaId);
+  if (!area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  const currentTokens = parseLanguageTokens(area.language);
+  const initialSpec =
+    currentTokens.length > 0 ? area.language : resolveProjectDefaultLanguageSpec(ocr.project);
+  const picked = await showOcrMultiLanguageDialog(ctx.dialogs, {
+    ctx,
+    mode: 'area',
+    initialSpec,
+  });
+  if (!picked || !picked.languageSpec) return false;
+  const ready = await ensureAreaLanguageReady(ctx, picked.languageSpec);
+  if (!ready) return false;
+  setAreaLanguage(ctx, pageId, areaId, picked.languageSpec);
+  if (picked.alsoSetProjectDefault) {
+    setProjectDefaultLanguage(ctx, picked.languageSpec);
+  }
+  return true;
+}
+
+/**
+ * Assigns `language` to `(pageId, areaId)` only after confirming all packs are installed and
+ * enabled, leaving the previous area language untouched if the user cancels the prompt.
+ * Selecting `MULTI_LANGUAGE_PICKER_VALUE` (`__multi__`) opens the Multi-Language picker dialog.
+ */
+export async function selectAreaLanguageWithPrompt(
+  ctx: CommandContext,
+  pageId: string,
+  areaId: string,
+  language: string,
+): Promise<boolean> {
+  if (language === MULTI_LANGUAGE_PICKER_VALUE) {
+    return openAreaMultiLanguageDialog(ctx, pageId, areaId);
+  }
+  const ready = await ensureAreaLanguageReady(ctx, language);
+  if (!ready) return false;
+  setAreaLanguage(ctx, pageId, areaId, language);
+  return true;
+}
+
+/**
+ * Pre-flight guard for Font Training (US1 / FR-018): ensures `code` is installed, trainable
+ * (`tessdata_best`), and enabled in Settings > OCR, prompting via `OcrLanguagePackDialog` if not.
+ */
+export async function ensureTrainableBasePack(ctx: CommandContext, code: string): Promise<boolean> {
+  const normalized = code.trim();
+  if (!normalized) return false;
+  await refreshOcrCatalog(ctx.rpc, ctx.store);
+  let pack = getInstalledOcrPacks(ctx.store).find((p) => p.code === normalized);
+
+  if (!pack) {
+    const outcome = await promptLanguagePackIssue(ctx, {
+      mode: 'missing',
+      code: normalized,
+      source: 'explicit',
+    });
+    if (outcome !== 'imported' && outcome !== 'recheckOk' && outcome !== 'enabled') {
+      return false;
+    }
+    pack = getInstalledOcrPacks(ctx.store).find((p) => p.code === normalized);
+    if (!pack) return false;
+  }
+
+  const trainable = pack.trainable === true || pack.modelPrecision === 'best';
+  if (!trainable) {
+    const outcome = await promptLanguagePackIssue(ctx, {
+      mode: 'notTrainable',
+      code: normalized,
+      source: 'explicit',
+    });
+    if (outcome !== 'imported' && outcome !== 'recheckOk') {
+      return false;
+    }
+    pack = getInstalledOcrPacks(ctx.store).find((p) => p.code === normalized);
+    if (!pack || !(pack.trainable === true || pack.modelPrecision === 'best')) {
+      return false;
+    }
+  }
+
+  const enabledList = ctx.store.getState().settings?.ocr?.enabledLanguages;
+  if (enabledList && !enabledList.includes(normalized)) {
+    const outcome = await promptLanguagePackIssue(ctx, {
+      mode: 'disabled',
+      code: normalized,
+      source: 'explicit',
+    });
+    if (outcome !== 'enabled' && outcome !== 'imported' && outcome !== 'recheckOk') {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 async function confirmOverwriteEditedText(ctx: CommandContext): Promise<boolean> {
@@ -3337,40 +3671,91 @@ export async function recognizeArea(
     if (!(await confirmOverwriteEditedText(ctx))) return false;
   }
 
-  if (!(await ensureLanguagesInstalled(ctx, [area.language]))) return false;
-
   await flushSyncState(ctx);
-  let jobId: string | null = null;
-  let cancelled = false;
-  const modal = startModalJob(
-    ctx.t('ocrEditor.progress.recognizing', { done: 0, total: 1 }),
-    () => {
-      cancelled = true;
-      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
-    },
-  );
-  try {
-    const result = await rpc.runJob(
-      'ocrProject.recognizeArea',
-      { sessionId: ocr.sessionId, pageId, areaId },
-      {
-        onStart: (id) => {
-          jobId = id;
-        },
-        onProgress: (progress) => {
-          if (progress.total > 0) modal.progress(progress.done, progress.total);
-        },
+  let ignoreDetectedScriptMismatch = false;
+  const promptedKeys = new Set<string>();
+
+  for (;;) {
+    let jobId: string | null = null;
+    let cancelled = false;
+    const modal = startModalJob(
+      ctx.t('ocrEditor.progress.recognizing', { done: 0, total: 1 }),
+      () => {
+        cancelled = true;
+        if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
       },
     );
+    let result;
+    try {
+      result = await rpc.runJob(
+        'ocrProject.recognizeArea',
+        {
+          sessionId: ocr.sessionId,
+          pageId,
+          areaId,
+          ...(ignoreDetectedScriptMismatch ? { ignoreDetectedScriptMismatch: true } : {}),
+        },
+        {
+          onStart: (id) => {
+            jobId = id;
+          },
+          onProgress: (progress) => {
+            if (progress.total > 0) modal.progress(progress.done, progress.total);
+          },
+        },
+      );
+    } catch (error) {
+      modal.end();
+      if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+        return false;
+      }
+      await ctx.dialogs.showMessage({
+        text: ctx.t('ocrEditor.errors.recognizeFailed', { reason: errorMessage(error) }),
+        caption: ctx.t('dialog.error.caption'),
+        icon: 'error',
+        testId: 'ocr-recognize-failed',
+      });
+      return false;
+    }
+    modal.end();
+
+    if (cancelled) return false;
+
+    if (result.languageIssue) {
+      const issue = result.languageIssue;
+      const issueKey = languageIssueDedupeKey(issue);
+      if (promptedKeys.has(issueKey)) return false;
+      promptedKeys.add(issueKey);
+
+      const outcome = await promptLanguagePackIssue(ctx, {
+        mode: issue.kind,
+        code: issue.code,
+        source: issue.source,
+        detectedScript: issue.detectedScript,
+        candidateCodes: issue.candidateCodes,
+        affectedAreas: issue.affectedAreas,
+      });
+      if (outcome === 'enabled' || outcome === 'imported' || outcome === 'recheckOk') {
+        continue;
+      }
+      if (outcome === 'continueEnabled' && issue.source === 'auto') {
+        ignoreDetectedScriptMismatch = true;
+        continue;
+      }
+      return false;
+    }
+
+    const recognition = result.recognition;
+    if (!recognition) {
+      return false;
+    }
     commitProjectEdit(
       ctx,
       (project) => {
         const idx = project.pages.findIndex((p) => p.id === pageId);
         if (idx < 0) return null;
         const p = project.pages[idx]!;
-        const areas = p.areas.map((a) =>
-          a.id === areaId ? { ...a, recognition: result.recognition } : a,
-        );
+        const areas = p.areas.map((a) => (a.id === areaId ? { ...a, recognition } : a));
         const pages = project.pages.slice();
         pages[idx] = { ...p, areas };
         return { ...project, pages };
@@ -3384,19 +3769,6 @@ export async function recognizeArea(
       },
     );
     return true;
-  } catch (error) {
-    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
-      return false;
-    }
-    await ctx.dialogs.showMessage({
-      text: ctx.t('ocrEditor.errors.recognizeFailed', { reason: errorMessage(error) }),
-      caption: ctx.t('dialog.error.caption'),
-      icon: 'error',
-      testId: 'ocr-recognize-failed',
-    });
-    return false;
-  } finally {
-    modal.end();
   }
 }
 
@@ -3437,7 +3809,7 @@ export async function recognizePages(
   const targetPageSet = new Set(pageIds);
   const fullCoverId = fullCoverPageIdOf(ocr.project);
   const targets: { pageId: string; areaId: string }[] = [];
-  const languages: string[] = [];
+  const targetLanguageByKey = new Map<string, string>();
   let hasEditedTarget = false;
 
   for (const page of ocr.project.pages) {
@@ -3457,7 +3829,7 @@ export async function recognizePages(
       }
       if (area.recognition?.userEdited) hasEditedTarget = true;
       targets.push({ pageId: page.id, areaId: area.id });
-      languages.push(area.language);
+      targetLanguageByKey.set(`${page.id}:${area.id}`, area.language);
     }
   }
 
@@ -3467,18 +3839,19 @@ export async function recognizePages(
     if (!(await confirmOverwriteEditedText(ctx))) return 0;
   }
 
-  if (!(await ensureLanguagesInstalled(ctx, languages))) return 0;
-
   await flushSyncState(ctx);
   wireUndoReplay(ctx);
   const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
   const before = undoCtrl.capture();
 
-  let jobId: string | null = null;
-  let cancelled = false;
+  const completedTargetKeys = new Set<string>();
+  const skipLanguageCodes: string[] = [];
+  const promptedKeys = new Set<string>();
+  let ignoreDetectedScriptMismatch = false;
   let completedCount = 0;
 
   const applyCompleted = (pageId: string, areaId: string, recognition: OcrAreaRecognition) => {
+    completedTargetKeys.add(`${pageId}:${areaId}`);
     completedCount += 1;
     actions.updateOcrState(ctx.store, (prev) => {
       const idx = prev.project.pages.findIndex((p) => p.id === pageId);
@@ -3499,54 +3872,122 @@ export async function recognizePages(
     });
   };
 
-  const modal = startModalJob(
-    ctx.t('ocrEditor.progress.recognizing', { done: 0, total: targets.length }),
-    () => {
-      cancelled = true;
-      if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
-    },
-  );
-
   try {
-    await rpc.runJob(
-      'ocrProject.recognizeScope',
-      {
-        sessionId: ocr.sessionId,
-        targets,
-        overwriteExisting,
-      },
-      {
-        onStart: (id) => {
-          jobId = id;
-        },
-        onProgress: (progress) => {
-          const total = progress.total > 0 ? progress.total : targets.length;
-          modal.progress(
-            progress.done,
-            total,
-            ctx.t('ocrEditor.progress.recognizing', { done: progress.done, total }),
-          );
-          if (progress.completed) {
-            applyCompleted(
-              progress.completed.pageId,
-              progress.completed.areaId,
-              progress.completed.recognition,
-            );
-          }
-        },
-      },
-    );
-  } catch (error) {
-    if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
-      await ctx.dialogs.showMessage({
-        text: ctx.t('ocrEditor.errors.recognizeFailed', { reason: errorMessage(error) }),
-        caption: ctx.t('dialog.error.caption'),
-        icon: 'error',
-        testId: 'ocr-recognize-failed',
+    for (;;) {
+      const uncompletedTargets = targets.filter(
+        (target) => !completedTargetKeys.has(`${target.pageId}:${target.areaId}`),
+      );
+      const latestProject = ctx.store.getState().ocrState?.project ?? ocr.project;
+      const projectDefSpec = resolveProjectDefaultLanguageSpec(latestProject);
+      const hasUnskippedRemaining = uncompletedTargets.some((target) => {
+        const rawLang = targetLanguageByKey.get(`${target.pageId}:${target.areaId}`) ?? '';
+        const effectiveSpec = rawLang && rawLang !== 'auto' ? rawLang : projectDefSpec;
+        if (!effectiveSpec || effectiveSpec === 'auto') return true;
+        const tokens = parseLanguageTokens(effectiveSpec);
+        if (tokens.length === 0) return true;
+        return !tokens.some(
+          (tok) => !tok.startsWith('project:') && skipLanguageCodes.includes(tok),
+        );
       });
+      if (!hasUnskippedRemaining) break;
+
+      let jobId: string | null = null;
+      let cancelled = false;
+      const modal = startModalJob(
+        ctx.t('ocrEditor.progress.recognizing', {
+          done: completedCount,
+          total: targets.length,
+        }),
+        () => {
+          cancelled = true;
+          if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+        },
+      );
+
+      let result;
+      try {
+        result = await rpc.runJob(
+          'ocrProject.recognizeScope',
+          {
+            sessionId: ocr.sessionId,
+            targets: uncompletedTargets,
+            overwriteExisting,
+            ...(ignoreDetectedScriptMismatch ? { ignoreDetectedScriptMismatch: true } : {}),
+            ...(skipLanguageCodes.length > 0 ? { skipLanguageCodes: [...skipLanguageCodes] } : {}),
+          },
+          {
+            onStart: (id) => {
+              jobId = id;
+            },
+            onProgress: (progress) => {
+              const total = progress.total > 0 ? progress.total : uncompletedTargets.length;
+              modal.progress(
+                progress.done,
+                total,
+                ctx.t('ocrEditor.progress.recognizing', { done: progress.done, total }),
+              );
+              if (progress.completed) {
+                applyCompleted(
+                  progress.completed.pageId,
+                  progress.completed.areaId,
+                  progress.completed.recognition,
+                );
+              }
+            },
+          },
+        );
+      } catch (error) {
+        modal.end();
+        if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+          await ctx.dialogs.showMessage({
+            text: ctx.t('ocrEditor.errors.recognizeFailed', { reason: errorMessage(error) }),
+            caption: ctx.t('dialog.error.caption'),
+            icon: 'error',
+            testId: 'ocr-recognize-failed',
+          });
+        }
+        break;
+      }
+      modal.end();
+
+      if (cancelled || result.cancelled) break;
+
+      if (result.languageIssue) {
+        const issue = result.languageIssue;
+        const issueKey = languageIssueDedupeKey(issue);
+        if (promptedKeys.has(issueKey)) break;
+        promptedKeys.add(issueKey);
+
+        const outcome = await promptLanguagePackIssue(ctx, {
+          mode: issue.kind,
+          code: issue.code,
+          source: issue.source,
+          detectedScript: issue.detectedScript,
+          candidateCodes: issue.candidateCodes,
+          affectedAreas: issue.affectedAreas,
+        });
+        if (outcome === 'enabled' || outcome === 'imported' || outcome === 'recheckOk') {
+          await flushSyncState(ctx);
+          continue;
+        }
+        if (outcome === 'continueEnabled' && issue.source === 'auto') {
+          ignoreDetectedScriptMismatch = true;
+          await flushSyncState(ctx);
+          continue;
+        }
+        if (issue.source === 'explicit' && issue.code) {
+          if (!skipLanguageCodes.includes(issue.code)) {
+            skipLanguageCodes.push(issue.code);
+          }
+          await flushSyncState(ctx);
+          continue;
+        }
+        break;
+      }
+
+      break;
     }
   } finally {
-    modal.end();
     if (completedCount > 0 && before) {
       const after = undoCtrl.capture();
       if (after) {
@@ -4221,11 +4662,9 @@ export async function runManageTemplatesCommand(ctx: CommandContext): Promise<vo
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
   if (!rpc || !ocr) return;
-  const packsStore = await ensureInstalledPacksLoaded(rpc, ctx.store);
   await showOcrTemplatesDialog(ctx.dialogs, {
     rpc,
     dialogs: ctx.dialogs,
-    installedPacks: packsStore.packs,
     activePage: activeOcrPage(ocr),
     activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
     totalPages: ocr.project.pages.length,
@@ -4533,8 +4972,8 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
   const initialOcr = ctx.store.getState().ocrState;
   if (!initialOcr) return;
 
-  // Step 2: Unsaved changes prompt
-  if (initialOcr.modified || ctx.store.getState().modified) {
+  // Step 2: Active training / unsaved changes prompt
+  if (isFontTrainingActive(ctx.store) || initialOcr.modified || ctx.store.getState().modified) {
     const proceed = await confirmDiscardOcrProject(
       ctx,
       'ocrEditor.dialogs.unsavedGeneratePrompt',
@@ -4650,6 +5089,876 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
       caption: ctx.t('dialog.error.caption'),
       icon: 'error',
       testId: 'ocr-generate-failed',
+    });
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Feature 027 (US1 & US2): Project Trained Font Lifecycle & Commands         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Creates a new named custom project font and optionally forks existing training-line snapshots
+ * from `forkFromFontId` via `ocrProject.forkTrainingLines` (`FR-009`).
+ */
+export async function createProjectTrainedFont(
+  ctx: CommandContext,
+  params: {
+    id?: string;
+    name: string;
+    baseLanguage: string;
+    forkFromFontId?: string;
+    initialSamples?: OcrTrainingSampleLine[];
+  },
+): Promise<OcrProjectTrainedFont | null> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return null;
+  const existing = ocr.project.trainedFonts ?? [];
+  const trimmedName = params.name.trim();
+  if (validateProjectFontName(trimmedName, existing) !== null) return null;
+
+  const baseLanguage = params.baseLanguage.trim() || 'eng';
+  const requestedId =
+    params.id && !existing.some((f) => f.id === params.id)
+      ? params.id
+      : generateProjectFontId(existing);
+  const created: OcrProjectTrainedFont = {
+    id: requestedId,
+    name: trimmedName,
+    baseLanguage,
+    modelEntry: '',
+    hasModel: false,
+    iteration: 0,
+    baselineCer: -1,
+    trainedCer: -1,
+    samples: [],
+    history: [],
+  };
+
+  wireUndoReplay(ctx);
+  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
+  const before = undoCtrl.capture();
+  if (!before) return null;
+
+  let forkedLines: OcrTrainingSampleLine[] = [];
+  if (params.forkFromFontId && ctx.rpc) {
+    // Sync before forking so core holds the latest source font metadata and line snapshots.
+    await flushSyncState(ctx);
+    const res = await ctx.rpc.call('ocrProject.forkTrainingLines', {
+      sessionId: ocr.sessionId,
+      sourceFontId: params.forkFromFontId,
+      targetFontId: created.id,
+    });
+    forkedLines = res.lines ?? [];
+  }
+
+  const extraSamples = params.initialSamples ?? [];
+  const seenSampleIds = new Set(forkedLines.map((l) => l.id));
+  const combinedSamples = [...forkedLines, ...extraSamples.filter((l) => !seenSampleIds.has(l.id))];
+
+  const finalFont: OcrProjectTrainedFont = {
+    ...created,
+    samples: combinedSamples,
+  };
+
+  actions.updateOcrState(ctx.store, (prev) => ({
+    ...prev,
+    modified: true,
+    project: {
+      ...prev.project,
+      trainedFonts: [...(prev.project.trainedFonts ?? []), finalFont],
+    },
+  }));
+
+  const after = undoCtrl.capture();
+  if (after) {
+    undoCtrl.record(ctx.t('ocrTraining.trainer.createConfirmButton'), before, after);
+  }
+  await flushSyncState(ctx);
+  return finalFont;
+}
+
+/** Renames a project trained font in place; referencing areas keep `project:<id>` so badges update seamlessly. */
+export function renameProjectTrainedFont(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string,
+  newName: string,
+): boolean {
+  const trimmed = newName.trim();
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const fonts = project.trainedFonts ?? [];
+      const target = fonts.find((f) => f.id === fontId);
+      if (!target || target.name === trimmed) return null;
+      if (validateProjectFontName(trimmed, fonts, fontId) !== null) return null;
+      return {
+        ...project,
+        trainedFonts: fonts.map((font) => (font.id === fontId ? { ...font, name: trimmed } : font)),
+      };
+    },
+    { label: ctx.t('ocrTraining.manager.renameCaption') },
+  );
+}
+
+/**
+ * Sets or clears `project.defaultTrainedFontId` (`FR-012`). Strictly preserves every area's
+ * language and already-recognized text intact.
+ */
+export function setProjectDefaultTrainedFont(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string | null,
+  clearFontId?: string,
+): boolean {
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const nextId = fontId ?? '';
+      const currentId = project.defaultTrainedFontId ?? '';
+      const currentIds = getDefaultProjectTrainedFonts(project).map((f) => f.id);
+      const currentDefLang = project.defaultLanguage ?? '';
+      if (nextId) {
+        const font = (project.trainedFonts ?? []).find((f) => f.id === nextId);
+        if (!font || !font.hasModel) return null;
+        // Maintain one default trained font per base language so designating a Russian font
+        // preserves an English default font and leaves Auto's other enabled languages active.
+        const nextIds: string[] = [];
+        let placed = false;
+        for (const existingId of currentIds) {
+          if (existingId === nextId) {
+            if (!placed) {
+              nextIds.push(nextId);
+              placed = true;
+            }
+            continue;
+          }
+          const existingFont = (project.trainedFonts ?? []).find((f) => f.id === existingId);
+          if (existingFont && existingFont.baseLanguage === font.baseLanguage) {
+            if (!placed) {
+              nextIds.push(nextId);
+              placed = true;
+            }
+          } else {
+            nextIds.push(existingId);
+          }
+        }
+        if (!placed) nextIds.push(nextId);
+        // Only modify `defaultLanguage` when the project already has an explicit language override;
+        // when empty, keep it empty so Auto stays active across all enabled Settings languages.
+        const nextDefLang = currentDefLang
+          ? combineLanguageTokens(currentDefLang, projectFontLanguageCode(nextId), project)
+          : '';
+        const sameIds =
+          nextIds.length === currentIds.length && nextIds.every((id, i) => id === currentIds[i]);
+        if (nextId === currentId && sameIds && nextDefLang === currentDefLang) return null;
+        return {
+          ...project,
+          defaultTrainedFontId: nextId,
+          defaultTrainedFontIds: nextIds,
+          defaultLanguage: nextDefLang,
+        };
+      }
+      const targetClearId = clearFontId || currentId;
+      const prevFont = (project.trainedFonts ?? []).find((f) => f.id === targetClearId);
+      const nextIds = targetClearId ? currentIds.filter((id) => id !== targetClearId) : [];
+      const nextDefLang =
+        targetClearId && isMultiLanguageSpec(currentDefLang)
+          ? replaceProjectFontTokenInSpec(
+              currentDefLang,
+              targetClearId,
+              prevFont?.baseLanguage ?? null,
+              '',
+            )
+          : targetClearId && currentDefLang === projectFontLanguageCode(targetClearId)
+            ? ''
+            : currentDefLang;
+      const nextDefaultId =
+        targetClearId && currentId !== targetClearId && nextIds.includes(currentId)
+          ? currentId
+          : (nextIds[0] ?? '');
+      const sameIds =
+        nextIds.length === currentIds.length && nextIds.every((id, i) => id === currentIds[i]);
+      if (nextDefaultId === currentId && sameIds && nextDefLang === currentDefLang) return null;
+      return {
+        ...project,
+        defaultTrainedFontId: nextDefaultId,
+        defaultTrainedFontIds: nextIds,
+        defaultLanguage: nextDefLang,
+      };
+    },
+    {
+      label: ctx.t(
+        fontId ? 'ocrTraining.manager.setDefaultButton' : 'ocrTraining.manager.clearDefaultButton',
+      ),
+    },
+  );
+}
+
+/**
+ * Deletes a project trained font (`FR-009`), clearing `defaultTrainedFontId` if matching and
+ * replacing `project:<fontId>` inside any single or multi-language area / project default spec
+ * back to `font.baseLanguage` while strictly preserving `area.recognition` intact.
+ */
+export function deleteProjectTrainedFont(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string,
+): boolean {
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const fonts = project.trainedFonts ?? [];
+      const target = fonts.find((f) => f.id === fontId);
+      if (!target) return null;
+      const targetRef = projectFontLanguageCode(fontId);
+      const pages = project.pages.map((page) => {
+        let changed = false;
+        const areas = page.areas.map((area) => {
+          if (!parseLanguageTokens(area.language).includes(targetRef)) return area;
+          changed = true;
+          return {
+            ...area,
+            language: replaceProjectFontTokenInSpec(
+              area.language,
+              fontId,
+              target.baseLanguage,
+              'auto',
+            ),
+          };
+        });
+        return changed ? { ...page, areas } : page;
+      });
+      const nextDefaultLanguage = parseLanguageTokens(project.defaultLanguage).includes(targetRef)
+        ? replaceProjectFontTokenInSpec(project.defaultLanguage, fontId, target.baseLanguage, '')
+        : (project.defaultLanguage ?? '');
+      const nextDefaultIds = getDefaultProjectTrainedFonts(project)
+        .map((f) => f.id)
+        .filter((id) => id !== fontId);
+      return {
+        ...project,
+        pages,
+        trainedFonts: fonts.filter((f) => f.id !== fontId),
+        defaultTrainedFontId:
+          project.defaultTrainedFontId &&
+          project.defaultTrainedFontId !== fontId &&
+          nextDefaultIds.includes(project.defaultTrainedFontId)
+            ? project.defaultTrainedFontId
+            : (nextDefaultIds[0] ?? ''),
+        defaultTrainedFontIds: nextDefaultIds,
+        defaultLanguage: nextDefaultLanguage,
+      };
+    },
+    { label: ctx.t('ocrTraining.manager.deleteCaption') },
+  );
+}
+
+/** Updates a font's base language while `!font.hasModel` (before first accepted iteration). */
+export function updateProjectFontBaseLanguage(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string,
+  baseLanguage: string,
+): boolean {
+  const code = baseLanguage.trim();
+  if (!code) return false;
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const fonts = project.trainedFonts ?? [];
+      const target = fonts.find((f) => f.id === fontId);
+      if (!target || target.hasModel || target.baseLanguage === code) return null;
+      return {
+        ...project,
+        trainedFonts: fonts.map((font) =>
+          font.id === fontId ? { ...font, baseLanguage: code } : font,
+        ),
+      };
+    },
+    { label: ctx.t('ocrTraining.trainer.baseLangLabel') },
+  );
+}
+
+/** Updates a project font's training sample lines with Undo support and debounced `syncState`. */
+export function updateProjectFontSamples(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  fontId: string,
+  updater: (samples: OcrTrainingSampleLine[]) => OcrTrainingSampleLine[],
+  opts: { label?: string; coalesceKey?: string } = {},
+): boolean {
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const fonts = project.trainedFonts ?? [];
+      const target = fonts.find((f) => f.id === fontId);
+      if (!target) return null;
+      const nextSamples = updater(target.samples);
+      if (nextSamples === target.samples) return null;
+      return {
+        ...project,
+        trainedFonts: fonts.map((font) =>
+          font.id === fontId ? { ...font, samples: nextSamples } : font,
+        ),
+      };
+    },
+    {
+      label: opts.label ?? ctx.t('ocrTraining.trainer.title'),
+      ...(opts.coalesceKey ? { coalesceKey: opts.coalesceKey } : {}),
+    },
+  );
+}
+
+export interface ApplyTrainedFontBatchItem {
+  fontId: string;
+  candidateId: string;
+  trainedSamples?: readonly OcrTrainingSampleLine[];
+}
+
+export interface ApplyTrainedFontBatchResult {
+  appliedFontIds: string[];
+  error?: unknown;
+}
+
+/**
+ * Applies one or more accepted font-training candidates atomically: flushes pending `syncState`
+ * before each RPC, merges each font's trained sample lines, applies any optional area language
+ * update, syncs the final state to Core, and records a single Undo/Redo entry carrying every
+ * font's scratch revision pair (`FR-008`, RC-6).
+ */
+export async function applyTrainedFontBatch(
+  ctx: CommandContext,
+  params: {
+    items: readonly ApplyTrainedFontBatchItem[];
+    setAsDefault?: boolean;
+    areaLanguageUpdate?: { pageId: string; areaId: string; language: string };
+  },
+): Promise<ApplyTrainedFontBatchResult> {
+  const rpc = ctx.rpc;
+  const initialOcr = ctx.store.getState().ocrState;
+  if (!rpc || !initialOcr || params.items.length === 0) {
+    return { appliedFontIds: [] };
+  }
+
+  wireUndoReplay(ctx);
+  await flushSyncState(ctx);
+  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
+  const before = undoCtrl.capture();
+  if (!before) return { appliedFontIds: [] };
+
+  const sessionId = initialOcr.sessionId;
+  const appliedFontIds: string[] = [];
+  const revisionPairs: Array<{
+    fontId: string;
+    beforeRevisionToken?: string | null;
+    afterRevisionToken?: string | null;
+  }> = [];
+  let latestProject = ctx.store.getState().ocrState?.project ?? initialOcr.project;
+  let caughtError: unknown = undefined;
+
+  const commitStoreSnapshot = (proj: OcrProjectDocument, syncedToCore: boolean) => {
+    actions.updateOcrState(ctx.store, (prev) => ({
+      ...prev,
+      project: proj,
+      sourceFileName: proj.sourceFileName,
+      modified: true,
+      aiReferencedAreas: pruneOcrAiAreaRefs(proj, prev.aiReferencedAreas),
+    }));
+    if (syncedToCore) {
+      const ch = syncChannelFor(ctx.store);
+      if (ch.timer !== null) {
+        clearTimeout(ch.timer);
+        ch.timer = null;
+      }
+      ch.lastSyncedSessionId = sessionId;
+      ch.lastSyncedProject = proj;
+    }
+  };
+
+  for (let i = 0; i < params.items.length; i += 1) {
+    const item = params.items[i]!;
+    const beforeFont = (latestProject.trainedFonts ?? []).find((f) => f.id === item.fontId);
+    try {
+      const res = await rpc.call('ocrProject.applyTrainedFont', {
+        sessionId,
+        fontId: item.fontId,
+        candidateId: item.candidateId,
+        ...(params.setAsDefault ? { setAsDefault: true } : {}),
+      });
+      appliedFontIds.push(item.fontId);
+      const beforeToken =
+        res.previousRevisionToken !== undefined && res.previousRevisionToken !== null
+          ? res.previousRevisionToken
+          : !beforeFont?.hasModel
+            ? '__none__'
+            : null;
+      const afterToken = res.currentRevisionToken ?? null;
+      if (beforeToken || afterToken) {
+        revisionPairs.push({
+          fontId: item.fontId,
+          beforeRevisionToken: beforeToken,
+          afterRevisionToken: afterToken,
+        });
+      }
+      latestProject = res.project;
+      const hasSamplesToMerge = Boolean(item.trainedSamples && item.trainedSamples.length > 0);
+      if (hasSamplesToMerge) {
+        const samplesToMerge = item.trainedSamples!;
+        const byId = new Map(samplesToMerge.map((line) => [line.id, line]));
+        latestProject = {
+          ...latestProject,
+          trainedFonts: (latestProject.trainedFonts ?? []).map((f) => {
+            if (f.id !== item.fontId) return f;
+            const existingIds = new Set(f.samples.map((line) => line.id));
+            const updatedExisting = f.samples.map((line) => byId.get(line.id) ?? line);
+            const unseen = samplesToMerge.filter((line) => !existingIds.has(line.id));
+            return { ...f, samples: mergeAdditiveTrainingLines(updatedExisting, unseen).merged };
+          }),
+        };
+      }
+      commitStoreSnapshot(latestProject, !hasSamplesToMerge);
+      // Flush merged samples to Core before applying the next candidate so Core's snapshot keeps
+      // every earlier font's samples intact.
+      if (hasSamplesToMerge && i < params.items.length - 1) {
+        await flushSyncState(ctx);
+      }
+    } catch (error) {
+      caughtError = error;
+      break;
+    }
+  }
+
+  if (appliedFontIds.length > 0) {
+    if (!caughtError && params.areaLanguageUpdate) {
+      const { pageId, areaId, language } = params.areaLanguageUpdate;
+      const normalized = formatLanguageSpec(parseLanguageTokens(language), 'auto');
+      let areaChanged = false;
+      const nextPages = latestProject.pages.map((page) => {
+        if (page.id !== pageId) return page;
+        const nextAreas = page.areas.map((area) => {
+          if (area.id !== areaId || (area.type !== 'text' && area.type !== 'notes')) return area;
+          if (area.language === normalized) return area;
+          areaChanged = true;
+          return { ...area, language: normalized };
+        });
+        return areaChanged ? { ...page, areas: nextAreas } : page;
+      });
+      if (areaChanged) {
+        latestProject = { ...latestProject, pages: nextPages };
+        commitStoreSnapshot(latestProject, false);
+      }
+    }
+    await flushSyncState(ctx).catch(() => undefined);
+    const after = undoCtrl.capture();
+    if (after) {
+      undoCtrl.record(
+        ctx.t('ocrTraining.trainer.reviewApplyButton'),
+        before,
+        after,
+        [],
+        undefined,
+        revisionPairs.length > 0 ? revisionPairs : undefined,
+      );
+    }
+  }
+
+  return caughtError !== undefined ? { appliedFontIds, error: caughtError } : { appliedFontIds };
+}
+
+/**
+ * Applies a single accepted font-training candidate via `ocrProject.applyTrainedFont` and records
+ * an in-session Undo/Redo step backed by `ocrProject.restoreFontModel` (`FR-008`).
+ */
+export async function applyTrainedFontIteration(
+  ctx: CommandContext,
+  params: { fontId: string; candidateId: string; setAsDefault?: boolean },
+): Promise<boolean> {
+  const outcome = await applyTrainedFontBatch(ctx, {
+    items: [{ fontId: params.fontId, candidateId: params.candidateId }],
+    setAsDefault: params.setAsDefault,
+  });
+  if (outcome.error !== undefined) throw outcome.error;
+  return outcome.appliedFontIds.length > 0;
+}
+
+/**
+ * Exports a trained project font as a standalone full-precision `.traineddata` file via the
+ * native Save dialog pre-filled with `<base>_<sanitized>.traineddata` (`FR-013`).
+ */
+export async function exportProjectTrainedFont(
+  ctx: CommandContext,
+  font: OcrProjectTrainedFont,
+): Promise<{ path: string; sizeBytes: number } | null> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr || !font.hasModel) return null;
+
+  const defaultPath = `${sanitizeTrainedPackCode(font.baseLanguage, font.name)}.traineddata`;
+  const picked = await rpc.call('dialog.saveFile', {
+    title: ctx.t('ocrTraining.export.dialogTitle'),
+    defaultPath,
+    filters: [
+      {
+        name: ctx.t('ocrTraining.langPrompt.traineddataFilter'),
+        extensions: ['traineddata'],
+      },
+    ],
+  });
+  if (!picked.path) return null;
+
+  await flushSyncState(ctx);
+  const exported = await rpc.call('ocrProject.exportTrainedFont', {
+    sessionId: ocr.sessionId,
+    fontId: font.id,
+    targetPath: picked.path,
+  });
+  actions.setStatusMessage(
+    ctx.store,
+    ctx.t('ocrTraining.export.statusSuccess', { name: font.name, path: exported.path }),
+  );
+  return exported;
+}
+
+/**
+ * Installs a trained project font into the user's configured OCR folder (`FR-013`, `FR-014`),
+ * confirming overwrite on `1137 ocrPackExists`, updating `ocrCatalogStore` and
+ * `Settings.ocr.enabledLanguages`, and showing a confirmation notice.
+ */
+export async function installProjectTrainedFont(
+  ctx: CommandContext,
+  font: OcrProjectTrainedFont,
+  packCode: string,
+): Promise<{ code: string; installedPath: string } | null> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  const trimmedCode = packCode.trim();
+  if (!rpc || !ocr || !font.hasModel || !isValidPackCode(trimmedCode)) return null;
+
+  await flushSyncState(ctx);
+  const runInstall = (overwrite: boolean) =>
+    rpc.call('ocrProject.installTrainedFont', {
+      sessionId: ocr.sessionId,
+      fontId: font.id,
+      packCode: trimmedCode,
+      overwrite,
+    });
+
+  let installed;
+  try {
+    installed = await runInstall(false);
+  } catch (error) {
+    if (error instanceof RpcError && error.code === RpcErrorCode.ocrPackExists) {
+      const answer = await ctx.dialogs.showMessage({
+        text: ctx.t('ocrTraining.install.overwriteText', { code: trimmedCode }),
+        caption: ctx.t('ocrTraining.install.overwriteCaption'),
+        buttons: 'yesNo',
+        defaultButton: 'no',
+        icon: 'warning',
+        testId: 'ocr-install-font-overwrite-confirm',
+      });
+      if (answer !== 'yes') return null;
+      installed = await runInstall(true);
+    } else {
+      throw error;
+    }
+  }
+
+  if (installed.report) {
+    applyOcrCatalogReport(ctx.store, installed.report);
+  }
+  const currentSettings = ctx.store.getState().settings;
+  if (currentSettings?.ocr && !currentSettings.ocr.enabledLanguages.includes(installed.code)) {
+    actions.setSettings(ctx.store, {
+      ...currentSettings,
+      ocr: {
+        ...currentSettings.ocr,
+        enabledLanguages: [...currentSettings.ocr.enabledLanguages, installed.code],
+      },
+    });
+  }
+  actions.setStatusMessage(
+    ctx.store,
+    ctx.t('ocrTraining.install.statusSuccess', { code: installed.code }),
+  );
+  await ctx.dialogs.showMessage({
+    text: ctx.t('ocrTraining.install.successText', {
+      code: installed.code,
+      path: installed.installedPath,
+    }),
+    caption: ctx.t('ocrTraining.install.successCaption'),
+    buttons: 'ok',
+    icon: 'info',
+    testId: 'ocr-install-font-success',
+  });
+  return { code: installed.code, installedPath: installed.installedPath };
+}
+
+/** Prompts for an editable sanitized pack code (`<= 32` chars) and installs the trained font. */
+export async function promptAndInstallProjectTrainedFont(
+  ctx: CommandContext,
+  font: OcrProjectTrainedFont,
+): Promise<{ code: string; installedPath: string } | null> {
+  if (!font.hasModel) return null;
+  const defaultCode = sanitizeTrainedPackCode(font.baseLanguage, font.name);
+  const answer = await ctx.dialogs.showInput({
+    caption: ctx.t('ocrTraining.install.caption'),
+    prompt: ctx.t('ocrTraining.install.prompt', { name: font.name }),
+    defaultValue: defaultCode,
+    buttons: 'okCancel',
+    validate: (value) => (isValidPackCode(value) ? null : ctx.t('ocrTraining.install.invalidCode')),
+    testId: 'ocr-install-font-code-input',
+  });
+  if (answer.button !== 'ok') return null;
+  const code = answer.value.trim();
+  if (!isValidPackCode(code)) return null;
+  return installProjectTrainedFont(ctx, font, code);
+}
+
+/** Builds the workspace action adapter consumed by `OcrFontTrainingDialog`. */
+export function createOcrFontTrainingWorkspaceActions(
+  ctx: CommandContext,
+): OcrFontTrainingWorkspaceActions {
+  return {
+    flushSync: () => flushSyncState(ctx),
+    setActiveTraining: (handle) => setActiveFontTraining(ctx.store, handle),
+    promptLanguagePack: (options) => promptLanguagePackIssue(ctx, options),
+    createFont: (params) => createProjectTrainedFont(ctx, params),
+    updateFontBaseLanguage: (fontId, baseLanguage) =>
+      updateProjectFontBaseLanguage(ctx, fontId, baseLanguage),
+    updateFontSamples: (fontId, updater, opts) =>
+      updateProjectFontSamples(ctx, fontId, updater, opts),
+    applyTrainedFont: (params) => applyTrainedFontIteration(ctx, params),
+    applyTrainedFontBatch: (params) => applyTrainedFontBatch(ctx, params),
+    setAreaLanguage: (pageId, areaId, language) => setAreaLanguage(ctx, pageId, areaId, language),
+    exportFont: (font) => exportProjectTrainedFont(ctx, font),
+    installFont: (font) => promptAndInstallProjectTrainedFont(ctx, font),
+  };
+}
+
+/** Builds the workspace action adapter consumed by `OcrTrainedFontsDialog`. */
+export function createOcrTrainedFontsWorkspaceActions(
+  ctx: CommandContext,
+): OcrTrainedFontsWorkspaceActions {
+  return {
+    createFont: (params) => createProjectTrainedFont(ctx, params),
+    renameFont: (fontId, newName) => renameProjectTrainedFont(ctx, fontId, newName),
+    setDefaultFont: (fontId, clearFontId) => setProjectDefaultTrainedFont(ctx, fontId, clearFontId),
+    deleteFont: (fontId) => deleteProjectTrainedFont(ctx, fontId),
+    exportFont: (font) => exportProjectTrainedFont(ctx, font),
+    installFont: (font) => promptAndInstallProjectTrainedFont(ctx, font),
+  };
+}
+
+export async function openFontTrainingCommand(
+  ctx: CommandContext,
+  options: {
+    initialFontId?: string;
+    initialPageId?: string;
+    initialAreaId?: string;
+    mode?: 'full' | 'area';
+  } = {},
+): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  const activePage = activeOcrPage(ocr);
+  const selectedArea = selectedOcrArea(ocr);
+  const initialPageId = options.initialPageId ?? activePage?.id;
+  const initialAreaId =
+    options.initialAreaId ??
+    (selectedArea && (selectedArea.type === 'text' || selectedArea.type === 'notes')
+      ? selectedArea.id
+      : undefined);
+
+  await showOcrFontTrainingDialog(ctx.dialogs, {
+    ctx,
+    workspace: createOcrFontTrainingWorkspaceActions(ctx),
+    initialFontId: options.initialFontId,
+    initialPageId,
+    initialAreaId,
+    mode: options.mode ?? 'full',
+  });
+}
+
+export async function openTrainedFontsCommand(ctx: CommandContext): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  const result = await showOcrTrainedFontsDialog(ctx.dialogs, {
+    ctx,
+    workspace: createOcrTrainedFontsWorkspaceActions(ctx),
+  });
+  if (result?.openInTrainerFontId) {
+    await openFontTrainingCommand(ctx, { initialFontId: result.openInTrainerFontId });
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Feature 027 (US4): Project & Global Word Lists and Substitution Rules      */
+/* -------------------------------------------------------------------------- */
+
+/** Saves per-project OCR word list and substitution rule settings with Undo support. */
+export function saveProjectAccuracyConfig(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  accuracy: OcrProjectAccuracyConfig,
+): boolean {
+  const normalized = normalizeProjectAccuracy(accuracy);
+  return commitProjectEdit(
+    ctx,
+    (project) => {
+      const current = normalizeProjectAccuracy(project.accuracy);
+      if (projectAccuracyEquals(current, normalized)) return null;
+      return {
+        ...project,
+        accuracy: normalized,
+      };
+    },
+    { label: ctx.t('ocrTraining.accuracy.projectTitle') },
+  );
+}
+
+/**
+ * Appends a single trimmed word to `project.accuracy.words` (deduplicated) via an undoable commit
+ * and displays a concise status bar confirmation (`FR-023`).
+ */
+export function addWordToProjectWordList(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  rawWord: string,
+): { added: boolean; word: string } {
+  const trimmed = rawWord.trim();
+  if (!trimmed) return { added: false, word: '' };
+
+  let added = false;
+  commitProjectEdit(
+    ctx,
+    (project) => {
+      const current = normalizeProjectAccuracy(project.accuracy);
+      const nextWords = appendUniqueProjectWord(current.words, trimmed);
+      if (!nextWords) return null;
+      added = true;
+      return {
+        ...project,
+        accuracy: {
+          ...current,
+          words: nextWords,
+        },
+      };
+    },
+    { label: ctx.t('ocrTraining.verification.addToBookWordList') },
+  );
+
+  actions.setStatusMessage(
+    ctx.store,
+    ctx.t(
+      added
+        ? 'ocrTraining.accuracy.statusWordAdded'
+        : 'ocrTraining.accuracy.statusWordAlreadyInList',
+      { word: trimmed },
+    ),
+  );
+  return { added, word: trimmed };
+}
+
+/**
+ * Syncs current project state, invokes `ocrProject.applySubstitutionRules` on already-recognized
+ * unedited areas (`userEdited === false`), commits any updated text via Undo, and updates the
+ * status bar with the count of updated areas and pages (`FR-023`).
+ */
+export async function applySubstitutionRulesToProject(
+  ctx: CommandContext,
+  opts: { pageIds?: string[]; areaIds?: string[] } = {},
+): Promise<{ updatedAreas: number; updatedPages: number } | null> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return null;
+
+  await flushSyncState(ctx);
+  wireUndoReplay(ctx);
+  const undoCtrl = ocrUndoControllerFor(ctx.store, ctx.undo);
+  const before = undoCtrl.capture();
+
+  const res = await rpc.call('ocrProject.applySubstitutionRules', {
+    sessionId: ocr.sessionId,
+    ...(opts.pageIds && opts.pageIds.length > 0 ? { pageIds: opts.pageIds } : {}),
+    ...(opts.areaIds && opts.areaIds.length > 0 ? { areaIds: opts.areaIds } : {}),
+  });
+
+  if (res.updatedAreas > 0) {
+    actions.updateOcrState(ctx.store, (prev) => ({
+      ...prev,
+      project: res.project,
+      sourceFileName: res.project.sourceFileName,
+      modified: true,
+      aiReferencedAreas: pruneOcrAiAreaRefs(res.project, prev.aiReferencedAreas),
+    }));
+
+    // Core just returned `res.project`, so mark the sync channel current to avoid a redundant echo.
+    const ch = syncChannelFor(ctx.store);
+    ch.lastSyncedSessionId = ocr.sessionId;
+    ch.lastSyncedProject = res.project;
+
+    const after = undoCtrl.capture();
+    if (before && after) {
+      undoCtrl.record(ctx.t('menu.training.applySubstitutions').replace(/&/g, ''), before, after);
+    }
+    actions.setStatusMessage(
+      ctx.store,
+      ctx.t('ocrTraining.accuracy.statusAppliedUnedited', {
+        areas: res.updatedAreas,
+        pages: res.updatedPages,
+      }),
+    );
+  } else {
+    actions.setStatusMessage(ctx.store, ctx.t('ocrTraining.accuracy.statusAppliedNoChanges'));
+  }
+
+  return { updatedAreas: res.updatedAreas, updatedPages: res.updatedPages };
+}
+
+/** Builds the workspace action adapter consumed by `OcrAccuracyDialog` in `'project'` mode. */
+export function createOcrAccuracyWorkspaceActions(
+  ctx: CommandContext,
+): OcrAccuracyWorkspaceActions {
+  return {
+    saveProjectAccuracy: (accuracy) => saveProjectAccuracyConfig(ctx, accuracy),
+    flushSync: () => flushSyncState(ctx),
+    applySubstitutionRules: () => applySubstitutionRulesToProject(ctx),
+  };
+}
+
+export async function openProjectAccuracyCommand(
+  ctx: CommandContext,
+  options: { initialTab?: OcrAccuracyDialogTab; prefillFind?: string } = {},
+): Promise<void> {
+  const ocr = ctx.store.getState().ocrState;
+  if (!ocr) return;
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  await showOcrAccuracyDialog(ctx.dialogs, {
+    mode: 'project',
+    ctx,
+    workspace: createOcrAccuracyWorkspaceActions(ctx),
+    initialTab: options.initialTab,
+    prefillFind: options.prefillFind,
+  });
+}
+
+export async function openGlobalAccuracyCommand(
+  ctx: CommandContext,
+  options: { initialTab?: OcrAccuracyDialogTab } = {},
+): Promise<void> {
+  await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+  await showOcrAccuracyDialog(ctx.dialogs, {
+    mode: 'global',
+    ctx,
+    initialTab: options.initialTab,
+  });
+}
+
+export async function applySubstitutionRulesCommand(ctx: CommandContext): Promise<void> {
+  try {
+    await applySubstitutionRulesToProject(ctx);
+  } catch (error) {
+    await ctx.dialogs.showMessage({
+      text: ctx.t('ocrTraining.accuracy.errorApplyFailed', { reason: errorMessage(error) }),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'ocr-apply-substitutions-failed',
     });
   }
 }

@@ -98,7 +98,11 @@ test.describe('US3 (feature 020) - Settings Imports and OCR tabs @platform', () 
       await expect(page.getByTestId('settings-ocr-lang-deu')).not.toBeChecked();
       await expect(page.getByTestId('settings-ocr-download-link')).toHaveAttribute(
         'href',
-        'https://tesseract-ocr.github.io/tessdoc/Data-Files.html',
+        'https://github.com/tesseract-ocr/tessdata_best',
+      );
+      await expect(page.getByTestId('settings-ocr-precision-eng')).toHaveAttribute(
+        'data-precision',
+        'best',
       );
 
       // Unchecking all enabled languages must block Apply with validation error

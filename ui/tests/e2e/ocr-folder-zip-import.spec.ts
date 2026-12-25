@@ -362,7 +362,8 @@ async function waitForPageImageLoaded(page: Page): Promise<number> {
 
 async function startNewOcrProjectViaMenu(page: Page): Promise<void> {
   await page.getByTestId('menu-file').click({ timeout: 15_000 });
-  await page.getByTestId('menu-file-newOcrProject').click({ timeout: 15_000 });
+  await page.getByTestId('menu-file-newMenu').hover({ timeout: 15_000 });
+  await page.getByTestId('menu-file-newMenu-newOcrProject').click({ timeout: 15_000 });
   await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr', {
     timeout: 20_000,
   });
@@ -486,7 +487,8 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
       rmSync(scansDir, { recursive: true, force: true });
 
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {
         timeout: 15_000,
       });
@@ -555,7 +557,8 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
 
       // Leaving untouched 0-page project requires no discard prompt.
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-newPackage').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newPackage').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'package', {
         timeout: 15_000,
       });
@@ -576,7 +579,8 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
       await page.getByTestId('view-page').click();
 
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('ocr-empty-discard-confirm')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('ocr-empty-discard-confirm-button-cancel').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'ocr');
@@ -612,7 +616,8 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
       );
 
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-newOcrProject').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newOcrProject').click();
       await expect(page.getByTestId('ocr-save-changes-prompt')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('ocr-save-changes-prompt-button-no').click();
       await expect(page.getByTestId('ocr-add-pages-dialog')).toBeVisible({ timeout: 15_000 });
@@ -1095,7 +1100,8 @@ test.describe('Feature 026 (US1–US5): Manual OCR Folder & ZIP Archive Import',
         // 4. T043: File -> Import -> PDF File... on a ZIP-with-PDF with NO embedded .fbd but a
         // sibling `<zipStem>.fbd` on disk offers the sibling .fbd on Manual OCR handoff.
         await page.getByTestId('menu-file').click();
-        await page.getByTestId('menu-file-new').click();
+        await page.getByTestId('menu-file-newMenu').hover();
+        await page.getByTestId('menu-file-newMenu-new').click();
         await expect(page.getByTestId('ocr-save-changes-prompt')).toBeVisible({ timeout: 10_000 });
         await page.getByTestId('ocr-save-changes-prompt-button-no').click();
         await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2', {

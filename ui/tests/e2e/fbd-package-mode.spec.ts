@@ -435,7 +435,8 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
 
       // 5. Switch back to FB2 (New), then reopen rama-pack.zip from File -> Recent Files!
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'fb2');
 
       await page.getByTestId('menu-file').click();
@@ -529,7 +530,8 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
 
       // Enter Package mode via File -> New Package.
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-newPackage').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newPackage').click();
 
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'package');
       await expect(page.getByTestId('tree-panel')).toBeVisible();
@@ -742,7 +744,8 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
 
       // Seamless switch back to FB2 mode (discard unsaved package changes).
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-new').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-new').click();
       await expect(page.getByTestId('dialog-package-save-changes')).toBeVisible();
       await page.getByTestId('dialog-package-save-changes-button-no').click();
 
@@ -976,7 +979,8 @@ test.describe('Feature 022: FBD ZIP Package Mode', () => {
 
       // 2. Enter Package mode, verify Settings -> Package tab defaults & Apply dirty tracking.
       await page.getByTestId('menu-file').click();
-      await page.getByTestId('menu-file-newPackage').click();
+      await page.getByTestId('menu-file-newMenu').hover();
+      await page.getByTestId('menu-file-newMenu-newPackage').click();
       await expect(page.getByTestId('app-root')).toHaveAttribute('data-editor-mode', 'package');
 
       await page.getByTestId('menu-tools').click();

@@ -51,14 +51,20 @@ export interface PageOptions {
   lang: string;
   body: string;
   bodyClass?: string;
-  /** The stylesheet's path relative to the page. */
-  css?: string;
+  /** The stylesheet's path relative to the page, or `null` to omit `<link rel="stylesheet">`. */
+  css?: string | null;
+  /** Inline `<style type="text/css">` rules placed in `<head>`, used by self-styled pages. */
+  inlineCss?: string;
   epubTypeBody?: string;
 }
 
 /** One XHTML content document. */
 export function page(options: PageOptions): string {
-  const css = options.css ?? '../style.css';
+  const css = options.css === undefined ? '../style.css' : options.css;
+  const cssLink = css ? `<link rel="stylesheet" type="text/css" href="${attr(css)}"/>\n` : '';
+  const styleTag = options.inlineCss
+    ? `<style type="text/css">\n${options.inlineCss}\n</style>\n`
+    : '';
   const bodyClass = options.bodyClass ? ` class="${attr(options.bodyClass)}"` : '';
   const bodyType = options.epubTypeBody ? ` epub:type="${attr(options.epubTypeBody)}"` : '';
   return (
@@ -66,7 +72,7 @@ export function page(options: PageOptions): string {
     `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"` +
     ` xml:lang="${attr(options.lang)}" lang="${attr(options.lang)}">\n` +
     `<head>\n<title>${text(options.title || '-')}</title>\n` +
-    `<link rel="stylesheet" type="text/css" href="${attr(css)}"/>\n</head>\n` +
+    `${cssLink}${styleTag}</head>\n` +
     `<body${bodyClass}${bodyType}>\n${options.body}\n</body>\n</html>\n`
   );
 }

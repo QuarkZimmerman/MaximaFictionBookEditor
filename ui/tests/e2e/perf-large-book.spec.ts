@@ -442,7 +442,8 @@ test.describe('performance - 10 MB text book', () => {
     ).toBe(true);
     await expect(page.getByTestId('status-path')).toHaveText(target);
     await page.getByTestId('menu-file').click();
-    await page.getByTestId('menu-file-new').click();
+    await page.getByTestId('menu-file-newMenu').hover();
+    await page.getByTestId('menu-file-newMenu-new').click();
     await waitForStartupDocument(page);
 
     // The reopen: editable within the budget, the caret back at the remembered place.

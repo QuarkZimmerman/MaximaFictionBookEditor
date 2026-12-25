@@ -53,7 +53,7 @@ editor no longer needs to match the original (requester decision, constitution 3
 | `ui/src/scripting/ReportWindow.tsx` | the report window of `mfbe.ui.report` (feature 007) | HTML in a frame that runs no script and loads nothing; Copy, Save as… |
 | `scripts/` | bundled user scripts | installed into the package — never put tooling here |
 | `tools/` | developer tooling | never shipped |
-| `resources/` | schema, genres, dictionaries, `ocr/` (10 bundled `tessdata_fast` packs, `osd.traineddata`, Apache-2.0 notice; `user-readme/ocr.md`), symbols, templates, messages, the AI service list `ai-services.json`, `certs/` (the Mozilla CA bundle + notice, Linux packages only) | installed |
+| `resources/` | schema, genres, dictionaries, `ocr/` (10 bundled `tessdata_best` packs, `osd.traineddata`, Apache-2.0 notice; `user-readme/ocr.md`), symbols, templates, messages, the AI service list `ai-services.json`, `certs/` (the Mozilla CA bundle + notice, Linux packages only) | installed |
 | `tests/` | Catch2 tests, fixtures, corpus tooling, benchmarks | |
 | `packaging/` | WiX / AppImage / deb-rpm / macOS | |
 
@@ -128,13 +128,16 @@ Run the core headless for manual/MCP testing:
   2.7.9's group, its id never changes); a script of a higher layer with the same id replaces the
   lower one in its group and place. `tests/scripts/audit/inventory-279.json` is the one record
   of every classic script's state.
-- Releases (feature 007, FR-075; requester, 2026-11-27, hard rule): every version's section of
-  `CHANGELOG.md` starts with `### In short` - one line per major change for users, 1 to 8 lines of
-  at most 100 characters, no links or code - which the Release workflow puts at the top of the
-  release text. Never split or group release changes by `-rc.N` iterations (and never write only
-  incremental RC-to-RC deltas) in `CHANGELOG.md`, GitHub Release notes, or release/pre-release
-  announcements: always present one complete, consolidated list of all changes since the previous
-  official released version.
+- Releases (feature 007, FR-075; requester, 2026-11-27, hard rule; updated 2026-12-20): every
+  version's section of `CHANGELOG.md` starts with `### In short` - one line per major change for
+  users, 1 to 8 lines of at most 100 characters, no links or code - which the Release workflow
+  puts at the top of the release text. Never split or group release changes by `-rc.N` iterations
+  (and never write only incremental RC-to-RC deltas) in `CHANGELOG.md`, GitHub Release notes, or
+  release/pre-release announcements: always present one complete, consolidated list of all changes
+  since the previous official released version. When releasing a new version, also review
+  `README.md` and update it only when top-level highlights or major capabilities change — keep
+  `README.md` stable and free of small changes or version-specific release callouts (those belong
+  in `CHANGELOG.md`).
 - TS: strict, 2 spaces, Prettier; every interactive element has a stable `data-testid`;
   all user-visible strings go through i18n (`en.json`/`ru.json`/`uk.json` must stay in parity,
   and the feature catalogues `<feature>.<lang>.json`; `tools/i18n-check.mjs --languages`

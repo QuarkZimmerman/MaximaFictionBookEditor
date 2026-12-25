@@ -16,9 +16,11 @@
 //   GET  /epub/{token}/{entry}         the entry's bytes (404 when not offered)
 //   epub.write.begin {path, docId?} -> {token}; 1111 {reason: epub.targetIsSource, path}
 //   PUT  /epub-write/{token}/{name}    adds a file (400 for a bad or duplicate name)
-//   epub.write.binary {token, stem, docId, binaryId} -> {name, mediaType, converted}: JPEG and PNG
-//        byte for byte, other pictures converted as a save converts them (D12); the name is
-//        the stem with .jpg or .png; 1013 binaryNotImage {id}; 1111 {reason: epub.badName, name}
+//   epub.write.binary {token, stem, docId, binaryId} -> {name, mediaType, converted, width,
+//   height}:
+//        JPEG and PNG byte for byte, other pictures converted as a save converts them (D12); the
+//        name is the stem with .jpg or .png; 1013 binaryNotImage {id}; 1111 {reason: epub.badName,
+//        name}
 //   epub.write.commit {token} -> {bytes}; 1111 {reason: epub.ioError, path}
 //   epub.write.abort {token} -> {}
 #include "server/loopback_server.hpp"
@@ -326,7 +328,11 @@ void register_epub_handlers(rpc::RpcRouter& router, Services& services) {
         } catch (const std::invalid_argument&) {
             throw write_failed("epub.badName", json{{"name", name}});
         }
-        return json{{"name", name}, {"mediaType", picture->content_type}, {"converted", converted}};
+        return json{{"name", name},
+                    {"mediaType", picture->content_type},
+                    {"converted", converted},
+                    {"width", picture->width},
+                    {"height", picture->height}};
     });
 
     router.add_method("epub.write.commit", [&services](const json& params, rpc::RpcContext&) {

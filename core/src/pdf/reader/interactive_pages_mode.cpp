@@ -88,6 +88,9 @@ ocr_project::OcrScanCleanup parse_cleanup(const json& req) {
         cl.brightness = std::clamp(jcl.value("brightness", 0), -50, 50);
         cl.contrast = std::clamp(jcl.value("contrast", 0), -50, 50);
         cl.invert = jcl.value("invert", false);
+        cl.adaptive_binarize = jcl.value("adaptiveBinarize", false);
+        cl.binarize_threshold = std::clamp(jcl.value("binarizeThreshold", 0), -50, 50);
+        cl.stroke_weight = std::clamp(jcl.value("strokeWeight", 0), -2, 2);
     }
     return cl;
 }
@@ -897,7 +900,10 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
             continue;
         }
 
-        const std::string image_entry = req.value("imageEntry", std::string{});
+        std::string image_entry = req.value("imageEntry", std::string{});
+        if (image_entry.empty()) {
+            image_entry = req.value("pageImage", std::string{});
+        }
         const fs::path page_png = resolve_scratch_rel(options.out, image_entry);
         std::error_code p_ec;
         if (page_png.empty() || !fs::is_regular_file(page_png, p_ec)) {
@@ -1277,10 +1283,65 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
             }
             const auto rect = parse_rect(req["rect"]);
             const auto masks = parse_masks(req);
-            const std::string lang = req.value("language", std::string("auto"));
-            const auto ocr_res = engine.recognize_area(gray.get(), eff_dpi, rect, masks, lang);
+            InteractiveRecognizeOptions rec_opts;
+            rec_opts.requested_language = req.value("language", std::string("auto"));
+            rec_opts.project_font_path = req.value("projectFontPath", std::string{});
+            rec_opts.project_font_base_lang = req.value("projectFontBaseLang", std::string{});
+            if (req.contains("projectFonts") && req["projectFonts"].is_array()) {
+                for (const auto& item : req["projectFonts"]) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    InteractiveProjectFontSpec spec;
+                    spec.id = item.value("id", std::string{});
+                    spec.path = item.value("path", std::string{});
+                    spec.base_lang = item.value("baseLang", std::string{});
+                    if (!spec.id.empty() && !spec.path.empty()) {
+                        rec_opts.project_fonts.push_back(std::move(spec));
+                    }
+                }
+            }
+            if (req.contains("autoDefaultFonts") && req["autoDefaultFonts"].is_array()) {
+                for (const auto& item : req["autoDefaultFonts"]) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    InteractiveProjectFontSpec spec;
+                    spec.id = item.value("id", std::string{});
+                    spec.path = item.value("path", std::string{});
+                    spec.base_lang = item.value("baseLang", std::string{});
+                    if (!spec.id.empty() && !spec.path.empty()) {
+                        rec_opts.auto_default_fonts.push_back(std::move(spec));
+                    }
+                }
+            }
+            rec_opts.user_words_file = req.value("userWordsFile", std::string{});
+            rec_opts.ignore_detected_script_mismatch =
+                req.value("ignoreDetectedScriptMismatch", false);
+            if (req.contains("enabledLanguages") && req["enabledLanguages"].is_array()) {
+                for (const auto& item : req["enabledLanguages"]) {
+                    if (item.is_string()) {
+                        rec_opts.enabled_languages.push_back(item.get<std::string>());
+                    }
+                }
+            }
+            const auto ocr_res = engine.recognize_area(gray.get(), eff_dpi, rect, masks, rec_opts);
             if (!ocr_res.ok) {
                 emit_error(id, ocr_res.error_code, ocr_res.error_message);
+                continue;
+            }
+            if (ocr_res.language_issue.has_value()) {
+                const auto& li = *ocr_res.language_issue;
+                emit(dumped(json{{"id", id},
+                                 {"ok", true},
+                                 {"recognized", false},
+                                 {"languageIssue",
+                                  {{"kind", li.kind},
+                                   {"source", li.source},
+                                   {"code", li.code},
+                                   {"detectedScript", li.detected_script},
+                                   {"candidateCodes", li.candidate_codes}}}}));
+                trim_heap_pages();
                 continue;
             }
             json uw_json = json::array();
@@ -1294,10 +1355,101 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
             }
             emit(dumped(json{{"id", id},
                              {"ok", true},
+                             {"recognized", true},
                              {"text", ocr_res.text},
                              {"detectedLang", ocr_res.detected_lang},
+                             {"usedPack", ocr_res.used_pack},
+                             {"usedBaseLang", ocr_res.used_base_lang},
                              {"meanConf", ocr_res.mean_conf},
                              {"uncertainWords", std::move(uw_json)}}));
+            trim_heap_pages();
+            continue;
+        }
+
+        if (op == "extract-training-lines") {
+            if (!req.contains("rect") || !req["rect"].is_object()) {
+                emit_error(id, "invalidParams", "rect is required for extract-training-lines");
+                continue;
+            }
+            const std::string out_dir_rel = req.value("outDir", std::string{});
+            const fs::path out_dir_abs = resolve_scratch_rel(options.out, out_dir_rel);
+            if (out_dir_abs.empty()) {
+                emit_error(id, "invalidPath", "outDir must be a relative path inside scratch dir");
+                continue;
+            }
+            int eff_dpi = 300;
+            std::string err;
+            PixPtr gray =
+                load_and_prepare_page(page_png, parse_transform(req), parse_cleanup(req),
+                                      /*apply_cleanup=*/true, /*grayscale=*/true,
+                                      /*max_dim=*/3600, req.value("dpi", 0), eff_dpi, err);
+            if (!gray) {
+                emit_error(id, "renderFailed", err);
+                continue;
+            }
+            const auto rect = parse_rect(req["rect"]);
+            const auto masks = parse_masks(req);
+            const std::string line_prefix = req.value("lineIdPrefix", std::string("ln_"));
+            const std::string prefill_lang = req.value("prefillLanguage", std::string{});
+            const std::string prefill_font = req.value("prefillProjectFontPath", std::string{});
+            const auto lines =
+                engine.extract_training_lines(gray.get(), eff_dpi, rect, masks, options.out,
+                                              out_dir_rel, line_prefix, prefill_lang, prefill_font);
+            json arr = json::array();
+            for (const auto& ln : lines) {
+                arr.push_back(
+                    json{{"id", ln.id},
+                         {"imageFile", ln.image_file},
+                         {"rect",
+                          {{"x", ln.rect.x}, {"y", ln.rect.y}, {"w", ln.rect.w}, {"h", ln.rect.h}}},
+                         {"widthPx", ln.width_px},
+                         {"heightPx", ln.height_px},
+                         {"rawOcrText", ln.raw_ocr_text}});
+            }
+            emit(dumped(json{{"id", id}, {"ok", true}, {"lines", std::move(arr)}}));
+            trim_heap_pages();
+            continue;
+        }
+
+        if (op == "crop-training-line") {
+            if (!req.contains("rect") || !req["rect"].is_object()) {
+                emit_error(id, "invalidParams", "rect is required for crop-training-line");
+                continue;
+            }
+            const std::string out_file_rel = req.value("outFile", std::string{});
+            const fs::path dst = resolve_scratch_rel(options.out, out_file_rel);
+            if (dst.empty()) {
+                emit_error(id, "invalidPath", "outFile must be a relative path inside scratch dir");
+                continue;
+            }
+            int eff_dpi = 300;
+            std::string err;
+            PixPtr gray =
+                load_and_prepare_page(page_png, parse_transform(req), parse_cleanup(req),
+                                      /*apply_cleanup=*/true, /*grayscale=*/true,
+                                      /*max_dim=*/3600, req.value("dpi", 0), eff_dpi, err);
+            if (!gray) {
+                emit_error(id, "renderFailed", err);
+                continue;
+            }
+            const auto rect = parse_rect(req["rect"]);
+            const auto masks = parse_masks(req);
+            const std::string line_id = req.value("lineId", std::string{});
+            const std::string prefill_lang = req.value("prefillLanguage", std::string{});
+            const std::string prefill_font = req.value("prefillProjectFontPath", std::string{});
+            InteractiveExtractedLine extracted;
+            if (!engine.crop_training_line(gray.get(), eff_dpi, rect, masks, options.out,
+                                           out_file_rel, line_id, prefill_lang, prefill_font,
+                                           extracted, err)) {
+                emit_error(id, "cropFailed", err);
+                continue;
+            }
+            emit(dumped(json{{"id", id},
+                             {"ok", true},
+                             {"imageFile", extracted.image_file},
+                             {"widthPx", extracted.width_px},
+                             {"heightPx", extracted.height_px},
+                             {"rawOcrText", extracted.raw_ocr_text}}));
             trim_heap_pages();
             continue;
         }

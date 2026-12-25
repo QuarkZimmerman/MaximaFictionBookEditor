@@ -11,6 +11,7 @@ import { createElement } from 'react';
 import type { Dialogs } from '@/dialogs/types';
 import type { OcrProjectDocument } from '@/rpc/types';
 
+import { OcrAccuracyDialog, type OcrAccuracyDialogProps } from './OcrAccuracyDialog';
 import {
   OcrAddPagesDialog,
   type OcrAddPagesDialogOptions,
@@ -26,6 +27,17 @@ import {
   type OcrEmptyProjectChoice,
   type OcrGenerateFb2DialogResult,
 } from './OcrGenerateFb2Dialog';
+import { OcrFontTrainingDialog, type OcrFontTrainingDialogProps } from './OcrFontTrainingDialog';
+import {
+  OcrLanguagePackDialog,
+  type OcrLanguagePackDialogOutcome,
+  type OcrLanguagePackDialogProps,
+} from './OcrLanguagePackDialog';
+import {
+  OcrMultiLanguageDialog,
+  type OcrMultiLanguageDialogProps,
+  type OcrMultiLanguageDialogResult,
+} from './OcrMultiLanguageDialog';
 import { OcrScanCleanupPopover, type OcrScanCleanupPopoverProps } from './OcrScanCleanupPopover';
 import {
   OcrScopeDialog,
@@ -33,6 +45,11 @@ import {
   type OcrScopeDialogResult,
 } from './OcrScopeDialog';
 import { OcrTemplatesDialog, type OcrTemplatesDialogProps } from './OcrTemplatesDialog';
+import {
+  OcrTrainedFontsDialog,
+  type OcrTrainedFontsDialogProps,
+  type OcrTrainedFontsDialogResult,
+} from './OcrTrainedFontsDialog';
 
 /** Opens the unified Add Pages modal dialog (folder, ZIP archive, or image/PDF files). */
 export function showOcrAddPagesDialog(
@@ -84,6 +101,56 @@ export function showOcrGenerateFb2Dialog(
 export function showOcrEmptyProjectDialog(dialogs: Dialogs): Promise<OcrEmptyProjectChoice> {
   return dialogs.openCustom<OcrEmptyProjectChoice>((close) =>
     createElement(OcrEmptyProjectDialog, { onResolve: close }),
+  );
+}
+
+/** Opens the missing / disabled / non-trainable OCR language pack prompt dialog (feature 027 US3). */
+export function showOcrLanguagePackDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrLanguagePackDialogProps, 'onResolve'>,
+): Promise<OcrLanguagePackDialogOutcome> {
+  return dialogs.openCustom<OcrLanguagePackDialogOutcome>((close) =>
+    createElement(OcrLanguagePackDialog, { ...props, onResolve: close }),
+  );
+}
+
+/** Opens the multi-language / project default OCR languages picker dialog (feature 027 T072). */
+export function showOcrMultiLanguageDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrMultiLanguageDialogProps, 'onResolve'>,
+): Promise<OcrMultiLanguageDialogResult | null> {
+  return dialogs.openCustom<OcrMultiLanguageDialogResult | null>((close) =>
+    createElement(OcrMultiLanguageDialog, { ...props, onResolve: close }),
+  );
+}
+
+/** Opens the interactive multi-iteration Font Training dialog (feature 027 US1 & US2). */
+export function showOcrFontTrainingDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrFontTrainingDialogProps, 'onClose'>,
+): Promise<void> {
+  return dialogs.openCustom<void>((close) =>
+    createElement(OcrFontTrainingDialog, { ...props, onClose: () => close(undefined) }),
+  );
+}
+
+/** Opens the Project Trained Fonts Manager dialog (feature 027 US1 & US2). */
+export function showOcrTrainedFontsDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrTrainedFontsDialogProps, 'onResolve'>,
+): Promise<OcrTrainedFontsDialogResult> {
+  return dialogs.openCustom<OcrTrainedFontsDialogResult>((close) =>
+    createElement(OcrTrainedFontsDialog, { ...props, onResolve: close }),
+  );
+}
+
+/** Opens the Project or Global OCR Word List & Substitution Rules dialog (feature 027 US4). */
+export function showOcrAccuracyDialog(
+  dialogs: Dialogs,
+  props: Omit<OcrAccuracyDialogProps, 'onClose'>,
+): Promise<void> {
+  return dialogs.openCustom<void>((close) =>
+    createElement(OcrAccuracyDialog, { ...props, onClose: () => close(undefined) }),
   );
 }
 

@@ -23,6 +23,7 @@ import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
 import { useAppServices, useCommandContext } from '@/app/services';
 import { tip } from '@/app/tooltips';
 import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
+import { isPageFullCover } from '@/features/ocr/workspace/ocrAreaGeometry';
 import { computeRelativeMoveSlot } from '@/features/ocr/workspace/ocrPageSpine';
 import {
   analyzePagesWithConflictCheck,
@@ -44,7 +45,6 @@ import {
   selectPage,
   setPageAsCover,
   splitPage,
-  toggleFullPageCoverCleanup,
   toggleIgnorePages,
   unsetCover,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
@@ -253,7 +253,7 @@ export function OcrPagesSidebar() {
       ? pages.filter((p) => selectedSet.has(p.id)).map((p) => p.id)
       : [menuPage.id];
     const allIgnored = targetIds.every((id) => pages.find((p) => p.id === id)?.ignored === true);
-    const isFullCover = cover?.kind === 'page' && cover.pageId === menuPage.id;
+    const isFullCover = isPageFullCover(menuPage, cover);
     const pageHasAreas = menuPage.areas.length > 0;
     const canDelete = pages.length - targetIds.length >= 1;
     const canMoveUp = computeRelativeMoveSlot(pages, targetIds, 'up') !== null;
@@ -380,25 +380,16 @@ export function OcrPagesSidebar() {
         },
       },
     ];
-    if (isFullCover) {
+    if (!isFullCover) {
       items.push({
-        id: 'coverCleanup',
-        label: t('ocrEditor.pages.context.toggleCoverCleanup'),
-        checked: Boolean(cover.applyPageCleanup),
+        id: 'markAsImage',
+        label: t('ocrEditor.pages.context.markAsImage'),
         enabled: !runLocked,
-        run: () => void toggleFullPageCoverCleanup(ctx, menuPage.id),
+        run: () => void markPageAsImage(ctx, menuPage.id),
       });
     }
-    items.push({
-      id: 'markAsImage',
-      label: t('ocrEditor.pages.context.markAsImage'),
-      enabled: !runLocked,
-      run: () => void markPageAsImage(ctx, menuPage.id),
-    });
     const targetPages = pages.filter((p) => targetIds.includes(p.id));
-    const analyzablePages = targetPages.filter(
-      (p) => !p.ignored && !(cover?.kind === 'page' && cover.pageId === p.id),
-    );
+    const analyzablePages = targetPages.filter((p) => !p.ignored && !isPageFullCover(p, cover));
     const anyHasAreas = targetPages.some((p) => p.areas.length > 0);
     items.push(
       'separator',

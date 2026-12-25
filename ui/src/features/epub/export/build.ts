@@ -73,6 +73,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
 const encoder = new TextEncoder();
 
+// Self-contained zero-margin cover CSS keeps body padding and book stylesheets from adding
+// borders around the cover, and `display: block` prevents baseline overflow creating a blank page.
+const COVER_PAGE_CSS = [
+  '@page { margin: 0; padding: 0; }',
+  'html, body { margin: 0; padding: 0; width: 100%; height: 100%; display: block; text-align: center; }',
+  'div.fb2-cover { margin: 0; padding: 0; width: 100%; height: 100%; text-align: center; }',
+  'div.fb2-cover svg { display: block; width: 100%; height: 100%; margin: auto; }',
+  'div.fb2-cover img { display: block; max-width: 100%; max-height: 100%; height: 100%; width: auto; margin: auto; object-fit: contain; }',
+].join('\n');
+
 interface TocEntry {
   label: string;
   /** An anchor placeholder, resolved like the pages' links. */
@@ -85,6 +95,40 @@ interface PageDraft {
   title: string;
   html: string;
   bodyClass?: string;
+  css?: string | null;
+  inlineCss?: string;
+  hasSvg?: boolean;
+}
+
+function resolveCoverDimensions(
+  picture: PlacedPicture,
+  binaryId: string,
+  document: Document,
+): { width: number; height: number } | null {
+  if (picture.mediaType.toLowerCase() === 'image/svg+xml') return null;
+  const fromPlaced =
+    typeof picture.width === 'number' &&
+    typeof picture.height === 'number' &&
+    Number.isFinite(picture.width) &&
+    Number.isFinite(picture.height) &&
+    picture.width > 0 &&
+    picture.height > 0
+      ? { width: Math.round(picture.width), height: Math.round(picture.height) }
+      : null;
+  if (fromPlaced) return fromPlaced;
+  const meta = document.binaries.find((binary) => binary.id === binaryId);
+  if (
+    meta &&
+    typeof meta.width === 'number' &&
+    typeof meta.height === 'number' &&
+    Number.isFinite(meta.width) &&
+    Number.isFinite(meta.height) &&
+    meta.width > 0 &&
+    meta.height > 0
+  ) {
+    return { width: Math.round(meta.width), height: Math.round(meta.height) };
+  }
+  return null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -274,18 +318,29 @@ export function buildEpub(input: BuildInput): BuiltEpub {
 
   // D8: the cover first, then a title page, then the main body.
   const coverHref = titleInfo.coverpage[0]?.href ?? '';
-  const coverPicture = coverHref.startsWith('#')
-    ? input.pictures.get(coverHref.slice(1))
-    : undefined;
+  const coverBinaryId = coverHref.startsWith('#') ? coverHref.slice(1) : '';
+  const coverPicture = coverBinaryId ? input.pictures.get(coverBinaryId) : undefined;
   if (coverPicture) {
     counts.pictures++;
+    const coverSrc = pictureSrc(coverPicture, true);
+    const dims = resolveCoverDimensions(coverPicture, coverBinaryId, document);
+    const coverHtml = dims
+      ? `<div class="fb2-cover" epub:type="cover">` +
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"` +
+        ` version="1.1" width="100%" height="100%" viewBox="0 0 ${dims.width} ${dims.height}"` +
+        ` preserveAspectRatio="xMidYMid meet" role="img" aria-label="${attr(words.coverDescription)}">` +
+        `<image width="${dims.width}" height="${dims.height}" xlink:href="${attr(coverSrc)}"/>` +
+        `</svg></div>`
+      : `<div class="fb2-cover" epub:type="cover"><img src="${attr(coverSrc)}"` +
+        ` alt="${attr(words.coverDescription)}"/></div>`;
     drafts.push({
       name: 'EPUB/text/cover.xhtml',
       title: words.cover,
       bodyClass: 'fb2-cover-page',
-      html:
-        `<div class="fb2-cover" epub:type="cover"><img src="${attr(pictureSrc(coverPicture, true))}"` +
-        ` alt="${attr(words.coverDescription)}"/></div>`,
+      css: null,
+      inlineCss: COVER_PAGE_CSS,
+      hasSvg: dims !== null,
+      html: coverHtml,
     });
   } else if (coverHref) {
     note('pictureLeftOut', coverHref);
@@ -505,6 +560,8 @@ export function buildEpub(input: BuildInput): BuiltEpub {
       lang,
       body: resolve(draft.html, draft.name),
       bodyClass: draft.bodyClass,
+      css: draft.css,
+      inlineCss: draft.inlineCss,
     }),
   }));
 
@@ -597,8 +654,9 @@ export function buildEpub(input: BuildInput): BuiltEpub {
   const spine: string[] = [];
   for (const draft of drafts) {
     const id = ncName(`p-${basename(draft.name).replace(/\.xhtml$/, '')}`);
+    const props = draft.hasSvg ? ' properties="svg"' : '';
     items.push(
-      `<item id="${id}" href="${attr(relativePath('EPUB/package.opf', draft.name))}" media-type="${XHTML}"/>`,
+      `<item id="${id}" href="${attr(relativePath('EPUB/package.opf', draft.name))}" media-type="${XHTML}"${props}/>`,
     );
     spine.push(`<itemref idref="${id}"/>`);
   }
@@ -799,7 +857,7 @@ export function verifyEpub(files: readonly EpubFile[], pictureNames: readonly st
   for (const file of files) {
     if (file.mediaType !== XHTML && !file.name.endsWith('.ncx') && !file.name.endsWith('.opf'))
       continue;
-    for (const match of file.text.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
+    for (const match of file.text.matchAll(/\s(?:(?:xlink:)?href|src)="([^"]*)"/g)) {
       const href = match[1]!.replace(/&amp;/g, '&');
       if (/^(https?|mailto|ftp):/i.test(href)) continue;
       const [path, fragment] = href.split('#');

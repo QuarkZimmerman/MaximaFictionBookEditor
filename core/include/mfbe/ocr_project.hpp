@@ -3,6 +3,7 @@
 #pragma once
 
 #include <mfbe/document.hpp>
+#include <mfbe/ocr_accuracy.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -17,7 +18,7 @@
 
 namespace mfbe::ocr_project {
 
-inline constexpr int kProjectSchemaVersion = 2;
+inline constexpr int kProjectSchemaVersion = 3;
 
 // Generates an order-independent lowercase RFC 4122 UUID v4 for page IDs and image assets.
 std::string generate_page_uuid();
@@ -54,6 +55,9 @@ struct OcrScanCleanup {
     int brightness = 0;  // -50 .. +50
     int contrast = 0;    // -50 .. +50
     bool invert = false;
+    bool adaptive_binarize = false;
+    int binarize_threshold = 0;  // -50 .. +50 (maps to Sauvola factor 0.55 .. 0.10)
+    int stroke_weight = 0;       // -2 .. +2 (-2/-1 thin ink, +1/+2 thicken ink)
 };
 
 struct OcrUncertainWord {
@@ -131,6 +135,43 @@ struct OcrCoverTarget {
     bool apply_page_cleanup = false;
 };
 
+struct OcrTrainingSampleLine {
+    std::string id;                  // unique line ID within font ("ln_...")
+    std::string page_id;             // optional source page UUID
+    std::string area_id;             // optional source area ID
+    NormalizedRect rect{};           // normalized crop box in page space [0..1]
+    std::string image_entry;         // archive path "fonts/<font-id>/lines/<line-id>.png" (STORE)
+    std::string text;                // UTF-8 single-line ground truth
+    std::string raw_ocr_text;        // initial raw OCR guess (no substitutions)
+    std::string status = "pending";  // "pending" | "confirmed" | "excluded"
+    bool manual_crop = false;
+};
+
+struct OcrTrainingIterationRecord {
+    int iteration = 1;
+    std::string timestamp;              // ISO-8601 UTC
+    std::string started_from = "base";  // "base" | "previous"
+    std::string preset = "standard";    // "quick" | "standard" | "thorough"
+    int steps_run = 0;
+    int train_lines = 0;
+    int eval_lines = 0;
+    double baseline_cer = -1.0;
+    double trained_cer = -1.0;
+};
+
+struct OcrProjectTrainedFont {
+    std::string id;             // immutable project-unique ID ("pf_<hex>")
+    std::string name;           // display name (trimmed, 1..64 chars, case-insensitively unique)
+    std::string base_language;  // Tesseract base pack code (e.g. "rus", "eng")
+    std::string model_entry;    // empty until accepted; then "fonts/<id>.traineddata" (DEFLATE)
+    bool has_model = false;
+    int iteration = 0;
+    double baseline_cer = -1.0;
+    double trained_cer = -1.0;
+    std::vector<OcrTrainingSampleLine> samples;
+    std::vector<OcrTrainingIterationRecord> history;
+};
+
 struct OcrProjectDocument {
     int schema_version = kProjectSchemaVersion;
     std::string source_file_name;  // project/primary source display name (e.g. PDF name or folder)
@@ -139,6 +180,13 @@ struct OcrProjectDocument {
     std::vector<OcrLogicalPage> pages;
     std::optional<OcrCoverTarget> cover;
     std::string description_xml;
+    std::vector<OcrProjectTrainedFont> trained_fonts;
+    std::string default_trained_font_id;
+    // Per-base-language default trained fonts (at most one per base_language) substituted into
+    // `Auto` recognition without dropping other enabled languages.
+    std::vector<std::string> default_trained_font_ids;
+    std::string default_language;
+    OcrProjectAccuracyConfig accuracy{};
 };
 
 // JSON conversion helpers matching contracts/rpc-api.md & data-model.md.
@@ -150,6 +198,15 @@ nlohmann::json to_json(const OcrPageArea& area);
 OcrPageArea area_from_json(const nlohmann::json& j);
 nlohmann::json to_json(const OcrLogicalPage& page);
 OcrLogicalPage page_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrTrainingSampleLine& line);
+OcrTrainingSampleLine training_sample_line_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrTrainingIterationRecord& rec);
+OcrTrainingIterationRecord training_iteration_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrProjectTrainedFont& font);
+OcrProjectTrainedFont trained_font_from_json(const nlohmann::json& j);
+
+// Validates that every project trained font has a non-empty, case-insensitively unique name.
+bool validate_project_font_names(const OcrProjectDocument& doc, std::string& error_out);
 
 // Per-page embedded text sidecar (`pages/<uuid>.text.json`) persistence, physical split remapping,
 // and region extraction honoring non-destructive rotation/skew/crop and ignored masks.
@@ -180,6 +237,7 @@ void normalize_project(OcrProjectDocument& doc);
 struct XmlParseResult {
     bool ok = false;
     bool unsupported_version = false;
+    int loaded_schema_version = 0;
     OcrProjectDocument project;
     std::string error;
 };
@@ -191,11 +249,17 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes);
 struct ArchiveOpenResult {
     bool ok = false;
     bool unsupported_version = false;
+    int loaded_schema_version = 0;
     OcrProjectDocument project;
     // Maps each page.id -> extracted PNG path (`<extract_dir>/pages/<uuid>.png`).
     std::map<std::string, std::filesystem::path> extracted_pages;
     // Maps page.id -> extracted embedded text JSON (`<extract_dir>/pages/<uuid>.text.json`).
     std::map<std::string, std::filesystem::path> extracted_texts;
+    // Maps font.id -> extracted .traineddata path (`<extract_dir>/fonts/<font-id>.traineddata`).
+    std::map<std::string, std::filesystem::path> extracted_fonts;
+    // Maps "<font-id>/<line-id>" -> extracted line PNG
+    // (`<extract_dir>/fonts/<font-id>/lines/<line-id>.png`).
+    std::map<std::string, std::filesystem::path> extracted_training_lines;
     std::string error;
 };
 

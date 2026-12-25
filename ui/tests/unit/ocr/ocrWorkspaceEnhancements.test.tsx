@@ -198,22 +198,25 @@ describe('Manual OCR full-page Image and Cover mutual-exclusion guards', () => {
     expect(ctx.store.getState().ocrState!.project.cover).toBeNull();
     expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(1);
 
-    // 2. Set Page as Cover confirmed -> clears all areas and sets cover in 1 Undo step.
+    // 2. Set Page as Cover confirmed -> replaces areas with a full-page Cover image area in 1 Undo step.
     expect(await setPageAsCover(ctx, 'p1')).toBe(true);
+    const coverAreas = ctx.store.getState().ocrState!.project.pages[0]!.areas;
+    expect(coverAreas).toHaveLength(1);
+    expect(coverAreas[0]!.type).toBe('image');
+    expect(coverAreas[0]!.rect).toEqual({ x: 0, y: 0, w: 1, h: 1 });
     expect(ctx.store.getState().ocrState!.project.cover).toEqual({
-      kind: 'page',
+      kind: 'area',
       pageId: 'p1',
-      areaId: null,
+      areaId: coverAreas[0]!.id,
       applyPageCleanup: false,
     });
-    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(0);
 
-    // 3. Drawing an area on full-page Cover declined -> cover stays, no area added.
+    // 3. Drawing an area on full-page Cover declined -> cover stays, no new area added.
     expect(
       await addAreaWithCoverGuard(ctx, 'p1', 'text', { x: 0.2, y: 0.2, w: 0.5, h: 0.3 }),
     ).toBeNull();
-    expect(ctx.store.getState().ocrState!.project.cover?.kind).toBe('page');
-    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(0);
+    expect(ctx.store.getState().ocrState!.project.cover?.kind).toBe('area');
+    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(1);
 
     // 4. Drawing an area on full-page Cover confirmed -> unsets cover and adds area atomically.
     const drawnId = await addAreaWithCoverGuard(ctx, 'p1', 'text', {
@@ -225,11 +228,13 @@ describe('Manual OCR full-page Image and Cover mutual-exclusion guards', () => {
     expect(drawnId).toBeTruthy();
     expect(ctx.store.getState().ocrState!.project.cover).toBeNull();
     expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(1);
+    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas[0]!.type).toBe('text');
 
-    // Undo restores full-page Cover with 0 areas; second Undo restores the original area a1.
+    // Undo restores full-page Cover image area; second Undo restores the original area a1.
     expect(ctx.undo.undo()).toBe(true);
-    expect(ctx.store.getState().ocrState!.project.cover?.kind).toBe('page');
-    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(0);
+    expect(ctx.store.getState().ocrState!.project.cover?.kind).toBe('area');
+    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas).toHaveLength(1);
+    expect(ctx.store.getState().ocrState!.project.pages[0]!.areas[0]!.type).toBe('image');
     expect(ctx.undo.undo()).toBe(true);
     expect(ctx.store.getState().ocrState!.project.cover).toBeNull();
     expect(ctx.store.getState().ocrState!.project.pages[0]!.areas[0]!.id).toBe('a1');
