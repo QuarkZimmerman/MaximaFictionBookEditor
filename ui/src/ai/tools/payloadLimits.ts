@@ -69,6 +69,7 @@ const RAW_OS_PATH_PATTERNS: readonly RegExp[] = [
   /[A-Za-z]:\\[^\s"'`]+/,
   /(?:^|[\s"'`(])\/(?:home|Users|root|tmp|var|etc|opt|mnt|Volumes|private)\/[^\s"'`]+/,
   /\\\\[^\\\s"'`]+\\[^\\\s"'`]+/,
+  /\bfile:\/\/\/[^\s"'`]+/i,
 ];
 
 /**

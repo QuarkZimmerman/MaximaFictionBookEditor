@@ -276,13 +276,15 @@ export class OcrAreaTextDraft {
   private readonly page: OcrLogicalPage | null;
   private readonly area: OcrPageArea | null;
   private readonly referencedRefs: readonly OcrAiAreaRef[];
+  private readonly liveProject?: () => OcrProjectDocument | null;
   private readonly staged = new Map<
     string,
     { pageId: string; areaId: string; recognition: OcrAreaRecognition }
   >();
   private changedValue = false;
 
-  constructor(ocrState: OcrEditorUiState | null) {
+  constructor(ocrState: OcrEditorUiState | null, liveProject?: () => OcrProjectDocument | null) {
+    this.liveProject = liveProject;
     this.sessionId = ocrState?.sessionId ?? '';
     this.beforeProject = ocrState?.project ?? null;
     this.beforeModified = ocrState?.modified ?? false;
@@ -310,10 +312,14 @@ export class OcrAreaTextDraft {
     return this.staged.size;
   }
 
+  private currentProject(): OcrProjectDocument | null {
+    return this.liveProject?.() ?? this.beforeProject;
+  }
+
   recognitionOf(pageId: string, areaId: string): OcrAreaRecognition | null {
     const staged = this.staged.get(stageKey(pageId, areaId));
     if (staged) return staged.recognition;
-    const page = this.beforeProject?.pages.find((p) => p.id === pageId);
+    const page = this.currentProject()?.pages.find((p) => p.id === pageId);
     const area = page?.areas.find((a) => a.id === areaId);
     return area?.recognition ?? null;
   }
@@ -366,7 +372,7 @@ export class OcrAreaTextDraft {
   }
 
   private isFullPageCover(page: OcrLogicalPage): boolean {
-    const cover = this.beforeProject?.cover;
+    const cover = this.currentProject()?.cover;
     if (!cover || cover.pageId !== page.id) return false;
     if (cover.kind === 'page') return true;
     if (cover.kind === 'area' && page.areas.length === 1) {
@@ -404,7 +410,7 @@ export class OcrAreaTextDraft {
       return { ok: true, value: { page: this.page, pageNumber: this.pageNumber, area: this.area } };
     }
 
-    const pages = this.beforeProject?.pages ?? [];
+    const pages = this.currentProject()?.pages ?? [];
     if (pages.length === 0) {
       return {
         ok: false,
@@ -540,7 +546,7 @@ export class OcrAreaTextDraft {
   }
 
   listPageAreas(requestedPageNumber?: number): OcrListPageAreasOutcome {
-    const pages = this.beforeProject?.pages ?? [];
+    const pages = this.currentProject()?.pages ?? [];
     if (pages.length === 0) {
       return {
         ok: false,
@@ -676,10 +682,11 @@ export class OcrAreaTextDraft {
 
   /** Produces the next immutable `OcrProjectDocument` with all staged area edits applied. */
   buildAfterProject(): OcrProjectDocument | null {
-    if (!this.changedValue || !this.beforeProject || this.staged.size === 0) {
+    const baseProject = this.currentProject();
+    if (!this.changedValue || !baseProject || this.staged.size === 0) {
       return null;
     }
-    const pages = this.beforeProject.pages.map((p) => {
+    const pages = baseProject.pages.map((p) => {
       let pageTouched = false;
       const areas = p.areas.map((a) => {
         const entry = this.staged.get(stageKey(p.id, a.id));
@@ -689,7 +696,7 @@ export class OcrAreaTextDraft {
       });
       return pageTouched ? { ...p, areas } : p;
     });
-    return { ...this.beforeProject, pages };
+    return { ...baseProject, pages };
   }
 
   /** Returns the primary edited page/area when one area was modified, else the active selection. */

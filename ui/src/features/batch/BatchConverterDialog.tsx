@@ -65,7 +65,12 @@ import {
   type BatchReport,
   type BatchSessionMemory,
 } from './engine/types';
-import { getBatchSessionMemory, saveBatchSessionMemory } from './sessionState';
+import {
+  getBatchSessionMemory,
+  saveBatchSessionMemory,
+  saveLatestBatchReport,
+  setBatchRunActive,
+} from './sessionState';
 
 import './BatchConverterDialog.css';
 
@@ -103,6 +108,10 @@ export interface BatchConverterDialogProps {
   initialPersisted?: BatchPersistedSettings | null;
   initialOcrReport?: OcrCatalogReport | null;
   canCloseRef: MutableRefObject<boolean>;
+  /** Feature 028 US5: when true (approved via AI proposal card), starts the modal run immediately. */
+  autoStart?: boolean;
+  /** Feature 028 US5: notifies an approved AI proposal caller when the modal run finishes or aborts. */
+  onReportReady?: (report: BatchReport | null) => void;
   onClose: () => void;
 }
 
@@ -155,6 +164,8 @@ export function BatchConverterDialog({
   initialPersisted = null,
   initialOcrReport,
   canCloseRef,
+  autoStart = false,
+  onReportReady,
   onClose,
 }: BatchConverterDialogProps) {
   const { t } = useTranslation();
@@ -251,7 +262,14 @@ export function BatchConverterDialog({
   // Keep host-level and Dialog-level close guard strictly synchronized with running state.
   useLayoutEffect(() => {
     canCloseRef.current = !running;
+    setBatchRunActive(running);
   }, [canCloseRef, running]);
+
+  useEffect(() => {
+    return () => {
+      setBatchRunActive(false);
+    };
+  }, []);
 
   // Keep refs synchronized synchronously after commit so immediate Close/Start never reads stale state.
   useLayoutEffect(() => {
@@ -456,6 +474,7 @@ export function BatchConverterDialog({
     const errorKey = validateBatchConfig(config, installedOcrCodes);
     if (errorKey) {
       setValidationError(t(errorKey));
+      onReportReady?.(null);
       return;
     }
     setValidationError(null);
@@ -484,15 +503,27 @@ export function BatchConverterDialog({
       if (outcome === null) {
         // Cancelled during initial scan -> return cleanly to editable form.
         setProgress(INITIAL_PROGRESS);
+        onReportReady?.(null);
       } else {
+        saveLatestBatchReport(outcome);
         setReport(outcome);
+        onReportReady?.(outcome);
       }
     } catch (error) {
       runRef.current = null;
       setProgress(INITIAL_PROGRESS);
       setValidationError(mapBatchError(error, t));
+      onReportReady?.(null);
     }
   };
+
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void handleStart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional one-shot auto-start after AI proposal approval
+  }, [autoStart]);
 
   const handleCancel = () => {
     if (runRef.current) {

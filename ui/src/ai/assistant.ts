@@ -91,6 +91,8 @@ import {
   type BodyEditorController,
 } from '@/views/body/bodyEditor';
 import { activeTableTarget } from '@/features/tables/target';
+import { loadBatchAiBridge } from '@/features/batch';
+import { loadOcrAiBridges } from '@/features/ocr';
 import { getSourceEditor } from '@/views/source/sourceEditor';
 import { activePackageEntry } from '@/features/package/packageSessionModel';
 import { effortMembers } from '@/model/aiEffort';
@@ -421,6 +423,10 @@ export interface AiBridgeRuntime {
   requestId: string;
   isCancelled: () => boolean;
   requestProposal: (spec: ActionProposalSpec) => Promise<AiActionProposalDecision>;
+  /** Builds a `ToolError` without forcing lazy domain chunks (`ocr-editor`, `batch-converter`) to import `ai-assistant`. */
+  toolError?: (code: string, message: string, extra?: { hint?: string; expected?: string }) => Error;
+  /** Allows an approved transition tool (e.g., `propose_ocr_generate_fb2`) to replace the active document without cancelling the current AI turn. */
+  runWithDocumentTransition?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 export type OcrAiBridgeFactory = (runtime: AiBridgeRuntime) => {
@@ -1142,6 +1148,10 @@ class RequestRun {
   private batchLockActive = false;
   private batchTimer: ReturnType<typeof setInterval> | null = null;
   private batchLockLabel = '';
+  /** True while an approved transition tool (such as `propose_ocr_generate_fb2`) intentionally replaces the document. */
+  private allowDocumentTransition = false;
+  /** True while reversible OCR workflow tool mutations of this request share one Undo group (FR-021). */
+  private ocrUndoGroupOpen = false;
 
   constructor(
     private readonly ctx: CommandContext,
@@ -1318,7 +1328,10 @@ class RequestRun {
     const isOcr = state.editorMode === 'ocr';
     const isRestricted = isPackage || isOcr;
     if (isOcr) {
-      this.ocrDraft = new OcrAreaTextDraft(state.ocrState);
+      this.ocrDraft = new OcrAreaTextDraft(
+        state.ocrState,
+        () => store.getState().ocrState?.project ?? null,
+      );
     }
     const sourceEditor =
       !isRestricted && state.activeView === 'source' ? getSourceEditor(store) : null;
@@ -1429,7 +1442,9 @@ class RequestRun {
           phase: t('ai.phase.preparing'),
           selection: this.selection,
           onCancel: () => this.cancel(),
-          onDocumentReplaced: () => this.cancel(),
+          onDocumentReplaced: () => {
+            if (!this.allowDocumentTransition) this.cancel();
+          },
           onTick: (elapsedMs) => this.publish({ elapsedMs }),
           // In Manual OCR mode publish Description + OCR area atomically under one `'page'` snapshot;
           // in Package mode publish strictly through the store (never the hidden Body controller).
@@ -1558,8 +1573,27 @@ class RequestRun {
       requestId: this.id,
       isCancelled: () => this.cancelled,
       requestProposal: (spec) => requestActionProposal(store, this.id, spec),
+      toolError: (code, message, extra) => new ToolError(code as never, message, extra),
+      runWithDocumentTransition: async (fn) => {
+        this.allowDocumentTransition = true;
+        try {
+          return await fn();
+        } catch (error) {
+          this.allowDocumentTransition = false;
+          throw error;
+        }
+      },
     };
-    const ocrBridges = isOcr && registeredOcrBridgeFactory ? registeredOcrBridgeFactory(bridgeRuntime) : null;
+    const ocrBridges = isOcr
+      ? registeredOcrBridgeFactory
+        ? registeredOcrBridgeFactory(bridgeRuntime)
+        : await loadOcrAiBridges(bridgeRuntime)
+      : null;
+    if (this.cancelled) return { kind: 'cancelled' };
+    if (isOcr) {
+      this.ctx.undo.beginGroup(undoLabel(options.instruction));
+      this.ocrUndoGroupOpen = true;
+    }
     catalogue.rebind({
       copy: session.copy,
       selection: holder,
@@ -2287,13 +2321,18 @@ class RequestRun {
       requestId: this.id,
       isCancelled: () => this.cancelled,
       requestProposal: (spec) => requestActionProposal(store, this.id, spec),
+      toolError: (code, message, extra) => new ToolError(code as never, message, extra),
     };
+    const batchDeps = registeredBatchBridgeFactory
+      ? registeredBatchBridgeFactory(bridgeRuntime)
+      : await loadBatchAiBridge(bridgeRuntime);
+    if (this.cancelled) return { kind: 'cancelled' };
     catalogue.rebind({
       ...unboundDeps(),
       context: () => this.context as unknown as Record<string, unknown>,
       startedAt: this.startedAt,
       helpLanguage: () => store.getState().uiLanguage,
-      ...(registeredBatchBridgeFactory ? { batch: registeredBatchBridgeFactory(bridgeRuntime) } : {}),
+      batch: batchDeps,
     });
     this.catalogue = catalogue;
 
@@ -2935,6 +2974,11 @@ class RequestRun {
     // asserted, the structured path's re-render, the caret at the first change.
     // Manual OCR mode (feature 025): publish staged Description and/or OCR area text atomically
     // under one single undoable snapshot.
+    // Close any OCR workflow undo group before committing staged text/description edits.
+    if (this.ocrUndoGroupOpen) {
+      this.ocrUndoGroupOpen = false;
+      this.ctx.undo.endGroup();
+    }
     let result;
     if (this.source) {
       result = await commitSource({
@@ -2947,7 +2991,7 @@ class RequestRun {
       });
     } else if (this.ocrDraft) {
       const docChanged = session.copy.changed;
-      const beforeProject = this.ocrDraft.beforeProject;
+      const beforeProject = this.store.getState().ocrState?.project ?? this.ocrDraft.beforeProject;
       const afterProject = this.ocrDraft.buildAfterProject();
       const ocrChanged = this.ocrDraft.changed && beforeProject !== null && afterProject !== null;
       if (!docChanged && !ocrChanged) {
@@ -3120,6 +3164,10 @@ class RequestRun {
     if (this.ended) return outcome;
     const { store, t } = this;
     resolveActionProposal(store, 'decline');
+    if (this.ocrUndoGroupOpen) {
+      this.ocrUndoGroupOpen = false;
+      this.ctx.undo.endGroup();
+    }
     if (this.batchTimer) {
       clearInterval(this.batchTimer);
       this.batchTimer = null;

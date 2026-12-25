@@ -1137,6 +1137,14 @@ export function defineTool<I extends z.ZodObject>(
 /** Any thrown value as an envelope: a `ToolError` as it is, the rest as `internal`. */
 function toEnvelope(error: unknown): ToolErrorEnvelope {
   if (error instanceof ToolError) return error.envelope();
+  if (
+    error instanceof Error &&
+    error.name === 'ToolError' &&
+    'body' in error &&
+    typeof (error as { body?: { code?: unknown } }).body?.code === 'string'
+  ) {
+    return { error: (error as { body: ToolErrorEnvelope['error'] }).body };
+  }
   if (error instanceof RpcError) return fragmentError(error).envelope();
   return {
     error: {

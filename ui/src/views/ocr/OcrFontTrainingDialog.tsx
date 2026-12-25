@@ -128,6 +128,17 @@ export interface OcrFontTrainingWorkspaceActions {
   ) => Promise<{ code: string; installedPath: string } | null>;
 }
 
+export interface OcrFontTrainingRunOutcome {
+  decision: 'kept' | 'discarded' | 'cancelled' | 'failed';
+  fontId?: string;
+  fontName?: string;
+  beforeCer?: number;
+  afterCer?: number;
+  stepsRun?: number;
+  sampleComparisons?: { truth: string; before: string; after: string }[];
+  error?: string;
+}
+
 export interface OcrFontTrainingDialogProps {
   ctx: CommandContext;
   workspace: OcrFontTrainingWorkspaceActions;
@@ -136,6 +147,13 @@ export interface OcrFontTrainingDialogProps {
   initialAreaId?: string;
   /** `'area'` focuses strictly on one area (auto-extracts on open); `'full'` shows book source pickers. */
   mode?: 'full' | 'area';
+  /** Optional auto-start settings when launched via an approved AI Font Training proposal. */
+  autoStartRun?: {
+    preset?: OcrTrainingPreset;
+    startFrom?: 'base' | 'previous';
+  };
+  /** Reports the user's final review outcome (kept/discarded/cancelled/failed) back to an AI caller. */
+  onRunOutcome?: (outcome: OcrFontTrainingRunOutcome) => void;
   onClose: () => void;
 }
 
@@ -367,6 +385,8 @@ export function OcrFontTrainingDialog({
   initialPageId,
   initialAreaId,
   mode = 'full',
+  autoStartRun,
+  onRunOutcome,
   onClose,
 }: OcrFontTrainingDialogProps) {
   const { t, i18n } = useTranslation();
@@ -629,7 +649,14 @@ export function OcrFontTrainingDialog({
           fontNameInput: matched.name,
           fontNameTouched: false,
           baseLangChoice: matched.baseLanguage,
-          startFromChoice: matched.hasModel && matched.iteration > 0 ? 'previous' : 'base',
+          startFromChoice:
+            idx === 0 && autoStartRun?.startFrom
+              ? autoStartRun.startFrom === 'previous' && matched.hasModel && matched.iteration > 0
+                ? 'previous'
+                : 'base'
+              : matched.hasModel && matched.iteration > 0
+                ? 'previous'
+                : 'base',
           seededFontId: matched.id,
         });
       } else {
@@ -753,8 +780,8 @@ export function OcrFontTrainingDialog({
       : '__all__';
 
   const [filter, setFilter] = useState<LineFilter>('all');
-  const [preset, setPreset] = useState<OcrTrainingPreset>(() =>
-    isAreaFocusMode ? 'quick' : 'standard',
+  const [preset, setPreset] = useState<OcrTrainingPreset>(
+    () => autoStartRun?.preset ?? (isAreaFocusMode ? 'quick' : 'standard'),
   );
   const [viewMode, setViewMode] = useState<TrainerViewMode>('setup');
   const [busyAction, setBusyAction] = useState<
@@ -775,6 +802,29 @@ export function OcrFontTrainingDialog({
   const cancelPendingRef = useRef(false);
   const mountedRef = useRef(true);
   const autoExtractedAreaRef = useRef(false);
+  const autoStartedRunRef = useRef(false);
+  const outcomeReportedRef = useRef(false);
+  const lastRunErrorRef = useRef<string | null>(null);
+  const onRunOutcomeRef = useRef(onRunOutcome);
+  onRunOutcomeRef.current = onRunOutcome;
+
+  const reportRunOutcome = useCallback((outcome: OcrFontTrainingRunOutcome) => {
+    if (outcomeReportedRef.current) return;
+    outcomeReportedRef.current = true;
+    onRunOutcomeRef.current?.(outcome);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (!outcomeReportedRef.current) {
+        outcomeReportedRef.current = true;
+        const err = lastRunErrorRef.current;
+        onRunOutcomeRef.current?.(
+          err ? { decision: 'failed', error: err } : { decision: 'cancelled' },
+        );
+      }
+    };
+  }, []);
   const [stoppingBest, setStoppingBest] = useState(false);
   const [cancellingRun, setCancellingRun] = useState(false);
   const [activePassBanner, setActivePassBanner] = useState<TrainingPassBanner | null>(null);
@@ -2221,6 +2271,8 @@ export function OcrFontTrainingDialog({
     }
 
     setErrorText(null);
+    lastRunErrorRef.current = null;
+    outcomeReportedRef.current = false;
     let workingRows = [...trainingTargets];
     const resolveRows = (rows: readonly TrainingTargetRow[]): ResolvedTrainingTarget[] => {
       const liveFonts = ctx.store.getState().ocrState?.project.trainedFonts ?? trainedFonts;
@@ -2873,7 +2925,9 @@ export function OcrFontTrainingDialog({
         );
         return;
       }
-      setErrorText(t('ocrTraining.trainer.errorTrainFailed', { reason: errorDetail(error) }));
+      const errMsg = errorDetail(error);
+      lastRunErrorRef.current = errMsg;
+      setErrorText(t('ocrTraining.trainer.errorTrainFailed', { reason: errMsg }));
     }
   };
 
@@ -3012,6 +3066,22 @@ export function OcrFontTrainingDialog({
           }),
         );
       }
+      const primaryApplied = appliedItems[0];
+      reportRunOutcome({
+        decision: 'kept',
+        ...(primaryApplied
+          ? {
+              fontId: primaryApplied.fontId,
+              fontName: primaryApplied.fontName,
+              beforeCer: primaryApplied.result.baselineCer,
+              afterCer: primaryApplied.result.trainedCer,
+              stepsRun: primaryApplied.result.stepsRun,
+              sampleComparisons: (primaryApplied.result.evalSamples ?? [])
+                .slice(0, 5)
+                .map((s) => ({ truth: s.truth, before: s.before, after: s.after })),
+            }
+          : {}),
+      });
       setReviewCandidates([]);
       setAppliedReviewItems([]);
       onClose();
@@ -3040,8 +3110,24 @@ export function OcrFontTrainingDialog({
           .catch(() => undefined);
       }
     }
+    const primaryDiscarded = items[0];
+    reportRunOutcome({
+      decision: 'discarded',
+      ...(primaryDiscarded
+        ? {
+            fontId: primaryDiscarded.fontId,
+            fontName: primaryDiscarded.fontName,
+            beforeCer: primaryDiscarded.result.baselineCer,
+            afterCer: primaryDiscarded.result.trainedCer,
+            stepsRun: primaryDiscarded.result.stepsRun,
+            sampleComparisons: (primaryDiscarded.result.evalSamples ?? [])
+              .slice(0, 5)
+              .map((s) => ({ truth: s.truth, before: s.before, after: s.after })),
+          }
+        : {}),
+    });
     storeActions.setStatusMessage(ctx.store, t('ocrTraining.trainer.statusDiscarded'));
-    if (closeAfter) {
+    if (closeAfter || autoStartRun) {
       onClose();
     } else if (mountedRef.current) {
       setViewMode('setup');
@@ -3081,6 +3167,17 @@ export function OcrFontTrainingDialog({
     confirmedCount >= minRequiredLines &&
     !busyAction &&
     Boolean(ctx.rpc);
+
+  const handleStartTrainingRef = useRef(handleStartTraining);
+  handleStartTrainingRef.current = handleStartTraining;
+
+  // Auto-start training once when launched from an approved AI Font Training proposal.
+  useEffect(() => {
+    if (!autoStartRun || autoStartedRunRef.current) return;
+    if (!canStartTraining || installedPacks.length === 0) return;
+    autoStartedRunRef.current = true;
+    void handleStartTrainingRef.current();
+  }, [autoStartRun, canStartTraining, installedPacks.length]);
 
   const allReviewDegraded =
     reviewCandidates.length > 0 && reviewCandidates.every((item) => item.degraded);

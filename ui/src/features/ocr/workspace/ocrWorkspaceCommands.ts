@@ -10,6 +10,7 @@
  * `contracts/rpc-api.md` §3.3 so the core session never observes stale areas or transforms.
  */
 
+import { getAiFeature } from '@/ai';
 import type { CommandContext } from '@/app/commands';
 import { startModalJob } from '@/app/modalJob';
 import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
@@ -80,6 +81,7 @@ import type {
 } from '@/views/ocr/OcrAccuracyDialog';
 import type {
   ActiveFontTrainingRegistration,
+  OcrFontTrainingRunOutcome,
   OcrFontTrainingWorkspaceActions,
 } from '@/views/ocr/OcrFontTrainingDialog';
 import type {
@@ -4227,7 +4229,7 @@ export function jumpToNextUncertainWord(ctx: Pick<CommandContext, 'store' | 't'>
 /* Auto-Analyze Layout helpers (US8, T068 & T069)                           */
 /* ------------------------------------------------------------------------ */
 
-async function analyzePagesDirect(
+export async function analyzePagesDirect(
   ctx: CommandContext,
   pageIds: readonly string[],
   markHeadersFootersIgnored: boolean,
@@ -4676,31 +4678,23 @@ export async function runManageTemplatesCommand(ctx: CommandContext): Promise<vo
   });
 }
 
-export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
+/**
+ * Runs local offline OSD auto-rotation over explicit `pageIds`, remapping existing area boxes and
+ * recording one Undo step (shared by `OCR -> Page Transforms -> Auto-Rotate` and AI OCR tools).
+ */
+export async function autoRotatePages(
+  ctx: CommandContext,
+  pageIds: readonly string[],
+): Promise<number> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
-  if (!rpc || !ocr) return;
-  const choice = await showOcrScopeDialog(ctx.dialogs, {
-    caption: ctx.t('ocrEditor.toolbar.rotateCw'),
-    totalPages: ocr.project.pages.length,
-    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
-    selectedPageCount: ocr.selectedPageIds.length,
-    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
-  });
-  if (!choice) return;
-  const resolved = resolvePageScope(
-    ocr.project.pages,
-    choice.scope,
-    ocr.activePageId,
-    ocr.selectedPageIds,
-  );
-  if (resolved.length === 0) return;
+  if (!rpc || !ocr || pageIds.length === 0) return 0;
 
   await flushSyncState(ctx);
   let jobId: string | null = null;
   let cancelled = false;
   const modal = startModalJob(
-    ctx.t('ocrEditor.progress.preprocessing', { done: 0, total: resolved.length }),
+    ctx.t('ocrEditor.progress.preprocessing', { done: 0, total: pageIds.length }),
     () => {
       cancelled = true;
       if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
@@ -4710,13 +4704,13 @@ export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
   try {
     const res = await rpc.runJob(
       'ocrProject.autoRotate',
-      { sessionId: ocr.sessionId, pageIds: resolved.map((p) => p.id) },
+      { sessionId: ocr.sessionId, pageIds: [...pageIds] },
       {
         onStart: (id) => {
           jobId = id;
         },
         onProgress: (progress) => {
-          const total = progress.total > 0 ? progress.total : resolved.length;
+          const total = progress.total > 0 ? progress.total : pageIds.length;
           modal.progress(
             progress.done,
             total,
@@ -4731,7 +4725,7 @@ export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
         deltaByPage.set(item.pageId, item.deltaCw);
       }
     }
-    if (deltaByPage.size === 0) return;
+    if (deltaByPage.size === 0) return 0;
 
     const changedIds: string[] = [];
     const changed = commitProjectEdit(
@@ -4759,13 +4753,40 @@ export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
     if (changed && changedIds.length > 0) {
       await flushAndBumpPages(ctx, changedIds);
     }
+    return changedIds.length;
   } catch (error) {
     if (!cancelled && !(error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
       actions.setStatusMessage(ctx.store, errorMessage(error));
     }
+    return 0;
   } finally {
     modal.end();
   }
+}
+
+export async function runAutoRotateCommand(ctx: CommandContext): Promise<void> {
+  const rpc = ctx.rpc;
+  const ocr = ctx.store.getState().ocrState;
+  if (!rpc || !ocr) return;
+  const choice = await showOcrScopeDialog(ctx.dialogs, {
+    caption: ctx.t('ocrEditor.toolbar.rotateCw'),
+    totalPages: ocr.project.pages.length,
+    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
+    selectedPageCount: ocr.selectedPageIds.length,
+    defaultKind: ocr.selectedPageIds.length > 1 ? 'selected' : 'current',
+  });
+  if (!choice) return;
+  const resolved = resolvePageScope(
+    ocr.project.pages,
+    choice.scope,
+    ocr.activePageId,
+    ocr.selectedPageIds,
+  );
+  if (resolved.length === 0) return;
+  await autoRotatePages(
+    ctx,
+    resolved.map((p) => p.id),
+  );
 }
 
 export async function runAutoDeskewCommand(ctx: CommandContext): Promise<void> {
@@ -5745,6 +5766,83 @@ export function createOcrTrainedFontsWorkspaceActions(
   };
 }
 
+/** Assembles the active Manual OCR project into an FB2 book and switches into FB2 mode. */
+export async function generateFb2FromOcrProject(
+  ctx: CommandContext,
+  options: { rejoinHyphens: boolean; mergeParagraphs: boolean },
+): Promise<{
+  pagesProcessed: number;
+  areasReused: number;
+  areasRecognizedOnFly: number;
+  imagesCropped: number;
+  notesCount: number;
+} | null> {
+  const rpc = ctx.rpc;
+  if (!rpc) return null;
+  await flushSyncState(ctx);
+  const latestOcr = ctx.store.getState().ocrState;
+  if (!latestOcr) return null;
+
+  let jobId: string | null = null;
+  let cancelled = false;
+  const modal = startModalJob(ctx.t('ocrEditor.progress.generating', { done: 0, total: 1 }), () => {
+    cancelled = true;
+    if (jobId) void rpc.call('job.cancel', { jobId }).catch(() => undefined);
+  });
+
+  try {
+    const result = await rpc.runJob(
+      'ocrProject.generateFb2',
+      {
+        sessionId: latestOcr.sessionId,
+        rejoinHyphens: options.rejoinHyphens,
+        mergeParagraphs: options.mergeParagraphs,
+      },
+      {
+        onStart: (id) => {
+          jobId = id;
+        },
+        onProgress: (progress) => {
+          const total = progress.total > 0 ? progress.total : 1;
+          modal.progress(
+            progress.done,
+            total,
+            ctx.t('ocrEditor.progress.generating', { done: progress.done, total }),
+          );
+        },
+      },
+    );
+    modal.end();
+
+    const files = getOcrFilesFeature(ctx.store);
+    if (files) {
+      await files.loadImported(ctx, result.document);
+    } else {
+      await closeOcrToFb2(ctx);
+      actions.setDocument(ctx.store, loadedDocument(result.document));
+      actions.setModified(ctx.store, true);
+    }
+
+    actions.setStatusMessage(
+      ctx.store,
+      ctx.t('ocrEditor.generateDialog.doneSummary', {
+        pages: result.summary.pagesProcessed,
+        reused: result.summary.areasReused,
+        recognized: result.summary.areasRecognizedOnFly,
+        images: result.summary.imagesCropped,
+        notes: result.summary.notesCount,
+      }),
+    );
+    return result.summary;
+  } catch (error) {
+    modal.end();
+    if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export async function openFontTrainingCommand(
   ctx: CommandContext,
   options: {
@@ -5752,10 +5850,17 @@ export async function openFontTrainingCommand(
     initialPageId?: string;
     initialAreaId?: string;
     mode?: 'full' | 'area';
+    autoStartRun?: {
+      preset?: 'quick' | 'standard' | 'thorough';
+      startFrom?: 'base' | 'previous';
+    };
+    onRunOutcome?: (outcome: OcrFontTrainingRunOutcome) => void;
   } = {},
 ): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
+  // Auto-activate deferred AI Font Training tools when the assistant is already live (no-op if off/disabled).
+  void getAiFeature(ctx.store)?.activateToolGroup('font_training').catch(() => undefined);
   await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
   const activePage = activeOcrPage(ocr);
   const selectedArea = selectedOcrArea(ocr);
@@ -5773,6 +5878,8 @@ export async function openFontTrainingCommand(
     initialPageId,
     initialAreaId,
     mode: options.mode ?? 'full',
+    ...(options.autoStartRun ? { autoStartRun: options.autoStartRun } : {}),
+    ...(options.onRunOutcome ? { onRunOutcome: options.onRunOutcome } : {}),
   });
 }
 

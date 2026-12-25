@@ -7,10 +7,13 @@ import { cloneExportSettingsOverrides } from './engine/configState';
 import type {
   BatchExportSettingsOverrides,
   BatchJobConfig,
+  BatchReport,
   BatchSessionMemory,
 } from './engine/types';
 
 let sessionMemory: BatchSessionMemory | null = null;
+let latestReport: BatchReport | null = null;
+let batchRunActive = false;
 
 export function getBatchSessionMemory(): BatchSessionMemory | null {
   if (!sessionMemory) return null;
@@ -55,4 +58,22 @@ export function saveBatchSessionMemory(
 
 export function clearBatchSessionMemory(): void {
   sessionMemory = null;
+  latestReport = null;
+  batchRunActive = false;
+}
+
+export function getLatestBatchReport(): BatchReport | null {
+  return latestReport;
+}
+
+export function saveLatestBatchReport(report: BatchReport | null): void {
+  latestReport = report;
+}
+
+export function isBatchRunActive(): boolean {
+  return batchRunActive;
+}
+
+export function setBatchRunActive(active: boolean): void {
+  batchRunActive = active;
 }

@@ -4,6 +4,8 @@
  * lazy chunk) only when the user actually invokes the command.
  */
 
+import type { AiBridgeRuntime } from '@/ai/assistant';
+import type { BatchCatalogueDeps } from '@/ai/catalogue';
 import type { CommandContext, CommandRegistry } from '@/app/commands';
 import { cmdKeys } from '@/features/editing/common';
 
@@ -11,6 +13,12 @@ export const BATCH_CONVERTER_COMMAND = 'tools.batchConverter';
 
 const isConnected = (ctx: CommandContext): boolean =>
   ctx.rpc !== null && ctx.store.getState().connection === 'connected';
+
+/** Lazily loads the privacy-safe Batch Conversion AI bridge from the `batch-converter` chunk. */
+export async function loadBatchAiBridge(runtime: AiBridgeRuntime): Promise<BatchCatalogueDeps> {
+  const mod = await import('./batchAiBridge');
+  return mod.createBatchAiBridge(runtime);
+}
 
 export function registerBatchFeature(commands: CommandRegistry): void {
   commands.replace({
