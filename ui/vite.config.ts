@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+import { loadAndCompileHelpCorpus } from '../tools/help/parser.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -290,10 +292,71 @@ export function isOcrEditorModule(id: string): boolean {
   return path.startsWith(ocrWorkspaceFolder) || path.startsWith(ocrViewsFolder);
 }
 
+// Feature 028 (D1): offline Help viewer (`help-viewer`) and per-language Help data (`help-data-*`)
+// are lazy chunks independent of `ai-assistant`, loaded only when opening Help or calling AI Help
+// tools (never at startup, and working offline even when AI is Disabled).
+const helpViewerFolder = fileURLToPath(
+  new URL('./src/features/help/viewer/', import.meta.url),
+).replace(/\\/g, '/');
+const helpCorpusDir = fileURLToPath(new URL('../help', import.meta.url));
+const VIRTUAL_HELP_PREFIX = 'virtual:mfbe-help/';
+const RESOLVED_HELP_PREFIX = '\0virtual:mfbe-help/';
+
+/** True for a module of the lazy `help-viewer` chunk (exported for chunk boundary tests). */
+export function isHelpViewerModule(id: string): boolean {
+  return id.split('?')[0].replace(/\\/g, '/').startsWith(helpViewerFolder);
+}
+
+/** True for the compiled lazy `help-data-<lang>` chunk of one language (exported for tests). */
+export function isHelpDataModule(lang: 'en' | 'ru' | 'uk'): (id: string) => boolean {
+  const indexId = `${RESOLVED_HELP_PREFIX}index/${lang}`;
+  const topicsId = `${RESOLVED_HELP_PREFIX}topics/${lang}`;
+  return (id: string) => id === indexId || id === topicsId;
+}
+
+function mfbeHelpPlugin(): Plugin {
+  const compile = () => {
+    const result = loadAndCompileHelpCorpus(helpCorpusDir, { allowMissing: true });
+    if (result.errors.length > 0) {
+      throw new Error(`Invalid Help corpus:\n${result.errors.slice(0, 10).join('\n')}`);
+    }
+    return result;
+  };
+  return {
+    name: 'mfbe-help-corpus',
+    resolveId(source) {
+      if (source.startsWith(VIRTUAL_HELP_PREFIX)) {
+        return `\0${source}`;
+      }
+      return null;
+    },
+    load(id) {
+      if (!id.startsWith(RESOLVED_HELP_PREFIX)) return null;
+      const sub = id.slice(RESOLVED_HELP_PREFIX.length);
+      const compiled = compile();
+      if (sub === 'manifest') {
+        return `export default ${JSON.stringify(compiled.manifest)};\n`;
+      }
+      const indexMatch = sub.match(/^index\/(en|ru|uk)$/);
+      if (indexMatch) {
+        const lang = indexMatch[1] as 'en' | 'ru' | 'uk';
+        return `export default ${JSON.stringify(compiled.indexes[lang])};\n`;
+      }
+      const topicsMatch = sub.match(/^topics\/(en|ru|uk)$/);
+      if (topicsMatch) {
+        const lang = topicsMatch[1] as 'en' | 'ru' | 'uk';
+        return `export default ${JSON.stringify(compiled.topics[lang])};\n`;
+      }
+      return null;
+    },
+  };
+}
+
 // Kept as a plain object (not a callback) so vitest.config.ts can merge it.
 export default defineConfig({
   plugins: [
     react(),
+    mfbeHelpPlugin(),
     {
       // The version the bundle is compiled with (`__MFBE_UI_VERSION__`), also as a file of the
       // bundle: the one source the tests that compare with it read (guard G5), so a test always
@@ -445,6 +508,26 @@ export default defineConfig({
             {
               name: 'ocr-editor',
               test: isOcrEditorModule,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'help-viewer',
+              test: isHelpViewerModule,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'help-data-en',
+              test: isHelpDataModule('en'),
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'help-data-ru',
+              test: isHelpDataModule('ru'),
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'help-data-uk',
+              test: isHelpDataModule('uk'),
               includeDependenciesRecursively: false,
             },
           ],

@@ -1,0 +1,45 @@
+{
+  "menu": {
+    "help": {
+      "open": "&Help Contents..."
+    }
+  },
+  "cmd": {
+    "help": {
+      "open": {
+        "tooltip": "Help Contents",
+        "description": "Browse and search the built-in offline editor guide"
+      }
+    }
+  },
+  "dialog": {
+    "help": {
+      "title": "Maxima Fiction Book Editor Help",
+      "searchPlaceholder": "Search help topics...",
+      "searchLabel": "Search help topics",
+      "clearSearch": "Clear",
+      "allCategories": "All topics",
+      "categoriesLabel": "Help categories",
+      "topicsLabel": "Matching topics",
+      "topicCount_one": "{{count}} topic",
+      "topicCount_other": "{{count}} topics",
+      "noResults": "No help topics match your search.",
+      "emptyState": "Choose a topic from the list to read its guide.",
+      "sectionWhatItIs": "What it is",
+      "sectionHowToUse": "How to use it",
+      "sectionOptions": "Options and controls",
+      "sectionTips": "Tips and notes",
+      "sectionRelated": "Related topics",
+      "close": "Close"
+    }
+  },
+  "tip": {
+    "help": {
+      "search": "Type keywords to filter built-in help topics in the current interface language.",
+      "clearSearch": "Clear the search query and show all topics in the selected category.",
+      "category": "Filter the help topic list by this category.",
+      "topic": "Open this help topic to read what it is and how to use it.",
+      "related": "Jump to this related help topic."
+    }
+  }
+}

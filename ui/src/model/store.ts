@@ -131,6 +131,43 @@ export interface AssistantRequestView {
  * fetched from so that the active target takes `tools` and `contextLength` from it while the
  * chosen model is among them - transient as well, never a setting.
  */
+/** User-facing switcher in AiPanel (feature 028 FR-026, Clarify Q3). */
+export type AiPanelContext = 'workspace' | 'batch';
+
+/** Resolved MCP catalogue context (feature 028 FR-001). */
+export type CatalogueContext = 'fb2' | 'package' | 'ocr' | 'batch';
+
+/** Optional specialized tool groups activated dynamically (feature 028 FR-002, Clarify Q1). */
+export type DeferredToolGroup = 'scripts' | 'tables' | 'font_training';
+
+/** Tiered confirmation proposal kinds (feature 028 FR-005). */
+export type AiActionProposalKind =
+  | 'ocr_recognize_scope'
+  | 'ocr_update_global_accuracy'
+  | 'ocr_delete_referenced_font'
+  | 'ocr_generate_fb2'
+  | 'ocr_start_font_training'
+  | 'batch_start_run';
+
+export interface AiActionProposalDetailRow {
+  labelKey: string;
+  value: string;
+}
+
+export interface AiActionProposalView {
+  id: string;
+  requestId: string;
+  kind: AiActionProposalKind;
+  titleKey: string;
+  summary: string;
+  details: AiActionProposalDetailRow[];
+  warnings: string[];
+  approveLabelKey: string;
+  declineLabelKey: string;
+}
+
+export type AiActionProposalDecision = 'approve' | 'decline';
+
 export interface AssistantState {
   visible: boolean;
   on: boolean;
@@ -140,6 +177,14 @@ export interface AssistantState {
   catalogue: object | null;
   request: AssistantRequestView | null;
   conversation: AssistantConversation;
+  /** Dedicated in-memory Batch Conversion conversation thread (feature 028 Clarify Q3). */
+  batchConversation: AssistantConversation;
+  /** Active AI panel context switcher selection (`'workspace'` default). */
+  panelContext: AiPanelContext;
+  /** Deferred tool groups activated during the current live session. */
+  activeToolGroups: DeferredToolGroup[];
+  /** Pending in-chat confirmation proposal card awaiting user click (feature 028 FR-005). */
+  pendingProposal: AiActionProposalView | null;
   panelFocus: boolean;
   contextLengthHint: number | null;
   customModels: CustomModelsMemory | null;
@@ -301,6 +346,10 @@ export function createAssistantState(overrides: Partial<AssistantState> = {}): A
     catalogue: null,
     request: null,
     conversation: emptyConversation(),
+    batchConversation: emptyConversation(),
+    panelContext: 'workspace',
+    activeToolGroups: [],
+    pendingProposal: null,
     panelFocus: false,
     contextLengthHint: null,
     customModels: null,
