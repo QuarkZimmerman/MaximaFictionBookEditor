@@ -61,11 +61,15 @@ import {
   actions,
   emptyConversation,
   isRunLocked,
+  type AiActionProposalDecision,
+  type AiActionProposalView,
+  type AiPanelContext,
   type AppState,
   type AppStore,
   type AssistantActivityEntry,
   type AssistantMessage,
   type AssistantRequestView,
+  type DeferredToolGroup,
 } from '@/model/store';
 import { resolveToken, RpcError, type RpcClient } from '@/rpc/client';
 import {
@@ -105,6 +109,7 @@ import {
   createCatalogue,
   selectionHolder,
   ToolError,
+  type BatchCatalogueDeps,
   type Catalogue,
   type CatalogueDeps,
   type CatalogueMode,
@@ -113,6 +118,8 @@ import {
   type ChangeHookOptions,
   type ModelSelection,
   type NestedRunOutcome,
+  type OcrFontTrainingCatalogueDeps,
+  type OcrWorkflowCatalogueDeps,
   type ProposalDecision,
   type RestoreDecision,
   type RestoreRequest,
@@ -126,6 +133,7 @@ import { MAX_OCR_SELECTION_EXCERPT_CHARS, OcrAreaTextDraft } from './ocrAreaDraf
 import {
   appliedLine,
   assertChatRequestPrivate,
+  buildBatchWorkingContext,
   buildWorkingContext,
   caretBlock,
   caretContextMessage,
@@ -142,6 +150,7 @@ import {
   type WorkingContext,
   type WorkingContextInput,
 } from './context';
+import { allowedGroupsForContext } from './tools/groups';
 import {
   applyChange,
   rejectedEnvelope,
@@ -334,12 +343,112 @@ export interface LastRequestInfo {
   claimedChange?: boolean;
 }
 
+/** Returns true when an FB2 document contains at least one `<table>` in its bodies or rich description fields. */
+export function documentHasTable(doc: Document | null): boolean {
+  if (!doc) return false;
+  const hasTableNode = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    const record = node as { type?: unknown; content?: unknown[] };
+    if (record.type === 'table') return true;
+    if (Array.isArray(record.content)) {
+      for (const child of record.content) {
+        if (hasTableNode(child)) return true;
+      }
+    }
+    return false;
+  };
+  for (const body of doc.bodies) {
+    if (hasTableNode(body)) return true;
+  }
+  const desc = doc.description;
+  return (
+    hasTableNode(desc.titleInfo.annotation) ||
+    hasTableNode(desc.srcTitleInfo?.annotation) ||
+    hasTableNode(desc.documentInfo.history)
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* In-chat action proposals & domain bridge factories (Feature 028)          */
+/* ------------------------------------------------------------------------ */
+
+export type ActionProposalSpec = Omit<AiActionProposalView, 'id' | 'requestId'>;
+
+let proposalCounter = 0;
+let pendingProposalSlot: {
+  id: string;
+  resolve: (decision: AiActionProposalDecision) => void;
+} | null = null;
+
+/** Resolves the currently displayed in-chat ActionProposalCard (`approve` or `decline`). */
+export function resolveActionProposal(
+  store: AppStore,
+  decision: AiActionProposalDecision,
+): void {
+  const slot = pendingProposalSlot;
+  pendingProposalSlot = null;
+  if (store.getState().ai.pendingProposal !== null) {
+    actions.updateAi(store, { pendingProposal: null });
+  }
+  slot?.resolve(decision);
+}
+
+/** Shows an inline confirmation card in the AI panel and suspends until the user decides or cancels. */
+export function requestActionProposal(
+  store: AppStore,
+  requestId: string,
+  spec: ActionProposalSpec,
+): Promise<AiActionProposalDecision> {
+  if (pendingProposalSlot) {
+    resolveActionProposal(store, 'decline');
+  }
+  proposalCounter += 1;
+  const id = `prop-${proposalCounter}`;
+  return new Promise<AiActionProposalDecision>((resolve) => {
+    pendingProposalSlot = { id, resolve };
+    actions.updateAi(store, {
+      pendingProposal: {
+        id,
+        requestId,
+        ...spec,
+      },
+    });
+  });
+}
+
+export interface AiBridgeRuntime {
+  ctx: CommandContext;
+  requestId: string;
+  isCancelled: () => boolean;
+  requestProposal: (spec: ActionProposalSpec) => Promise<AiActionProposalDecision>;
+}
+
+export type OcrAiBridgeFactory = (runtime: AiBridgeRuntime) => {
+  ocrWorkflow: OcrWorkflowCatalogueDeps;
+  ocrFontTraining: OcrFontTrainingCatalogueDeps;
+};
+
+export type BatchAiBridgeFactory = (runtime: AiBridgeRuntime) => BatchCatalogueDeps;
+
+let registeredOcrBridgeFactory: OcrAiBridgeFactory | null = null;
+let registeredBatchBridgeFactory: BatchAiBridgeFactory | null = null;
+
+/** Registers or overrides the Manual OCR workflow & font-training AI bridge factory. */
+export function setOcrAiBridgeFactory(factory: OcrAiBridgeFactory | null): void {
+  registeredOcrBridgeFactory = factory;
+}
+
+/** Registers or overrides the Batch Conversion AI bridge factory. */
+export function setBatchAiBridgeFactory(factory: BatchAiBridgeFactory | null): void {
+  registeredBatchBridgeFactory = factory;
+}
+
 /* ------------------------------------------------------------------------ */
 /* On / off                                                                  */
 /* ------------------------------------------------------------------------ */
 
 /**
- * Turns the assistant on: the state flips, the conversation starts empty and the catalogue
+ * Turns the assistant on: the state flips, the conversations start empty and the catalogue
  * instance of this turn-on is built (data-model §8.5 - server, client and transport in memory;
  * building it sends nothing, gathers no context, computes no outline); no request, no lock.
  */
@@ -351,17 +460,22 @@ export function startAssistant(store: AppStore): void {
     loaded: true,
     request: null,
     conversation: emptyConversation(),
+    batchConversation: emptyConversation(),
+    panelContext: 'workspace',
+    activeToolGroups: [],
+    pendingProposal: null,
     panelFocus: false,
   });
   void openCatalogue(store).catch(() => {});
 }
 
 /**
- * Turns the assistant off: a running request is cancelled and discarded, the conversation is
- * cleared (FR-045), the catalogue instance closed and the request reference dropped; the
- * document and `modified` are untouched (FR-095). The imported chunk stays idle.
+ * Turns the assistant off: a running request is cancelled and discarded, both conversation threads
+ * are cleared (FR-045, Clarify Q3), the catalogue instance closed and the request reference
+ * dropped; the document and `modified` are untouched (FR-095). The imported chunk stays idle.
  */
 export function stopAssistant(store: AppStore): void {
+  resolveActionProposal(store, 'decline');
   active?.cancel();
   closeCatalogue();
   failNextTool = null;
@@ -371,6 +485,10 @@ export function stopAssistant(store: AppStore): void {
     request: null,
     catalogue: null,
     conversation: emptyConversation(),
+    batchConversation: emptyConversation(),
+    panelContext: 'workspace',
+    activeToolGroups: [],
+    pendingProposal: null,
     panelFocus: false,
   });
 }
@@ -383,19 +501,64 @@ let catalogueGeneration = 0;
 let cataloguePromise: Promise<Catalogue> | null = null;
 let catalogueMode: CatalogueMode = 'fb2';
 
-function catalogueModeOf(editorMode: AppState['editorMode']): CatalogueMode {
-  if (editorMode === 'package') return 'package';
-  if (editorMode === 'ocr') return 'ocr';
+function catalogueModeOf(state: AppState): CatalogueMode {
+  if (state.ai.panelContext === 'batch') return 'batch';
+  if (state.editorMode === 'package') return 'package';
+  if (state.editorMode === 'ocr') return 'ocr';
   return 'fb2';
 }
 
-/** Rebuilds the MCP catalogue when workspace mode switches (FB2 / Package / Manual OCR) while AI is on. */
+function initialActiveGroupsOf(state: AppState, mode: CatalogueMode): DeferredToolGroup[] {
+  const allowed = allowedGroupsForContext(mode);
+  const groups = new Set<DeferredToolGroup>();
+  for (const group of state.ai.activeToolGroups) {
+    if (allowed.includes(group)) groups.add(group);
+  }
+  if (mode === 'fb2' && documentHasTable(state.document)) {
+    groups.add('tables');
+  }
+  return [...groups];
+}
+
+/** Rebuilds the MCP catalogue when workspace mode or panel context switches while AI is on. */
 export function syncCatalogueMode(store: AppStore): void {
   const state = store.getState();
   if (!state.ai.on) return;
-  const wantedMode = catalogueModeOf(state.editorMode);
-  if (cataloguePromise && catalogueMode === wantedMode) return;
+  const wantedMode = catalogueModeOf(state);
+  if (cataloguePromise && catalogueMode === wantedMode) {
+    if (wantedMode === 'fb2' && documentHasTable(state.document)) {
+      void activateToolGroup(store, 'tables').catch(() => {});
+    }
+    return;
+  }
   void openCatalogue(store).catch(() => {});
+}
+
+/**
+ * Activates a deferred specialized tool group (`tables`, `scripts`, or `font_training`) on the
+ * live catalogue if permitted in the current context. Returns true when activated or already active.
+ */
+export async function activateToolGroup(
+  store: AppStore,
+  group: DeferredToolGroup,
+): Promise<boolean> {
+  const state = store.getState();
+  if (!state.ai.on) return false;
+  const wantedMode = catalogueModeOf(state);
+  if (!allowedGroupsForContext(wantedMode).includes(group)) return false;
+  if (!state.ai.activeToolGroups.includes(group)) {
+    actions.updateAi(store, {
+      activeToolGroups: [...state.ai.activeToolGroups, group],
+    });
+  }
+  if (!cataloguePromise || catalogueMode !== wantedMode) {
+    await openCatalogue(store);
+    return true;
+  }
+  const catalogue = await cataloguePromise;
+  if (!allowedGroupsForContext(catalogue.mode).includes(group)) return false;
+  await catalogue.activateGroup(group);
+  return true;
 }
 
 /**
@@ -428,7 +591,8 @@ function unboundDeps(): CatalogueDeps {
  * instance whose turn-on ended while it was being built is closed at once.
  */
 function openCatalogue(store: AppStore): Promise<Catalogue> {
-  const wantedMode = catalogueModeOf(store.getState().editorMode);
+  const state = store.getState();
+  const wantedMode = catalogueModeOf(state);
   if (cataloguePromise && catalogueMode === wantedMode) return cataloguePromise;
   if (cataloguePromise && catalogueMode !== wantedMode) {
     closeCatalogue();
@@ -436,7 +600,17 @@ function openCatalogue(store: AppStore): Promise<Catalogue> {
   catalogueMode = wantedMode;
   catalogueGeneration += 1;
   const generation = catalogueGeneration;
-  const promise = createCatalogue(unboundDeps(), { mode: wantedMode }).then((catalogue) => {
+  const activeGroups = initialActiveGroupsOf(state, wantedMode);
+  const promise = createCatalogue(unboundDeps(), {
+    mode: wantedMode,
+    activeGroups,
+    onGroupActivated: (group) => {
+      const current = store.getState().ai.activeToolGroups;
+      if (!current.includes(group)) {
+        actions.updateAi(store, { activeToolGroups: [...current, group] });
+      }
+    },
+  }).then((catalogue) => {
     if (generation !== catalogueGeneration || !store.getState().ai.on) {
       void catalogue.close().catch(() => {});
       throw new Error('the assistant was turned off while its catalogue was built');
@@ -516,7 +690,9 @@ export async function startRequest(
   const { store } = ctx;
   const state = store.getState();
   const rpc = ctx.rpc;
-  if (!state.ai.on || !state.document || !state.docId || !rpc) {
+  const thread: AiPanelContext = options.origin === 'popup' ? 'workspace' : state.ai.panelContext;
+  const isBatch = thread === 'batch';
+  if (!state.ai.on || !rpc || (!isBatch && (!state.document || !state.docId))) {
     return { kind: 'failed', failure: { kind: 'internal' } };
   }
   if (isRunLocked(state) || active) return { kind: 'failed', failure: { kind: 'busy' } };
@@ -533,12 +709,17 @@ export async function startRequest(
   if (target.hosted && !(await requireAgreement(ctx, target.notice))) return { kind: 'cancelled' };
   // The dialog took time: the preconditions again.
   const again = store.getState();
-  if (!again.ai.on || !again.document || again.docId !== state.docId) {
+  if (
+    !again.ai.on ||
+    (isBatch
+      ? again.ai.panelContext !== 'batch'
+      : !again.document || again.docId !== state.docId)
+  ) {
     return { kind: 'cancelled' };
   }
   if (isRunLocked(again) || active) return { kind: 'failed', failure: { kind: 'busy' } };
 
-  const run = new RequestRun(ctx, rpc, options, target);
+  const run = new RequestRun(ctx, rpc, options, target, thread);
   active = run;
   try {
     return await run.execute();
@@ -549,7 +730,7 @@ export async function startRequest(
 
 /** Cancels the running request (Escape in the popup, the banner's Cancel, `ai.cancel`). */
 export function cancelRequest(store: AppStore): void {
-  void store;
+  resolveActionProposal(store, 'decline');
   active?.cancel();
 }
 
@@ -558,6 +739,8 @@ export interface AssistantModule {
   startAssistant: typeof startAssistant;
   stopAssistant: typeof stopAssistant;
   syncCatalogueMode?: typeof syncCatalogueMode;
+  activateToolGroup?: typeof activateToolGroup;
+  resolveActionProposal?: typeof resolveActionProposal;
   startRequest: typeof startRequest;
   cancelRequest: typeof cancelRequest;
   lastRequestInfo?: typeof lastRequestInfo;
@@ -955,12 +1138,17 @@ class RequestRun {
   private context: WorkingContext | null = null;
   private outlineEntries: OutlineEntry[] = [];
   private outlineForm: 'whole' | 'cut' | 'bodies' = 'whole';
+  /** Document-free lock tracking when running in the panel's Batch Conversion context. */
+  private batchLockActive = false;
+  private batchTimer: ReturnType<typeof setInterval> | null = null;
+  private batchLockLabel = '';
 
   constructor(
     private readonly ctx: CommandContext,
     private readonly rpc: RpcClient,
     private readonly options: StartRequestOptions,
     private readonly target: ActiveTarget,
+    private readonly thread: AiPanelContext = 'workspace',
   ) {
     this.t = ctx.t;
     this.store = ctx.store;
@@ -992,16 +1180,28 @@ class RequestRun {
 
   private setPhase(phase: string): void {
     this.session?.setPhase(phase);
+    if (this.batchLockActive) {
+      actions.setRunLock(this.store, {
+        kind: 'ai',
+        label: this.batchLockLabel,
+        phase,
+        startedAt: this.startedAt,
+      });
+    }
     this.publish({ phase });
   }
 
   private activity(kind: ActivityKind, payload?: Record<string, unknown>): AssistantActivityEntry {
-    return appendActivity(this.store, {
-      requestId: this.id,
-      elapsedMs: Date.now() - this.startedAt,
-      kind,
-      ...(payload ? { payload } : {}),
-    });
+    return appendActivity(
+      this.store,
+      {
+        requestId: this.id,
+        elapsedMs: Date.now() - this.startedAt,
+        kind,
+        ...(payload ? { payload } : {}),
+      },
+      this.thread,
+    );
   }
 
   /** The context length the size rule works with: the request's, else the session's hint, else the entry's. */
@@ -1033,6 +1233,7 @@ class RequestRun {
   cancel(): void {
     if (this.cancelled || this.ended) return;
     this.cancelled = true;
+    resolveActionProposal(this.store, 'decline');
     const jobId = this.jobId;
     if (jobId) {
       this.jobId = null;
@@ -1090,6 +1291,7 @@ class RequestRun {
   }
 
   private async run(): Promise<RequestOutcome> {
+    if (this.thread === 'batch') return this.runBatch();
     const { store, t, options, target } = this;
     const state = store.getState();
     const docId = state.docId!;
@@ -1348,6 +1550,16 @@ class RequestRun {
     this.holder = holder;
     const catalogue = await openCatalogue(store);
     if (this.cancelled) return { kind: 'cancelled' };
+    if (catalogue.mode === 'fb2' && documentHasTable(session.before)) {
+      await catalogue.activateGroup('tables');
+    }
+    const bridgeRuntime: AiBridgeRuntime = {
+      ctx: this.ctx,
+      requestId: this.id,
+      isCancelled: () => this.cancelled,
+      requestProposal: (spec) => requestActionProposal(store, this.id, spec),
+    };
+    const ocrBridges = isOcr && registeredOcrBridgeFactory ? registeredOcrBridgeFactory(bridgeRuntime) : null;
     catalogue.rebind({
       copy: session.copy,
       selection: holder,
@@ -1393,6 +1605,9 @@ class RequestRun {
       scripts: this.scriptsDeps(session),
       // Feature 025: request-local active Text/Notes area plain-text staging in Manual OCR mode.
       ...(this.ocrDraft ? { ocrArea: this.ocrDraft.toCatalogueDeps() } : {}),
+      // Feature 028: universal Help language + Manual OCR workflow & deferred Font Training bridges.
+      helpLanguage: () => store.getState().uiLanguage,
+      ...(ocrBridges ? ocrBridges : {}),
       // US5 (ai-catalogue §8): the text path of `replace_selection` on a `source` selection and
       // the gate - the six tools of the text mode, the structured change tools after a text
       // change, `run_script` outside the Body view (C8).
@@ -1434,17 +1649,19 @@ class RequestRun {
     if (options.origin === 'panel' || !this.selection) {
       this.turns = historyTurns(store.getState().ai.conversation.messages, this.id);
     }
-    // Source text mode (§8.4): the `tools` array holds the restricted six alone.
-    const offeredTools =
-      source && !source.wellFormed
-        ? catalogue
-            .tools()
-            .filter((tool) =>
-              (SOURCE_TEXT_MODE_TOOL_NAMES as readonly string[]).includes(tool.function.name),
-            )
-        : catalogue.tools();
-    const toolsMembers = chatToolsMembers(offeredTools, target.tools);
-    const toolCount = 'tools' in toolsMembers ? toolsMembers.tools.length : 0;
+    // Recompute offered tools on every round so `enable_tool_group` unlocks tools immediately (FR-002).
+    const currentToolsMembers = () => {
+      const offered =
+        source && !source.wellFormed
+          ? catalogue
+              .tools()
+              .filter((tool) =>
+                (SOURCE_TEXT_MODE_TOOL_NAMES as readonly string[]).includes(tool.function.name),
+              )
+          : catalogue.tools();
+      const members = chatToolsMembers(offered, target.tools);
+      return { members, count: 'tools' in members ? members.tools.length : 0 };
+    };
     let own: ChatMessage[] = [{ role: 'user', content: user }];
     const compose = (): ChatMessage[] => [
       systemMessage,
@@ -1461,10 +1678,11 @@ class RequestRun {
       overflow: Extract<ExchangeResult, { kind: 'oversize' }> | null,
     ): Promise<boolean> => {
       const message = overflow?.message;
+      const { members: activeToolsMembers } = currentToolsMembers();
       const unitsOf = (turns: readonly HistoryTurn[], system: ChatMessage = systemMessage) =>
         JSON.stringify({
           messages: [system, ...turnMessages(turns), ...own],
-          ...toolsMembers,
+          ...activeToolsMembers,
         }).length;
       const fits = (units: number) => fitsContext(units, this.knownContextLength());
       // 1. The oldest turns, one request at a time while any remain (FR-025).
@@ -1577,6 +1795,7 @@ class RequestRun {
       }
       // The pre-emptive estimate against a known context length (§3.7, data-model §5.3): the
       // same reductions as after a refusal, before the exchange goes out.
+      const { members: toolsMembers, count: toolCount } = currentToolsMembers();
       for (let guard = 0; guard < 32; guard += 1) {
         const units = JSON.stringify({ messages: compose(), ...toolsMembers }).length;
         if (fitsContext(units, this.knownContextLength())) break;
@@ -1943,7 +2162,7 @@ class RequestRun {
 
   private async callTool(catalogue: Catalogue, call: ToolCallEntry): Promise<ToolCallOutcome> {
     const { t, store } = this;
-    const session = this.session!;
+    const doc = this.session ? this.session.copy.document : null;
     this.setPhase(t('ai.phase.runningTool', { tool: call.name }));
     this.publish({ state: 'executingTools' });
     // The `tool.call` entry names what is about to be read or changed (the privacy record,
@@ -1954,7 +2173,7 @@ class RequestRun {
       summary: callSummary(
         t,
         summarised,
-        session.copy.document,
+        doc,
         this.ocrDraft
           ? {
               ocrPageNumber: this.ocrDraft.pageNumber,
@@ -2004,10 +2223,249 @@ class RequestRun {
     const key = continuationKey(summarised);
     const part = summarised.args.cursor === undefined ? 1 : (this.partCounters.get(key) ?? 1) + 1;
     this.partCounters.set(key, part);
-    const summary = resultSummary(t, summarised, outcome.result, session.copy.document, { part });
-    if (summary) updateActivity(store, entry, { summary });
+    const summary = resultSummary(t, summarised, outcome.result, doc, { part });
+    if (summary) updateActivity(store, entry, { summary }, this.thread);
     this.activity('tool.result', { name: call.name, summary: summary ?? call.name });
     return outcome;
+  }
+
+  /**
+   * Document-free request loop for the panel's Batch Conversion context (Feature 028 US1/US5):
+   * uses `batchConversation`, `mode: 'batch'` catalogue (Batch + Help tools only), no FB2
+   * working copy or schema validation, and releases the UI run lock in `finish()`.
+   */
+  private async runBatch(): Promise<RequestOutcome> {
+    const { store, t, options, target } = this;
+    const state = store.getState();
+    this.kind = 'general';
+    this.publish({ state: 'preparing', kind: 'general', phase: t('ai.phase.preparing') });
+
+    const label = t('ai.banner.label', {
+      service: target.name,
+      model: target.effort
+        ? t('ai.banner.withEffort', {
+            model: target.model,
+            effort: t(`ai.effort.${target.effort.value}`, { defaultValue: target.effort.value }),
+          })
+        : target.model,
+    });
+    this.batchLockLabel = label;
+    this.batchLockActive = true;
+    actions.setRunLock(store, {
+      kind: 'ai',
+      label,
+      phase: t('ai.phase.preparing'),
+      startedAt: this.startedAt,
+    });
+    this.batchTimer = setInterval(() => {
+      this.publish({ elapsedMs: Date.now() - this.startedAt });
+    }, 500);
+
+    appendMessage(
+      store,
+      { requestId: this.id, role: 'user', text: options.instruction },
+      this.thread,
+    );
+    this.activity('request.start', {
+      kind: 'general',
+      origin: options.origin,
+      service: target.name,
+      model: target.model,
+    });
+    if (this.cancelled) return { kind: 'cancelled' };
+
+    this.context = buildBatchWorkingContext({
+      editorVersion: this.ctx.version,
+      uiLanguage: state.uiLanguage,
+    });
+    const systemMessage: ChatMessage = { role: 'system', content: systemPrompt(this.context) };
+
+    const catalogue = await openCatalogue(store);
+    if (this.cancelled) return { kind: 'cancelled' };
+    const bridgeRuntime: AiBridgeRuntime = {
+      ctx: this.ctx,
+      requestId: this.id,
+      isCancelled: () => this.cancelled,
+      requestProposal: (spec) => requestActionProposal(store, this.id, spec),
+    };
+    catalogue.rebind({
+      ...unboundDeps(),
+      context: () => this.context as unknown as Record<string, unknown>,
+      startedAt: this.startedAt,
+      helpLanguage: () => store.getState().uiLanguage,
+      ...(registeredBatchBridgeFactory ? { batch: registeredBatchBridgeFactory(bridgeRuntime) } : {}),
+    });
+    this.catalogue = catalogue;
+
+    this.turns = historyTurns(store.getState().ai.batchConversation.messages, this.id);
+    const own: ChatMessage[] = [{ role: 'user', content: options.instruction }];
+    const compose = (): ChatMessage[] => [
+      systemMessage,
+      ...turnMessages(this.turns.slice(this.droppedTurns)),
+      ...own,
+    ];
+
+    for (;;) {
+      if (this.cancelled) return { kind: 'cancelled' };
+      if (this.pendingPacing) {
+        const pacing = this.pendingPacing;
+        this.pendingPacing = null;
+        const decision = this.budget.take(pacing.seconds);
+        if (!decision.ok) {
+          return {
+            kind: 'failed',
+            failure: { kind: 'limit', waitSeconds: decision.waitSeconds },
+          };
+        }
+        this.activity('limit.wait', { seconds: decision.seconds, source: pacing.source });
+        await this.waitSeconds(decision.seconds);
+        if (this.cancelled) return { kind: 'cancelled' };
+      }
+
+      const toolsMembers = chatToolsMembers(catalogue.tools(), target.tools);
+      const toolCount = 'tools' in toolsMembers ? toolsMembers.tools.length : 0;
+
+      // Trim oldest batch turns pre-emptively if context length is known.
+      for (let guard = 0; guard < 32; guard += 1) {
+        const units = JSON.stringify({ messages: compose(), ...toolsMembers }).length;
+        if (fitsContext(units, this.knownContextLength())) break;
+        const remaining = this.turns.slice(this.droppedTurns);
+        if (remaining.length === 0) break;
+        const trimmed = trimTurns(remaining, (kept) => {
+          const nextUnits = JSON.stringify({
+            messages: [systemMessage, ...turnMessages(kept), ...own],
+            ...toolsMembers,
+          }).length;
+          return kept.length < remaining.length && fitsContext(nextUnits, this.knownContextLength());
+        });
+        this.droppedTurns += Math.max(1, trimmed.dropped);
+        this.activity('history.trimmed', { turns: this.droppedTurns });
+        appendMessage(
+          store,
+          {
+            requestId: this.id,
+            role: 'notice',
+            text: t('ai.panel.historyTrimmed', { count: this.droppedTurns }),
+          },
+          this.thread,
+        );
+        const { batchConversation } = store.getState().ai;
+        actions.updateAi(store, {
+          batchConversation: { ...batchConversation, droppedTurns: this.droppedTurns },
+        });
+      }
+
+      const messages = compose();
+      const body: ChatRequest = {
+        messages,
+        ...toolsMembers,
+        ...(target.effort ? effortMembers(target.effort.param, target.effort.value) : {}),
+      };
+      assertChatRequestPrivate(body);
+      const bytes = JSON.stringify(body).length;
+      this.fixedUnits = bytes;
+      this.exchanges += 1;
+      const n = this.exchanges;
+      this.activity('exchange.sent', {
+        n,
+        messages: messages.length,
+        tools: toolCount,
+        bytes,
+      });
+      this.setPhase(t('ai.phase.waiting'));
+      this.publish({ state: 'exchanging' });
+
+      let outcome: AiOutcome;
+      try {
+        outcome = await this.rpc.runJob(
+          'ai.complete',
+          { target: target.target, body },
+          { onStart: (jobId) => this.jobStarted(jobId) },
+        );
+      } catch (error) {
+        this.jobId = null;
+        if (this.cancelled || isCancelledError(error)) return { kind: 'cancelled' };
+        if (error instanceof RpcError && error.code === RpcErrorCode.aiNoService) {
+          return { kind: 'failed', failure: { kind: 'noService' } };
+        }
+        throw error;
+      }
+      this.jobId = null;
+      if (this.cancelled) return { kind: 'cancelled' };
+
+      const result = triage(outcome, n);
+      this.activity('exchange.answered', {
+        n,
+        elapsedMs: outcome.elapsedMs,
+        finishReason: result.kind === 'answer' ? result.finishReason : result.kind,
+        toolCalls: result.kind === 'answer' ? result.message.toolCalls.length : 0,
+        ...(outcome.rateLimit ? { rateLimit: outcome.rateLimit } : {}),
+      });
+
+      if (result.kind === 'limit') {
+        const decision = this.budget.take(result.waitSeconds);
+        if (!decision.ok) {
+          return {
+            kind: 'failed',
+            failure: { ...toFailure(result), waitSeconds: decision.waitSeconds },
+          };
+        }
+        this.activity('limit.wait', { seconds: decision.seconds, source: result.waitSource });
+        await this.waitSeconds(decision.seconds);
+        if (this.cancelled) return { kind: 'cancelled' };
+        continue;
+      }
+      if (result.kind === 'oversize') {
+        if (result.contextLength !== undefined) {
+          this.contextLength = result.contextLength;
+          actions.updateAi(store, { contextLengthHint: result.contextLength });
+        }
+        const remaining = this.turns.slice(this.droppedTurns);
+        if (remaining.length > 0) {
+          this.droppedTurns += 1;
+          this.activity('history.trimmed', { turns: this.droppedTurns });
+          continue;
+        }
+        return { kind: 'failed', failure: toFailure(result) };
+      }
+      if (result.kind !== 'answer') return { kind: 'failed', failure: toFailure(result) };
+
+      const { message } = result;
+      this.pendingPacing = pacingWait(outcome);
+      if (result.action === 'truncated') {
+        return { kind: 'failed', failure: { kind: 'truncated' } };
+      }
+      if (result.action === 'tools') {
+        own.push(message.echo);
+        this.round += 1;
+        if (message.text) {
+          appendMessage(
+            store,
+            {
+              requestId: this.id,
+              role: 'assistant',
+              text: message.text,
+              interim: true,
+            },
+            this.thread,
+          );
+        }
+        for (const call of message.toolCalls) {
+          if (this.cancelled) return { kind: 'cancelled' };
+          const tool = await this.callTool(catalogue, call);
+          if (this.cancelled) return { kind: 'cancelled' };
+          own.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            content: tool.text,
+          });
+        }
+        continue;
+      }
+
+      const cutOff = result.action === 'cutOff';
+      return this.wordsOnly(message.text, cutOff);
+    }
   }
 
   /* ------------------------------------------------------- scripts (US6) */
@@ -2661,14 +3119,24 @@ class RequestRun {
   private finish(outcome: RequestOutcome): RequestOutcome {
     if (this.ended) return outcome;
     const { store, t } = this;
+    resolveActionProposal(store, 'decline');
+    if (this.batchTimer) {
+      clearInterval(this.batchTimer);
+      this.batchTimer = null;
+    }
+    const hadSession = this.session !== null || this.batchLockActive;
     const session = this.session;
     if (session && !session.ended) session.discard();
+    if (this.batchLockActive) {
+      this.batchLockActive = false;
+      if (store.getState().runLock?.kind === 'ai') actions.setRunLock(store, null);
+    }
     // The instance of the turn-on stays; it is bound to nothing between requests.
     if (this.catalogue) this.catalogue.rebind(unboundDeps());
     this.catalogue = null;
     this.waitAbort?.();
     const elapsedMs = Date.now() - this.startedAt;
-    if (session) {
+    if (hadSession) {
       // Only a request that got as far as the lock has entries (a notice answered No has none).
       // The final text carries its `appliedLine` for the history of the next request (§5.2).
       switch (outcome.kind) {
@@ -2676,8 +3144,8 @@ class RequestRun {
           // The end line names the count and the place of the changes (FR-106): `changes` is
           // the `ChangePlaces` object - the Body text, the Description with its fields, or both.
           const places: ChangePlaces = this.places ?? {
-            total: session.changesInThisRequest,
-            body: session.changesInThisRequest,
+            total: session?.changesInThisRequest ?? 0,
+            body: session?.changesInThisRequest ?? 0,
             description: 0,
             fields: [],
           };
@@ -2686,14 +3154,18 @@ class RequestRun {
             exchanges: this.exchanges,
             elapsedMs,
           });
-          appendMessage(store, {
-            requestId: this.id,
-            role: 'assistant',
-            text: outcome.text ?? t('ai.end.committed'),
-            appliedLine: appliedLine(this.changesByTool),
-            undoLabel: outcome.undo?.label ?? undoLabel(this.options.instruction),
-            ...(outcome.cutOff ? { cutOff: true as const } : {}),
-          });
+          appendMessage(
+            store,
+            {
+              requestId: this.id,
+              role: 'assistant',
+              text: outcome.text ?? t('ai.end.committed'),
+              appliedLine: appliedLine(this.changesByTool),
+              undoLabel: outcome.undo?.label ?? undoLabel(this.options.instruction),
+              ...(outcome.cutOff ? { cutOff: true as const } : {}),
+            },
+            this.thread,
+          );
           break;
         }
         case 'answered':
@@ -2704,17 +3176,25 @@ class RequestRun {
             outcome.kind === 'answered' ? 'request.answered' : 'request.askedBack',
             outcome.claimedChange ? { claimedChange: true } : undefined,
           );
-          appendMessage(store, {
-            requestId: this.id,
-            role: 'assistant',
-            text: outcome.text,
-            appliedLine: appliedLine({}),
-            ...(outcome.cutOff ? { cutOff: true as const } : {}),
-          });
+          appendMessage(
+            store,
+            {
+              requestId: this.id,
+              role: 'assistant',
+              text: outcome.text,
+              appliedLine: appliedLine({}),
+              ...(outcome.cutOff ? { cutOff: true as const } : {}),
+            },
+            this.thread,
+          );
           break;
         case 'cancelled':
           this.activity('request.cancelled');
-          appendMessage(store, { requestId: this.id, role: 'notice', text: t('ai.end.cancelled') });
+          appendMessage(
+            store,
+            { requestId: this.id, role: 'notice', text: t('ai.end.cancelled') },
+            this.thread,
+          );
           break;
         case 'failed': {
           // The service's words reach the record and the notice with the configured key masked
@@ -2725,16 +3205,24 @@ class RequestRun {
             kind: failure.kind,
             ...(failure.message === undefined ? {} : { message: maskKey(failure.message, key) }),
           });
-          appendMessage(store, {
-            requestId: this.id,
-            role: 'notice',
-            text: failureText(t, failure, key),
-          });
+          appendMessage(
+            store,
+            {
+              requestId: this.id,
+              role: 'notice',
+              text: failureText(t, failure, key),
+            },
+            this.thread,
+          );
           break;
         }
         default:
           this.activity('request.rejected', { issues: outcome.issues });
-          appendMessage(store, { requestId: this.id, role: 'notice', text: t('ai.end.rejected') });
+          appendMessage(
+            store,
+            { requestId: this.id, role: 'notice', text: t('ai.end.rejected') },
+            this.thread,
+          );
           break;
       }
     }

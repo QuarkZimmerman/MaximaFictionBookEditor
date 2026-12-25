@@ -59,7 +59,7 @@ type Loose = { type?: string; text?: string; attrs?: Json; content?: Loose[]; ma
 let h: Harness;
 
 beforeEach(async () => {
-  h = await harness({ document: tablesBook() });
+  h = await harness({ document: tablesBook(), activeGroups: ['tables'] });
 });
 
 afterEach(async () => {
@@ -193,6 +193,7 @@ describe('read_table', () => {
     const calls: Loose[][] = [];
     h = await harness({
       document: tablesBook(),
+      activeGroups: ['tables'],
       fragmentToXml: (nodes) => {
         calls.push(nodes as unknown as Loose[]);
         return Promise.resolve(`<xml n="${calls.length}"/>`);
@@ -265,7 +266,7 @@ describe('read_table', () => {
       ]) as never,
     );
     let budget = 1000;
-    h = await harness({ document: book, resultBudget: () => budget });
+    h = await harness({ document: book, resultBudget: () => budget, activeGroups: ['tables'] });
     const first = await call('read_table', { table: 'tBand' });
     expect((first.result.rows as Json[]).map((row) => row.row)).toEqual([1]);
     expect(first.result.more).toMatchObject({
@@ -655,7 +656,7 @@ describe('edit_table refusals (the engine codes as reason)', () => {
       Array.from({ length: 4200 }, () => [{ text: 'x', attrs: { colspan: 1000 } }]),
     );
     (book.bodies[0]!.content[1] as unknown as Loose).content!.push(huge as never);
-    h = await harness({ document: book, resultBudget: () => 40_000 });
+    h = await harness({ document: book, resultBudget: () => 40_000, activeGroups: ['tables'] });
     for (const args of [
       { op: 'insertRows', row: 1, where: 'after' },
       { op: 'setKind', kind: 'th', row: 1 },
@@ -725,7 +726,12 @@ async function boundToSession() {
     return rejectedEnvelope(outcome) as unknown as ToolErrorEnvelope;
   };
   await h.catalogue.close();
-  h = await harness({ document: tablesBook(), copy: session.copy, applyChange: hook });
+  h = await harness({
+    document: tablesBook(),
+    copy: session.copy,
+    applyChange: hook,
+    activeGroups: ['tables'],
+  });
   return { session, keys };
 }
 

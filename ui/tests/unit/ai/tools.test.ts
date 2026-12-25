@@ -109,6 +109,7 @@ describe('the Source view gate through the catalogue (US5, ai-catalogue §8)', (
     const h = await harness({
       gate: sourceToolGate(() => state),
       replaceSourceText: (xml) => Promise.resolve({ from: 10, to: 10 + xml.length }),
+      activeGroups: ['tables', 'scripts'],
     });
     try {
       h.setSelection(sourceSelection);
@@ -186,6 +187,7 @@ describe('the Source view gate through the catalogue (US5, ai-catalogue §8)', (
     const h = await harness({
       gate: sourceToolGate(() => state),
       replaceSourceText: (xml) => Promise.resolve({ from: 10, to: 10 + xml.length }),
+      activeGroups: ['tables', 'scripts'],
     });
     try {
       h.setSelection(sourceSelection);

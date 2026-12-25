@@ -28,7 +28,7 @@
  */
 
 import { Client } from '@modelcontextprotocol/client';
-import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
+import type { CallToolResult, RegisteredTool, Tool } from '@modelcontextprotocol/server';
 import { InMemoryTransport, McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import type { NodeType } from 'prosemirror-model';
 import { z } from 'zod';
@@ -54,6 +54,7 @@ import type {
   TableNode,
   ValidationReport,
 } from '@/model/document';
+import type { CatalogueContext, DeferredToolGroup } from '@/model/store';
 import { RpcError } from '@/rpc/client';
 import {
   RpcErrorCode,
@@ -126,10 +127,45 @@ import {
   type ScriptProposal,
 } from './proposal';
 import { expansionFor, rewriteBlock } from './tools/replaceAll';
+import {
+  BATCH_TOOL_NAMES,
+  registerBatchTools,
+  type BatchCatalogueDeps,
+  type BatchConfigPatchArgs,
+} from './tools/batch';
+import {
+  allowedGroupsForContext,
+  buildEnableToolGroupDescription,
+  inactiveGroupsForContext,
+  registerEnableToolGroupMetaTool,
+} from './tools/groups';
+import { HELP_TOOL_NAMES, registerHelpTools } from './tools/help';
+import {
+  OCR_FONT_TRAINING_TOOL_NAMES,
+  registerOcrFontTrainingTools,
+  type OcrFontTrainingCatalogueDeps,
+} from './tools/ocrFontTraining';
+import {
+  OCR_WORKFLOW_TOOL_NAMES,
+  registerOcrWorkflowTools,
+  type OcrScanCleanupPatch,
+  type OcrWorkflowCatalogueDeps,
+} from './tools/ocrWorkflow';
 import { registerTableChangeTools, registerTableReadTools } from './tools/table';
 import { inDescription, replaceEach, writeAt } from './tools/write';
 
 export type { Block, NodeInfo, OutlineEntry } from './tools/model';
+export {
+  BATCH_TOOL_NAMES,
+  HELP_TOOL_NAMES,
+  OCR_FONT_TRAINING_TOOL_NAMES,
+  OCR_WORKFLOW_TOOL_NAMES,
+  type BatchCatalogueDeps,
+  type BatchConfigPatchArgs,
+  type OcrFontTrainingCatalogueDeps,
+  type OcrScanCleanupPatch,
+  type OcrWorkflowCatalogueDeps,
+};
 
 /* ------------------------------------------------------------------------ */
 /* Contract constants                                                       */
@@ -206,6 +242,28 @@ export const TOOL_NAMES = [
   ...US2_TOOL_NAMES.slice(6),
   ...US3_TOOL_NAMES,
   ...TABLE_CHANGE_TOOL_NAMES,
+  ...US6_SCRIPT_TOOL_NAMES,
+  ...BACKUP_TOOL_NAMES,
+] as const;
+
+/** Feature 028: lean 16-tool FB2 core exposed upfront before optional `tables` / `scripts` groups. */
+export const FB2_CORE_TOOL_NAMES = [
+  ...US2_TOOL_NAMES.slice(0, 6),
+  ...US4_TOOL_NAMES,
+  ...US2_TOOL_NAMES.slice(6),
+  ...US3_TOOL_NAMES,
+] as const;
+
+/** Feature 028: deferred FB2 table tool group (auto-included when document contains a table). */
+export const TABLE_GROUP_TOOL_NAMES = [
+  ...TABLE_READ_TOOL_NAMES,
+  ...TABLE_CHANGE_TOOL_NAMES,
+] as const;
+
+/** Feature 028: deferred FB2 scripting & backup tool group (8 tools). */
+export const SCRIPT_GROUP_TOOL_NAMES = [
+  ...US6_READ_TOOL_NAMES,
+  ...BACKUP_READ_TOOL_NAMES,
   ...US6_SCRIPT_TOOL_NAMES,
   ...BACKUP_TOOL_NAMES,
 ] as const;
@@ -536,6 +594,14 @@ export interface CatalogueDeps {
   scripts?: ScriptsDeps;
   /** Feature 025: request-local draft for `get_ocr_area_text` / `set_ocr_area_text` in `'ocr'` mode. */
   ocrArea?: OcrAreaCatalogueDeps;
+  /** Feature 028: current UI language for universal `search_help` / `read_help_topic` tools. */
+  helpLanguage?: () => string;
+  /** Feature 028: Manual OCR workflow bridge bound during `'ocr'` mode requests. */
+  ocrWorkflow?: OcrWorkflowCatalogueDeps;
+  /** Feature 028: deferred Manual OCR Font Training bridge bound during `'ocr'` mode requests. */
+  ocrFontTraining?: OcrFontTrainingCatalogueDeps;
+  /** Feature 028: privacy-safe Batch Conversion bridge bound during `'batch'` context requests. */
+  batch?: BatchCatalogueDeps;
 }
 
 /** A script of the effective layers as the catalogue lists it (`list_scripts`, ai-catalogue §3.1). */
@@ -664,12 +730,19 @@ export interface ToolCallOutcome {
 }
 
 export interface Catalogue {
+  readonly mode: CatalogueMode;
   server: McpServer;
   client: Client;
-  /** The MCP `tools/list` as the client received it (the §3 order). */
+  /** The MCP `tools/list` as the client currently sees it (refreshed when deferred groups activate). */
   listed(): Tool[];
-  /** The service's `tools` array, built once per instance. */
+  /** The service's `tools` array for the current active tool set. */
   tools(): OpenAiTool[];
+  /** Deferred specialized tool groups currently active in this catalogue instance. */
+  activeGroups(): DeferredToolGroup[];
+  /** Activates an allowed deferred tool group and refreshes the client tool listing. */
+  activateGroup(
+    group: DeferredToolGroup,
+  ): Promise<{ activated: boolean; unlockedTools: string[] }>;
   /** Calls a tool with the model's arguments (a JSON string or an object), never throws. */
   call(
     name: string,
@@ -720,7 +793,7 @@ export const PACKAGE_MODE_TOOL_NAMES = [
   'set_description',
 ] as const;
 
-/** The 8 tools exposed in Manual OCR editing mode (feature 025, contracts/ai-catalogue.md §1). */
+/** The 17 baseline tools exposed in Manual OCR editing mode (5 metadata + 3 area text + 9 workflow). */
 export const OCR_MODE_TOOL_NAMES = [
   'get_context',
   'get_description',
@@ -730,13 +803,28 @@ export const OCR_MODE_TOOL_NAMES = [
   'list_ocr_page_areas',
   'get_ocr_area_text',
   'set_ocr_area_text',
+  ...OCR_WORKFLOW_TOOL_NAMES,
 ] as const;
 
-export type CatalogueMode = 'fb2' | 'package' | 'ocr';
+export type CatalogueMode = CatalogueContext;
 
 export interface CreateCatalogueOptions {
   mode?: CatalogueMode;
+  activeGroups?: Iterable<DeferredToolGroup>;
+  onGroupActivated?: (group: DeferredToolGroup) => void;
 }
+
+const GROUP_TOOL_NAMES: Readonly<Record<DeferredToolGroup, readonly string[]>> = {
+  tables: TABLE_GROUP_TOOL_NAMES,
+  scripts: SCRIPT_GROUP_TOOL_NAMES,
+  font_training: OCR_FONT_TRAINING_TOOL_NAMES,
+};
+
+/**
+ * Tracks every registered tool handle per `McpServer` so `createCatalogue` can dynamically toggle
+ * deferred groups without tearing down the linked `InMemoryTransport` or altering tool modules.
+ */
+const serverTools = new WeakMap<McpServer, Map<string, RegisteredTool>>();
 
 /**
  * Builds a catalogue instance: server, client and transport pair, connected, bound to `deps`
@@ -747,39 +835,125 @@ export async function createCatalogue(
   options: CreateCatalogueOptions = {},
 ): Promise<Catalogue> {
   const mode: CatalogueMode = options.mode ?? 'fb2';
-  const restrictedMode = mode === 'package' || mode === 'ocr';
+  const allowedGroups = allowedGroupsForContext(mode);
+  const activeSet = new Set<DeferredToolGroup>();
+  if (options.activeGroups) {
+    for (const group of options.activeGroups) {
+      if (allowedGroups.includes(group)) activeSet.add(group);
+    }
+  }
+
   const server = new McpServer({ name: 'mfbe-ai-catalogue', version: String(CATALOGUE_VERSION) });
+  const handles = new Map<string, RegisteredTool>();
+  serverTools.set(server, handles);
   const context = new ToolContext(deps);
-  registerReadTools(server, context, restrictedMode);
-  registerSchemaTools(server, context);
-  if (!restrictedMode) {
-    registerScriptReadTools(server, context);
-    registerTableReadTools(server, context);
-    registerBackupReadTools(server, context);
-    registerSelectionTools(server, context);
+
+  let enableGroupHandle: RegisteredTool | null = null;
+  let listed: Tool[] = [];
+  let openAiTools: OpenAiTool[] = [];
+  let names: string[] = [];
+  let schemaOf = new Map<string, Record<string, unknown>>();
+  let client: Client | null = null;
+
+  const refreshListed = async (): Promise<void> => {
+    if (!client) return;
+    listed = (await client.listTools()).tools;
+    openAiTools = toOpenAiTools(listed);
+    names = listed.map((tool) => tool.name);
+    schemaOf = new Map(listed.map((tool) => [tool.name, stripSchema(tool.inputSchema)]));
+  };
+
+  const syncDeferredHandles = (): void => {
+    for (const group of allowedGroups) {
+      const enabled = activeSet.has(group);
+      for (const toolName of GROUP_TOOL_NAMES[group]) {
+        const handle = handles.get(toolName);
+        if (!handle) continue;
+        if (enabled) handle.enable();
+        else handle.disable();
+      }
+    }
+    if (enableGroupHandle) {
+      const remaining = inactiveGroupsForContext(mode, activeSet);
+      if (remaining.length === 0) {
+        enableGroupHandle.disable();
+      } else {
+        enableGroupHandle.enable();
+        enableGroupHandle.update({
+          description: buildEnableToolGroupDescription(mode, activeSet),
+          paramsSchema: z.object({
+            group: z.enum(remaining as [DeferredToolGroup, ...DeferredToolGroup[]]),
+          }),
+        });
+      }
+    }
+  };
+
+  const activateGroup = async (
+    group: DeferredToolGroup,
+  ): Promise<{ activated: boolean; unlockedTools: string[] }> => {
+    if (!allowedGroups.includes(group)) {
+      throw new ToolError(
+        'unavailable',
+        `Tool group "${group}" is not available in "${mode}" context.`,
+        { hint: allowedGroups.length > 0 ? `Allowed groups: ${allowedGroups.join(', ')}.` : 'No deferred groups exist in this context.' },
+      );
+    }
+    if (activeSet.has(group)) {
+      return { activated: false, unlockedTools: [] };
+    }
+    activeSet.add(group);
+    syncDeferredHandles();
+    await refreshListed();
+    options.onGroupActivated?.(group);
+    return { activated: true, unlockedTools: [...GROUP_TOOL_NAMES[group]] };
+  };
+
+  if (mode === 'batch') {
+    registerBatchTools(server, context);
+    registerHelpTools(server, context, mode);
+  } else {
+    const restrictedMode = mode === 'package' || mode === 'ocr';
+    registerReadTools(server, context, restrictedMode);
+    registerSchemaTools(server, context);
+    if (!restrictedMode) {
+      registerScriptReadTools(server, context);
+      registerTableReadTools(server, context);
+      registerBackupReadTools(server, context);
+      registerSelectionTools(server, context);
+    }
+    registerChangeTools(server, context, mode);
+    if (mode === 'ocr') {
+      registerOcrAreaTools(server, context);
+      registerOcrWorkflowTools(server, context);
+    }
+    if (!restrictedMode) {
+      registerTableChangeTools(server, context);
+      registerScriptTools(server, context);
+    }
+    registerHelpTools(server, context, mode);
+    if (mode === 'ocr') {
+      registerOcrFontTrainingTools(server, context);
+    }
+    enableGroupHandle = registerEnableToolGroupMetaTool(server, {
+      mode,
+      active: activeSet,
+      activate: activateGroup,
+    });
+    registerSchemaResources(server, context);
+    if (!restrictedMode) {
+      registerScriptResources(server, context);
+    }
+    registerPrompts(server, () => context.deps);
   }
-  registerChangeTools(server, context, mode);
-  if (mode === 'ocr') {
-    registerOcrAreaTools(server, context);
-  }
-  if (!restrictedMode) {
-    registerTableChangeTools(server, context);
-    registerScriptTools(server, context);
-  }
-  registerSchemaResources(server, context);
-  if (!restrictedMode) {
-    registerScriptResources(server, context);
-  }
-  registerPrompts(server, () => context.deps);
+
+  syncDeferredHandles();
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
-  const client = new Client({ name: 'mfbe-ai-assistant', version: String(CATALOGUE_VERSION) });
+  client = new Client({ name: 'mfbe-ai-assistant', version: String(CATALOGUE_VERSION) });
   await client.connect(clientTransport);
-  const listed = (await client.listTools()).tools;
-  const openAiTools = toOpenAiTools(listed);
-  const names = listed.map((tool) => tool.name);
-  const schemaOf = new Map(listed.map((tool) => [tool.name, stripSchema(tool.inputSchema)]));
+  await refreshListed();
 
   const call: Catalogue['call'] = async (name, args) => {
     let parsed: Record<string, unknown> = {};
@@ -863,17 +1037,22 @@ export async function createCatalogue(
     return { text, result: structured, isError: false };
   };
 
+  const connectedClient = client;
+
   return {
+    mode,
     server,
-    client,
+    client: connectedClient,
     listed: () => listed,
     tools: () => openAiTools,
+    activeGroups: () => [...activeSet],
+    activateGroup,
     call,
     rebind: (next) => {
       context.deps = next;
     },
     close: async () => {
-      await client.close();
+      await connectedClient.close();
       await server.close();
     },
   };
@@ -929,12 +1108,12 @@ export function defineTool<I extends z.ZodObject>(
   name: string,
   spec: ToolSpec<I>,
   handler: (args: z.infer<I>) => Promise<AnyObject> | AnyObject,
-): void {
+): RegisteredTool {
   if (!TOOL_NAME_RULE.test(name)) throw new Error(`catalogue: bad tool name "${name}"`);
   if (spec.description.length > MAX_DESCRIPTION_LENGTH) {
     throw new Error(`catalogue: the description of "${name}" is too long`);
   }
-  server.registerTool(
+  const registered = server.registerTool(
     name,
     {
       title: spec.title,
@@ -951,6 +1130,8 @@ export function defineTool<I extends z.ZodObject>(
       }
     }) as never,
   );
+  serverTools.get(server)?.set(name, registered);
+  return registered;
 }
 
 /** Any thrown value as an envelope: a `ToolError` as it is, the rest as `internal`. */

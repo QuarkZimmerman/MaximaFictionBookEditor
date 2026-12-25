@@ -292,11 +292,16 @@ export function isOcrEditorModule(id: string): boolean {
   return path.startsWith(ocrWorkspaceFolder) || path.startsWith(ocrViewsFolder);
 }
 
-// Feature 028 (D1): offline Help viewer (`help-viewer`) and per-language Help data (`help-data-*`)
-// are lazy chunks independent of `ai-assistant`, loaded only when opening Help or calling AI Help
-// tools (never at startup, and working offline even when AI is Disabled).
+// Feature 028 (D1): offline Help viewer (`help-viewer`), shared search engine (`help-search`), and
+// per-language Help data (`help-data-*`) are lazy chunks independent of `ai-assistant`, loaded
+// only when opening Help or calling AI Help tools (never at startup, and working offline even when
+// AI is Disabled). Giving `search.ts` its own group avoids rolldown emitting a facade chunk around
+// `ai-assistant`'s dynamic import (same rule as `epub-shared` above).
 const helpViewerFolder = fileURLToPath(
   new URL('./src/features/help/viewer/', import.meta.url),
+).replace(/\\/g, '/');
+const helpSearchFile = fileURLToPath(
+  new URL('./src/features/help/search.ts', import.meta.url),
 ).replace(/\\/g, '/');
 const helpCorpusDir = fileURLToPath(new URL('../help', import.meta.url));
 const VIRTUAL_HELP_PREFIX = 'virtual:mfbe-help/';
@@ -305,6 +310,11 @@ const RESOLVED_HELP_PREFIX = '\0virtual:mfbe-help/';
 /** True for a module of the lazy `help-viewer` chunk (exported for chunk boundary tests). */
 export function isHelpViewerModule(id: string): boolean {
   return id.split('?')[0].replace(/\\/g, '/').startsWith(helpViewerFolder);
+}
+
+/** True for the shared offline Help search engine (`help-search` chunk, shared by viewer and AI). */
+export function isHelpSearchModule(id: string): boolean {
+  return id.split('?')[0].replace(/\\/g, '/') === helpSearchFile;
 }
 
 /** True for the compiled lazy `help-data-<lang>` chunk of one language (exported for tests). */
@@ -513,6 +523,11 @@ export default defineConfig({
             {
               name: 'help-viewer',
               test: isHelpViewerModule,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'help-search',
+              test: isHelpSearchModule,
               includeDependenciesRecursively: false,
             },
             {

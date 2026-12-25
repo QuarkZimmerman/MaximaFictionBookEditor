@@ -38,6 +38,7 @@ import { CellBlockSelection } from '@/editor/table/selection';
 import { nodeToModel } from '@/editor/toModel';
 import type { SectionWindow } from '@/editor/virtualization';
 import type { Document } from '@/model/document';
+import type { CatalogueContext, DeferredToolGroup } from '@/model/store';
 import type { ChatRequest, ModelPoint, ViewId } from '@/rpc/types';
 import { documentStats, plainText } from '@/scripting/api-impl';
 
@@ -50,12 +51,11 @@ import {
 
 /**
  * This contract's version (ai-catalogue §2.1 `catalogueVersion`) - the one constant, which the
- * catalogue re-exports. 3 since feature 007 (User Story 9): `list_scripts` narrowed and paged,
- * `read_script`'s descriptions, legacy, origin and overrides, `propose_script`'s modify mode,
- * `list_script_backups` and `restore_script_backup`; 2 since feature 006: the table tools,
- * `cells`, the passage.
+ * catalogue re-exports. 4 since feature 028: 4 strictly isolated contexts (`fb2`, `package`,
+ * `ocr`, `batch`), universal chunked Help tools, `enable_tool_group` deferred group activation,
+ * Manual OCR workflow tools, deferred Font Training tools, and privacy-safe Batch Conversion tools.
  */
-export const CATALOGUE_VERSION = 3;
+export const CATALOGUE_VERSION = 4;
 
 /** The editor's name as the model reads it. */
 export const EDITOR_NAME = 'Maxima Fiction Book Editor';
@@ -230,8 +230,10 @@ export interface ContextRequest {
 export interface WorkingContext {
   catalogueVersion: typeof CATALOGUE_VERSION;
   editor: { name: typeof EDITOR_NAME; version: string };
-  /** Feature 022 / 025: 'package' for FBD ZIP package, 'ocr' for Manual OCR (omitted in FB2 mode). */
-  mode?: 'fb2' | 'package' | 'ocr';
+  /** Feature 022 / 025 / 028: active context mode ('fb2' | 'package' | 'ocr' | 'batch'). */
+  mode?: CatalogueContext;
+  /** Feature 028: currently active deferred tool groups (e.g. 'tables', 'scripts', 'font_training'). */
+  activeToolGroups?: DeferredToolGroup[];
   /** Feature 022: active payload filename in Package mode (e.g. "My Book.pdf"). */
   packageFileName?: string;
   /** Feature 022: 'fbd' while in Package mode. */
@@ -642,15 +644,80 @@ export function preExistingNote(count: number): string {
  * (the Source view) and `{{notWellFormedNote}}` (Source text mode) substituted. English, never
  * localised; the tests assert its marker lines, not the full text.
  */
+export interface BatchWorkingContextInput {
+  editorVersion: string;
+  uiLanguage: string;
+}
+
+/** Builds a lightweight document-free working context for the AI panel's Batch Conversion context. */
+export function buildBatchWorkingContext(input: BatchWorkingContextInput): WorkingContext {
+  return {
+    catalogueVersion: CATALOGUE_VERSION,
+    editor: { name: EDITOR_NAME, version: input.editorVersion },
+    mode: 'batch',
+    activeView: 'body',
+    uiLanguage: input.uiLanguage,
+    uiLanguageName: languageName(input.uiLanguage),
+    documentLanguage: '',
+    book: { title: '' },
+    counts: {
+      characters: 0,
+      words: 0,
+      paragraphs: 0,
+      sections: 0,
+      images: 0,
+      notes: 0,
+      binaries: 0,
+    },
+    modified: false,
+    selection: { kind: 'none', characters: 0, paragraphs: 0, hasInlineElements: false },
+    caret: null,
+    outline: [],
+    request: { kind: 'general', source: 'panel' },
+    preExistingErrors: 0,
+    scriptsAvailable: false,
+  };
+}
+
 export function systemPrompt(context: WorkingContext): string {
+  if (context.mode === 'batch') {
+    return (
+      `You are the AI assistant built into Maxima Fiction Book Editor ${context.editor.version}, working in\n` +
+      'Batch Conversion context. You help the user configure, validate, run, and diagnose bulk book\n' +
+      'conversions across folders. You have access only to the Batch Conversion tools\n' +
+      '(get_batch_config, update_batch_config, request_batch_folder_selection, propose_batch_run,\n' +
+      'get_batch_report) and built-in offline Help tools (search_help, read_help_topic). You have\n' +
+      'no access to FB2 editing, scripts, Manual OCR, or raw local filesystem paths.\n' +
+      '\n' +
+      `Language: the editor's interface language is ${context.uiLanguageName} (${context.uiLanguage}). Answer in that\n` +
+      "language, unless the user writes to you in another language — then answer in the user's language.\n" +
+      '\n' +
+      'Working context (Batch Conversion):\n' +
+      `${JSON.stringify(context, null, 2)}\n` +
+      '\n' +
+      `${DATA_BOUNDARY_LINE}\n` +
+      '\n' +
+      'Rules for Batch Conversion context:\n' +
+      '1. Inspect current settings with get_batch_config before changing options with\n' +
+      '   update_batch_config. Never invent filesystem paths; if source or destination folders are\n' +
+      '   not yet selected, call request_batch_folder_selection so the user chooses them via the\n' +
+      '   native folder picker.\n' +
+      '2. Before starting conversion, call propose_batch_run (which asks for explicit user approval\n' +
+      '   and then runs strictly non-interactively in the modal Batch Converter dialog).\n' +
+      '3. After a run completes or is cancelled, use get_batch_report to inspect grouped failure\n' +
+      '   and skip causes and suggest fixes.\n' +
+      '4. For "what is..." or "how to..." questions about any editor feature, call search_help\n' +
+      '   and read_help_topic rather than guessing.\n'
+    );
+  }
   if (context.mode === 'package') {
     const fileName = context.packageFileName || 'the attached book file';
     return (
       `You are the AI assistant built into Maxima Fiction Book Editor ${context.editor.version}, working in\n` +
       `FBD ZIP Package mode. You are editing the FictionBook 2.1 (.fbd) metadata description paired\n` +
       `with the non-FB2 book file "${fileName}". There is no book body to edit here; only\n` +
-      'description read, validation, schema, and edit tools are available (get_context,\n' +
-      'get_description, validate, get_schema, set_description).\n' +
+      'description read, validation, schema, edit, and offline Help tools are available (get_context,\n' +
+      'get_description, validate, get_schema, set_description, search_help, read_help_topic).\n' +
       '\n' +
       `Language: the editor's interface language is ${context.uiLanguageName} (${context.uiLanguage}). Answer in that\n` +
       "language, unless the user writes to you in another language — then answer in the user's language.\n" +
@@ -668,19 +735,24 @@ export function systemPrompt(context: WorkingContext): string {
       '   an "error" object.\n' +
       '2. Cover images are managed strictly by the Cover page and Binary objects controls in the UI;\n' +
       '   do not attempt to modify coverpage via set_description.\n' +
-      `3. ${preExistingNote(context.preExistingErrors)}\n`
+      '3. For editor "what is..." or "how to..." questions, use search_help and read_help_topic.\n' +
+      `4. ${preExistingNote(context.preExistingErrors)}\n`
     );
   }
   if (context.mode === 'ocr') {
-    const fileName = sanitizeSourceFileName(context.sourceFileName ?? '') || 'the PDF scan';
+    const fileName = sanitizeSourceFileName(context.sourceFileName ?? '') || 'the OCR project';
     return (
       `You are the AI assistant built into Maxima Fiction Book Editor ${context.editor.version}, working in\n` +
-      `Manual OCR mode on the PDF "${fileName}". You have access only to the book's FictionBook 2.1\n` +
-      'Description metadata (excluding coverpage) and recognized plain text of Text or Notes areas\n' +
-      'that you read via the OCR area tools. You have no visual access to scan images, no access to\n' +
-      'PDF bytes or bounding boxes, and no FB2 body or script tools. Only these 8 tools are\n' +
-      'available: get_context, get_description, validate, get_schema, set_description,\n' +
-      'list_ocr_page_areas, get_ocr_area_text, and set_ocr_area_text.\n' +
+      `Manual OCR mode on "${fileName}". You can inspect project/page/uncertain-word diagnostics,\n` +
+      'prepare pages (rotation, deskew, Scan Cleanup, cover/image/ignored roles), manage existing\n' +
+      'areas (type, order, language/font, section title, delete/clear, saved Area Templates), run\n' +
+      'local offline OCR actions, manage Project/Global OCR word lists and substitution rules,\n' +
+      'proofread recognized area text, edit Description metadata (excluding coverpage), check/propose\n' +
+      'FB2 assembly, and answer editor questions with search_help / read_help_topic. For custom book\n' +
+      'font training, activate the deferred tools first via enable_tool_group({ group: "font_training" }).\n' +
+      'You have no visual access to scan images, no access to PDF bytes or binary fonts, and you\n' +
+      'cannot draw, move, or resize area bounding-box rectangles visually. You have no FB2 body,\n' +
+      'script, or Batch Conversion tools here.\n' +
       '\n' +
       `Language: the editor's interface language is ${context.uiLanguageName} (${context.uiLanguage}). Answer in that\n` +
       "language, unless the user writes to you in another language — then answer in the user's language.\n" +
@@ -696,14 +768,16 @@ export function systemPrompt(context: WorkingContext): string {
       '1. To proofread or edit Text or Notes areas, call get_ocr_area_text first and apply your\n' +
       '   plain-text revision with set_ocr_area_text (preserving paragraph newlines; never insert\n' +
       '   FB2 XML tags into OCR area text). When referencedAreas is listed in Working context,\n' +
-      '   prioritize those areaIds; use list_ocr_page_areas when you need to inspect other areas on\n' +
-      '   a page. Pay attention to uncertainWords when fixing OCR errors.\n' +
-      '2. To inspect or edit book metadata, call get_description first and apply changes only with\n' +
-      '   set_description. Never say you changed text or metadata unless the corresponding tool\n' +
-      '   answered without an "error" object.\n' +
-      '3. Cover images are controlled strictly from the Page view and PDF Pages panel in Manual OCR\n' +
-      '   mode; do not attempt to modify coverpage via set_description.\n' +
-      `4. ${preExistingNote(context.preExistingErrors)}\n` +
+      '   prioritize those areaIds; use get_ocr_project_status, list_ocr_pages, list_ocr_page_areas,\n' +
+      '   and find_ocr_uncertain_words to locate work without dumping the whole book.\n' +
+      '2. Because you cannot view raw page images, never fabricate text for blank/unreadable lines\n' +
+      '   or attempt to draw/resize bounding boxes; tell the user when visual inspection is needed.\n' +
+      '3. Heavy, global, or destructive actions (multi-page OCR, Global accuracy rules, CPU Font\n' +
+      '   Training, deleting a referenced font, assembling FB2) require explicit user approval via\n' +
+      '   the in-chat confirmation card.\n' +
+      '4. Cover images are controlled via page role tools and the UI; do not modify coverpage via\n' +
+      '   set_description. For editor help questions, call search_help and read_help_topic.\n' +
+      `5. ${preExistingNote(context.preExistingErrors)}\n` +
       'When you are done, say in one or two sentences what you changed, or that you changed nothing.'
     );
   }
@@ -763,6 +837,10 @@ export function systemPrompt(context: WorkingContext): string {
     '   character U+00A0 itself, never &nbsp;).\n' +
     `7. ${preExistingNote(context.preExistingErrors)}\n` +
     sourceRules +
+    'Help and specialized tools: for "what is..." or "how to..." questions about Maxima Fiction Book\n' +
+    'Editor, use search_help and read_help_topic to consult the built-in offline Help guide. User-script\n' +
+    'tools (and table tools when the book currently has no tables) are deferred to keep context lean;\n' +
+    'call enable_tool_group({ group: "scripts" | "tables" }) whenever the user asks about scripts or tables.\n' +
     'When you are done, say in one or two sentences what you changed, or that you changed nothing.'
   );
 }

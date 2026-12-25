@@ -23,12 +23,14 @@ import { defaultSettings } from '../settings/fixtures';
 const startRequest = vi.fn();
 const cancelRequest = vi.fn();
 const activeRequest = vi.fn(() => null);
+const resolveActionProposal = vi.fn();
 const openSettingsDialog = vi.fn();
 
 vi.mock('@/ai/assistant', () => ({
   startRequest: (...args: unknown[]) => startRequest(...args),
   cancelRequest: (...args: unknown[]) => cancelRequest(...args),
   activeRequest: () => activeRequest(),
+  resolveActionProposal: (...args: unknown[]) => resolveActionProposal(...args),
 }));
 
 vi.mock('@/features/settings/index', async (importOriginal) => {

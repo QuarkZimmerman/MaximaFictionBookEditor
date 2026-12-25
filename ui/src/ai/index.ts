@@ -85,7 +85,13 @@ import { cmdKeys } from '@/features/editing/common';
 import { registerBeforeApply } from '@/features/settings/index';
 import { getScriptsFeature } from '@/scripting/catalog';
 import { testHooksRequested } from '@/scripting/testHooks';
-import { actions, emptyConversation, isRunLocked, type AppStore } from '@/model/store';
+import {
+  actions,
+  emptyConversation,
+  isRunLocked,
+  type AppStore,
+  type DeferredToolGroup,
+} from '@/model/store';
 import type { RpcClient } from '@/rpc/client';
 import type { Settings } from '@/rpc/types';
 import { registerContextMenuExtension } from '@/views/body/contextMenuExtensions';
@@ -168,7 +174,11 @@ export class AiFeature {
     if (options.testHooks || testHooksRequested()) this.installHooks();
     this.unsubscribe = store.subscribe((state, previous) => {
       if (state.settings !== previous.settings) void this.onSettings(state.settings);
-      if (state.editorMode !== previous.editorMode && state.ai.on) {
+      if (
+        (state.editorMode !== previous.editorMode ||
+          state.ai.panelContext !== previous.ai.panelContext) &&
+        state.ai.on
+      ) {
         this.module?.syncCatalogueMode?.(this.store);
       }
       if (state.docId !== previous.docId && state.ai.on) {
@@ -261,10 +271,25 @@ export class AiFeature {
     );
   }
 
-  /** The panel's Send predicate without the target part (data-model §3.1 `canSend`; the target is US1/US3's). */
+  /** The panel's Send predicate without the target part (data-model §3.1 `canSend`; Batch context needs no open document). */
   canSend(ctx: Pick<CommandContext, 'store'>): boolean {
     const state = ctx.store.getState();
-    return this.enabled() && state.ai.on && state.document !== null && !isRunLocked(state);
+    const needsDocument = state.ai.panelContext !== 'batch';
+    return (
+      this.enabled() &&
+      state.ai.on &&
+      (!needsDocument || state.document !== null) &&
+      !isRunLocked(state)
+    );
+  }
+
+  /**
+   * Activates a deferred specialized MCP tool group (e.g. `font_training` when Font Training opens)
+   * when the assistant is already live; strictly a no-op while off or disabled (never loads chunk).
+   */
+  async activateToolGroup(group: DeferredToolGroup): Promise<boolean> {
+    if (!this.store.getState().ai.on || !this.module?.activateToolGroup) return false;
+    return this.module.activateToolGroup(this.store, group);
   }
 
   /** Notifies on every status change (the settings page re-renders its "core too old" line). */
@@ -384,6 +409,10 @@ export class AiFeature {
       request: null,
       catalogue: null,
       conversation: emptyConversation(),
+      batchConversation: emptyConversation(),
+      panelContext: 'workspace',
+      activeToolGroups: [],
+      pendingProposal: null,
       panelFocus: false,
     });
   }

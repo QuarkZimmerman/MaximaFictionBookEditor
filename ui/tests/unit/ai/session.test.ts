@@ -10,7 +10,7 @@
  * book - across requests in a row and across the script runs nested in a request.
  */
 
-import { startAssistant, startRequest, stopAssistant } from '@/ai/assistant';
+import { activateToolGroup, startAssistant, startRequest, stopAssistant } from '@/ai/assistant';
 import { ChangeRejection } from '@/ai/hook';
 import { startRequestSession, type RequestSession } from '@/ai/session';
 import { createCommandRegistry } from '@/app/commands';
@@ -797,6 +797,7 @@ async function requestHarness(answers: AiOutcome[]) {
     folders: {},
   });
   startAssistant(ctx.store);
+  await activateToolGroup(ctx.store, 'scripts');
   const request = (instruction: string) =>
     startRequest(ctx, { origin: 'panel', instruction, selection: null });
   return { ctx, rpc, request };
