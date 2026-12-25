@@ -1,0 +1,726 @@
+{
+  "schemaVersion": 1,
+  "maxChunkBytes": 4096,
+  "languages": ["en", "ru", "uk"],
+  "categories": [
+    {
+      "id": "getting-started",
+      "order": 1,
+      "titles": {
+        "en": "Getting Started",
+        "ru": "Начало работы",
+        "uk": "Початок роботи"
+      },
+      "descriptions": {
+        "en": "Workspace modes, views, navigation, FBD packages, and Maxima Library.",
+        "ru": "Режимы работы, виды, навигация, пакеты FBD и Maxima Library.",
+        "uk": "Режими роботи, подання, навігація, пакети FBD і Maxima Library."
+      }
+    },
+    {
+      "id": "fb2-editing",
+      "order": 2,
+      "titles": {
+        "en": "FB2 Editing",
+        "ru": "Редактирование FB2",
+        "uk": "Редагування FB2"
+      },
+      "descriptions": {
+        "en": "Body text, sections, blocks, styles, links, images, search, and XML Source.",
+        "ru": "Текст книги, разделы, блоки, стили, ссылки, изображения, поиск и исходный XML.",
+        "uk": "Текст книги, розділи, блоки, стилі, посилання, зображення, пошук і вихідний XML."
+      }
+    },
+    {
+      "id": "description-metadata",
+      "order": 3,
+      "titles": {
+        "en": "Description & Styles",
+        "ru": "Описание и стили",
+        "uk": "Опис і стилі"
+      },
+      "descriptions": {
+        "en": "Book metadata, cover pages, stylesheets, named styles, and reader preview.",
+        "ru": "Метаданные книги, обложка, таблицы стилей, именованные стили и предпросмотр.",
+        "uk": "Метадані книги, обкладинка, таблиці стилів, іменовані стилі та попередній перегляд."
+      }
+    },
+    {
+      "id": "tables-and-spelling",
+      "order": 4,
+      "titles": {
+        "en": "Tables & Proofing",
+        "ru": "Таблицы и проверка",
+        "uk": "Таблиці та перевірка"
+      },
+      "descriptions": {
+        "en": "FB2 table structure editing, repair, spell checking, and word frequency lists.",
+        "ru": "Структура и исправление таблиц FB2, проверка орфографии и список слов.",
+        "uk": "Структура та виправлення таблиць FB2, перевірка орфографії та список слів."
+      }
+    },
+    {
+      "id": "import-export",
+      "order": 5,
+      "titles": {
+        "en": "Import & Export",
+        "ru": "Импорт и экспорт",
+        "uk": "Імпорт і експорт"
+      },
+      "descriptions": {
+        "en": "Converting books to and from EPUB, MOBI, PDF, Markdown, TXT, and DOCX.",
+        "ru": "Преобразование книг в и из EPUB, MOBI, PDF, Markdown, TXT и DOCX.",
+        "uk": "Перетворення книг у та з EPUB, MOBI, PDF, Markdown, TXT і DOCX."
+      }
+    },
+    {
+      "id": "scripts",
+      "order": 6,
+      "titles": {
+        "en": "User Scripts",
+        "ru": "Скрипты",
+        "uk": "Скрипти"
+      },
+      "descriptions": {
+        "en": "Running bundled and custom JavaScript automation scripts and managing backups.",
+        "ru": "Запуск встроенных и пользовательских скриптов JavaScript и резервных копий.",
+        "uk": "Запуск вбудованих і користувацьких скриптів JavaScript та резервних копій."
+      }
+    },
+    {
+      "id": "manual-ocr",
+      "order": 7,
+      "titles": {
+        "en": "Manual OCR Editor",
+        "ru": "Ручной редактор OCR",
+        "uk": "Ручний редактор OCR"
+      },
+      "descriptions": {
+        "en": "Page preparation, Scan Cleanup, areas, templates, recognition, and FB2 assembly.",
+        "ru": "Подготовка страниц, очистка сканов, области, шаблоны, распознавание и сборка FB2.",
+        "uk": "Підготовка сторінок, очищення сканів, області, шаблони, розпізнавання та збирання FB2."
+      }
+    },
+    {
+      "id": "ocr-training",
+      "order": 8,
+      "titles": {
+        "en": "OCR Training & Accuracy",
+        "ru": "Обучение OCR и точность",
+        "uk": "Навчання OCR і точність"
+      },
+      "descriptions": {
+        "en": "Custom book font training, trained font management, and word/substitution rules.",
+        "ru": "Обучение шрифтов книги, управление шрифтами, словари и правила автозамены OCR.",
+        "uk": "Навчання шрифтів книги, керування шрифтами, словники та правила автозаміни OCR."
+      }
+    },
+    {
+      "id": "batch-converter",
+      "order": 9,
+      "titles": {
+        "en": "Batch Converter",
+        "ru": "Пакетный конвертер",
+        "uk": "Пакетний конвертер"
+      },
+      "descriptions": {
+        "en": "Bulk folder conversion, naming patterns, PDF OCR options, and AI assistance.",
+        "ru": "Массовое преобразование папок, шаблоны имён, OCR для PDF и помощь ИИ.",
+        "uk": "Масове перетворення папок, шаблони назв, OCR для PDF і допомога ШІ."
+      }
+    },
+    {
+      "id": "ai-and-settings",
+      "order": 10,
+      "titles": {
+        "en": "AI Assistant & Settings",
+        "ru": "ИИ-ассистент и настройки",
+        "uk": "ШІ-асистент і налаштування"
+      },
+      "descriptions": {
+        "en": "AI assistant setup, context-scoped tools, confirmation cards, and preferences.",
+        "ru": "Настройка ИИ-ассистента, контекстные инструменты, подтверждения и параметры.",
+        "uk": "Налаштування ШІ-асистента, контекстні інструменти, підтвердження і параметри."
+      }
+    }
+  ],
+  "topics": [
+    {
+      "id": "overview-and-modes",
+      "category": "getting-started",
+      "order": 1,
+      "contexts": ["global", "fb2", "package", "ocr"],
+      "related": ["views-and-navigation", "fbd-package-mode", "manual-ocr-overview", "settings-general"],
+      "coversCommands": [
+        "file.new",
+        "file.open",
+        "file.save",
+        "file.saveAs",
+        "file.validate",
+        "help.open",
+        "help.checkVersion",
+        "help.about"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "views-and-navigation",
+      "category": "getting-started",
+      "order": 2,
+      "contexts": ["global", "fb2", "package", "ocr"],
+      "related": ["overview-and-modes", "source-xml-editing", "book-styles-and-preview", "settings-hotkeys"],
+      "coversCommands": [
+        "view.toolbarCommands",
+        "view.toolbarScripts",
+        "view.linksBar",
+        "view.tableBar",
+        "view.statusBar",
+        "view.tree",
+        "view.page",
+        "view.description",
+        "view.body",
+        "view.source",
+        "view.styles",
+        "view.preview",
+        "view.showIds",
+        "view.showBookStyles",
+        "view.fastMode"
+      ],
+      "coversSettings": ["settings.view"]
+    },
+    {
+      "id": "fbd-package-mode",
+      "category": "getting-started",
+      "order": 3,
+      "contexts": ["package", "global"],
+      "related": ["overview-and-modes", "description-metadata-editor", "ai-assistant-overview"],
+      "coversCommands": ["file.newPackage", "file.exportFbd"],
+      "coversSettings": ["settings.package"]
+    },
+    {
+      "id": "maxima-library-integration",
+      "category": "getting-started",
+      "order": 4,
+      "contexts": ["global", "settings"],
+      "related": ["overview-and-modes", "settings-general", "description-metadata-editor"],
+      "coversCommands": [],
+      "coversSettings": ["settings.maximaLibrary"]
+    },
+    {
+      "id": "body-editing-basics",
+      "category": "fb2-editing",
+      "order": 1,
+      "contexts": ["fb2"],
+      "related": ["fb2-blocks-and-structure", "find-and-replace", "styles-and-links"],
+      "coversCommands": [
+        "edit.undo",
+        "edit.redo",
+        "edit.pastePlain",
+        "edit.clone",
+        "edit.split",
+        "edit.merge",
+        "edit.removeOuter"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "fb2-blocks-and-structure",
+      "category": "fb2-editing",
+      "order": 2,
+      "contexts": ["fb2"],
+      "related": ["body-editing-basics", "images-and-binaries", "styles-and-links"],
+      "coversCommands": [
+        "insert.body",
+        "insert.title",
+        "insert.epigraph",
+        "insert.annotation",
+        "insert.textAuthor",
+        "insert.poem",
+        "insert.cite"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "styles-and-links",
+      "category": "fb2-editing",
+      "order": 3,
+      "contexts": ["fb2"],
+      "related": ["body-editing-basics", "book-styles-and-preview", "fb2-blocks-and-structure"],
+      "coversCommands": [
+        "style.normal",
+        "style.textAuthor",
+        "style.subtitle",
+        "style.link",
+        "style.footnote",
+        "style.removeLink",
+        "edit.gotoFootnote"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "images-and-binaries",
+      "category": "fb2-editing",
+      "order": 4,
+      "contexts": ["fb2"],
+      "related": ["fb2-blocks-and-structure", "description-metadata-editor", "export-epub-mobi"],
+      "coversCommands": [
+        "insert.image",
+        "insert.inlineImage",
+        "insert.sectionImage",
+        "insert.binary"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "find-and-replace",
+      "category": "fb2-editing",
+      "order": 5,
+      "contexts": ["fb2"],
+      "related": ["body-editing-basics", "source-xml-editing", "words-list-tool"],
+      "coversCommands": ["edit.find", "edit.findNext", "edit.replace"],
+      "coversSettings": []
+    },
+    {
+      "id": "source-xml-editing",
+      "category": "fb2-editing",
+      "order": 6,
+      "contexts": ["fb2", "package"],
+      "related": ["views-and-navigation", "find-and-replace", "overview-and-modes"],
+      "coversCommands": ["edit.gotoMatchTag", "edit.gotoWrongTag"],
+      "coversSettings": []
+    },
+    {
+      "id": "description-metadata-editor",
+      "category": "description-metadata",
+      "order": 1,
+      "contexts": ["fb2", "package", "ocr"],
+      "related": ["fbd-package-mode", "images-and-binaries", "manual-ocr-generate-fb2"],
+      "coversCommands": ["file.importDescription"],
+      "coversSettings": []
+    },
+    {
+      "id": "book-styles-and-preview",
+      "category": "description-metadata",
+      "order": 2,
+      "contexts": ["fb2"],
+      "related": ["views-and-navigation", "styles-and-links", "export-epub-mobi"],
+      "coversCommands": ["style.namedNone", "style.removeNamed"],
+      "coversSettings": []
+    },
+    {
+      "id": "tables-creating-and-editing",
+      "category": "tables-and-spelling",
+      "order": 1,
+      "contexts": ["fb2"],
+      "related": ["tables-merge-headers-repair", "tables-reorder-and-paragraphs", "ai-context-and-tool-groups"],
+      "coversCommands": [
+        "insert.table",
+        "table.insertRowAbove",
+        "table.insertRowBelow",
+        "table.deleteRow",
+        "table.insertColumnLeft",
+        "table.insertColumnRight",
+        "table.deleteColumn",
+        "table.select",
+        "table.delete"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "tables-merge-headers-repair",
+      "category": "tables-and-spelling",
+      "order": 2,
+      "contexts": ["fb2"],
+      "related": ["tables-creating-and-editing", "tables-reorder-and-paragraphs"],
+      "coversCommands": [
+        "table.mergeCells",
+        "table.splitCell",
+        "table.toggleHeaderCell",
+        "table.makeHeaderCells",
+        "table.makeNormalCells",
+        "table.toggleHeaderRow",
+        "table.toggleHeaderColumn",
+        "table.repair"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "tables-reorder-and-paragraphs",
+      "category": "tables-and-spelling",
+      "order": 3,
+      "contexts": ["fb2"],
+      "related": ["tables-creating-and-editing", "tables-merge-headers-repair"],
+      "coversCommands": [
+        "table.moveRowUp",
+        "table.moveRowDown",
+        "table.moveColumnLeft",
+        "table.moveColumnRight",
+        "table.duplicateRow",
+        "table.duplicateColumn",
+        "table.paragraphBefore",
+        "table.paragraphAfter"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "spellcheck",
+      "category": "tables-and-spelling",
+      "order": 4,
+      "contexts": ["fb2"],
+      "related": ["words-list-tool", "find-and-replace"],
+      "coversCommands": ["tools.spellcheck"],
+      "coversSettings": []
+    },
+    {
+      "id": "words-list-tool",
+      "category": "tables-and-spelling",
+      "order": 5,
+      "contexts": ["fb2", "settings"],
+      "related": ["spellcheck", "find-and-replace"],
+      "coversCommands": ["tools.words"],
+      "coversSettings": ["settings.words"]
+    },
+    {
+      "id": "import-formats",
+      "category": "import-export",
+      "order": 1,
+      "contexts": ["fb2", "global", "settings"],
+      "related": ["import-pdf-and-ocr-choice", "export-overview", "batch-converter-overview"],
+      "coversCommands": [
+        "file.importEpub",
+        "file.importMobi",
+        "file.importMarkdown",
+        "file.importTxt",
+        "file.importDocx"
+      ],
+      "coversSettings": ["settings.imports"]
+    },
+    {
+      "id": "import-pdf-and-ocr-choice",
+      "category": "import-export",
+      "order": 2,
+      "contexts": ["fb2", "ocr", "settings"],
+      "related": ["import-formats", "manual-ocr-overview", "batch-converter-options"],
+      "coversCommands": ["file.importPdf", "file.importPdfManualOcr"],
+      "coversSettings": ["settings.ocr"]
+    },
+    {
+      "id": "export-overview",
+      "category": "import-export",
+      "order": 3,
+      "contexts": ["fb2", "settings"],
+      "related": ["export-epub-mobi", "export-pdf", "export-markdown-txt-docx", "batch-converter-overview"],
+      "coversCommands": [],
+      "coversSettings": ["settings.exports"]
+    },
+    {
+      "id": "export-epub-mobi",
+      "category": "import-export",
+      "order": 4,
+      "contexts": ["fb2", "settings"],
+      "related": ["export-overview", "images-and-binaries", "book-styles-and-preview"],
+      "coversCommands": ["file.exportEpub", "file.exportMobi"],
+      "coversSettings": ["settings.exports.epub", "settings.exports.mobi"]
+    },
+    {
+      "id": "export-pdf",
+      "category": "import-export",
+      "order": 5,
+      "contexts": ["fb2", "settings"],
+      "related": ["export-overview", "book-styles-and-preview"],
+      "coversCommands": ["file.exportPdf"],
+      "coversSettings": ["settings.exports.pdf"]
+    },
+    {
+      "id": "export-markdown-txt-docx",
+      "category": "import-export",
+      "order": 6,
+      "contexts": ["fb2", "settings"],
+      "related": ["export-overview", "import-formats"],
+      "coversCommands": [
+        "file.exportMarkdown",
+        "file.exportMarkdownZip",
+        "file.exportTxt",
+        "file.exportDocx"
+      ],
+      "coversSettings": [
+        "settings.exports.markdown",
+        "settings.exports.txt",
+        "settings.exports.docx"
+      ]
+    },
+    {
+      "id": "scripts-running",
+      "category": "scripts",
+      "order": 1,
+      "contexts": ["fb2"],
+      "related": ["scripts-writing-and-backups", "ai-context-and-tool-groups"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "scripts-writing-and-backups",
+      "category": "scripts",
+      "order": 2,
+      "contexts": ["fb2"],
+      "related": ["scripts-running", "ai-assistant-overview"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-overview",
+      "category": "manual-ocr",
+      "order": 1,
+      "contexts": ["ocr", "global"],
+      "related": [
+        "import-pdf-and-ocr-choice",
+        "manual-ocr-pages-and-roles",
+        "manual-ocr-areas-and-tools",
+        "manual-ocr-ai-workflow"
+      ],
+      "coversCommands": ["file.newOcrProject", "file.openOcrProject", "ocr.projectLanguages"],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-pages-and-roles",
+      "category": "manual-ocr",
+      "order": 2,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-overview", "manual-ocr-page-transforms", "manual-ocr-generate-fb2"],
+      "coversCommands": [
+        "ocr.addPages",
+        "ocr.insertPagesBefore",
+        "ocr.insertPagesAfter",
+        "ocr.insertPageClipboard",
+        "ocr.replacePageImage",
+        "ocr.extractPagePng",
+        "ocr.copyPageImage",
+        "ocr.deletePages",
+        "ocr.toggleIgnorePage",
+        "ocr.markPageAsImage",
+        "ocr.toggleCover"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-page-transforms",
+      "category": "manual-ocr",
+      "order": 3,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-scan-cleanup", "manual-ocr-pages-and-roles"],
+      "coversCommands": [
+        "ocr.rotateCw",
+        "ocr.rotateCcw",
+        "ocr.rotate180",
+        "ocr.autoRotate",
+        "ocr.autoDeskew",
+        "ocr.splitPage",
+        "ocr.resetPageTransforms"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-scan-cleanup",
+      "category": "manual-ocr",
+      "order": 4,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-page-transforms", "ocr-font-training-workflow", "manual-ocr-recognition"],
+      "coversCommands": ["ocr.scanCleanup"],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-areas-and-tools",
+      "category": "manual-ocr",
+      "order": 5,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-templates", "manual-ocr-recognition", "manual-ocr-overview"],
+      "coversCommands": [
+        "ocr.toolSelect",
+        "ocr.toolDrawText",
+        "ocr.toolDrawNotes",
+        "ocr.toolDrawImage",
+        "ocr.toolDrawIgnored",
+        "ocr.toolCutVertical",
+        "ocr.toolCutHorizontal",
+        "ocr.clearAreas"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-templates",
+      "category": "manual-ocr",
+      "order": 6,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-areas-and-tools", "manual-ocr-recognition"],
+      "coversCommands": ["ocr.saveTemplate", "ocr.manageTemplates"],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-recognition",
+      "category": "manual-ocr",
+      "order": 7,
+      "contexts": ["ocr"],
+      "related": [
+        "manual-ocr-areas-and-tools",
+        "ocr-accuracy-rules",
+        "manual-ocr-generate-fb2",
+        "manual-ocr-ai-workflow"
+      ],
+      "coversCommands": [
+        "ocr.analyzeLayout",
+        "ocr.recognizeArea",
+        "ocr.reRecognizeArea",
+        "ocr.extractEmbeddedText",
+        "ocr.recognizeScope",
+        "ocr.nextUncertainWord",
+        "ocr.toggleVerificationPane"
+      ],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-generate-fb2",
+      "category": "manual-ocr",
+      "order": 8,
+      "contexts": ["ocr"],
+      "related": ["manual-ocr-recognition", "manual-ocr-pages-and-roles", "description-metadata-editor"],
+      "coversCommands": ["ocr.generateFb2"],
+      "coversSettings": []
+    },
+    {
+      "id": "ocr-font-training-workflow",
+      "category": "ocr-training",
+      "order": 1,
+      "contexts": ["font_training", "ocr"],
+      "related": ["ocr-trained-fonts-management", "ocr-training-troubleshooting", "manual-ocr-scan-cleanup"],
+      "coversCommands": ["ocr.trainFont"],
+      "coversSettings": []
+    },
+    {
+      "id": "ocr-trained-fonts-management",
+      "category": "ocr-training",
+      "order": 2,
+      "contexts": ["font_training", "ocr"],
+      "related": ["ocr-font-training-workflow", "manual-ocr-recognition"],
+      "coversCommands": ["ocr.manageTrainedFonts"],
+      "coversSettings": []
+    },
+    {
+      "id": "ocr-training-troubleshooting",
+      "category": "ocr-training",
+      "order": 3,
+      "contexts": ["font_training", "ocr"],
+      "related": ["ocr-font-training-workflow", "manual-ocr-recognition", "manual-ocr-ai-workflow"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "ocr-accuracy-rules",
+      "category": "ocr-training",
+      "order": 4,
+      "contexts": ["ocr", "font_training"],
+      "related": ["manual-ocr-recognition", "ocr-font-training-workflow", "manual-ocr-ai-workflow"],
+      "coversCommands": ["ocr.projectAccuracy", "ocr.globalAccuracy", "ocr.applySubstitutions"],
+      "coversSettings": []
+    },
+    {
+      "id": "batch-converter-overview",
+      "category": "batch-converter",
+      "order": 1,
+      "contexts": ["batch", "global"],
+      "related": ["batch-converter-options", "batch-converter-ai-assistant", "export-overview"],
+      "coversCommands": ["tools.batchConverter"],
+      "coversSettings": []
+    },
+    {
+      "id": "batch-converter-options",
+      "category": "batch-converter",
+      "order": 2,
+      "contexts": ["batch"],
+      "related": ["batch-converter-overview", "batch-converter-ai-assistant", "import-pdf-and-ocr-choice"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "batch-converter-ai-assistant",
+      "category": "batch-converter",
+      "order": 3,
+      "contexts": ["batch", "global"],
+      "related": ["batch-converter-overview", "batch-converter-options", "ai-context-and-tool-groups"],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "ai-assistant-overview",
+      "category": "ai-and-settings",
+      "order": 1,
+      "contexts": ["global", "fb2", "package", "ocr", "batch", "settings"],
+      "related": ["ai-context-and-tool-groups", "manual-ocr-ai-workflow", "batch-converter-ai-assistant"],
+      "coversCommands": ["ai.toggle"],
+      "coversSettings": ["settings.ai"]
+    },
+    {
+      "id": "ai-context-and-tool-groups",
+      "category": "ai-and-settings",
+      "order": 2,
+      "contexts": ["global", "fb2", "package", "ocr", "font_training", "batch"],
+      "related": [
+        "ai-assistant-overview",
+        "manual-ocr-ai-workflow",
+        "batch-converter-ai-assistant",
+        "scripts-running"
+      ],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "manual-ocr-ai-workflow",
+      "category": "ai-and-settings",
+      "order": 3,
+      "contexts": ["ocr", "font_training"],
+      "related": [
+        "ai-context-and-tool-groups",
+        "manual-ocr-recognition",
+        "ocr-font-training-workflow",
+        "ocr-accuracy-rules"
+      ],
+      "coversCommands": [],
+      "coversSettings": []
+    },
+    {
+      "id": "settings-general",
+      "category": "ai-and-settings",
+      "order": 4,
+      "contexts": ["settings", "global"],
+      "related": ["settings-hotkeys", "views-and-navigation", "maxima-library-integration"],
+      "coversCommands": ["tools.settings"],
+      "coversSettings": ["settings.other"]
+    },
+    {
+      "id": "settings-hotkeys",
+      "category": "ai-and-settings",
+      "order": 5,
+      "contexts": ["settings", "global"],
+      "related": ["settings-general", "views-and-navigation"],
+      "coversCommands": [],
+      "coversSettings": ["settings.hotkeys"]
+    }
+  ],
+  "coverageAllowlist": [
+    {
+      "commandId": "edit.cut",
+      "reason": "Standard OS clipboard cut command"
+    },
+    {
+      "commandId": "edit.copy",
+      "reason": "Standard OS clipboard copy command"
+    },
+    {
+      "commandId": "edit.paste",
+      "reason": "Standard OS clipboard paste command"
+    },
+    {
+      "commandId": "file.exit",
+      "reason": "Standard application exit command"
+    }
+  ]
+}

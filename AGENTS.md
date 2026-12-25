@@ -37,6 +37,8 @@ editor no longer needs to match the original (requester decision, constitution 3
 | `ui/src/features/docx/` | DOCX export, import & reversible round-trip (feature 023) | lazy chunks `docx-export` (`export/`), `docx-import` (`import/`), and `docx-shared` (`shared/`) isolated from startup and `epub`/`mobi`/`pdf` chunks (`tests/unit/docx/chunk.test.ts`); static commands, options dialog, `docxSettingsSchema.ts`, and `DocxPage.tsx` stay in the main bundle |
 | `ui/src/features/package/` + `ui/src/views/package/` | FBD ZIP Package editing mode (feature 022) | central `packageModePolicy` allow-list gate, `packageSessionModel`, `packageCoverSync` (Hybrid single `cover.<ext>` enforcement), `PackageFilesSidebar`, `PackageActiveFileBar`, `NewSplitButton`, and `packageCommands` lifecycle bridge |
 | `ui/src/features/ocr/` + `ui/src/views/ocr/` | Interactive Manual OCR Editor mode (feature 025) | lazy `ocr-editor` chunk (`features/ocr/workspace/` + `views/ocr/`, `tests/unit/ocr/chunk.test.ts`); static seams `ocrModePolicy`, `ocrSessionModel`, `ocrPreviewUrls`, `index.ts`, and `views/description/OcrCoverPreview.tsx`; `OcrModeChoiceDialog.tsx` lives inside `pdf-import` to prevent cross-chunk static imports |
+| `ui/src/features/help/` | offline localized Help viewer, search engine & version check (feature 028) | lazy chunks `help-viewer` (`viewer/`), `help-search` (`search.ts`), and `help-data-{en,ru,uk}` (`virtual:mfbe-help/*` compiled from `help/`) completely independent of `ai-assistant`; static entry (`index.ts`, `versionCheck.ts`) stays in the main bundle (`tests/unit/help/chunk.test.ts`) |
+| `help/` | bundled trilingual (`en`, `ru`, `uk`) Help knowledge base (feature 028) | `manifest.json` + compact `<= 4096`-byte Markdown topics parsed by `tools/help/parser.mjs` and verified by `node tools/help-check.mjs` (CI hard gate) |
 | `ui/src/ai/` | the AI assistant (feature 005) | chunk rule: `index.ts`, `address.ts`, `testHooks.ts`, `agreements.ts` are static (main bundle); **everything else** in the folder, plus the MCP SDK and zod, is the lazy `ai-assistant` chunk (`ui/vite.config.ts` folder rule, `tests/unit/ai/chunk.test.ts`) - never import a chunk module statically from outside the folder; the settings page `ui/src/dialogs/settings/AiPage.tsx` stays outside |
 | `ui/src/editor/table/` | the table engine (feature 006) | the grid (`grid.ts`), the block of cells, the plans - pure functions of a table - and their commit (`commitTableEdit`: one transaction that replaces only the changed rows, one undo step); imports from `ui/src/model/` and `ui/src/editor/` only, so the Body view, the description fields, the paste router and the assistant share the plans; `testing/fuzz.ts` is reached by the test hooks through a dynamic import only - never import it statically |
 | `ui/src/features/tables/` | the table commands (feature 006) | the command table, the edit target of the Body view and the description fields, the Table dialog, the context-menu section, the irregular-table marks and their popover, the link-target question, the Source view's *Add → Table*, the test hooks |
@@ -93,6 +95,7 @@ python3 tools/path-conversion-check.py && python3 tools/path-portability-check.p
 python3 tools/fb2-schema-elements.py --check                                  # Source-view completion table current with resources/schema
 node tools/i18n-check.mjs --languages en,ru,uk --strict-identical --accelerators   # catalogue parity (CI runs it this strict)
 node tools/i18n-literals.mjs                                                  # no user-visible literal outside the catalogues
+node tools/help-check.mjs                                                     # built-in Help corpus schema, en/ru/uk parity, <= 4096 B chunks, 100% menu & Settings coverage (CI hard gate)
 python3 tools/licence-check.py --check                                        # THIRD-PARTY-NOTICES.md current; also rejects prose that pairs the X11-family three-letter licence name with "licence" (README, AGENTS, docs/**, packaging/**, i18n)
 python3 tools/version-check.py --self-test && python3 tools/version-check.py --check   # the version files agree with the label of CMakeLists.txt (CI's lint job runs both); --tag <tag> prints a release tag's forms, --tag "" the untagged ones
 python3 tools/resources-import/draw_table_icons.py --check                    # the 25 table icon pairs equal the drawing - by hand, CI does not run it
@@ -174,6 +177,11 @@ Run the core headless for manual/MCP testing:
   tag - never from a release published for that purpose.
 - No scope beyond the specifications without the requester's approval (a request in a feature
   description is that approval); the original editor is a reference, not a target to match.
+- Built-in Help maintenance (feature 028, FR-013 — hard rule): every change that adds, removes,
+  renames, or alters a user-visible command, menu item, dialog, Settings section/subtab, OCR
+  workflow, Batch Converter option, or AI capability MUST update `help/manifest.json` and the
+  corresponding topic files in all three languages (`help/en/`, `help/ru/`, `help/uk/`, each
+  compiled chunk `<= 4096` UTF-8 bytes) in the same change and pass `node tools/help-check.mjs`.
 - Batch Converter non-interactive invariant (features 019, 020): *Tools -> Batch Converter...* MUST
   NEVER ask interactive questions or display pop-up dialogs/prompts during a run for any condition
   (including passwords, copy-restricted PDFs, OCR language detection, disabled/missing OCR packs,

@@ -293,6 +293,8 @@
     {
       "menu": "help",
       "items": [
+        "help.open",
+        "---",
         "help.checkVersion",
         "help.about"
       ]
@@ -323,6 +325,7 @@
     "{\"commandId\":\"file.save\",\"keys\":\"F2\"}",
     "{\"commandId\":\"file.saveAs\",\"keys\":\"Shift+F2\"}",
     "{\"commandId\":\"file.validate\",\"keys\":\"F8\"}",
+    "{\"commandId\":\"help.open\",\"keys\":\"F1\"}",
     "{\"commandId\":\"insert.annotation\",\"keys\":\"Mod+J\"}",
     "{\"commandId\":\"insert.body\",\"keys\":\"Alt+Shift+B\"}",
     "{\"commandId\":\"insert.cite\",\"keys\":\"Alt+C\"}",

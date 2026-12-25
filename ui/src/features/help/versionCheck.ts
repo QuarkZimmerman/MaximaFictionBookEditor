@@ -268,7 +268,17 @@ export async function runScheduledCheck(
 }
 
 export function registerHelpFeature(ctx: FeatureContext): void {
-  const command: Command = {
+  const openHelp: Command = {
+    id: 'help.open',
+    group: 'help',
+    ...cmdKeys('help.open', 'menu.help.open'),
+    duringScriptRun: 'allowed',
+    async run(commandCtx) {
+      const { openHelpDialog } = await import('./viewer/openHelpDialog');
+      await openHelpDialog(commandCtx);
+    },
+  };
+  const checkVersion: Command = {
     id: 'help.checkVersion',
     group: 'help',
     ...cmdKeys('help.checkVersion', 'menu.help.checkVersion'),
@@ -279,5 +289,6 @@ export function registerHelpFeature(ctx: FeatureContext): void {
     duringScriptRun: 'allowed',
     run: (commandCtx) => checkForNewVersion(commandCtx),
   };
-  ctx.commands.replace(command);
+  ctx.commands.replace(openHelp);
+  ctx.commands.replace(checkVersion);
 }

@@ -197,6 +197,13 @@ export function parseHelpTopicMarkdown(raw, { id, language, category, contexts, 
     chunk.tips = tips;
   }
 
+  const chunkBytes = Buffer.byteLength(JSON.stringify(chunk), 'utf8');
+  if (chunkBytes > HELP_MAX_CHUNK_BYTES) {
+    throw new Error(
+      `${filePath}: compiled chunk is ${chunkBytes} UTF-8 bytes (exceeds limit ${HELP_MAX_CHUNK_BYTES})`,
+    );
+  }
+
   return chunk;
 }
 

@@ -158,15 +158,16 @@ function tokenizeQuery(query: string): string[] {
 export function rankHelpIndex(
   entries: readonly HelpIndexEntry[],
   categories: readonly HelpCategoryInfo[],
-  params: HelpSearchQuery,
+  params: HelpSearchQuery & { unbounded?: boolean },
 ): HelpSearchResult {
   const language = normalizeHelpLanguage(params.language);
   const activeContext: HelpContextTag = params.context ?? 'global';
   const queryText = (params.query ?? '').trim();
-  const limit = Math.max(
-    1,
-    Math.min(MAX_LIMIT, typeof params.limit === 'number' ? Math.floor(params.limit) : DEFAULT_LIMIT),
-  );
+  const requestedLimit =
+    typeof params.limit === 'number' ? Math.floor(params.limit) : DEFAULT_LIMIT;
+  const limit = params.unbounded
+    ? Math.max(1, requestedLimit)
+    : Math.max(1, Math.min(MAX_LIMIT, requestedLimit));
   const categoryOrder = new Map(categories.map((cat) => [cat.id, cat.order]));
 
   const filtered = params.category
@@ -244,8 +245,9 @@ export function rankHelpIndex(
     truncated: truncated || slice.length < totalMatches,
   });
 
-  // Enforce <= 8 KB ceiling on search responses (contracts/help-format.md §4).
+  // Enforce <= 8 KB ceiling on AI search responses (contracts/help-format.md §4); local viewer is unbounded.
   while (
+    !params.unbounded &&
     matches.length > 1 &&
     utf8Encoder.encode(JSON.stringify(buildPayload(matches))).length > MAX_SEARCH_BYTES
   ) {

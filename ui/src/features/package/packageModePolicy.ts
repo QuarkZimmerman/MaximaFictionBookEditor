@@ -66,7 +66,8 @@ export const PACKAGE_MODE_ALLOWED_COMMANDS: ReadonlySet<string> = new Set([
   'tools.settings',
   'tools.batchConverter',
 
-  // Help (FR-020)
+  // Help (FR-020, feature 028 US2)
+  'help.open',
   'help.checkVersion',
   'help.about',
 ]);

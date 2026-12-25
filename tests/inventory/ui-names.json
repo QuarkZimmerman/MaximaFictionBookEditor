@@ -240,6 +240,11 @@
       "tooltip": "Check for new version",
       "description": "Look for a newer release of the editor on its release page"
     },
+    "help.open": {
+      "label": "&Help Contents...",
+      "tooltip": "Help Contents",
+      "description": "Browse and search the built-in offline editor guide"
+    },
     "image.change": {
       "label": "Change picture...",
       "tooltip": "Change picture",
@@ -1247,6 +1252,11 @@
       "tooltip": "Проверить новую версию",
       "description": "Найти более новый выпуск редактора на его странице выпусков"
     },
+    "help.open": {
+      "label": "&Справка...",
+      "tooltip": "Справка",
+      "description": "Открыть встроенное автономное руководство по редактору"
+    },
     "image.change": {
       "label": "Сменить картинку...",
       "tooltip": "Сменить картинку",
@@ -2253,6 +2263,11 @@
       "label": "Перевірити &нову версію...",
       "tooltip": "Перевірити нову версію",
       "description": "Знайти новіший випуск редактора на його сторінці випусків"
+    },
+    "help.open": {
+      "label": "&Довідка...",
+      "tooltip": "Довідка",
+      "description": "Відкрити вбудований автономний посібник редактора"
     },
     "image.change": {
       "label": "Змінити малюнок...",

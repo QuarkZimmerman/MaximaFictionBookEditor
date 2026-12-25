@@ -71,6 +71,20 @@ export interface HelpTopicChunk {
   related: string[];
 }
 
+export const HELP_MAX_CHUNK_BYTES: number;
+
+export function parseHelpTopicMarkdown(
+  raw: string,
+  meta: {
+    id: string;
+    language: HelpLanguage;
+    category: string;
+    contexts: HelpContextTag[];
+    related: string[];
+    filePath: string;
+  },
+): HelpTopicChunk;
+
 export function loadAndCompileHelpCorpus(
   helpDir: string,
   options?: { allowMissing?: boolean },
