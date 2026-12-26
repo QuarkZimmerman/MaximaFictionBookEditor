@@ -275,6 +275,7 @@
         "---",
         "ocr.nextUncertainWord",
         "ocr.toggleVerificationPane",
+        "ocr.toggleAreaOverlays",
         "---",
         "ocr.generateFb2"
       ]

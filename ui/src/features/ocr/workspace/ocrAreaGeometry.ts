@@ -271,7 +271,10 @@ export function changeAreaType(
       ...area,
       type: newType,
       order: newType === 'ignored' ? 0 : area.order,
-      semanticRole: newType === 'text' ? (area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body')) : 'body',
+      semanticRole:
+        newType === 'text'
+          ? (area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body'))
+          : 'body',
       roleUserEdited: newType === 'text' ? Boolean(area.roleUserEdited) : false,
       sectionTitle: newType === 'text' ? area.sectionTitle : false,
       applyPageCleanup: newType === 'image' ? area.applyPageCleanup : false,

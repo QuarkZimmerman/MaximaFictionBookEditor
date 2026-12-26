@@ -4408,7 +4408,9 @@ export async function analyzePagesDirect(
           const sanitized: OcrPageArea[] = detected.map((area) => {
             const isTextual = area.type === 'text' || area.type === 'notes';
             const role: OcrAreaSemanticRole =
-              area.type === 'text' && effectiveDetectTitles && isValidSemanticRole(area.semanticRole)
+              area.type === 'text' &&
+              effectiveDetectTitles &&
+              isValidSemanticRole(area.semanticRole)
                 ? area.semanticRole
                 : 'body';
             return {

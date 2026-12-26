@@ -99,7 +99,10 @@ async function selectTextRange(editor: Locator, start: number, end: number) {
         focus(): void;
         ownerDocument: {
           createTreeWalker(root: unknown, whatToShow: number): { nextNode(): DomNode | null };
-          createRange(): { setStart(n: DomNode, o: number): void; setEnd(n: DomNode, o: number): void };
+          createRange(): {
+            setStart(n: DomNode, o: number): void;
+            setEnd(n: DomNode, o: number): void;
+          };
           defaultView: {
             getSelection(): { removeAllRanges(): void; addRange(r: unknown): void } | null;
           } | null;
@@ -253,8 +256,8 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       // 3. Draw areas covering all 8 semantic roles + 1 Notes area (`h1Id` spans the real heading text
       //    so Font Training extracts a live line crop from it).
       const h1Id = await drawArea(page, 'ocr-tb-tool-text', 0.02, 0.02, 0.98, 0.48);
-      const epiId = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.50, 0.46, 0.60);
-      const bodyId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.50, 0.96, 0.60);
+      const epiId = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.5, 0.46, 0.6);
+      const bodyId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.5, 0.96, 0.6);
       const h2Id = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.62, 0.46, 0.72);
       const subId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.62, 0.96, 0.72);
       const citeId = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.74, 0.46, 0.84);
@@ -290,7 +293,9 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       await page.getByTestId(`ocr-verify-textarea-${h2Id}`).fill('Section 1.1');
       await page.getByTestId(`ocr-verify-textarea-${subId}`).fill('A Subtitle');
       await page.getByTestId(`ocr-verify-textarea-${citeId}`).fill('Quoted passage.');
-      await page.getByTestId(`ocr-verify-textarea-${poemId}`).fill('Verse line one\nVerse line two');
+      await page
+        .getByTestId(`ocr-verify-textarea-${poemId}`)
+        .fill('Verse line one\nVerse line two');
       await page.getByTestId(`ocr-verify-textarea-${h3Id}`).fill('Deep Heading');
       await page.getByTestId(`ocr-verify-textarea-${notesId}`).fill('1. Linked footnote body.');
 

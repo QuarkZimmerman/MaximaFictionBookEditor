@@ -77,10 +77,7 @@ import {
   type OcrTrainingSampleLine,
   type OcrValidateTrainingResult,
 } from '@/rpc/types';
-import {
-  normalizeInlineStyles,
-  stylesEqual,
-} from '@/features/ocr/workspace/ocrInlineStyles';
+import { normalizeInlineStyles, stylesEqual } from '@/features/ocr/workspace/ocrInlineStyles';
 
 import {
   OcrVerificationRichEditor,
@@ -2016,7 +2013,9 @@ export function OcrFontTrainingDialog({
     );
   };
 
-  const formatStyleCalibrationSummary = (cal: OcrFontStyleCalibration | undefined): string | null => {
+  const formatStyleCalibrationSummary = (
+    cal: OcrFontStyleCalibration | undefined,
+  ): string | null => {
     if (!cal) return null;
     const parts: string[] = [];
     if (cal.italicSlantThresholdDeg !== undefined) {

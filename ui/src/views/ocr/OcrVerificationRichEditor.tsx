@@ -247,61 +247,58 @@ export const OcrVerificationRichEditor = forwardRef<
     setActiveMarks((prev) => (marksEqual(prev, next) ? prev : next));
   }, []);
 
-  const applyStyleToggle = useCallback(
-    (kind: OcrInlineStyleKind) => {
-      const view = viewRef.current;
-      if (!view || disabledRef.current) return;
-      const markType = OCR_INLINE_STYLE_SCHEMA.marks[kind];
-      if (!markType) return;
+  const applyStyleToggle = useCallback((kind: OcrInlineStyleKind) => {
+    const view = viewRef.current;
+    if (!view || disabledRef.current) return;
+    const markType = OCR_INLINE_STYLE_SCHEMA.marks[kind];
+    if (!markType) return;
 
-      let { state } = view;
-      // If ProseMirror's internal selection is still collapsed while the DOM has a live range
-      // inside this editor (e.g. programmatic selection right before toolbar click), sync it first.
-      if (state.selection.empty && typeof window !== 'undefined') {
-        const domSel = window.getSelection();
-        if (
-          domSel &&
-          domSel.rangeCount > 0 &&
-          !domSel.isCollapsed &&
-          view.dom.contains(domSel.anchorNode) &&
-          view.dom.contains(domSel.focusNode)
-        ) {
-          try {
-            const a = view.posAtDOM(domSel.anchorNode!, domSel.anchorOffset);
-            const b = view.posAtDOM(domSel.focusNode!, domSel.focusOffset);
-            const from = Math.min(a, b);
-            const to = Math.max(a, b);
-            if (to > from) {
-              view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
-              state = view.state;
-            }
-          } catch {
-            // Keep existing selection when DOM nodes cannot be mapped.
+    let { state } = view;
+    // If ProseMirror's internal selection is still collapsed while the DOM has a live range
+    // inside this editor (e.g. programmatic selection right before toolbar click), sync it first.
+    if (state.selection.empty && typeof window !== 'undefined') {
+      const domSel = window.getSelection();
+      if (
+        domSel &&
+        domSel.rangeCount > 0 &&
+        !domSel.isCollapsed &&
+        view.dom.contains(domSel.anchorNode) &&
+        view.dom.contains(domSel.focusNode)
+      ) {
+        try {
+          const a = view.posAtDOM(domSel.anchorNode!, domSel.anchorOffset);
+          const b = view.posAtDOM(domSel.focusNode!, domSel.focusOffset);
+          const from = Math.min(a, b);
+          const to = Math.max(a, b);
+          if (to > from) {
+            view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+            state = view.state;
           }
+        } catch {
+          // Keep existing selection when DOM nodes cannot be mapped.
         }
       }
-      // In Font Training single-line mode, clicking a formatting button with no selection toggles
-      // the mark across the whole line so users can annotate a line with one click.
-      if (modeRef.current === 'training' && state.selection.empty) {
-        const cur = pmDocToTextAndStyles(state.doc);
-        if (cur.text.length > 0) {
-          const nextStyles = toggleInlineStyle(cur.text, cur.styles, 0, cur.text.length, kind);
-          const nextDoc = textAndStylesToPmDoc(cur.text, nextStyles);
-          const selOffset = pmPosToUtf16Offset(state.doc, state.selection.from);
-          const tr = state.tr.replaceWith(0, state.doc.content.size, nextDoc.content);
-          const clamped = utf16OffsetToPmPos(tr.doc, selOffset);
-          tr.setSelection(TextSelection.create(tr.doc, clamped));
-          view.dispatch(tr);
-          view.focus();
-          return;
-        }
+    }
+    // In Font Training single-line mode, clicking a formatting button with no selection toggles
+    // the mark across the whole line so users can annotate a line with one click.
+    if (modeRef.current === 'training' && state.selection.empty) {
+      const cur = pmDocToTextAndStyles(state.doc);
+      if (cur.text.length > 0) {
+        const nextStyles = toggleInlineStyle(cur.text, cur.styles, 0, cur.text.length, kind);
+        const nextDoc = textAndStylesToPmDoc(cur.text, nextStyles);
+        const selOffset = pmPosToUtf16Offset(state.doc, state.selection.from);
+        const tr = state.tr.replaceWith(0, state.doc.content.size, nextDoc.content);
+        const clamped = utf16OffsetToPmPos(tr.doc, selOffset);
+        tr.setSelection(TextSelection.create(tr.doc, clamped));
+        view.dispatch(tr);
+        view.focus();
+        return;
       }
+    }
 
-      toggleMark(markType)(view.state, view.dispatch);
-      view.focus();
-    },
-    [],
-  );
+    toggleMark(markType)(view.state, view.dispatch);
+    view.focus();
+  }, []);
 
   // Mount ProseMirror once per component instance.
   useEffect(() => {
@@ -412,7 +409,9 @@ export const OcrVerificationRichEditor = forwardRef<
           const textChanged = prev.text !== next.text;
           const styleChanged = !stylesEqual(prev.styles, next.styles);
           if (textChanged || styleChanged) {
-            onChangeRef.current(next.text, next.styles, { styleOnly: !textChanged && styleChanged });
+            onChangeRef.current(next.text, next.styles, {
+              styleOnly: !textChanged && styleChanged,
+            });
           }
         }
       },

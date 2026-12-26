@@ -1995,9 +1995,7 @@ export function OcrPageView() {
                               <span
                                 className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
                                 data-testid={`ocr-area-lang-${area.id}`}
-                                data-project-font={
-                                  langBadgeInfo.isProjectFont ? 'true' : undefined
-                                }
+                                data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
                               >
                                 {langBadgeInfo.label}
                               </span>

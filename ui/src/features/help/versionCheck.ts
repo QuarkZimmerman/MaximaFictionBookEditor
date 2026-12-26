@@ -23,12 +23,7 @@ import { openExternalUrl } from '@/dialogs/externalUrl';
 import { leaveDocument } from '@/features/file/fileCommands';
 import { isRunLocked, type AppStore } from '@/model/store';
 import { RpcError } from '@/rpc/client';
-import {
-  RpcErrorCode,
-  type AppImageStatus,
-  type JobProgress,
-  type ReleaseInfo,
-} from '@/rpc/types';
+import { RpcErrorCode, type AppImageStatus, type JobProgress, type ReleaseInfo } from '@/rpc/types';
 
 import { cmdKeys } from '../editing/common';
 import { isDue, nextRecord } from './schedule';
@@ -264,11 +259,7 @@ async function performAppImageUpdate(
           }
         },
         onProgress(progress) {
-          modal.progress(
-            progress.done,
-            progress.total,
-            phaseTitle(ctx, release.version, progress),
-          );
+          modal.progress(progress.done, progress.total, phaseTitle(ctx, release.version, progress));
         },
       },
     );

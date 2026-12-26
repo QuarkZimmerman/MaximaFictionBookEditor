@@ -36,7 +36,9 @@ function hasImageFilesForDragOver(data: DataTransfer | null): boolean {
   if (!data || !isFileDrag(data)) return false;
   // When explicit File objects are attached (synthetic tests / some browsers), inspect directly.
   if (data.files && data.files.length > 0) {
-    return Array.from(data.files).some((file) => isImageType(file.type) || Boolean(imageMimeType(file.name)));
+    return Array.from(data.files).some(
+      (file) => isImageType(file.type) || Boolean(imageMimeType(file.name)),
+    );
   }
   // In real Chromium OS drags, `data.items` exposes file MIME types from Chromium's built-in
   // extension table (images always map to `image/*`, while `.fb2`/`.fb2ocr`/`.xml`/`.zip` do not).
@@ -131,7 +133,11 @@ export function installImageDragDrop(store: AppStore, target: Document = documen
       x: dragEvent.clientX,
       y: dragEvent.clientY,
     });
-    if (editorTarget && isFileDrag(dragEvent.dataTransfer) && !hasImageFilesForDragOver(dragEvent.dataTransfer)) {
+    if (
+      editorTarget &&
+      isFileDrag(dragEvent.dataTransfer) &&
+      !hasImageFilesForDragOver(dragEvent.dataTransfer)
+    ) {
       editorTarget.dom?.classList.remove(DROP_TARGET_CLASS);
       dragEvent.stopPropagation();
     }

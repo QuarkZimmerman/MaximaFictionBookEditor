@@ -24,13 +24,13 @@ keywords:
 
 ## Options {#options}
 
-- **Language & Theme (`View` tab)**: Sets interface language (`System default`, `English`, `Russian`, `Ukrainian`) and UI theme (`System`, `Light`, `Dark`).
+- **Language, Theme & Editable Comboboxes (`View` / `AI`)**: Sets interface language, UI theme, and editable font or AI model comboboxes—click the dropdown arrow to browse recommended plus installed system fonts (or fetched AI models) without clearing the current text, filter by typing, or click Clear (`×`) to reset.
 - **Save File**: Configures **Default encoding**, **Keep Encoding**, and **Keep Backup Copy of the Previous Version (.bak)** when saving books.
 - **Open File**: Enables **Restore Position** (reopens at the previous cursor location) and **Switch keyboard layout when a document is opened** on supported systems.
 - **Resource Folders**: Sets default or custom **Scripts folder**, **Genres folder** (`*.genres.tsv`), and **Template folder** (`blank.fb2`), showing effective sources and any ignored files.
 - **Images & Non-breaking space**: Controls **Insert clear images**, **Ask for non clear image insertion**, **Paste images as** (PNG/JPEG and JPEG quality `1–100`), and the visible NBSP marker (`□`, `▫`, `◦`, or plain space).
 - **Books opened from outside & Startup**: Chooses how files opened from the OS behave (`Ask`, `Open it in the running window`, `Open it in a new window`) and **Startup mode** (`FB2 editing mode` or `Package editing mode`).
-- **Version check**: Sets automatic update check frequency (`at every start`, `once a day`, `once a week`, `once a month`, or `never`).
+- **Version check**: Sets automatic update check frequency (`at every start`, `once a day`, `once a week`, `once a month`, or `never`). On writable Linux AppImage installs, a newer release also offers **Update Now** alongside **Open Release Page** and **Later**.
 
 ## Tips {#tips}
 

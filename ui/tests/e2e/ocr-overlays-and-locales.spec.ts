@@ -129,7 +129,10 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
     expect(midBadgeBox!.y + midBadgeBox!.height).toBeLessThanOrEqual(midAreaBox!.y + 1);
 
     // Pointer hover over middle area hides its badges and clears/fades fill while border stays visible.
-    await page.mouse.move(midAreaBox!.x + midAreaBox!.width / 2, midAreaBox!.y + midAreaBox!.height / 2);
+    await page.mouse.move(
+      midAreaBox!.x + midAreaBox!.width / 2,
+      midAreaBox!.y + midAreaBox!.height / 2,
+    );
     const hoveredStyle = await page.getByTestId(`ocr-area-${middleAreaId}`).evaluate((el) => {
       const g = globalThis as unknown as {
         getComputedStyle(node: unknown): {
@@ -149,7 +152,9 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
       };
     });
     expect(parseFloat(hoveredStyle.borderTopWidth)).toBeGreaterThanOrEqual(1);
-    expect(hoveredStyle.badgeOpacity === '0' || hoveredStyle.badgeVisibility === 'hidden').toBe(true);
+    expect(hoveredStyle.badgeOpacity === '0' || hoveredStyle.badgeVisibility === 'hidden').toBe(
+      true,
+    );
 
     // Move away, then test toolbar toggle button and `H` shortcut (< 100 ms).
     await page.mouse.move(5, 5);
@@ -159,7 +164,10 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
     const t0 = Date.now();
     await toggleBtn.click();
     await expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('ocr-area-layer')).toHaveAttribute('data-overlays-hidden', 'true');
+    await expect(page.getByTestId('ocr-area-layer')).toHaveAttribute(
+      'data-overlays-hidden',
+      'true',
+    );
     const hiddenStyle = await page.getByTestId(`ocr-area-${middleAreaId}`).evaluate((el) => {
       const g = globalThis as unknown as {
         getComputedStyle(node: unknown): {
@@ -187,7 +195,10 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
     await page.getByTestId('panel-page').focus();
     await page.keyboard.press('h');
     await expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByTestId('ocr-area-layer')).toHaveAttribute('data-overlays-hidden', 'false');
+    await expect(page.getByTestId('ocr-area-layer')).toHaveAttribute(
+      'data-overlays-hidden',
+      'false',
+    );
   });
 
   for (const lang of ['en', 'ru', 'uk'] as const) {
@@ -215,7 +226,9 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
           const g = globalThis as unknown as {
             document: {
               createElement(tag: string): {
-                getContext(kind: string): { font: string; measureText(t: string): { width: number } } | null;
+                getContext(
+                  kind: string,
+                ): { font: string; measureText(t: string): { width: number } } | null;
               };
             };
             getComputedStyle(node: unknown): {

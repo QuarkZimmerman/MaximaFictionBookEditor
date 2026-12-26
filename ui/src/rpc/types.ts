@@ -3088,14 +3088,7 @@ export interface OcrUncertainWord {
 }
 
 export type OcrAreaSemanticRole =
-  | 'body'
-  | 'heading1'
-  | 'heading2'
-  | 'heading3'
-  | 'subtitle'
-  | 'cite'
-  | 'epigraph'
-  | 'poem';
+  'body' | 'heading1' | 'heading2' | 'heading3' | 'subtitle' | 'cite' | 'epigraph' | 'poem';
 
 export type OcrInlineStyleKind = 'italic' | 'bold' | 'sup' | 'sub';
 

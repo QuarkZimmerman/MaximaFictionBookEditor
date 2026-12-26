@@ -217,6 +217,17 @@ function VerificationCard({
   );
   const spellLangsKey = spell.langs.join(',');
 
+  const [pendingCaret, setPendingCaret] = useState<{ offset: number; seq: number } | null>(null);
+
+  useEffect(() => {
+    if (!pendingCaret) return;
+    const raf = requestAnimationFrame(() => {
+      editorHandleRef.current?.focus();
+      editorHandleRef.current?.setSelectionOffsets(pendingCaret.offset, pendingCaret.offset);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [pendingCaret]);
+
   const replaceRange = useCallback(
     (from: number, to: number, replacement: string, label?: string) => {
       const next = text.slice(0, from) + replacement + text.slice(to);
@@ -225,10 +236,7 @@ function VerificationCard({
         ...(label ? { label } : {}),
       });
       const caret = from + replacement.length;
-      requestAnimationFrame(() => {
-        editorHandleRef.current?.focus();
-        editorHandleRef.current?.setSelectionOffsets(caret, caret);
-      });
+      setPendingCaret((prev) => ({ offset: caret, seq: (prev?.seq ?? 0) + 1 }));
     },
     [area.id, ctx, pageId, text],
   );

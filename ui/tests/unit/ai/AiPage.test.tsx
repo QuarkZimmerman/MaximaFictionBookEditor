@@ -712,8 +712,9 @@ const suggestionValues = () => {
     fireEvent.click(toggle);
   }
   const listbox = screen.getByTestId('settings-ai-model-listbox');
-  const values = Array.from(listbox.querySelectorAll('[role="option"]'), (option) =>
-    option.getAttribute('data-option-value') ?? '',
+  const values = Array.from(
+    listbox.querySelectorAll('[role="option"]'),
+    (option) => option.getAttribute('data-option-value') ?? '',
   );
   fireEvent.click(toggle);
   return values;

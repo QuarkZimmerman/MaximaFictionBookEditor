@@ -12,7 +12,7 @@ keywords:
 
 ## What it is {#what-it-is}
 
-`Generate FB2` compiles your Manual OCR project into a standard, editable FictionBook (`.fb2`) document. It combines all non-ignored pages in order—assembling `Text` areas (splitting chapters on `Section Title` areas), `Notes` areas into FB2 notes, `Image` areas as embedded binaries, the `Description` metadata, and the assigned Cover image.
+`Generate FB2` compiles your Manual OCR project into a standard, schema-valid FB2 2.1 document. It assembles non-ignored pages in reading order—mapping `Title (Level 1–3)` into nested sections, `Subtitle`, `Cite`, `Epigraph`, `Poem`, and inline Bold/Italic/Sup/Sub formatting alongside `Notes`, `Image` binaries, `Description` metadata, and the Cover image.
 
 ## How to use it {#how-to-use-it}
 
@@ -26,10 +26,11 @@ keywords:
 
 - **Readiness Summary**: Displays counts of `Included pages`, `Text areas` and `notes`, `Image areas`, `Areas to recognize during generation`, and `Cover` assignment before building.
 - **Rejoin hyphenated words across lines and pages**: Automatically joins words split by end-of-line or end-of-page hyphens into whole words.
-- **Merge split paragraphs across page boundaries**: Connects paragraphs that continue smoothly from the bottom of one page onto the top of the next page.
+- **Merge split paragraphs across page boundaries**: Connects consecutive `Body` paragraphs across pages while preserving inline formatting and keeping non-body roles separate.
+- **Link superscript footnote numbers**: Automatically links unambiguous same-page superscript numbers (`<sup>1</sup>`) to matching `Notes` entries; uncheck to keep plain superscript numbers (e.g. mathematical exponents).
 
 ## Tips {#tips}
 
 - Generating FB2 does not delete or alter your `.fb2ocr` project—save the `.fb2ocr` file first so you can return later to adjust areas or re-run OCR.
-- Pages marked `Ignored` are omitted completely, and `Text` areas flagged as `Section Title` start fresh FB2 `` `<section>` `` elements.
+- Pages marked `Ignored` are omitted, `Title (Level 1–3)` areas build nested `` `<section>` `` hierarchy, and a mid-section `Epigraph` safely degrades to `` `<cite>` `` with a summary warning so FB2 2.1 stays valid.
 - If `Areas to recognize during generation` is higher than expected, cancel and run `Recognize Pages...` first so you can proofread uncertain words before assembly.

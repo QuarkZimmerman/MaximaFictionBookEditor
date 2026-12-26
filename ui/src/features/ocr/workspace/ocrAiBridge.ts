@@ -921,7 +921,8 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
               'invalidArguments',
               'semanticRole is required when action is "set_semantic_role".',
               {
-                expected: 'body | heading1 | heading2 | heading3 | subtitle | cite | epigraph | poem',
+                expected:
+                  'body | heading1 | heading2 | heading3 | subtitle | cite | epigraph | poem',
               },
             );
           }

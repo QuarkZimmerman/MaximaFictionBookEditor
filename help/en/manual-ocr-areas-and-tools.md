@@ -20,9 +20,9 @@ Layout areas tell Manual OCR what each region of a scan represents, in what orde
 
 1. Choose a drawing tool from `OCR -> Drawing Tools` (or the toolbar) and drag across the page to create `Text`, `Notes`, `Image`, or `Ignored` areas.
 2. Switch to `Select Area` to drag, resize, right-click, or inspect an area; adjust reading order with `Order ↑` / `Order ↓` (or context menu `Move Earlier` / `Move Later in Reading Order`).
-3. Mark chapter headings with `Section Title` so FB2 generation starts a new `` `<section>` `` there, and choose a per-area language or trained font under `Lang:` (`Auto`, a specific pack, a project font, or `Multiple languages...`).
-4. Pick `Vertical Cut Tool` or `Horizontal Cut Tool`, place the cut line on the scan, and choose `Split` (`L -> R`, `R -> L`, `Top -> Bottom`) or `Trim` (`Left`, `Right`, `Top`, `Bottom`), optionally applying to a scope.
-5. Remove areas over the current page, selected pages, range, or whole project via `OCR -> Areas and Templates -> Clear Areas...`.
+3. Assign a semantic **Block Role** (`Body`, `Title (Level 1)`–`Title (Level 3)`, `Subtitle`, `Cite`, `Epigraph`, `Poem`) from the inspector bar, area context menu, or Verification Pane, and pick a per-area language or trained font under `Lang:`.
+4. Hover over any area on the canvas to clear its labels and shading for an unobstructed view of the scan, or toggle `OCR -> Hide Area Labels & Fill (H)` (toolbar button or `H` key) to hide all labels and fills while keeping borders visible.
+5. Pick `Vertical Cut Tool` or `Horizontal Cut Tool` to split spreads or trim margins, or remove areas via `OCR -> Areas and Templates -> Clear Areas...`.
 
 ## Options {#options}
 
@@ -30,7 +30,8 @@ Layout areas tell Manual OCR what each region of a scan represents, in what orde
 - **Draw Text / Notes Area**: Marks main body paragraphs (`Text`) or footnotes/endnotes (`Notes`) for OCR recognition and verification.
 - **Draw Image / Ignored Area**: Marks illustrations (`Image`, optionally `Set as Cover`) or regions to skip (`Ignored`, such as running headers, footers, and page numbers).
 - **Vertical / Horizontal Cut Tool**: Places an exact split or margin-trim guide on the page, with optional `Apply to Scope...`.
-- **Section Title and Per-Area Language**: Starts a new FB2 section from a `Text` area and overrides the project default language or trained font for that area only.
+- **Unobstructed Canvas Overlays & `Hide Labels` (`H`)**: Area badges sit outside above each box (unselected areas show only `#order`); hovering hides labels and shading on that box, and `OCR -> Hide Area Labels & Fill (H)` hides all labels and fills while keeping borders visible.
+- **Semantic Block Role and Per-Area Language**: Sets `Body`, `Title (Level 1–3)`, `Subtitle`, `Cite`, `Epigraph`, or `Poem` on `Text` areas and overrides the project default language or trained font for that area.
 - **Clear Areas...**: Deletes areas across a chosen page scope, prompting for confirmation if manually edited text would be lost.
 
 ## Tips {#tips}

@@ -18,7 +18,7 @@ Custom Book Font Training adapts a high-accuracy (`tessdata_best`) Tesseract LST
 ## How to use it {#how-to-use-it}
 
 1. Open `OCR Training -> Train Custom Font...` for book-wide training, or click `Train Font...` on a card in `Recognized Text` to refine that area directly.
-2. Select an existing project font or create one (`+ New Font...`) with a trainable `tessdata_best` base pack; click `Extract Lines` (or `+ Manual Line Crop`) and transcribe/confirm exact printed lines (`Enter` confirms and moves to the next line).
+2. Select an existing project font or create one with a trainable `tessdata_best` base pack; click `Extract Lines` (or `+ Manual Line Crop`), transcribe exact text (`Enter` confirms), and optionally mark Bold/Italic/Superscript/Subscript spans using the Word-style **B**, **I**, **x²**, **x₂** buttons (applies to selected text, or the whole line when nothing is selected).
 3. Click `Validate Dataset` to check for unsupported characters or mixed-script lines, then choose `Training preset` and `Start from` (`Base pack` or `Continue from previous Iteration`).
 4. Click `Start Training`. Note the **CPU-Only Training Notice**: training runs strictly on CPU without GPU acceleration, may take several minutes, and locks project edits until finished or stopped.
 5. Watch live `Validation CER`; let it complete or click `Stop and Keep Best So Far` (unlike `Cancel`, it preserves the best recorded checkpoint).
@@ -30,7 +30,7 @@ Custom Book Font Training adapts a high-accuracy (`tessdata_best`) Tesseract LST
 - **Training Presets**: `Quick`, `Standard`, or `Thorough` (`~150 / 350 / 600` steps for standard sets, or gentle `~60 / 100 / 180` steps for small datasets).
 - **Start From**: `Base pack` restarts cleanly from the original `tessdata_best` model; `Continue from previous Iteration` builds further on your prior kept iteration.
 - **Stop and Keep Best So Far**: Ends training early and opens `Before vs After` with the lowest-CER checkpoint reached so far.
-- **Before vs After Review**: Shows baseline vs trained CER and line-by-line comparisons; warns if validation accuracy degraded so you can safely `Discard`.
+- **Before vs After Review & Style Calibration**: Shows baseline vs trained CER, line-by-line diffs, and per-font Italic/Bold/Script calibration metrics whenever styled sample lines were confirmed; warns if accuracy degraded so you can safely `Discard`.
 
 ## Tips {#tips}
 

@@ -25,11 +25,11 @@ Recognition tools in `OCR -> Recognition` and `OCR` detect page layouts automati
 
 ## Options {#options}
 
-- **Auto-Analyze Layout...**: Detects areas automatically with an option to `Mark detected running headers and footers as Ignored` and conflict handling (`Skip` or `Replace`).
-- **Recognize Area / Re-recognize Area**: Runs OCR on the selected `Text` or `Notes` area using its assigned language or trained font.
+- **Auto-Analyze Layout...**: Detects areas automatically with options to `Mark detected running headers and footers as Ignored`, `Auto-detect titles and subtitles`, and conflict handling (`Skip` or `Replace`).
+- **Recognize Area / Re-recognize Area**: Runs OCR on the selected `Text` or `Notes` area using its assigned language or trained font, automatically detecting list bullets (`•`), Bold/Italic, and Superscript/Subscript when enabled in `Settings -> OCR`.
 - **Extract Embedded Text**: Reads native PDF text inside the selected area when the source PDF has an embedded text layer.
 - **Recognize Pages...**: Batch-recognizes a page scope, respecting `Project OCR Languages`, per-area overrides, and the `Overwrite` safety flag.
-- **Verification Pane and Next Uncertain Word**: Displays editable area cards with confidence highlights, `Recognized` / `Embedded` tabs, `Train Font...`, and project-wide navigation between uncertain words.
+- **Verification Pane and Inline Formatting**: Displays editable area cards with Word-style **B** (`Ctrl+B`), **I** (`Ctrl+I`), **x²**, and **x₂** buttons, a **Role** selector, confidence highlights, `Recognized` / `Embedded` tabs, `Train Font...`, and `Next Uncertain Word` navigation (saved in `.fb2ocr` v4).
 
 ## Tips {#tips}
 

@@ -510,6 +510,11 @@
       "tooltip": "Split Page in Two...",
       "description": "Physically split double-page spreads into two independent lossless PNG pages. Pages with existing areas are skipped until their areas are cleared."
     },
+    "ocr.toggleAreaOverlays": {
+      "label": "&Hide Area Labels and Fill (H)",
+      "tooltip": "Hide Area Labels and Fill (H)",
+      "description": "Hide or show OCR area labels and shading while keeping area borders visible (shortcut: H)."
+    },
     "ocr.toggleCover": {
       "label": "Set / Unset Cover",
       "tooltip": "Set / Unset Cover",
@@ -1522,6 +1527,11 @@
       "tooltip": "Разделить страницу пополам...",
       "description": "Физически разделить двойные развороты на две независимые страницы PNG без потерь. Страницы с уже заданными областями пропускаются, пока области не очищены."
     },
+    "ocr.toggleAreaOverlays": {
+      "label": "Скрыть &метки и заливку областей (H)",
+      "tooltip": "Скрыть метки и заливку областей (H)",
+      "description": "Скрыть или показать метки и заливку областей OCR, оставив видимыми только рамки областей (клавиша H)."
+    },
     "ocr.toggleCover": {
       "label": "Назначить / снять о&бложку",
       "tooltip": "Назначить / снять обложку",
@@ -2533,6 +2543,11 @@
       "label": "Розділити сторінку навпіл...",
       "tooltip": "Розділити сторінку навпіл...",
       "description": "Фізично розділити подвійні розвороти на дві незалежні сторінки PNG без втрат. Сторінки з уже заданими областями пропускаються, доки області не очищено."
+    },
+    "ocr.toggleAreaOverlays": {
+      "label": "Сховати мітки й &заливку областей (H)",
+      "tooltip": "Сховати мітки й заливку областей (H)",
+      "description": "Сховати або показати мітки й заливку областей OCR, залишивши видимими лише межі областей (клавіша H)."
     },
     "ocr.toggleCover": {
       "label": "Призначити / зняти о&бкладинку",

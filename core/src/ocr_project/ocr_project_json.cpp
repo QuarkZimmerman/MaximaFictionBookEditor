@@ -1335,6 +1335,10 @@ void normalize_project(OcrProjectDocument& doc) {
             } else {
                 if (!is_valid_semantic_role(a.semantic_role)) {
                     a.semantic_role = a.section_title ? "heading1" : "body";
+                } else if (a.semantic_role == "body" && a.section_title) {
+                    // Legacy callers may set `section_title = true` while leaving `semantic_role`
+                    // at its default `"body"`; promote to `"heading1"` so compatibility is preserved.
+                    a.semantic_role = "heading1";
                 }
                 // Keep legacy section_title mirror strictly synced with heading1/2/3 roles.
                 a.section_title = is_heading_semantic_role(a.semantic_role);

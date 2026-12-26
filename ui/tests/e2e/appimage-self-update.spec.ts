@@ -14,14 +14,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -274,9 +267,8 @@ test.describe('Feature 029 US6 — Linux AppImage Self-Update', () => {
       await expect
         .poll(
           async () => {
-            const restarts = await core.rpc<{ reopen?: string; argv: string[] }[]>(
-              'test.restartRequests',
-            );
+            const restarts =
+              await core.rpc<{ reopen?: string; argv: string[] }[]>('test.restartRequests');
             return restarts.length;
           },
           { timeout: 20_000 },

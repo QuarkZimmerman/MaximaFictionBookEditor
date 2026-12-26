@@ -22,11 +22,7 @@ import { createOcrAiBridges } from '@/features/ocr/workspace/ocrAiBridge';
 import { applyOcrCatalogReport } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { changeLanguage, initI18n } from '@/i18n';
 import { createAppStore } from '@/model/store';
-import type {
-  OcrCatalogReport,
-  OcrInlineStyleSpan,
-  OcrProjectDocument,
-} from '@/rpc/types';
+import type { OcrCatalogReport, OcrInlineStyleSpan, OcrProjectDocument } from '@/rpc/types';
 import { OcrVerificationPane } from '@/views/ocr/OcrVerificationPane';
 import {
   OcrVerificationRichEditor,
@@ -270,7 +266,10 @@ describe('OcrVerificationPane roles, style-only userEdited + Undo/Redo, and AI p
     expect(area.recognition?.styles).toEqual([{ start: 6, end: 12, style: 'bold' }]);
 
     // 3. OCR AI bridge: list_ocr_page_areas reports semanticRole & inlineStyleCount; set_semantic_role works
-    const draft = new OcrAreaTextDraft(store.getState().ocrState, () => store.getState().ocrState?.project ?? null);
+    const draft = new OcrAreaTextDraft(
+      store.getState().ocrState,
+      () => store.getState().ocrState?.project ?? null,
+    );
     const listed = draft.listPageAreas(1);
     expect(listed.ok).toBe(true);
     if (listed.ok) {

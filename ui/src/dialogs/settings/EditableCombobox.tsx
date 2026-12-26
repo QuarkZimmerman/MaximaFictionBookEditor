@@ -128,7 +128,9 @@ export function EditableCombobox({
 
   useEffect(() => {
     if (!isOpen || activeIndex < 0) return;
-    const itemEl = listRef.current?.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`);
+    const itemEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-option-index="${activeIndex}"]`,
+    );
     if (typeof itemEl?.scrollIntoView === 'function') {
       itemEl.scrollIntoView({ block: 'nearest' });
     }
@@ -282,7 +284,10 @@ export function EditableCombobox({
           data-testid={testId ? `${testId}-listbox` : undefined}
         >
           {flatOptions.length === 0 ? (
-            <div className="mfbe-settings-combobox-empty" data-testid={testId ? `${testId}-empty` : undefined}>
+            <div
+              className="mfbe-settings-combobox-empty"
+              data-testid={testId ? `${testId}-empty` : undefined}
+            >
               {emptyLabel ?? '—'}
             </div>
           ) : (

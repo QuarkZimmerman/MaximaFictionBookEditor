@@ -542,6 +542,7 @@
         "ocr.toolDrawIgnored",
         "ocr.toolCutVertical",
         "ocr.toolCutHorizontal",
+        "ocr.toggleAreaOverlays",
         "ocr.clearAreas"
       ],
       "coversSettings": []

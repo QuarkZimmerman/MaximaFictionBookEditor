@@ -164,14 +164,16 @@ describe('EditableCombobox & localFonts (Feature 029 US2)', () => {
 
     // Multi-weight & case-duplicate faces -> sorted, unique, cached.
     resetLocalFontsCacheForTest();
-    const mockQuery = vi.fn().mockResolvedValue([
-      { family: 'Ubuntu' },
-      { family: 'ubuntu' },
-      { family: 'Georgia' },
-      { family: 'Fira Sans' },
-      { family: 'Fira Sans' },
-      { family: '   ' },
-    ]);
+    const mockQuery = vi
+      .fn()
+      .mockResolvedValue([
+        { family: 'Ubuntu' },
+        { family: 'ubuntu' },
+        { family: 'Georgia' },
+        { family: 'Fira Sans' },
+        { family: 'Fira Sans' },
+        { family: '   ' },
+      ]);
     (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts = mockQuery;
 
     const first = await queryInstalledFontFamilies();

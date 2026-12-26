@@ -127,10 +127,7 @@ export function OcrGenerateFb2Dialog({
           <span>{t('ocrEditor.generateDialog.mergeParagraphs')}</span>
         </label>
 
-        <label
-          className="mfbe-ocr-checkbox-row"
-          {...tip(t('tip.ocrEditor.linkSuperscriptNotes'))}
-        >
+        <label className="mfbe-ocr-checkbox-row" {...tip(t('tip.ocrEditor.linkSuperscriptNotes'))}>
           <input
             type="checkbox"
             checked={linkSuperscriptNotes}

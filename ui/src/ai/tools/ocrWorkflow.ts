@@ -82,14 +82,7 @@ export interface OcrWorkflowCatalogueDeps {
     language?: string;
     sectionTitle?: boolean;
     semanticRole?:
-      | 'body'
-      | 'heading1'
-      | 'heading2'
-      | 'heading3'
-      | 'subtitle'
-      | 'cite'
-      | 'epigraph'
-      | 'poem';
+      'body' | 'heading1' | 'heading2' | 'heading3' | 'subtitle' | 'cite' | 'epigraph' | 'poem';
     templateName?: string;
   }): Promise<Record<string, unknown>>;
   runOcrAction(args: {
@@ -300,7 +293,16 @@ export function registerOcrWorkflowTools(
           language: z.string().min(1).max(128).optional(),
           sectionTitle: z.boolean().optional(),
           semanticRole: z
-            .enum(['body', 'heading1', 'heading2', 'heading3', 'subtitle', 'cite', 'epigraph', 'poem'])
+            .enum([
+              'body',
+              'heading1',
+              'heading2',
+              'heading3',
+              'subtitle',
+              'cite',
+              'epigraph',
+              'poem',
+            ])
             .optional(),
           templateName: z.string().min(1).max(128).optional(),
         }),

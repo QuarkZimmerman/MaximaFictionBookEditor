@@ -48,11 +48,7 @@ export const OCR_INLINE_STYLE_SCHEMA = new Schema({
       toDOM() {
         return ['em', 0];
       },
-      parseDOM: [
-        { tag: 'em' },
-        { tag: 'i' },
-        { style: 'font-style=italic' },
-      ],
+      parseDOM: [{ tag: 'em' }, { tag: 'i' }, { style: 'font-style=italic' }],
     },
     sup: {
       excludes: 'sub',
@@ -351,7 +347,9 @@ export function textAndStylesToPmDoc(
           if (segEnd <= segStart) continue;
           const activeMarks: Mark[] = [];
           for (const kind of ALL_STYLE_KINDS) {
-            if (relevant.some((sp) => sp.style === kind && sp.start <= segStart && sp.end >= segEnd)) {
+            if (
+              relevant.some((sp) => sp.style === kind && sp.start <= segStart && sp.end >= segEnd)
+            ) {
               activeMarks.push(OCR_INLINE_STYLE_SCHEMA.marks[kind].create());
             }
           }

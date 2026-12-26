@@ -455,7 +455,7 @@ TEST_CASE(
     const json reopened =
         fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v3_path)}});
     REQUIRE(reopened.contains("result"));
-    CHECK(reopened["result"].value("loadedSchemaVersion", 0) == 3);
+    CHECK(reopened["result"].value("loadedSchemaVersion", 0) == 4);
     CHECK_FALSE(reopened["result"].value("upgradedFromOlderFormat", true));
     const std::string sid2 = reopened["result"]["sessionId"].get<std::string>();
     CHECK(reopened["result"]["project"]["trainedFonts"][0].value("hasModel", false));
