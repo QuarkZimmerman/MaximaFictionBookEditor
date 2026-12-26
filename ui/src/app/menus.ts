@@ -369,6 +369,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       sep,
       cmd('ocr.nextUncertainWord'),
       cmd('ocr.toggleVerificationPane'),
+      cmd('ocr.toggleAreaOverlays'),
       sep,
       cmd('ocr.generateFb2'),
     ],

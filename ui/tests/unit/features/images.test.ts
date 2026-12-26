@@ -448,6 +448,43 @@ describe('paste and drag-and-drop (T093)', () => {
     }
   });
 
+  it('ignores non-image OS file drops (e.g. .fb2 / .fb2ocr) on dragover and drop so the shell file-drop handler receives them (feature 029, T026)', async () => {
+    const { store, view } = await harness();
+    const { calls, fetchImpl } = okFetch();
+    const original = globalThis.fetch;
+    globalThis.fetch = fetchImpl;
+    const off = installImageDragDrop(store);
+    try {
+      const fb2 = new File(['<FictionBook/>'], 'novel.fb2', { type: '' });
+      const data = {
+        files: [fb2],
+        items: [{ kind: 'file', type: '' }],
+        types: ['Files'],
+        dropEffect: 'none',
+        getData: () => '',
+      } as unknown as DataTransfer;
+
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: data });
+      view.dom.querySelector('p')!.dispatchEvent(over);
+      expect(over.defaultPrevented).toBe(false);
+      expect(view.dom.classList.contains('mfbe-drop-target')).toBe(false);
+
+      const drop = syntheticEvent<DragEvent>('drop', view.dom.querySelector('p')!, {
+        dataTransfer: data,
+        clientX: 5,
+        clientY: 5,
+      });
+      expect(handleImageDrop(store, drop)).toBeNull();
+      expect(drop.defaultPrevented).toBe(false);
+      expect(view.dom.classList.contains('mfbe-drop-target')).toBe(false);
+      expect(calls).toHaveLength(0);
+    } finally {
+      off();
+      globalThis.fetch = original;
+    }
+  });
+
   it('keeps the binary (and marks modified) when no image node fits at the caret', async () => {
     const { store, controller, view } = await harness();
     const { fetchImpl } = okFetch();

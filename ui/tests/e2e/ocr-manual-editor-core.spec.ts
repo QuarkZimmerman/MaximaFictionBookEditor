@@ -415,6 +415,12 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(page.getByTestId('ocr-tb-fit-width')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
       await expect(page.getByTestId(`ocr-area-${titleAreaId}`)).toBeVisible();
+      await expect(page.getByTestId(`ocr-area-${imageAreaId}`)).toHaveAttribute(
+        'data-cover',
+        'true',
+      );
+      await page.getByTestId(`ocr-area-${imageAreaId}`).click({ force: true });
+      await page.mouse.move(5, 5);
       await expect(page.getByTestId(`ocr-area-cover-badge-${imageAreaId}`)).toBeVisible();
       await expect(page.getByTestId(`ocr-verify-textarea-${titleAreaId}`)).toHaveValue(
         'Chapter One: The Lantern',
@@ -588,6 +594,10 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     await expect(page.getByTestId('ocr-cover-clear-confirm')).toHaveCount(0);
     await expect(areaBoxes).toHaveCount(1);
     await expect(areaBoxes.first()).toHaveAttribute('data-area-type', 'image');
+    await expect(areaBoxes.first()).toHaveAttribute('data-cover', 'true');
+    await page.getByTestId('ocr-tb-tool-select').click();
+    await areaBoxes.first().click({ force: true });
+    await page.mouse.move(5, 5);
     await expect(page.locator('[data-testid^="ocr-area-cover-badge-"]').first()).toBeVisible();
     await expect(page.getByTestId('ocr-tb-mark-page-image')).toHaveCount(0);
     await expect(page.getByTestId('ocr-tb-area-cleanup')).toHaveCount(0);

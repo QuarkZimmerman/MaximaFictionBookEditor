@@ -18,7 +18,7 @@
 
 namespace mfbe::ocr_project {
 
-inline constexpr int kProjectSchemaVersion = 3;
+inline constexpr int kProjectSchemaVersion = 4;
 
 // Generates an order-independent lowercase RFC 4122 UUID v4 for page IDs and image assets.
 std::string generate_page_uuid();
@@ -67,6 +67,12 @@ struct OcrUncertainWord {
     std::optional<NormalizedRect> box;
 };
 
+struct OcrInlineStyleSpan {
+    int start = 0;      // inclusive UTF-16 code unit offset
+    int end = 0;        // exclusive UTF-16 code unit offset (> start)
+    std::string style;  // "italic" | "bold" | "sup" | "sub"
+};
+
 struct OcrAreaRecognition {
     std::string text;
     std::string source = "ocr";  // "ocr" | "embedded" | "manual"
@@ -74,16 +80,19 @@ struct OcrAreaRecognition {
     bool user_edited = false;
     bool stale = false;
     std::vector<OcrUncertainWord> uncertain_words;
+    std::vector<OcrInlineStyleSpan> styles;
 };
 
 struct OcrPageArea {
     std::string id;
     std::string type = "text";  // "text" | "notes" | "image" | "ignored"
     NormalizedRect rect{};
-    int order = 0;                    // 1..K for non-ignored areas; 0 for ignored
-    std::string language = "auto";    // "auto" or Tesseract pack code
-    bool section_title = false;       // text areas only
-    bool apply_page_cleanup = false;  // image areas only
+    int order = 0;                      // 1..K for non-ignored areas; 0 for ignored
+    std::string language = "auto";      // "auto" or Tesseract pack code
+    bool section_title = false;         // legacy compat mirror of heading1/2/3 semantic roles
+    std::string semantic_role = "body"; // "body"|"heading1"|"heading2"|"heading3"|"subtitle"|"cite"|"epigraph"|"poem"
+    bool role_user_edited = false;      // prevents Auto-Analyze from overwriting user role edits
+    bool apply_page_cleanup = false;    // image areas only
     std::optional<OcrAreaRecognition> recognition;
 };
 
@@ -105,6 +114,10 @@ struct OcrEmbeddedWord {
     int line = 0;
     std::string text;
     bool space_after = true;
+    bool italic = false;
+    bool bold = false;
+    bool sup = false;
+    bool sub = false;
 };
 
 struct OcrPageEmbeddedText {
@@ -145,6 +158,26 @@ struct OcrTrainingSampleLine {
     std::string raw_ocr_text;        // initial raw OCR guess (no substitutions)
     std::string status = "pending";  // "pending" | "confirmed" | "excluded"
     bool manual_crop = false;
+    std::vector<OcrInlineStyleSpan> styles;
+};
+
+struct OcrFontStyleCalibration {
+    std::optional<double> normal_slant_deg;
+    std::optional<double> italic_slant_deg;
+    std::optional<double> italic_slant_threshold_deg;  // clamped [4.5, 14.0]
+    std::optional<double> normal_stroke_width_px;
+    std::optional<double> bold_stroke_width_px;
+    std::optional<double> bold_stroke_ratio;           // clamped [1.15, 1.75]
+    std::optional<double> sup_max_height_ratio;        // clamped [0.45, 0.80]
+    std::optional<double> sup_baseline_lift_ratio;     // clamped [0.12, 0.45]
+    std::optional<double> sub_max_height_ratio;        // clamped [0.45, 0.80]
+    std::optional<double> sub_baseline_drop_ratio;     // clamped [0.08, 0.35]
+    bool has_sample_counts = false;
+    int count_normal = 0;
+    int count_italic = 0;
+    int count_bold = 0;
+    int count_sup = 0;
+    int count_sub = 0;
 };
 
 struct OcrTrainingIterationRecord {
@@ -170,6 +203,7 @@ struct OcrProjectTrainedFont {
     double trained_cer = -1.0;
     std::vector<OcrTrainingSampleLine> samples;
     std::vector<OcrTrainingIterationRecord> history;
+    std::optional<OcrFontStyleCalibration> style_calibration;
 };
 
 struct OcrProjectDocument {
@@ -204,6 +238,16 @@ nlohmann::json to_json(const OcrTrainingIterationRecord& rec);
 OcrTrainingIterationRecord training_iteration_from_json(const nlohmann::json& j);
 nlohmann::json to_json(const OcrProjectTrainedFont& font);
 OcrProjectTrainedFont trained_font_from_json(const nlohmann::json& j);
+nlohmann::json to_json(const OcrInlineStyleSpan& span);
+nlohmann::json to_json(const OcrFontStyleCalibration& cal);
+OcrFontStyleCalibration style_calibration_from_json(const nlohmann::json& j);
+
+bool is_valid_semantic_role(std::string_view role);
+bool is_heading_semantic_role(std::string_view role);
+bool is_valid_inline_style(std::string_view style);
+int utf16_length(std::string_view utf8);
+void normalize_inline_styles(std::vector<OcrInlineStyleSpan>& styles, int text_utf16_len);
+void normalize_style_calibration(OcrFontStyleCalibration& cal);
 
 // Validates that every project trained font has a non-empty, case-insensitively unique name.
 bool validate_project_font_names(const OcrProjectDocument& doc, std::string& error_out);
@@ -303,6 +347,7 @@ struct OcrFb2AssemblyInput {
     std::optional<OcrFb2ImageAsset> cover_image;
     bool rejoin_hyphens = true;
     bool merge_paragraphs = true;
+    bool link_superscript_notes = true;
     std::string fallback_lang = "en";
     int areas_recognized_on_fly = 0;
     int areas_reused = 0;

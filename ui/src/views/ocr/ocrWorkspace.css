@@ -377,13 +377,31 @@
 
 .mfbe-ocr-tb-select {
   height: 24px;
-  padding: 0 4px;
+  padding: 0 22px 0 6px;
   border: 1px solid var(--mfbe-color-border-strong);
   border-radius: 3px;
   background: var(--mfbe-color-input-bg);
   color: var(--mfbe-color-fg);
   font-size: 12px;
-  max-width: 160px;
+  max-width: 240px;
+}
+
+.mfbe-dialog .mfbe-ocr-tb-select,
+.mfbe-ocr-training-select {
+  height: 26px;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 3px;
+  background: var(--mfbe-color-input-bg);
+  color: var(--mfbe-color-fg);
+  font-size: 12px;
+  width: auto;
+  min-width: 140px;
+  max-width: 100%;
+}
+
+.mfbe-ocr-training-select:disabled {
+  opacity: 0.5;
 }
 
 .mfbe-ocr-tb-select:disabled {
@@ -805,15 +823,58 @@
   opacity: 0.85;
 }
 
+/* Feature 029 (US1): hovering an area hides its badges and clears/fades fill while keeping
+   borders crisp so underlying scanned text is immediately readable. */
+.mfbe-ocr-area:hover {
+  background: rgba(128, 128, 128, 0.03);
+}
+
+.mfbe-ocr-area:hover .mfbe-ocr-area-badges {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Two-state Clean Scan / Hide Overlays mode (H): hide all area badges and fills while keeping
+   borders visible. */
+.mfbe-ocr-canvas-hide-overlays .mfbe-ocr-area {
+  background: transparent;
+}
+
+.mfbe-ocr-canvas-hide-overlays .mfbe-ocr-area-badges {
+  display: none;
+}
+
 .mfbe-ocr-area-badges {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  right: 2px;
+  bottom: calc(100% + 2px);
+  left: -2px;
+  top: auto;
+  right: auto;
+  width: max-content;
+  max-width: min(460px, 85vw);
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
   pointer-events: none;
+  z-index: 4;
+  transition: opacity 60ms ease;
+}
+
+/* Top-edge fallback: place badge strip outside below the area border when the box touches the
+   top edge of the page, keeping 0 px overlap with the area interior. */
+.mfbe-ocr-area-badges-below {
+  bottom: auto;
+  top: calc(100% + 2px);
+}
+
+/* Full-page-height fallback (e.g. full-page cover/image): compact top-right corner badge that
+   fades away on hover. */
+.mfbe-ocr-area-badges-corner {
+  bottom: auto;
+  left: auto;
+  top: 4px;
+  right: 4px;
+  opacity: 0.85;
 }
 
 .mfbe-ocr-badge {

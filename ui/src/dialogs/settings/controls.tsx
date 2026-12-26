@@ -135,48 +135,68 @@ export function NumberField({
   );
 }
 
-/** Text input with a `<datalist>` of suggestions (font family pickers). */
+import { EditableCombobox, type ComboboxOptionGroup } from './EditableCombobox';
+
+/**
+ * Editable suggestion combobox used by Settings font pickers (replaces native `<datalist>` which
+ * collapses to a single-item bubble in Chromium once a suggested value is selected).
+ */
 export function SuggestInput({
   id,
   value,
   suggestions,
+  extraGroups,
+  recommendedGroupLabel,
   placeholder,
   onChange,
+  onOpen,
   testId,
-  listId,
   tooltip,
+  toggleTooltip,
+  clearTooltip,
+  allowClear = false,
+  emptyLabel,
 }: {
   id?: string;
   /** Feature 010 (US4, D11): what the field sets. */
   tooltip: string;
+  toggleTooltip?: string;
+  clearTooltip?: string;
+  allowClear?: boolean;
+  emptyLabel?: string;
   value: string;
   suggestions: readonly string[];
+  extraGroups?: readonly ComboboxOptionGroup[];
+  recommendedGroupLabel?: string;
   placeholder?: string;
   onChange: (value: string) => void;
+  onOpen?: () => void;
   testId?: string;
-  listId: string;
+  /** Retained optional prop for backward compatibility with callers. */
+  listId?: string;
 }) {
+  const groups: ComboboxOptionGroup[] = [
+    {
+      label: extraGroups && extraGroups.length > 0 ? recommendedGroupLabel : undefined,
+      options: suggestions,
+    },
+    ...(extraGroups ?? []),
+  ];
   return (
-    <>
-      <input
-        id={id}
-        {...tip(tooltip)}
-        className="mfbe-inputdialog-input"
-        type="text"
-        value={value}
-        list={listId}
-        placeholder={placeholder}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid={testId}
-      />
-      <datalist id={listId}>
-        {suggestions.map((item) => (
-          <option key={item} value={item} />
-        ))}
-      </datalist>
-    </>
+    <EditableCombobox
+      id={id}
+      value={value}
+      onChange={onChange}
+      onOpen={onOpen}
+      groups={groups}
+      placeholder={placeholder}
+      tooltip={tooltip}
+      toggleTooltip={toggleTooltip ?? tooltip}
+      clearTooltip={clearTooltip}
+      allowClear={allowClear}
+      emptyLabel={emptyLabel}
+      testId={testId}
+    />
   );
 }
 

@@ -17,7 +17,7 @@
  * opens and, through the settings runtime, after every applied change.
  */
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { CommandContext } from '@/app/commands';
@@ -33,6 +33,7 @@ import {
 import { parseSourceFont } from '@/views/source/extensions';
 
 import { CheckField, ColorField, FieldRow, GroupBox, NumberField, SuggestInput } from './controls';
+import { deduplicateInstalledFonts, queryInstalledFontFamilies } from './localFonts';
 import {
   BODY_FONT_SIZE_RANGE,
   BODY_FONT_SUGGESTIONS,
@@ -68,6 +69,27 @@ export function ViewPage({ draft, onChange, onChangeOther, ctx }: ViewPageProps)
   const [sourceSizeText, setSourceSizeText] = useState(
     sourceFont.size === null ? '' : String(sourceFont.size),
   );
+  const [installedFonts, setInstalledFonts] = useState<readonly string[]>([]);
+
+  const loadLocalFonts = useCallback(() => {
+    void queryInstalledFontFamilies().then((families) => {
+      if (families.length > 0) setInstalledFonts(families);
+    });
+  }, []);
+
+  const bodyExtraGroups = useMemo(() => {
+    const extra = deduplicateInstalledFonts(BODY_FONT_SUGGESTIONS, installedFonts);
+    return extra.length > 0
+      ? [{ label: t('dialog.settings.view.installedFontsGroup'), options: extra }]
+      : [];
+  }, [installedFonts, t]);
+
+  const sourceExtraGroups = useMemo(() => {
+    const extra = deduplicateInstalledFonts(SOURCE_FONT_SUGGESTIONS, installedFonts);
+    return extra.length > 0
+      ? [{ label: t('dialog.settings.view.installedFontsGroup'), options: extra }]
+      : [];
+  }, [installedFonts, t]);
 
   const updateSourceFont = (family: string, sizeText: string) => {
     const size = sizeText.trim() === '' ? null : parseIntegerField(sizeText);
@@ -146,14 +168,24 @@ export function ViewPage({ draft, onChange, onChangeOther, ctx }: ViewPageProps)
       </GroupBox>
 
       <GroupBox title={t('dialog.settings.view.body')}>
-        <FieldRow label={t('dialog.settings.view.editorFont')} htmlFor="settings-view-body-font">
+        <FieldRow
+          label={t('dialog.settings.view.editorFont')}
+          tooltip={t('tip.settings.view.bodyFont')}
+          htmlFor="settings-view-body-font"
+        >
           <SuggestInput
             id="settings-view-body-font"
             tooltip={t('tip.settings.view.bodyFont')}
-            listId="settings-view-body-font-list"
+            toggleTooltip={t('tip.settings.view.fontDropdown')}
+            clearTooltip={t('tip.settings.view.fontClear')}
+            allowClear
+            recommendedGroupLabel={t('dialog.settings.view.recommendedFontsGroup')}
+            extraGroups={bodyExtraGroups}
+            emptyLabel={t('dialog.settings.view.comboboxNoMatch')}
             value={view.bodyFont}
             suggestions={BODY_FONT_SUGGESTIONS}
             placeholder={t('dialog.settings.view.fontDefault')}
+            onOpen={loadLocalFonts}
             onChange={(value) => onChange({ bodyFont: value })}
             testId="settings-view-body-font"
           />
@@ -218,14 +250,24 @@ export function ViewPage({ draft, onChange, onChangeOther, ctx }: ViewPageProps)
       </GroupBox>
 
       <GroupBox title={t('dialog.settings.view.sourceEditor')}>
-        <FieldRow label={t('dialog.settings.view.editorFont')} htmlFor="settings-view-source-font">
+        <FieldRow
+          label={t('dialog.settings.view.editorFont')}
+          tooltip={t('tip.settings.view.sourceFont')}
+          htmlFor="settings-view-source-font"
+        >
           <SuggestInput
             id="settings-view-source-font"
             tooltip={t('tip.settings.view.sourceFont')}
-            listId="settings-view-source-font-list"
+            toggleTooltip={t('tip.settings.view.fontDropdown')}
+            clearTooltip={t('tip.settings.view.fontClear')}
+            allowClear
+            recommendedGroupLabel={t('dialog.settings.view.recommendedFontsGroup')}
+            extraGroups={sourceExtraGroups}
+            emptyLabel={t('dialog.settings.view.comboboxNoMatch')}
             value={sourceFamily}
             suggestions={SOURCE_FONT_SUGGESTIONS}
             placeholder={t('dialog.settings.view.fontDefault')}
+            onOpen={loadLocalFonts}
             onChange={(value) => {
               setSourceFamily(value);
               updateSourceFont(value, sourceSizeText);

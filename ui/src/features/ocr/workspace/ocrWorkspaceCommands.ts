@@ -1256,6 +1256,13 @@ export function toggleVerificationDock(store: AppStore, dock?: OcrVerificationDo
   scheduleViewStateSave(store);
 }
 
+export function toggleHideAreaOverlays(store: AppStore, next?: boolean): void {
+  actions.updateOcrState(store, (prev) => {
+    const value = next ?? !prev.hideAreaOverlays;
+    return prev.hideAreaOverlays === value ? prev : { ...prev, hideAreaOverlays: value };
+  });
+}
+
 /* ------------------------------------------------------------------------ */
 /* Area CRUD, property updates & reading-order mutations (US2)              */
 /* ------------------------------------------------------------------------ */

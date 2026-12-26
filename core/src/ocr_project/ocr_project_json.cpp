@@ -259,6 +259,221 @@ NormalizedRect rect_from_json(const json& j) {
 
 }  // namespace
 
+bool is_valid_semantic_role(std::string_view role) {
+    return role == "body" || role == "heading1" || role == "heading2" || role == "heading3" ||
+           role == "subtitle" || role == "cite" || role == "epigraph" || role == "poem";
+}
+
+bool is_heading_semantic_role(std::string_view role) {
+    return role == "heading1" || role == "heading2" || role == "heading3";
+}
+
+bool is_valid_inline_style(std::string_view style) {
+    return style == "italic" || style == "bold" || style == "sup" || style == "sub";
+}
+
+int utf16_length(std::string_view utf8) {
+    int len = 0;
+    std::size_t i = 0;
+    while (i < utf8.size()) {
+        const unsigned char b = static_cast<unsigned char>(utf8[i]);
+        if (b < 0x80u) {
+            ++len;
+            ++i;
+        } else if ((b & 0xE0u) == 0xC0u) {
+            ++len;
+            i += std::min<std::size_t>(2, utf8.size() - i);
+        } else if ((b & 0xF0u) == 0xE0u) {
+            ++len;
+            i += std::min<std::size_t>(3, utf8.size() - i);
+        } else if ((b & 0xF8u) == 0xF0u) {
+            // Non-BMP code points encode as a UTF-16 surrogate pair (2 code units).
+            len += 2;
+            i += std::min<std::size_t>(4, utf8.size() - i);
+        } else {
+            ++len;
+            ++i;
+        }
+    }
+    return len;
+}
+
+void normalize_inline_styles(std::vector<OcrInlineStyleSpan>& styles, int text_utf16_len) {
+    if (text_utf16_len <= 0 || styles.empty()) {
+        styles.clear();
+        return;
+    }
+
+    auto style_rank = [](std::string_view s) -> int {
+        if (s == "bold") return 0;
+        if (s == "italic") return 1;
+        if (s == "sup") return 2;
+        if (s == "sub") return 3;
+        return 4;
+    };
+
+    // Pass 1: clamp ranges, drop invalid/empty spans, enforce sup/sub mutual exclusion (later wins).
+    std::vector<OcrInlineStyleSpan> cleaned;
+    cleaned.reserve(styles.size());
+    for (const auto& raw : styles) {
+        if (!is_valid_inline_style(raw.style)) {
+            continue;
+        }
+        const int s = std::clamp(raw.start, 0, text_utf16_len);
+        const int e = std::clamp(raw.end, 0, text_utf16_len);
+        if (e <= s) {
+            continue;
+        }
+        if (raw.style == "sup" || raw.style == "sub") {
+            const std::string opposite = raw.style == "sup" ? "sub" : "sup";
+            std::vector<OcrInlineStyleSpan> next;
+            next.reserve(cleaned.size() + 2);
+            for (const auto& prev : cleaned) {
+                if (prev.style != opposite || prev.end <= s || prev.start >= e) {
+                    next.push_back(prev);
+                    continue;
+                }
+                if (prev.start < s) {
+                    next.push_back(OcrInlineStyleSpan{prev.start, s, prev.style});
+                }
+                if (prev.end > e) {
+                    next.push_back(OcrInlineStyleSpan{e, prev.end, prev.style});
+                }
+            }
+            cleaned = std::move(next);
+        }
+        cleaned.push_back(OcrInlineStyleSpan{s, e, raw.style});
+    }
+
+    // Pass 2: merge overlapping or adjacent spans of the same style.
+    std::vector<OcrInlineStyleSpan> merged;
+    for (const char* kind : {"bold", "italic", "sup", "sub"}) {
+        std::vector<std::pair<int, int>> intervals;
+        for (const auto& sp : cleaned) {
+            if (sp.style == kind) {
+                intervals.emplace_back(sp.start, sp.end);
+            }
+        }
+        if (intervals.empty()) {
+            continue;
+        }
+        std::sort(intervals.begin(), intervals.end());
+        int cur_s = intervals[0].first;
+        int cur_e = intervals[0].second;
+        for (std::size_t i = 1; i < intervals.size(); ++i) {
+            if (intervals[i].first <= cur_e) {
+                cur_e = std::max(cur_e, intervals[i].second);
+            } else {
+                merged.push_back(OcrInlineStyleSpan{cur_s, cur_e, kind});
+                cur_s = intervals[i].first;
+                cur_e = intervals[i].second;
+            }
+        }
+        merged.push_back(OcrInlineStyleSpan{cur_s, cur_e, kind});
+    }
+
+    // Pass 3: canonical sort by (start, end, style).
+    std::sort(merged.begin(), merged.end(),
+              [&](const OcrInlineStyleSpan& a, const OcrInlineStyleSpan& b) {
+                  if (a.start != b.start) return a.start < b.start;
+                  if (a.end != b.end) return a.end < b.end;
+                  return style_rank(a.style) < style_rank(b.style);
+              });
+    styles = std::move(merged);
+}
+
+void normalize_style_calibration(OcrFontStyleCalibration& cal) {
+    auto clamp_opt = [](std::optional<double>& v, double lo, double hi) {
+        if (!v.has_value()) {
+            return;
+        }
+        if (!std::isfinite(*v)) {
+            v.reset();
+            return;
+        }
+        *v = std::clamp(*v, lo, hi);
+    };
+    clamp_opt(cal.normal_slant_deg, -20.0, 20.0);
+    clamp_opt(cal.italic_slant_deg, -20.0, 35.0);
+    clamp_opt(cal.italic_slant_threshold_deg, 4.5, 14.0);
+    clamp_opt(cal.normal_stroke_width_px, 0.2, 50.0);
+    clamp_opt(cal.bold_stroke_width_px, 0.2, 80.0);
+    clamp_opt(cal.bold_stroke_ratio, 1.15, 1.75);
+    clamp_opt(cal.sup_max_height_ratio, 0.45, 0.80);
+    clamp_opt(cal.sup_baseline_lift_ratio, 0.12, 0.45);
+    clamp_opt(cal.sub_max_height_ratio, 0.45, 0.80);
+    clamp_opt(cal.sub_baseline_drop_ratio, 0.08, 0.35);
+    cal.count_normal = std::max(0, cal.count_normal);
+    cal.count_italic = std::max(0, cal.count_italic);
+    cal.count_bold = std::max(0, cal.count_bold);
+    cal.count_sup = std::max(0, cal.count_sup);
+    cal.count_sub = std::max(0, cal.count_sub);
+}
+
+json to_json(const OcrInlineStyleSpan& span) {
+    return json{{"start", span.start}, {"end", span.end}, {"style", span.style}};
+}
+
+json to_json(const OcrFontStyleCalibration& cal) {
+    json j = json::object();
+    if (cal.normal_slant_deg.has_value()) j["normalSlantDeg"] = *cal.normal_slant_deg;
+    if (cal.italic_slant_deg.has_value()) j["italicSlantDeg"] = *cal.italic_slant_deg;
+    if (cal.italic_slant_threshold_deg.has_value())
+        j["italicSlantThresholdDeg"] = *cal.italic_slant_threshold_deg;
+    if (cal.normal_stroke_width_px.has_value())
+        j["normalStrokeWidthPx"] = *cal.normal_stroke_width_px;
+    if (cal.bold_stroke_width_px.has_value()) j["boldStrokeWidthPx"] = *cal.bold_stroke_width_px;
+    if (cal.bold_stroke_ratio.has_value()) j["boldStrokeRatio"] = *cal.bold_stroke_ratio;
+    if (cal.sup_max_height_ratio.has_value()) j["supMaxHeightRatio"] = *cal.sup_max_height_ratio;
+    if (cal.sup_baseline_lift_ratio.has_value())
+        j["supBaselineLiftRatio"] = *cal.sup_baseline_lift_ratio;
+    if (cal.sub_max_height_ratio.has_value()) j["subMaxHeightRatio"] = *cal.sub_max_height_ratio;
+    if (cal.sub_baseline_drop_ratio.has_value())
+        j["subBaselineDropRatio"] = *cal.sub_baseline_drop_ratio;
+    if (cal.has_sample_counts) {
+        j["sampleCounts"] = json{{"normal", cal.count_normal},
+                                 {"italic", cal.count_italic},
+                                 {"bold", cal.count_bold},
+                                 {"sup", cal.count_sup},
+                                 {"sub", cal.count_sub}};
+    }
+    return j;
+}
+
+OcrFontStyleCalibration style_calibration_from_json(const json& j) {
+    OcrFontStyleCalibration cal;
+    if (!j.is_object()) {
+        return cal;
+    }
+    auto read_opt = [&](const char* key) -> std::optional<double> {
+        if (j.contains(key) && j[key].is_number()) {
+            return j[key].get<double>();
+        }
+        return std::nullopt;
+    };
+    cal.normal_slant_deg = read_opt("normalSlantDeg");
+    cal.italic_slant_deg = read_opt("italicSlantDeg");
+    cal.italic_slant_threshold_deg = read_opt("italicSlantThresholdDeg");
+    cal.normal_stroke_width_px = read_opt("normalStrokeWidthPx");
+    cal.bold_stroke_width_px = read_opt("boldStrokeWidthPx");
+    cal.bold_stroke_ratio = read_opt("boldStrokeRatio");
+    cal.sup_max_height_ratio = read_opt("supMaxHeightRatio");
+    cal.sup_baseline_lift_ratio = read_opt("supBaselineLiftRatio");
+    cal.sub_max_height_ratio = read_opt("subMaxHeightRatio");
+    cal.sub_baseline_drop_ratio = read_opt("subBaselineDropRatio");
+    if (j.contains("sampleCounts") && j["sampleCounts"].is_object()) {
+        const auto& sc = j["sampleCounts"];
+        cal.has_sample_counts = true;
+        cal.count_normal = std::max(0, sc.value("normal", 0));
+        cal.count_italic = std::max(0, sc.value("italic", 0));
+        cal.count_bold = std::max(0, sc.value("bold", 0));
+        cal.count_sup = std::max(0, sc.value("sup", 0));
+        cal.count_sub = std::max(0, sc.value("sub", 0));
+    }
+    normalize_style_calibration(cal);
+    return cal;
+}
+
 json to_json(const OcrAreaRecognition& rec) {
     json words = json::array();
     for (const auto& w : rec.uncertain_words) {
@@ -268,12 +483,17 @@ json to_json(const OcrAreaRecognition& rec) {
         }
         words.push_back(std::move(item));
     }
+    json styles = json::array();
+    for (const auto& sp : rec.styles) {
+        styles.push_back(to_json(sp));
+    }
     return json{{"text", rec.text},
                 {"source", rec.source},
                 {"detectedLang", rec.detected_lang},
                 {"userEdited", rec.user_edited},
                 {"stale", rec.stale},
-                {"uncertainWords", std::move(words)}};
+                {"uncertainWords", std::move(words)},
+                {"styles", std::move(styles)}};
 }
 
 OcrAreaRecognition recognition_from_json(const json& j) {
@@ -306,6 +526,21 @@ OcrAreaRecognition recognition_from_json(const json& j) {
             }
         }
     }
+    if (j.contains("styles") && j["styles"].is_array()) {
+        for (const auto& item : j["styles"]) {
+            if (!item.is_object()) {
+                continue;
+            }
+            OcrInlineStyleSpan sp;
+            sp.start = std::max(0, item.value("start", 0));
+            sp.end = std::max(sp.start, item.value("end", sp.start));
+            sp.style = item.value("style", std::string{});
+            if (sp.end > sp.start && is_valid_inline_style(sp.style)) {
+                rec.styles.push_back(std::move(sp));
+            }
+        }
+        normalize_inline_styles(rec.styles, utf16_length(rec.text));
+    }
     return rec;
 }
 
@@ -316,6 +551,8 @@ json to_json(const OcrPageArea& area) {
            {"order", area.order},
            {"language", area.language},
            {"sectionTitle", area.section_title},
+           {"semanticRole", area.semantic_role.empty() ? "body" : area.semantic_role},
+           {"roleUserEdited", area.role_user_edited},
            {"applyPageCleanup", area.apply_page_cleanup},
            {"recognition", nullptr}};
     if (area.recognition.has_value()) {
@@ -343,6 +580,16 @@ OcrPageArea area_from_json(const json& j) {
         a.language = "auto";
     }
     a.section_title = j.value("sectionTitle", false);
+    if (j.contains("semanticRole") && j["semanticRole"].is_string()) {
+        const std::string role = j["semanticRole"].get<std::string>();
+        a.semantic_role = is_valid_semantic_role(role) ? role : "body";
+        a.section_title = is_heading_semantic_role(a.semantic_role);
+    } else if (a.section_title) {
+        a.semantic_role = "heading1";
+    } else {
+        a.semantic_role = "body";
+    }
+    a.role_user_edited = j.value("roleUserEdited", false);
     a.apply_page_cleanup = j.value("applyPageCleanup", false);
     if (j.contains("recognition") && j["recognition"].is_object()) {
         a.recognition = recognition_from_json(j["recognition"]);
@@ -647,6 +894,10 @@ void normalize_project_accuracy(OcrProjectAccuracyConfig& cfg) {
 }
 
 json to_json(const OcrTrainingSampleLine& line) {
+    json styles = json::array();
+    for (const auto& sp : line.styles) {
+        styles.push_back(to_json(sp));
+    }
     return json{{"id", line.id},
                 {"pageId", line.page_id},
                 {"areaId", line.area_id},
@@ -655,7 +906,8 @@ json to_json(const OcrTrainingSampleLine& line) {
                 {"text", line.text},
                 {"rawOcrText", line.raw_ocr_text},
                 {"status", line.status},
-                {"manualCrop", line.manual_crop}};
+                {"manualCrop", line.manual_crop},
+                {"styles", std::move(styles)}};
 }
 
 OcrTrainingSampleLine training_sample_line_from_json(const json& j) {
@@ -677,6 +929,21 @@ OcrTrainingSampleLine training_sample_line_from_json(const json& j) {
         line.status = "pending";
     }
     line.manual_crop = j.value("manualCrop", false);
+    if (j.contains("styles") && j["styles"].is_array()) {
+        for (const auto& item : j["styles"]) {
+            if (!item.is_object()) {
+                continue;
+            }
+            OcrInlineStyleSpan sp;
+            sp.start = std::max(0, item.value("start", 0));
+            sp.end = std::max(sp.start, item.value("end", sp.start));
+            sp.style = item.value("style", std::string{});
+            if (sp.end > sp.start && is_valid_inline_style(sp.style)) {
+                line.styles.push_back(std::move(sp));
+            }
+        }
+        normalize_inline_styles(line.styles, utf16_length(line.text));
+    }
     return line;
 }
 
@@ -720,16 +987,20 @@ json to_json(const OcrProjectTrainedFont& font) {
     for (const auto& h : font.history) {
         history.push_back(to_json(h));
     }
-    return json{{"id", font.id},
-                {"name", font.name},
-                {"baseLanguage", font.base_language},
-                {"modelEntry", font.model_entry},
-                {"hasModel", font.has_model},
-                {"iteration", font.iteration},
-                {"baselineCer", font.baseline_cer},
-                {"trainedCer", font.trained_cer},
-                {"samples", std::move(samples)},
-                {"history", std::move(history)}};
+    json j{{"id", font.id},
+           {"name", font.name},
+           {"baseLanguage", font.base_language},
+           {"modelEntry", font.model_entry},
+           {"hasModel", font.has_model},
+           {"iteration", font.iteration},
+           {"baselineCer", font.baseline_cer},
+           {"trainedCer", font.trained_cer},
+           {"samples", std::move(samples)},
+           {"history", std::move(history)}};
+    if (font.style_calibration.has_value()) {
+        j["styleCalibration"] = to_json(*font.style_calibration);
+    }
+    return j;
 }
 
 OcrProjectTrainedFont trained_font_from_json(const json& j) {
@@ -758,6 +1029,9 @@ OcrProjectTrainedFont trained_font_from_json(const json& j) {
                 font.history.push_back(training_iteration_from_json(item));
             }
         }
+    }
+    if (j.contains("styleCalibration") && j["styleCalibration"].is_object()) {
+        font.style_calibration = style_calibration_from_json(j["styleCalibration"]);
     }
     return font;
 }
@@ -1056,6 +1330,14 @@ void normalize_project(OcrProjectDocument& doc) {
             a.rect = normalize_rect(a.rect);
             if (a.type != "text") {
                 a.section_title = false;
+                a.semantic_role = "body";
+                a.role_user_edited = false;
+            } else {
+                if (!is_valid_semantic_role(a.semantic_role)) {
+                    a.semantic_role = a.section_title ? "heading1" : "body";
+                }
+                // Keep legacy section_title mirror strictly synced with heading1/2/3 roles.
+                a.section_title = is_heading_semantic_role(a.semantic_role);
             }
             if (a.type != "image") {
                 a.apply_page_cleanup = false;
@@ -1075,6 +1357,7 @@ void normalize_project(OcrProjectDocument& doc) {
                           [](const OcrUncertainWord& lhs, const OcrUncertainWord& rhs) {
                               return lhs.start < rhs.start;
                           });
+                normalize_inline_styles(a.recognition->styles, utf16_length(a.recognition->text));
             }
         }
         // Re-index non-ignored areas contiguously 1..K preserving relative order.
@@ -1161,6 +1444,10 @@ void normalize_project(OcrProjectDocument& doc) {
             if (!valid_sample_status(line.status)) {
                 line.status = "pending";
             }
+            normalize_inline_styles(line.styles, utf16_length(line.text));
+        }
+        if (font.style_calibration.has_value()) {
+            normalize_style_calibration(*font.style_calibration);
         }
         for (auto& h : font.history) {
             h.iteration = std::max(1, h.iteration);

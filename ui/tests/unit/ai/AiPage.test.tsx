@@ -706,11 +706,18 @@ const MODELS: AiModelsResult = {
   elapsedMs: 2,
 };
 
-const suggestionValues = () =>
-  Array.from(
-    screen.getByTestId('settings-ai-model-list').querySelectorAll('option'),
-    (option) => option.value,
+const suggestionValues = () => {
+  const toggle = screen.getByTestId('settings-ai-model-toggle');
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(toggle);
+  }
+  const listbox = screen.getByTestId('settings-ai-model-listbox');
+  const values = Array.from(listbox.querySelectorAll('[role="option"]'), (option) =>
+    option.getAttribute('data-option-value') ?? '',
   );
+  fireEvent.click(toggle);
+  return values;
+};
 
 describe('AiPage - the custom option: fields, masking and the live status', () => {
   it('jsdom keeps WebCrypto: crypto.subtle.digest answers 32 bytes (the probe of 2026-10-22)', async () => {
@@ -751,8 +758,8 @@ describe('AiPage - the custom option: fields, masking and the live status', () =
     expect(onChange).toHaveBeenLastCalledWith({
       custom: { ...settings.ai.custom, model: 'llama3.1:8b' },
     });
-    // The suggestions list exists (empty before Fetch models) and the field accepts any name.
-    expect(model).toHaveAttribute('list', 'settings-ai-model-list');
+    // The combobox popup opens unfiltered (empty before Fetch models) and accepts any custom name.
+    expect(model).toHaveAttribute('role', 'combobox');
     expect(suggestionValues()).toEqual([]);
     // No Fetch models under the free radio.
     expect(screen.getByTestId('settings-ai-fetch-models')).toBeInTheDocument();
@@ -889,10 +896,14 @@ describe('AiPage - the custom option: Test connection and Fetch models on the dr
     expect(rpc.calls.find((c) => c.method === 'ai.models')?.params).toEqual({
       target: { kind: 'custom', address: ADDRESS, key: 'sk-test-123', model: 'standin-chat' },
     });
-    const options = screen.getByTestId('settings-ai-model-list').querySelectorAll('option');
-    expect(options[0]!.label).toBe('');
-    expect(options[1]!.label).toBe('answers only');
-    expect(options[2]!.label).toBe('not a chat model?');
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    const options = screen
+      .getByTestId('settings-ai-model-listbox')
+      .querySelectorAll('[role="option"]');
+    expect(options[0]!.textContent).toBe('standin-chat');
+    expect(options[1]!.textContent).toContain('answers only');
+    expect(options[2]!.textContent).toContain('not a chat model?');
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
     expect(screen.getByTestId('settings-ai-models-note')).toHaveTextContent('3 models');
     // The answer is kept in memory for the session - never a setting (review C13): the
     // chosen model's context length as the hint, the list for the assistant's target.

@@ -54,6 +54,7 @@
       "toggleCover": "Set / Unset Cover",
       "nextUncertainWord": "Ne&xt Uncertain Word",
       "toggleVerificationPane": "&Verification Pane",
+      "toggleAreaOverlays": "&Hide Area Labels & Fill (H)",
       "generateFb2": "Generate &FB2..."
     }
   },
@@ -229,6 +230,8 @@
       "fitWidth": "Fit Width",
       "fitPage": "Fit Page",
       "actualSize": "100%",
+      "hideOverlays": "Hide Labels",
+      "showOverlays": "Show Labels",
       "select": "Select",
       "text": "Text",
       "notes": "Notes",
@@ -608,6 +611,7 @@
       "dockHide": "Hide the Recognized Text verification pane; reopen it anytime from the Page / Description bar or the OCR menu.",
       "showPane": "Show the Recognized Text verification pane to read, spellcheck, and edit recognized text for areas on the current page.",
       "togglePane": "Show or hide the Recognized Text verification pane for viewing, spellchecking, and editing recognized area text.",
+      "toggleAreaOverlays": "Hide or show OCR area labels and shading while keeping area borders visible (shortcut: H).",
       "pageThumbnail": "Click to open this page (Ctrl/Shift-click for multi-select; drag to reorder). Right-click to insert, reorder, replace, extract, copy, delete, split, or set Cover.",
       "markPageAsImage": "Replace this page's layout with a single full-page Image area for body illustrations (not needed for pages already set as Cover).",
       "setAreaCover": "Use this selected Image area as the FB2 book cover (replaces any previous cover in the project).",

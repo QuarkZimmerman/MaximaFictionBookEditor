@@ -25,6 +25,10 @@ TEST_CASE("ocr & imports settings: defaults and schemaVersion 1 compatibility",
     CHECK(def["ocr"]["enabledLanguages"] == json::array({"eng", "rus"}));
     CHECK(def["ocr"]["importDpiMode"] == "current");
     CHECK(def["ocr"]["importDpi"] == 300);
+    CHECK(def["ocr"]["autoDetectTitles"] == true);
+    CHECK(def["ocr"]["autoDetectInlineStyles"] == true);
+    CHECK(def["ocr"]["autoDetectScripts"] == true);
+    CHECK(def["ocrEditor"]["linkSuperscriptNotes"] == true);
 
     // Legacy settings.json without imports or ocr upgrades seamlessly to defaults
     json legacy = {{"schemaVersion", 1}, {"view", {{"fastMode", true}}}};
@@ -36,6 +40,10 @@ TEST_CASE("ocr & imports settings: defaults and schemaVersion 1 compatibility",
     CHECK(legacy["ocr"]["enabledLanguages"] == json::array({"eng", "rus"}));
     CHECK(legacy["ocr"]["importDpiMode"] == "current");
     CHECK(legacy["ocr"]["importDpi"] == 300);
+    CHECK(legacy["ocr"]["autoDetectTitles"] == true);
+    CHECK(legacy["ocr"]["autoDetectInlineStyles"] == true);
+    CHECK(legacy["ocr"]["autoDetectScripts"] == true);
+    CHECK(legacy["ocrEditor"]["linkSuperscriptNotes"] == true);
 }
 
 TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or invalid pack codes",
@@ -71,6 +79,18 @@ TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or inval
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpiMode", "auto"}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 99}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 601}}}}), SettingsError);
+
+    REQUIRE_NOTHROW(validate_patch(json{
+        {"ocr",
+         {{"autoDetectTitles", false},
+          {"autoDetectInlineStyles", false},
+          {"autoDetectScripts", false}}},
+        {"ocrEditor", {{"linkSuperscriptNotes", false}}}}));
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectTitles", "yes"}}}}), SettingsError);
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectInlineStyles", 1}}}}), SettingsError);
+    CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectScripts", "off"}}}}), SettingsError);
+    CHECK_THROWS_AS(validate_patch(json{{"ocrEditor", {{"linkSuperscriptNotes", "no"}}}}),
+                    SettingsError);
 }
 
 TEST_CASE("ocr & imports settings: settings.set applies live without restartRequired",
@@ -119,4 +139,20 @@ TEST_CASE("ocr & imports settings: settings.set applies live without restartRequ
     const json rep = ws.call("ocr.report")["result"];
     CHECK(rep["customFolder"] == (tmp / "custom-ocr").string());
     CHECK(rep["customFolderIssue"] == "missing");
+
+    // Feature 029 OCR typography & footnote-linking toggles apply live without restartRequired.
+    const json typo_ok = ws.call(
+        "settings.set",
+        json{{"patch",
+              {{"ocr",
+                {{"autoDetectTitles", false},
+                 {"autoDetectInlineStyles", false},
+                 {"autoDetectScripts", false}}},
+               {"ocrEditor", {{"linkSuperscriptNotes", false}}}}}});
+    REQUIRE(typo_ok.contains("result"));
+    CHECK(typo_ok["result"]["restartRequired"] == false);
+    CHECK(typo_ok["result"]["settings"]["ocr"]["autoDetectTitles"] == false);
+    CHECK(typo_ok["result"]["settings"]["ocr"]["autoDetectInlineStyles"] == false);
+    CHECK(typo_ok["result"]["settings"]["ocr"]["autoDetectScripts"] == false);
+    CHECK(typo_ok["result"]["settings"]["ocrEditor"]["linkSuperscriptNotes"] == false);
 }

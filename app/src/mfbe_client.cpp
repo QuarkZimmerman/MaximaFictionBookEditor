@@ -2,6 +2,7 @@
 
 #include "context_menu.h"
 #include "dialog_provider.h"
+#include "file_drop_uri.h"
 #include "include/base/cef_callback.h"
 #include "include/base/cef_logging.h"
 #include "include/cef_app.h"
@@ -144,9 +145,37 @@ bool MfbeClient::OnDragEnter(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDragDat
     // CEF reports external drags when they enter the browser view and has no drop callback
     // for windowed browsers, so documents are opened at this point (the editor asks about
     // unsaved changes first) and the drag itself is cancelled.
-    if (config_.open_paths) {
-        config_.open_paths(documents);
+    OpenDroppedDocumentPaths(documents);
+    return true;
+}
+
+void MfbeClient::OpenDroppedDocumentPaths(const std::vector<std::string>& paths) {
+    CEF_REQUIRE_UI_THREAD();
+    if (paths.empty() || !config_.open_paths) {
+        return;
     }
+    const auto now = std::chrono::steady_clock::now();
+    if (paths.size() == 1 && paths[0] == last_dropped_path_ &&
+        last_drop_time_.time_since_epoch().count() != 0 &&
+        (now - last_drop_time_) < std::chrono::milliseconds(250)) {
+        return;
+    }
+    last_dropped_path_ = paths.size() == 1 ? paths[0] : std::string{};
+    last_drop_time_ = now;
+    config_.open_paths(paths);
+}
+
+bool MfbeClient::HandleLocalFileDropUrl(const std::string& url) {
+    CEF_REQUIRE_UI_THREAD();
+    const LocalFileDropClassification classified = classifyLocalFileDrop(url);
+    if (classified.outcome == LocalFileDropOutcome::NotFileUri) {
+        return false;
+    }
+    if (classified.outcome == LocalFileDropOutcome::Document) {
+        OpenDroppedDocumentPaths({classified.path});
+    }
+    // Both supported documents and unsupported local file:// URIs are handled here without
+    // navigating the editor window or passing file:// to OpenExternal.
     return true;
 }
 
@@ -351,9 +380,13 @@ bool MfbeClient::OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
                                 CefRefPtr<CefRequest> request, bool user_gesture,
                                 bool is_redirect) {
     CEF_REQUIRE_UI_THREAD();
+    const std::string url = request->GetURL().ToString();
+    if (frame->IsMain() && HandleLocalFileDropUrl(url)) {
+        return true;
+    }
     // The navigation guard (engine_commands.h): today's rule until the editor's page has
     // loaded, then no reload, back, forward or new address of the main frame.
-    const NavigationRequest navigation{frame->IsMain(), request->GetURL().ToString(),
+    const NavigationRequest navigation{frame->IsMain(), url,
                                        static_cast<std::uint32_t>(request->GetTransitionType()),
                                        user_gesture};
     const NavigationVerdict verdict =
@@ -375,12 +408,16 @@ bool MfbeClient::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFr
                                   bool user_gesture) {
     CEF_REQUIRE_UI_THREAD();
     // A link asked for in a new tab or window (middle-click, Ctrl+click, Shift+click): the
-    // editor has one window, so nothing opens in the engine (FR-002); an address outside the
-    // application goes to the system browser, as a plain click on it does.
+    // editor has one window, so nothing opens in the engine (FR-002); Chrome-style file drops
+    // arrive here as local `file://` URLs and route to `open_paths`; external http/https links
+    // go to the system browser.
     const std::string url = target_url.ToString();
     testHookLine("open-url-from-tab " + url +
                  " disposition=" + std::to_string(static_cast<int>(target_disposition)) +
                  " gesture=" + (user_gesture ? "1" : "0"));
+    if (HandleLocalFileDropUrl(url)) {
+        return true;
+    }
     if (!IsAllowedUrl(url) && user_gesture) {
         OpenExternal(url);
     }

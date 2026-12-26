@@ -27,6 +27,8 @@ inline constexpr int kApiVersion = 1;
 // feature 026 = 24 (Manual OCR import from folder or ZIP archive + companion FBD description:
 // specs/026-ocr-folder-zip-import/contracts/rpc-api.md),
 // feature 027 = 25 (OCR Font Training, Accuracy Helpers, and Language Pack Prompts:
-// specs/027-ocr-font-training/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 25;
+// specs/027-ocr-font-training/contracts/rpc-api.md),
+// feature 029 = 26 (Settings Comboboxes, Drag-and-Drop, AppImage Self-Update, OCR Structure & Styles:
+// specs/029-settings-dnd-updater-ocr/contracts/rpc-api-029.md).
+inline constexpr int kApiMinor = 26;
 }  // namespace mfbe::version

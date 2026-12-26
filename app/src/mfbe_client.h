@@ -16,6 +16,7 @@
 #include "include/cef_client.h"
 #include "include/cef_command_handler.h"
 
+#include <chrono>
 #include <functional>
 #include <list>
 #include <memory>
@@ -146,6 +147,10 @@ public:
 
 private:
     void OpenExternal(const std::string& url);
+    // Chrome-style CEF does not invoke CefDragHandler::OnDragEnter (upstream CEF #3970);
+    // dropped files arrive as local `file://` URLs in OnOpenURLFromTab / OnBeforeBrowse.
+    bool HandleLocalFileDropUrl(const std::string& url);
+    void OpenDroppedDocumentPaths(const std::vector<std::string>& paths);
 
     // Close handshake of the main window (CEF UI thread). AskUiToClose() emits
     // app.closeRequested through the core and arms the answer timeout; the callbacks carry the
@@ -167,6 +172,11 @@ private:
     std::list<CefRefPtr<CefBrowser>> browser_list_;
     bool is_closing_ = false;
     CloseHandshake close_handshake_;
+
+    // Short deduplication state guarding against double delivery if both OnDragEnter and
+    // OnOpenURLFromTab/OnBeforeBrowse fire for the same file drop.
+    std::string last_dropped_path_;
+    std::chrono::steady_clock::time_point last_drop_time_{};
 
     IMPLEMENT_REFCOUNTING(MfbeClient);
 };

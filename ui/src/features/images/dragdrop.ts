@@ -17,6 +17,7 @@ import { fieldTargetFor } from '@/features/tables/target';
 import type { AppStore } from '@/model/store';
 
 import type { ImageTarget } from './insert';
+import { imageMimeType, isImageType } from './binaries';
 import {
   imageFilesFromDataTransfer,
   imageTargetFor,
@@ -26,9 +27,28 @@ import {
 
 export const DROP_TARGET_CLASS = 'mfbe-drop-target';
 
-function hasFiles(data: DataTransfer | null): boolean {
+function isFileDrag(data: DataTransfer | null): boolean {
   if (!data) return false;
   return Array.from(data.types ?? []).includes('Files') || (data.files?.length ?? 0) > 0;
+}
+
+function hasImageFilesForDragOver(data: DataTransfer | null): boolean {
+  if (!data || !isFileDrag(data)) return false;
+  // When explicit File objects are attached (synthetic tests / some browsers), inspect directly.
+  if (data.files && data.files.length > 0) {
+    return Array.from(data.files).some((file) => isImageType(file.type) || Boolean(imageMimeType(file.name)));
+  }
+  // In real Chromium OS drags, `data.items` exposes file MIME types from Chromium's built-in
+  // extension table (images always map to `image/*`, while `.fb2`/`.fb2ocr`/`.xml`/`.zip` do not).
+  // Refusing non-image drags during `dragover` lets Chrome-style CEF deliver dropped document
+  // `file://` URLs to `MfbeClient::OnOpenURLFromTab` even when dropped directly on the Body editor.
+  if (data.items && data.items.length > 0) {
+    const fileItems = Array.from(data.items).filter((item) => item.kind === 'file');
+    if (fileItems.length > 0) {
+      return fileItems.some((item) => isImageType(item.type));
+    }
+  }
+  return true;
 }
 
 /** Moves the caret of `target` to the drop coordinates (best effort; a selection only). */
@@ -42,10 +62,20 @@ export function moveCaretToPoint(target: ImageTarget, point: { x: number; y: num
   target.setSelection(state.tr.setSelection(TextSelection.near(state.doc.resolve(pos))));
 }
 
-/** `dragover`: accept file drags over the editor. Returns true when handled. */
+/** `dragover`: accept image file drags over the editor. Returns true when handled. */
 export function handleImageDragOver(store: AppStore, event: DragEvent): boolean {
   const target = imageTargetFor(store, event.target, { x: event.clientX, y: event.clientY });
-  if (!target || !hasFiles(event.dataTransfer)) return false;
+  if (!target) return false;
+  if (!hasImageFilesForDragOver(event.dataTransfer)) {
+    // ProseMirror's built-in dragenter/dragover listeners unconditionally call preventDefault(),
+    // which would prevent Chromium/CEF from forwarding dropped `.fb2`/`.fb2ocr` files to
+    // `OnOpenURLFromTab`. Stop propagation without preventing default for non-image OS file drags.
+    if (isFileDrag(event.dataTransfer)) {
+      target.dom?.classList.remove(DROP_TARGET_CLASS);
+      event.stopPropagation();
+    }
+    return false;
+  }
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
   target.dom?.classList.add(DROP_TARGET_CLASS);
@@ -70,7 +100,12 @@ export function handleImageDrop(store: AppStore, event: DragEvent): Promise<numb
   if (!target) return null;
   const files = imageFilesFromDataTransfer(event.dataTransfer);
   target.dom?.classList.remove(DROP_TARGET_CLASS);
-  if (files.length === 0) return null;
+  if (files.length === 0) {
+    if (isFileDrag(event.dataTransfer)) {
+      event.stopPropagation();
+    }
+    return null;
+  }
   event.preventDefault();
   event.stopPropagation();
   moveCaretToPoint(target, point);
@@ -90,6 +125,17 @@ export function handleImageDrop(store: AppStore, event: DragEvent): Promise<numb
 
 /** Installs the drag-and-drop handlers on the document; returns the uninstall function. */
 export function installImageDragDrop(store: AppStore, target: Document = document): () => void {
+  const onDragEnter = (event: Event) => {
+    const dragEvent = event as DragEvent;
+    const editorTarget = imageTargetFor(store, dragEvent.target, {
+      x: dragEvent.clientX,
+      y: dragEvent.clientY,
+    });
+    if (editorTarget && isFileDrag(dragEvent.dataTransfer) && !hasImageFilesForDragOver(dragEvent.dataTransfer)) {
+      editorTarget.dom?.classList.remove(DROP_TARGET_CLASS);
+      dragEvent.stopPropagation();
+    }
+  };
   const onDragOver = (event: Event) => {
     handleImageDragOver(store, event as DragEvent);
   };
@@ -99,10 +145,12 @@ export function installImageDragDrop(store: AppStore, target: Document = documen
   const onDrop = (event: Event) => {
     handleImageDrop(store, event as DragEvent);
   };
+  target.addEventListener('dragenter', onDragEnter, true);
   target.addEventListener('dragover', onDragOver, true);
   target.addEventListener('dragleave', onDragLeave, true);
   target.addEventListener('drop', onDrop, true);
   return () => {
+    target.removeEventListener('dragenter', onDragEnter, true);
     target.removeEventListener('dragover', onDragOver, true);
     target.removeEventListener('dragleave', onDragLeave, true);
     target.removeEventListener('drop', onDrop, true);

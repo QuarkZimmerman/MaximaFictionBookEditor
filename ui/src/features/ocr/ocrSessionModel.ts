@@ -50,6 +50,8 @@ export interface OcrEditorUiState {
   zoomMode: OcrZoomMode;
   zoomPercent: number;
   verificationDock: OcrVerificationDock;
+  /** Feature 029 (US1, data-model.md §6): hide canvas area badges & fills while keeping borders visible. */
+  hideAreaOverlays: boolean;
   renderRevisionByPage: Record<string, number>;
   /** Snapshot of FB2 `store.treeVisible` taken on entering Manual OCR mode, restored on exit. */
   fb2TreeWasVisible: boolean;
@@ -131,6 +133,7 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     zoomMode,
     zoomPercent,
     verificationDock,
+    hideAreaOverlays: false,
     renderRevisionByPage,
     fb2TreeWasVisible: params.fb2TreeWasVisible,
     aiReferencedAreas: [],

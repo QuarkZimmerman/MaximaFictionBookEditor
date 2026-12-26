@@ -143,12 +143,18 @@ async function fillCustom(page: Page, address: string, key: string, model: strin
 
 const status = (page: Page) => page.getByTestId('settings-ai-status');
 
-/** The values of the model field's suggestions (the `<datalist>` filled by Fetch models). */
-const suggestedModels = (page: Page) =>
-  page
-    .getByTestId('settings-ai-model-list')
-    .locator('option')
-    .evaluateAll((options) => options.map((o) => o.getAttribute('value')));
+/** The values of the model combobox suggestions (opened via toggle button after Fetch models). */
+const suggestedModels = async (page: Page) => {
+  const toggle = page.getByTestId('settings-ai-model-toggle');
+  const wasOpen = (await toggle.getAttribute('aria-expanded')) === 'true';
+  if (!wasOpen) await toggle.click();
+  const values = await page
+    .getByTestId('settings-ai-model-listbox')
+    .locator('[role="option"]')
+    .evaluateAll((options) => options.map((o) => o.getAttribute('data-option-value')));
+  if (!wasOpen) await toggle.click();
+  return values;
+};
 
 /** The text of the whole page body: where a key must never appear. */
 const bodyText = (page: Page) => page.evaluate<string>('document.body.innerText');

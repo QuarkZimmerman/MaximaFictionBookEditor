@@ -7,7 +7,11 @@
 export const RPC_API_VERSION = 1;
 /**
  * Additive contract revision within RPC_API_VERSION (`app.info().apiMinor`; absent = 0). The
- * revision this UI was written for (25 since feature 027: `ocr.importPack`, `ocrAccuracy.*`,
+ * revision this UI was written for (26 since feature 029: `app.info.appImage`, extended
+ * `app.latestRelease` asset fields, `app.updateAppImage`, `test.setAppImageConfig`, `ocr.*`
+ * typography detection toggles, `ocrEditor.linkSuperscriptNotes`, `.fb2ocr` v4 semantic roles,
+ * inline style spans, font style calibration, and errors `1143`–`1148`;
+ * 25 since feature 027: `ocr.importPack`, `ocrAccuracy.*`,
  * `ocrProject.*` font training/export/install/fork/substitutions, `ocr.report` precision/knownPacks,
  * `ocrProject.open` `loadedSchemaVersion`/`upgradedFromOlderFormat`, and errors `1135`–`1142`;
  * 24 since feature 026: `ocrProject.createEmpty`,
@@ -56,4 +60,4 @@ export const RPC_API_VERSION = 1;
  * and requires >= 5 since feature 006 (`AI_REQUIRED_API_MINOR` in `ui/src/ai/index.ts`; 4
  * before).
  */
-export const RPC_API_MINOR = 25;
+export const RPC_API_MINOR = 26;

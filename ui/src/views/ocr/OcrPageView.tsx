@@ -73,6 +73,7 @@ import {
   stepPage,
   toggleAreaApplyCleanup,
   toggleAreaSectionTitle,
+  toggleHideAreaOverlays,
   toggleIgnorePages,
   unsetCover,
   updateAreaRect,
@@ -662,6 +663,11 @@ export function OcrPageView() {
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedAreaId) {
         event.preventDefault();
         removeArea(ctx, page.id, selectedAreaId);
+        return;
+      }
+      if (event.code === 'KeyH' || event.key.toLowerCase() === 'h') {
+        event.preventDefault();
+        toggleHideAreaOverlays(services.store);
       }
     };
     window.addEventListener('keydown', onWindowKeyDown);
@@ -1110,6 +1116,7 @@ export function OcrPageView() {
   const isLegacyPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
   const hasPageAreas = page.areas.length > 0;
+  const hideAreaOverlays = Boolean(ocrState.hideAreaOverlays);
 
   const selectedIsTextual = selectedArea?.type === 'text' || selectedArea?.type === 'notes';
   const selectedIsImage = selectedArea?.type === 'image';
@@ -1247,6 +1254,22 @@ export function OcrPageView() {
                   {t('ocrEditor.toolbar.actualSize')}
                 </button>
               </div>
+
+              <button
+                type="button"
+                className={`mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact${hideAreaOverlays ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                aria-pressed={hideAreaOverlays}
+                data-testid="ocr-tb-toggle-overlays"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.toggleAreaOverlays'))}
+                onClick={() => toggleHideAreaOverlays(services.store)}
+              >
+                {t(
+                  hideAreaOverlays
+                    ? 'ocrEditor.toolbar.showOverlays'
+                    : 'ocrEditor.toolbar.hideOverlays',
+                )}
+              </button>
             </div>
           </div>
 
@@ -1836,7 +1859,11 @@ export function OcrPageView() {
                 </div>
               ) : null}
 
-              <div className="mfbe-ocr-area-layer" data-testid="ocr-area-layer">
+              <div
+                className={`mfbe-ocr-area-layer${hideAreaOverlays ? ' mfbe-ocr-canvas-hide-overlays' : ''}`}
+                data-testid="ocr-area-layer"
+                data-overlays-hidden={hideAreaOverlays ? 'true' : 'false'}
+              >
                 {page.areas.map((area) => {
                   const isSelected = area.id === selectedAreaId;
                   const isAreaCover =
@@ -1857,6 +1884,13 @@ export function OcrPageView() {
                         false,
                       )
                     : null;
+                  const nearTopEdge = activeRect.y < 0.035;
+                  const spansPageHeight = nearTopEdge && activeRect.y + activeRect.h > 0.965;
+                  const badgesPosClass = spansPageHeight
+                    ? ' mfbe-ocr-area-badges-corner'
+                    : nearTopEdge
+                      ? ' mfbe-ocr-area-badges-below'
+                      : '';
 
                   return (
                     <div
@@ -1883,7 +1917,10 @@ export function OcrPageView() {
                       data-stale={area.recognition?.stale ? 'true' : 'false'}
                       onContextMenu={(event) => handleAreaContextMenu(event, area)}
                     >
-                      <div className="mfbe-ocr-area-badges">
+                      <div
+                        className={`mfbe-ocr-area-badges${badgesPosClass}`}
+                        data-testid={`ocr-area-badges-${area.id}`}
+                      >
                         {area.type !== 'ignored' ? (
                           <span
                             className="mfbe-ocr-badge mfbe-ocr-badge-order"
@@ -1891,20 +1928,15 @@ export function OcrPageView() {
                           >
                             {area.order}
                           </span>
-                        ) : null}
-                        <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
-                          {t(`ocrEditor.area.types.${area.type}`)}
-                        </span>
-                        {langBadgeInfo ? (
+                        ) : !isSelected ? (
                           <span
-                            className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
-                            data-testid={`ocr-area-lang-${area.id}`}
-                            data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
+                            className="mfbe-ocr-badge mfbe-ocr-badge-ignored"
+                            data-testid={`ocr-area-order-${area.id}`}
                           >
-                            {langBadgeInfo.label}
+                            ×
                           </span>
                         ) : null}
-                        {langIssueKind ? (
+                        {!isSelected && langIssueKind ? (
                           <span
                             className="mfbe-ocr-badge mfbe-ocr-badge-warn"
                             data-testid="ocr-area-lang-warning"
@@ -1924,37 +1956,75 @@ export function OcrPageView() {
                             )}
                           </span>
                         ) : null}
-                        {area.type === 'text' && area.sectionTitle ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
-                            data-testid={`ocr-area-section-title-${area.id}`}
-                          >
-                            {t('ocrEditor.area.sectionTitleBadge')}
-                          </span>
-                        ) : null}
-                        {isAreaCover ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-cover"
-                            data-testid={`ocr-area-cover-badge-${area.id}`}
-                          >
-                            {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
-                          </span>
-                        ) : null}
-                        {area.recognition?.stale ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-stale"
-                            data-testid={`ocr-area-stale-${area.id}`}
-                          >
-                            {t('ocrEditor.area.staleBadge')}
-                          </span>
-                        ) : area.recognition?.userEdited ? (
-                          <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
-                            {t('ocrEditor.area.editedBadge')}
-                          </span>
-                        ) : area.recognition ? (
-                          <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
-                            {t('ocrEditor.pages.recognizedBadge')}
-                          </span>
+                        {isSelected ? (
+                          <>
+                            <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
+                              {t(`ocrEditor.area.types.${area.type}`)}
+                            </span>
+                            {langBadgeInfo ? (
+                              <span
+                                className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
+                                data-testid={`ocr-area-lang-${area.id}`}
+                                data-project-font={
+                                  langBadgeInfo.isProjectFont ? 'true' : undefined
+                                }
+                              >
+                                {langBadgeInfo.label}
+                              </span>
+                            ) : null}
+                            {langIssueKind ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-warn"
+                                data-testid="ocr-area-lang-warning"
+                                data-area-id={area.id}
+                                data-issue={langIssueKind}
+                                title={t(
+                                  langIssueKind === 'missing'
+                                    ? 'tip.ocrTraining.areaLangMissingWarning'
+                                    : 'tip.ocrTraining.areaLangDisabledWarning',
+                                  { code: langIssue?.code ?? area.language },
+                                )}
+                              >
+                                {t(
+                                  langIssueKind === 'missing'
+                                    ? 'ocrTraining.area.warningMissing'
+                                    : 'ocrTraining.area.warningDisabled',
+                                )}
+                              </span>
+                            ) : null}
+                            {area.type === 'text' && area.sectionTitle ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
+                                data-testid={`ocr-area-section-title-${area.id}`}
+                              >
+                                {t('ocrEditor.area.sectionTitleBadge')}
+                              </span>
+                            ) : null}
+                            {isAreaCover ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-cover"
+                                data-testid={`ocr-area-cover-badge-${area.id}`}
+                              >
+                                {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+                              </span>
+                            ) : null}
+                            {area.recognition?.stale ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-stale"
+                                data-testid={`ocr-area-stale-${area.id}`}
+                              >
+                                {t('ocrEditor.area.staleBadge')}
+                              </span>
+                            ) : area.recognition?.userEdited ? (
+                              <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
+                                {t('ocrEditor.area.editedBadge')}
+                              </span>
+                            ) : area.recognition ? (
+                              <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
+                                {t('ocrEditor.pages.recognizedBadge')}
+                              </span>
+                            ) : null}
+                          </>
                         ) : null}
                       </div>
 

@@ -208,27 +208,27 @@ TEST_CASE("fb2ocr schema v2 backward-compat upgrade signal and version > 3 rejec
     CHECK(opened_v2["result"].value("opened", false));
     CHECK(opened_v2["result"].value("loadedSchemaVersion", 0) == 2);
     CHECK(opened_v2["result"].value("upgradedFromOlderFormat", false));
-    CHECK(opened_v2["result"]["project"].value("schemaVersion", 0) == 3);
+    CHECK(opened_v2["result"]["project"].value("schemaVersion", 0) == 4);
     fx.call("ocrProject.close", {{"sessionId", opened_v2["result"]["sessionId"]}});
 
-    // 2. Future schema v4 .fb2ocr fails cleanly with 1129 carrying {version: 4,
-    // maxSupportedVersion: 3}.
-    const std::string v4_xml =
+    // 2. Future schema v5 .fb2ocr fails cleanly with 1129 carrying {version: 5,
+    // maxSupportedVersion: 4}.
+    const std::string v5_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-        "<fb2ocr-project version=\"4\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
+        "<fb2ocr-project version=\"5\" xmlns=\"http://maxfbeditor.local/fb2ocr/1\" "
         "source-name=\"future.pdf\">\n"
         "  <pages/>\n"
         "</fb2ocr-project>\n";
-    const fs::path v4_path = io_dir.path() / "future_v4.fb2ocr";
-    atomic_file::write_atomic(v4_path,
-                              archive::zip_entries({{"project.xml", v4_xml, false, false}}));
+    const fs::path v5_path = io_dir.path() / "future_v5.fb2ocr";
+    atomic_file::write_atomic(v5_path,
+                              archive::zip_entries({{"project.xml", v5_xml, false, false}}));
 
-    const json opened_v4 =
-        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v4_path)}});
-    REQUIRE(opened_v4.contains("error"));
-    CHECK(opened_v4["error"].value("code", 0) == rpc::codes::kOcrProjectUnsupportedVersion);
-    CHECK(opened_v4["error"]["data"].value("version", 0) == 4);
-    CHECK(opened_v4["error"]["data"].value("maxSupportedVersion", 0) == 3);
+    const json opened_v5 =
+        fx.run_job("ocrProject.open", {{"path", platform::utf8_from_path(v5_path)}});
+    REQUIRE(opened_v5.contains("error"));
+    CHECK(opened_v5["error"].value("code", 0) == rpc::codes::kOcrProjectUnsupportedVersion);
+    CHECK(opened_v5["error"]["data"].value("version", 0) == 5);
+    CHECK(opened_v5["error"]["data"].value("maxSupportedVersion", 0) == 4);
 }
 
 TEST_CASE(

@@ -20,7 +20,7 @@
 namespace mfbe::ocr_project {
 namespace {
 
-constexpr const char* kProjectNs = "urn:mfbe:ocr-project:3";
+constexpr const char* kProjectNs = "urn:mfbe:ocr-project:4";
 
 // Strips ASCII control chars disallowed by XML 1.0 (preserving \t, \n, \r).
 std::string sanitize_xml10(std::string_view s) {
@@ -256,6 +256,15 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                         out += "          <raw-ocr>" +
                                xml::escape_text(sanitize_xml10(line.raw_ocr_text)) + "</raw-ocr>\n";
                     }
+                    if (!line.styles.empty()) {
+                        out += "          <styles>\n";
+                        for (const auto& sp : line.styles) {
+                            out += "            <span start=\"" + std::to_string(sp.start) +
+                                   "\" end=\"" + std::to_string(sp.end) + "\" style=\"" +
+                                   xml::escape_attribute(sp.style) + "\"/>\n";
+                        }
+                        out += "          </styles>\n";
+                    }
                     out += "        </line>\n";
                 }
                 out += "      </samples>\n";
@@ -274,6 +283,52 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                            fmt_double(r.trained_cer) + "\"/>\n";
                 }
                 out += "      </history>\n";
+            }
+            if (font.style_calibration.has_value()) {
+                const auto& cal = *font.style_calibration;
+                out += "      <style-calibration";
+                if (cal.normal_slant_deg.has_value()) {
+                    out += " normal-slant-deg=\"" + fmt_double(*cal.normal_slant_deg) + "\"";
+                }
+                if (cal.italic_slant_deg.has_value()) {
+                    out += " italic-slant-deg=\"" + fmt_double(*cal.italic_slant_deg) + "\"";
+                }
+                if (cal.italic_slant_threshold_deg.has_value()) {
+                    out += " italic-slant-threshold-deg=\"" +
+                           fmt_double(*cal.italic_slant_threshold_deg) + "\"";
+                }
+                if (cal.normal_stroke_width_px.has_value()) {
+                    out += " normal-stroke-width-px=\"" +
+                           fmt_double(*cal.normal_stroke_width_px) + "\"";
+                }
+                if (cal.bold_stroke_width_px.has_value()) {
+                    out += " bold-stroke-width-px=\"" + fmt_double(*cal.bold_stroke_width_px) + "\"";
+                }
+                if (cal.bold_stroke_ratio.has_value()) {
+                    out += " bold-stroke-ratio=\"" + fmt_double(*cal.bold_stroke_ratio) + "\"";
+                }
+                if (cal.sup_max_height_ratio.has_value()) {
+                    out += " sup-max-height-ratio=\"" + fmt_double(*cal.sup_max_height_ratio) + "\"";
+                }
+                if (cal.sup_baseline_lift_ratio.has_value()) {
+                    out += " sup-baseline-lift-ratio=\"" +
+                           fmt_double(*cal.sup_baseline_lift_ratio) + "\"";
+                }
+                if (cal.sub_max_height_ratio.has_value()) {
+                    out += " sub-max-height-ratio=\"" + fmt_double(*cal.sub_max_height_ratio) + "\"";
+                }
+                if (cal.sub_baseline_drop_ratio.has_value()) {
+                    out += " sub-baseline-drop-ratio=\"" +
+                           fmt_double(*cal.sub_baseline_drop_ratio) + "\"";
+                }
+                if (cal.has_sample_counts) {
+                    out += " count-normal=\"" + std::to_string(cal.count_normal) +
+                           "\" count-italic=\"" + std::to_string(cal.count_italic) +
+                           "\" count-bold=\"" + std::to_string(cal.count_bold) +
+                           "\" count-sup=\"" + std::to_string(cal.count_sup) +
+                           "\" count-sub=\"" + std::to_string(cal.count_sub) + "\"";
+                }
+                out += "/>\n";
             }
             out += "    </font>\n";
         }
@@ -362,6 +417,12 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                 }
                 if (a.type == "text") {
                     out += " section-title=\"" + bool_str(a.section_title) + "\"";
+                    if (!a.semantic_role.empty() && a.semantic_role != "body") {
+                        out += " semantic-role=\"" + xml::escape_attribute(a.semantic_role) + "\"";
+                    }
+                    if (a.role_user_edited) {
+                        out += " role-user-edited=\"true\"";
+                    }
                 }
                 if (a.type == "image") {
                     out += " apply-page-cleanup=\"" + bool_str(a.apply_page_cleanup) + "\"";
@@ -390,6 +451,15 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                             out += "/>\n";
                         }
                         out += "            </uncertain>\n";
+                    }
+                    if (!rec.styles.empty()) {
+                        out += "            <styles>\n";
+                        for (const auto& sp : rec.styles) {
+                            out += "              <span start=\"" + std::to_string(sp.start) +
+                                   "\" end=\"" + std::to_string(sp.end) + "\" style=\"" +
+                                   xml::escape_attribute(sp.style) + "\"/>\n";
+                        }
+                        out += "            </styles>\n";
                     }
                     out += "          </recognition>\n";
                     out += "        </area>\n";
@@ -592,10 +662,63 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                                     line.text = node_text_content(lc);
                                 } else if (name_eq(lc->name, "raw-ocr")) {
                                     line.raw_ocr_text = node_text_content(lc);
+                                } else if (name_eq(lc->name, "styles")) {
+                                    for (xmlNodePtr sn = lc->children; sn != nullptr;
+                                         sn = sn->next) {
+                                        if (sn->type != XML_ELEMENT_NODE ||
+                                            !name_eq(sn->name, "span")) {
+                                            continue;
+                                        }
+                                        OcrInlineStyleSpan sp;
+                                        sp.start = std::max(0, get_attr_int(sn, "start", 0));
+                                        sp.end = std::max(sp.start,
+                                                          get_attr_int(sn, "end", sp.start));
+                                        sp.style = get_attr_str(sn, "style");
+                                        if (sp.end > sp.start && is_valid_inline_style(sp.style)) {
+                                            line.styles.push_back(std::move(sp));
+                                        }
+                                    }
                                 }
                             }
                             font.samples.push_back(std::move(line));
                         }
+                    } else if (name_eq(fc->name, "style-calibration")) {
+                        OcrFontStyleCalibration cal;
+                        auto opt_double = [&](const char* attr) -> std::optional<double> {
+                            auto v = get_attr(fc, attr);
+                            if (!v || v->empty()) {
+                                return std::nullopt;
+                            }
+                            char* end = nullptr;
+                            const double d = std::strtod(v->c_str(), &end);
+                            if (end == v->c_str() || !std::isfinite(d)) {
+                                return std::nullopt;
+                            }
+                            return d;
+                        };
+                        cal.normal_slant_deg = opt_double("normal-slant-deg");
+                        cal.italic_slant_deg = opt_double("italic-slant-deg");
+                        cal.italic_slant_threshold_deg = opt_double("italic-slant-threshold-deg");
+                        cal.normal_stroke_width_px = opt_double("normal-stroke-width-px");
+                        cal.bold_stroke_width_px = opt_double("bold-stroke-width-px");
+                        cal.bold_stroke_ratio = opt_double("bold-stroke-ratio");
+                        cal.sup_max_height_ratio = opt_double("sup-max-height-ratio");
+                        cal.sup_baseline_lift_ratio = opt_double("sup-baseline-lift-ratio");
+                        cal.sub_max_height_ratio = opt_double("sub-max-height-ratio");
+                        cal.sub_baseline_drop_ratio = opt_double("sub-baseline-drop-ratio");
+                        if (get_attr(fc, "count-normal").has_value() ||
+                            get_attr(fc, "count-italic").has_value() ||
+                            get_attr(fc, "count-bold").has_value() ||
+                            get_attr(fc, "count-sup").has_value() ||
+                            get_attr(fc, "count-sub").has_value()) {
+                            cal.has_sample_counts = true;
+                            cal.count_normal = std::max(0, get_attr_int(fc, "count-normal", 0));
+                            cal.count_italic = std::max(0, get_attr_int(fc, "count-italic", 0));
+                            cal.count_bold = std::max(0, get_attr_int(fc, "count-bold", 0));
+                            cal.count_sup = std::max(0, get_attr_int(fc, "count-sup", 0));
+                            cal.count_sub = std::max(0, get_attr_int(fc, "count-sub", 0));
+                        }
+                        font.style_calibration = std::move(cal);
                     } else if (name_eq(fc->name, "history")) {
                         for (xmlNodePtr rn = fc->children; rn != nullptr; rn = rn->next) {
                             if (rn->type != XML_ELEMENT_NODE || !name_eq(rn->name, "round")) {
@@ -734,6 +857,22 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                             area.rect.h = get_attr_double(an, "h", 0.0);
                             area.language = get_attr_str(an, "language", "auto");
                             area.section_title = get_attr_bool(an, "section-title", false);
+                            if (auto role_attr = get_attr(an, "semantic-role");
+                                role_attr.has_value() && !role_attr->empty()) {
+                                area.semantic_role =
+                                    is_valid_semantic_role(*role_attr) ? *role_attr : "body";
+                                area.role_user_edited =
+                                    get_attr_bool(an, "role-user-edited", false);
+                            } else if (area.section_title) {
+                                // Legacy v1-v3 compatibility: promote section-title="true" to
+                                // heading1 and protect it from Auto-Analyze overwrite.
+                                area.semantic_role = "heading1";
+                                area.role_user_edited = true;
+                            } else {
+                                area.semantic_role = "body";
+                                area.role_user_edited =
+                                    get_attr_bool(an, "role-user-edited", false);
+                            }
                             area.apply_page_cleanup =
                                 get_attr_bool(an, "apply-page-cleanup", false);
 
@@ -777,6 +916,23 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                                             }
                                             if (uw.end > uw.start) {
                                                 rec.uncertain_words.push_back(std::move(uw));
+                                            }
+                                        }
+                                    } else if (name_eq(rc->name, "styles")) {
+                                        for (xmlNodePtr sn = rc->children; sn != nullptr;
+                                             sn = sn->next) {
+                                            if (sn->type != XML_ELEMENT_NODE ||
+                                                !name_eq(sn->name, "span")) {
+                                                continue;
+                                            }
+                                            OcrInlineStyleSpan sp;
+                                            sp.start = std::max(0, get_attr_int(sn, "start", 0));
+                                            sp.end = std::max(sp.start,
+                                                              get_attr_int(sn, "end", sp.start));
+                                            sp.style = get_attr_str(sn, "style");
+                                            if (sp.end > sp.start &&
+                                                is_valid_inline_style(sp.style)) {
+                                                rec.styles.push_back(std::move(sp));
                                             }
                                         }
                                     }

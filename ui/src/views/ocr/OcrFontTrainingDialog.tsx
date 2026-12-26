@@ -3752,7 +3752,7 @@ export function OcrFontTrainingDialog({
 
         {isMultiTarget && tgt.existingFont?.hasModel && tgt.existingFont.iteration > 0 ? (
           <select
-            className="mfbe-ocr-tb-select"
+            className="mfbe-ocr-training-select"
             value={tgt.effectiveStartFrom}
             disabled={busyAction !== null}
             data-testid={`ocr-training-target-start-from-${idx}`}
@@ -3782,7 +3782,7 @@ export function OcrFontTrainingDialog({
           <label className="mfbe-ocr-training-field">
             <span>{t('ocrTraining.trainer.forkLinesLabel')}</span>
             <select
-              className="mfbe-ocr-tb-select"
+              className="mfbe-ocr-training-select"
               value={forkFromFontId}
               disabled={busyAction !== null}
               data-testid="ocr-training-fork-select"
@@ -4267,7 +4267,7 @@ export function OcrFontTrainingDialog({
                   <label className="mfbe-ocr-training-field">
                     <span>{t('ocrTraining.trainer.pageLabel')}</span>
                     <select
-                      className="mfbe-ocr-tb-select"
+                      className="mfbe-ocr-training-select"
                       value={selectedSourcePage?.id ?? ''}
                       disabled={pages.length === 0 || busyAction !== null}
                       data-testid="ocr-training-source-page"
@@ -4284,7 +4284,7 @@ export function OcrFontTrainingDialog({
                   <label className="mfbe-ocr-training-field">
                     <span>{t('ocrTraining.trainer.areaLabel')}</span>
                     <select
-                      className="mfbe-ocr-tb-select"
+                      className="mfbe-ocr-training-select"
                       value={effectiveSourceAreaId}
                       disabled={sourceTextAreas.length === 0 || busyAction !== null}
                       data-testid="ocr-training-source-area"
@@ -4841,7 +4841,7 @@ export function OcrFontTrainingDialog({
                 <label className="mfbe-ocr-training-field">
                   <span>{t('ocrTraining.trainer.presetLabel')}</span>
                   <select
-                    className="mfbe-ocr-tb-select"
+                    className="mfbe-ocr-training-select"
                     value={preset}
                     disabled={busyAction !== null}
                     data-testid="ocr-training-preset"

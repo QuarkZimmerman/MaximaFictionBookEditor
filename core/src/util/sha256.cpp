@@ -81,24 +81,60 @@ void compress(std::array<std::uint32_t, 8>& state, const unsigned char* block) {
 
 }  // namespace
 
-std::string sha256_hex(std::string_view bytes) {
-    std::array<std::uint32_t, 8> state = kInitialState;
-    const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
-    const std::size_t size = bytes.size();
+Sha256Hasher::Sha256Hasher() {
+    reset();
+}
+
+void Sha256Hasher::reset() {
+    state_ = kInitialState;
+    buffer_.fill(0);
+    buffered_ = 0;
+    total_bytes_ = 0;
+}
+
+void Sha256Hasher::update(const void* data, std::size_t size) {
+    if (data == nullptr || size == 0) {
+        return;
+    }
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    total_bytes_ += static_cast<std::uint64_t>(size);
 
     std::size_t offset = 0;
-    for (; offset + 64 <= size; offset += 64) {
-        compress(state, data + offset);
+    if (buffered_ > 0) {
+        const std::size_t take = std::min(size, 64 - buffered_);
+        std::memcpy(buffer_.data() + buffered_, bytes, take);
+        buffered_ += take;
+        offset += take;
+        if (buffered_ == 64) {
+            compress(state_, buffer_.data());
+            buffered_ = 0;
+        }
     }
+    for (; offset + 64 <= size; offset += 64) {
+        compress(state_, bytes + offset);
+    }
+    if (offset < size) {
+        const std::size_t rest = size - offset;
+        std::memcpy(buffer_.data(), bytes + offset, rest);
+        buffered_ = rest;
+    }
+}
 
+void Sha256Hasher::update(std::string_view bytes) {
+    update(bytes.data(), bytes.size());
+}
+
+std::string Sha256Hasher::final_hex() const {
+    std::array<std::uint32_t, 8> state = state_;
     // Padding (§5.1.1): a single 1 bit, zeros up to 56 mod 64, then the bit length big-endian
     // in the last eight bytes - one or two more blocks.
     unsigned char tail[128] = {};
-    const std::size_t rest = size - offset;
-    std::memcpy(tail, data + offset, rest);
-    tail[rest] = 0x80;
-    const std::size_t padded = rest < 56 ? 64 : 128;
-    const std::uint64_t bit_length = static_cast<std::uint64_t>(size) * 8;
+    if (buffered_ > 0) {
+        std::memcpy(tail, buffer_.data(), buffered_);
+    }
+    tail[buffered_] = 0x80;
+    const std::size_t padded = buffered_ < 56 ? 64 : 128;
+    const std::uint64_t bit_length = total_bytes_ * 8;
     for (int i = 0; i < 8; ++i) {
         tail[padded - 1 - i] = static_cast<unsigned char>(bit_length >> (8 * i));
     }
@@ -116,6 +152,12 @@ std::string sha256_hex(std::string_view bytes) {
         }
     }
     return hex;
+}
+
+std::string sha256_hex(std::string_view bytes) {
+    Sha256Hasher hasher;
+    hasher.update(bytes);
+    return hasher.final_hex();
 }
 
 std::string ai_fingerprint(std::string_view address, std::string_view key, std::string_view model) {

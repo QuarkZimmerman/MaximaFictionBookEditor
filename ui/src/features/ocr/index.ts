@@ -929,6 +929,19 @@ export function registerOcrFeature(
       },
     },
     {
+      id: 'ocr.toggleAreaOverlays',
+      group: 'view',
+      labelKey: 'menu.ocr.toggleAreaOverlays',
+      descriptionKey: 'tip.ocrEditor.toggleAreaOverlays',
+      visible: inOcrMode,
+      enabled: hasActiveOcrPage,
+      checked: (ctx) => Boolean(ctx.store.getState().ocrState?.hideAreaOverlays),
+      run: async (ctx) => {
+        const mod = await loadWorkspace();
+        mod.toggleHideAreaOverlays(ctx.store);
+      },
+    },
+    {
       id: 'ocr.generateFb2',
       group: 'tools',
       labelKey: 'menu.ocr.generateFb2',

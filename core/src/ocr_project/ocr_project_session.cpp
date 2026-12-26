@@ -127,12 +127,16 @@ void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
             }
         }
     }
-    // Preserve page image/text and font model/line asset bindings when callers sync partial JSON.
+    // Preserve page image/text and font model/line/calibration bindings when callers sync partial JSON.
     std::map<std::string, std::string> font_models_by_id;
+    std::map<std::string, std::pair<int, OcrFontStyleCalibration>> font_calibration_by_id;
     std::map<std::string, std::map<std::string, std::string>> font_line_entries;
     for (const auto& f : project_.trained_fonts) {
         if (f.has_model && !f.model_entry.empty()) {
             font_models_by_id[f.id] = f.model_entry;
+        }
+        if (f.style_calibration.has_value()) {
+            font_calibration_by_id[f.id] = {f.iteration, *f.style_calibration};
         }
         auto& lmap = font_line_entries[f.id];
         for (const auto& s : f.samples) {
@@ -145,6 +149,12 @@ void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
         if (f.has_model && f.model_entry.empty()) {
             if (const auto fit = font_models_by_id.find(f.id); fit != font_models_by_id.end()) {
                 f.model_entry = fit->second;
+            }
+        }
+        if (!f.style_calibration.has_value()) {
+            if (const auto cit = font_calibration_by_id.find(f.id);
+                cit != font_calibration_by_id.end() && cit->second.first == f.iteration) {
+                f.style_calibration = cit->second.second;
             }
         }
         if (const auto lmit = font_line_entries.find(f.id); lmit != font_line_entries.end()) {

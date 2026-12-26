@@ -3,6 +3,17 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.19 - unreleased
+
+### In short
+
+- Editable Settings comboboxes for fonts (with local system fonts) and AI models
+- Cross-platform OS file drag-and-drop opening in Chrome-style desktop builds
+- Explicit user-confirmed in-app self-update on writable Linux AppImages
+- Unobstructed OCR canvas overlays, hover/toggle clean-scan view, and full-width localized dropdowns
+- Automatic OCR bullet (`•`) recognition, Titles/Subtitles, semantic block roles, and Bold/Italic/Sup/Sub
+- `.fb2ocr` schema v4 with Word-style Verification Pane and Font Training inline style calibration
+
 ## 0.0.18 - 2026-12-26
 
 ### In short

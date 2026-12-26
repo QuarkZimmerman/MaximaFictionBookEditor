@@ -66,6 +66,7 @@ import {
 } from '@/rpc/types';
 
 import { FieldRow, GroupBox } from './controls';
+import { EditableCombobox } from './EditableCombobox';
 import {
   aiServiceChoice,
   customTripleOf,
@@ -119,7 +120,7 @@ type ModelsState =
   | { kind: 'failed'; text: string };
 
 /** The id of the model field's `<datalist>` (the field's `list` attribute). */
-const MODEL_LIST_ID = 'settings-ai-model-list';
+// Custom AI model suggestions are shown in EditableCombobox (replacing Chromium's native <datalist>).
 
 /** The lazy notice (the `ai-assistant` chunk), imported on the first due notice only. */
 async function requireAgreementLazily(
@@ -912,29 +913,27 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
               tooltip={t('tip.settings.ai.model')}
               htmlFor="settings-ai-model"
             >
-              <input
-                {...tip(t('tip.settings.ai.model'))}
+              <EditableCombobox
                 id="settings-ai-model"
-                className="mfbe-inputdialog-input"
-                type="text"
-                list={MODEL_LIST_ID}
                 value={triple.model}
                 disabled={mode !== 'custom'}
-                spellCheck={false}
-                autoComplete="off"
                 placeholder={t('dialog.settings.ai.custom.modelPlaceholder')}
-                onChange={(event) => changeModel(event.target.value)}
-                data-testid="settings-ai-model"
+                tooltip={t('tip.settings.ai.model')}
+                toggleTooltip={t('tip.settings.ai.modelDropdown')}
+                emptyLabel={t('dialog.settings.view.comboboxNoMatch')}
+                groups={[
+                  {
+                    options: (models.kind === 'ready' ? models.suggestions : []).map(
+                      (suggestion) => ({
+                        value: suggestion.id,
+                        note: suggestionLabel(suggestion) || undefined,
+                      }),
+                    ),
+                  },
+                ]}
+                onChange={(next) => changeModel(next)}
+                testId="settings-ai-model"
               />
-              <datalist id={MODEL_LIST_ID} data-testid={MODEL_LIST_ID}>
-                {(models.kind === 'ready' ? models.suggestions : []).map((suggestion) => (
-                  <option
-                    key={suggestion.id}
-                    value={suggestion.id}
-                    label={suggestionLabel(suggestion)}
-                  />
-                ))}
-              </datalist>
               {mode === 'custom' && rpc && !coreTooOld ? (
                 <button
                   {...tip(t('tip.settings.ai.fetchModels'))}

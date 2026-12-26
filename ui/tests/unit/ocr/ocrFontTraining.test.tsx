@@ -969,10 +969,21 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
     expect(within(projectFontsGroup).getByText(/Vintage Body/)).toBeInTheDocument();
     expect(within(projectFontsGroup).getByText(/Vintage Italic/)).toBeInTheDocument();
 
-    // Auto (<Font Name>) badge on Auto area and custom font name badge on project:<fontId> area
+    // Selected area displays full badge strip outside above its border; unselected areas show only #order (FR-016).
     expect(screen.getByTestId('ocr-area-lang-a_auto')).toHaveTextContent('Auto (Vintage Body)');
     expect(screen.getByTestId('ocr-area-lang-a_auto')).toHaveAttribute('data-project-font', 'true');
+    expect(screen.queryByTestId('ocr-area-lang-a_custom')).not.toBeInTheDocument();
+    act(() => {
+      services.store.setState({
+        ocrState: { ...services.store.getState().ocrState!, selectedAreaId: 'a_custom' },
+      });
+    });
     expect(screen.getByTestId('ocr-area-lang-a_custom')).toHaveTextContent('Vintage Italic');
+    act(() => {
+      services.store.setState({
+        ocrState: { ...services.store.getState().ocrState!, selectedAreaId: 'a_auto' },
+      });
+    });
     const verifyLangAuto = screen.getByTestId('ocr-verify-lang-a_auto') as HTMLSelectElement;
     const verifyLangCustom = screen.getByTestId('ocr-verify-lang-a_custom') as HTMLSelectElement;
     expect(verifyLangAuto.tagName).toBe('SELECT');
@@ -1705,6 +1716,11 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
     expect(screen.getByTestId('ocr-area-lang-a_auto')).toHaveTextContent(
       'Auto (Russian Book + eng)',
     );
+    act(() => {
+      services.store.setState({
+        ocrState: { ...services.store.getState().ocrState!, selectedAreaId: 'a_mix' },
+      });
+    });
     expect(screen.getByTestId('ocr-area-lang-a_mix')).toHaveTextContent('Russian Book + eng');
 
     const ctx = await makeContext({ rpc: rpc.client });

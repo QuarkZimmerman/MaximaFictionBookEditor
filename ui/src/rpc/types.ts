@@ -144,6 +144,13 @@ export const RpcErrorCode = {
   ocrTrainingInvalid: 1140,
   ocrTrainingFailed: 1141,
   ocrRuleInvalid: 1142,
+  /** Feature 029: Linux AppImage self-update errors (`app.updateAppImage`). */
+  updateNotSupported: 1143,
+  updateInvalidUrl: 1144,
+  updateDownloadFailed: 1145,
+  updateChecksumMissing: 1146,
+  updateChecksumMismatch: 1147,
+  updateReplaceFailed: 1148,
   spellDictionaryUnavailable: 1020,
   scriptNotFound: 1030,
   scriptInvalidManifest: 1031,
@@ -287,6 +294,14 @@ export interface ResourceLayer {
   writable: boolean;
 }
 
+/** Feature 029 (data-model.md §4.1): Linux AppImage runtime & writability status. */
+export interface AppImageStatus {
+  active: boolean;
+  writable: boolean;
+  arch: string;
+  reason?: 'notAppImage' | 'readOnly' | 'missingPath';
+}
+
 export interface AppInfo {
   version: string;
   build: string;
@@ -301,12 +316,14 @@ export interface AppInfo {
   apiVersion: number;
   /**
    * Additive contract revision (feature 002: 1, feature 003: 2, feature 004: 3, feature 005:
-   * 4, ..., feature 019: 17); the UI accepts minor >= 1 and, with a core that answers no `serial`,
+   * 4, ..., feature 029: 26); the UI accepts minor >= 1 and, with a core that answers no `serial`,
    * switches views without mapping; the AI assistant requires >= 4 and registers nothing with an older core.
    */
   apiMinor: number;
   /** Feature 019 (contracts/rpc-api.md §2.1): host logical CPU core count (>= 1). */
   cpuCores?: number;
+  /** Feature 029 (contracts/rpc-api-029.md §1): Linux AppImage update eligibility. */
+  appImage?: AppImageStatus;
 }
 
 export type ImageFormat = 'jpeg' | 'png';
@@ -493,7 +510,7 @@ export interface Settings {
       useOcr: boolean;
     };
   };
-  /** Feature 020/025: global OCR configuration (Settings -> OCR). */
+  /** Feature 020/025/029: global OCR configuration (Settings -> OCR). */
   ocr?: {
     folder: string;
     autoDetect: boolean;
@@ -501,11 +518,15 @@ export interface Settings {
     importDpiMode?: 'current' | 'fixed';
     importDpi?: number;
     defaultPageView?: OcrDefaultPageView;
+    autoDetectTitles?: boolean;
+    autoDetectInlineStyles?: boolean;
+    autoDetectScripts?: boolean;
   };
-  /** Feature 025 (data-model.md §2.2): persistent Generate FB2 cross-page assembly defaults. */
+  /** Feature 025/029 (data-model.md §1): persistent Generate FB2 assembly defaults. */
   ocrEditor?: {
     rejoinHyphens: boolean;
     mergeParagraphs: boolean;
+    linkSuperscriptNotes?: boolean;
   };
   /** Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 configuration (non-secret). */
   maximaLibrary?: MaximaLibrarySettings;
@@ -848,13 +869,41 @@ export interface FileDialogRequestRecord {
   encodingLabel?: string;
 }
 
-/** The latest published release (`app.latestRelease`, feature 002). */
+/** Feature 029 (data-model.md §4.2): matching-architecture AppImage asset in a GitHub release. */
+export interface ReleaseAppImageAsset {
+  name: string;
+  url: string;
+  size?: number;
+  arch: string;
+}
+
+/** The latest published release (`app.latestRelease`, feature 002; extended in feature 029). */
 export interface ReleaseInfo {
   tag: string;
   /** The tag without a leading "v". */
   version: string;
   /** The release's page, `.../releases/tag/<tag>`. */
   url: string;
+  /** Feature 029: matching-architecture .AppImage asset, when published on the release. */
+  appImageAsset?: ReleaseAppImageAsset;
+  /** Feature 029: SHA256SUMS asset URL from the same release JSON, when present. */
+  sha256SumsUrl?: string;
+}
+
+/** Feature 029 (contracts/rpc-api-029.md §3): explicit user-confirmed AppImage self-update request. */
+export interface AppImageUpdateParams {
+  assetUrl: string;
+  assetName: string;
+  sha256SumsUrl: string;
+  version: string;
+}
+
+/** Feature 029 (contracts/rpc-api-029.md §3): AppImage self-update completion payload. */
+export interface AppImageUpdateResult {
+  updated: true;
+  version: string;
+  sha256: string;
+  bytesWritten: number;
 }
 
 export type MessageButtonSet =
@@ -1514,6 +1563,8 @@ export interface RpcMethods {
   'app.stopAboutAudio': { params: void; result: Empty };
   /** Help > Check for new version: the latest published release (feature 002, 1060 on failure). */
   'app.latestRelease': { params: void; result: ReleaseInfo };
+  /** Feature 029 (contracts/rpc-api-029.md §3): explicit user-confirmed Linux AppImage self-update job. */
+  'app.updateAppImage': { params: AppImageUpdateParams; result: MaybeJob<AppImageUpdateResult> };
   'app.setUiLanguage': {
     params: { lang: UiLanguageSetting };
     result: { restartRequired: boolean };
@@ -2350,6 +2401,17 @@ export interface RpcMethods {
     params: { result: Partial<ReleaseInfo> & { tag: string } } | { error: ReleaseUnavailableData };
     result: { queued: number };
   };
+  /** Feature 029 (--test-hooks): configure mock AppImage status & loopback HTTP allowance for E2E tests. */
+  'test.setAppImageConfig': {
+    params: {
+      active: boolean;
+      path?: string;
+      writable?: boolean;
+      arch?: string;
+      allowLoopbackHttp?: boolean;
+    };
+    result: Empty;
+  };
   /** Shell-delegated network requests (`app.latestRelease`) made since start (feature 003). */
   'test.requests': { params: void; result: { method: string; at: string }[] };
   /** The `app.restart` calls the test provider recorded (feature 003). */
@@ -2715,7 +2777,12 @@ export interface RpcMethods {
     result: MaybeJob<{ results: { pageId: string; ratio: number }[] }>;
   };
   'ocrProject.analyzeLayout': {
-    params: { sessionId: string; pageIds: string[]; markHeadersFootersIgnored?: boolean };
+    params: {
+      sessionId: string;
+      pageIds: string[];
+      markHeadersFootersIgnored?: boolean;
+      detectTitles?: boolean;
+    };
     result: MaybeJob<{ pages: { pageId: string; areas: OcrPageArea[] }[] }>;
   };
   'ocrProject.recognizeArea': {
@@ -2752,7 +2819,12 @@ export interface RpcMethods {
     result: MaybeJob<{ available: boolean; recognition?: OcrAreaRecognition }>;
   };
   'ocrProject.generateFb2': {
-    params: { sessionId: string; rejoinHyphens: boolean; mergeParagraphs: boolean };
+    params: {
+      sessionId: string;
+      rejoinHyphens: boolean;
+      mergeParagraphs: boolean;
+      linkSuperscriptNotes?: boolean;
+    };
     result: MaybeJob<{
       docId: string;
       document: Document & LoadReport;
@@ -3015,6 +3087,44 @@ export interface OcrUncertainWord {
   box?: NormalizedRect;
 }
 
+export type OcrAreaSemanticRole =
+  | 'body'
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'subtitle'
+  | 'cite'
+  | 'epigraph'
+  | 'poem';
+
+export type OcrInlineStyleKind = 'italic' | 'bold' | 'sup' | 'sub';
+
+export interface OcrInlineStyleSpan {
+  start: number;
+  end: number;
+  style: OcrInlineStyleKind;
+}
+
+export interface OcrFontStyleCalibration {
+  normalSlantDeg?: number;
+  italicSlantDeg?: number;
+  italicSlantThresholdDeg?: number;
+  normalStrokeWidthPx?: number;
+  boldStrokeWidthPx?: number;
+  boldStrokeRatio?: number;
+  supMaxHeightRatio?: number;
+  supBaselineLiftRatio?: number;
+  subMaxHeightRatio?: number;
+  subBaselineDropRatio?: number;
+  sampleCounts?: {
+    normal: number;
+    italic: number;
+    bold: number;
+    sup: number;
+    sub: number;
+  };
+}
+
 export type OcrAreaRecognitionSource = 'ocr' | 'embedded' | 'manual';
 
 export interface OcrAreaRecognition {
@@ -3024,6 +3134,7 @@ export interface OcrAreaRecognition {
   userEdited: boolean;
   stale: boolean;
   uncertainWords: OcrUncertainWord[];
+  styles?: OcrInlineStyleSpan[];
 }
 
 export type OcrPageAreaType = 'text' | 'notes' | 'image' | 'ignored';
@@ -3035,6 +3146,8 @@ export interface OcrPageArea {
   order: number;
   language: string;
   sectionTitle: boolean;
+  semanticRole?: OcrAreaSemanticRole;
+  roleUserEdited?: boolean;
   applyPageCleanup: boolean;
   recognition: OcrAreaRecognition | null;
 }
@@ -3084,6 +3197,7 @@ export interface OcrTrainingSampleLine {
   rawOcrText: string;
   status: OcrTrainingSampleStatus;
   manualCrop: boolean;
+  styles?: OcrInlineStyleSpan[];
 }
 
 export interface OcrTrainingIterationRecord {
@@ -3109,6 +3223,7 @@ export interface OcrProjectTrainedFont {
   trainedCer: number;
   samples: OcrTrainingSampleLine[];
   history: OcrTrainingIterationRecord[];
+  styleCalibration?: OcrFontStyleCalibration;
 }
 
 export interface OcrWordEntry {
@@ -3186,10 +3301,11 @@ export interface OcrTrainFontResult {
   trainedCer: number;
   degraded: boolean;
   evalSamples: OcrTrainEvalSample[];
+  styleCalibration?: OcrFontStyleCalibration;
 }
 
 export interface OcrProjectDocument {
-  schemaVersion: 1 | 2 | 3;
+  schemaVersion: 1 | 2 | 3 | 4;
   sourceFileName: string;
   sourcePageCount: number;
   sources?: OcrProjectSource[];

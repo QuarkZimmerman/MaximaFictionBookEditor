@@ -112,4 +112,29 @@ TEST_CASE("sha256: known vectors and the address\\0key\\0model fingerprint", "[s
         CHECK(hex_fingerprint != hex_key);
         CHECK(hex_fingerprint.find(hex_key) == std::string::npos);
     }
+
+    SECTION("streaming Sha256Hasher matches one-shot sha256_hex across arbitrary chunk sizes") {
+        util::Sha256Hasher empty_hasher;
+        empty_hasher.update(nullptr, 0);
+        empty_hasher.update("");
+        CHECK(empty_hasher.final_hex() == util::sha256_hex(""));
+
+        const std::string payload(1000000, 'a');
+        for (const std::size_t chunk : {std::size_t{1}, std::size_t{7}, std::size_t{55},
+                                        std::size_t{63}, std::size_t{64}, std::size_t{65},
+                                        std::size_t{4096}, std::size_t{65536}}) {
+            util::Sha256Hasher h;
+            const std::size_t limit = chunk < 64 ? 200 : payload.size();
+            for (std::size_t off = 0; off < limit; off += chunk) {
+                const std::size_t n = std::min(chunk, limit - off);
+                h.update(payload.data() + off, n);
+            }
+            const std::string expected = util::sha256_hex(std::string_view(payload.data(), limit));
+            CHECK(h.final_hex() == expected);
+            // Calling final_hex() twice must stay idempotent.
+            CHECK(h.final_hex() == expected);
+            h.reset();
+            CHECK(h.final_hex() == util::sha256_hex(""));
+        }
+    }
 }
