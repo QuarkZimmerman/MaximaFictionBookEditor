@@ -11,8 +11,8 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Cross-platform OS file drag-and-drop opening in Chrome-style desktop builds
 - Explicit user-confirmed in-app self-update on writable Linux AppImages
 - Unobstructed OCR canvas overlays, hover/toggle clean-scan view, and full-width localized dropdowns
-- Automatic OCR bullet (`•`) recognition, Titles/Subtitles, semantic block roles, and Bold/Italic/Sup/Sub
-- `.fb2ocr` schema v4 with Word-style Verification Pane and Font Training inline style calibration
+- Automatic OCR bullet recognition, Titles/Subtitles, semantic roles, and Bold/Italic/Sup/Sub
+- Schema v4 OCR projects with Word-style Verification Pane and Font Training style calibration
 
 ### Added
 

@@ -2183,7 +2183,8 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
     fireEvent.click(screen.getByTestId('ocr-training-line-switch-lang-ln_manual_1'));
     await waitFor(() => expect(cropCalls).toHaveLength(1));
     // Global collision avoidance (T099) allocates `ln_manual_2` since `pf_man` already owns `ln_manual_1`.
-    expect(screen.getByTestId('ocr-training-line-input-ln_manual_2').textContent).toBe('I');
+    const input2 = await screen.findByTestId('ocr-training-line-input-ln_manual_2');
+    expect(input2.textContent).toBe('I');
     expect(screen.getByTestId('ocr-training-line-ln_manual_2')).toHaveAttribute(
       'data-status',
       'confirmed',
