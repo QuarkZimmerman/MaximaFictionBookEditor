@@ -68,6 +68,8 @@ import {
   RpcErrorCode,
   type JobProgress,
   type NormalizedRect,
+  type OcrFontStyleCalibration,
+  type OcrInlineStyleSpan,
   type OcrLanguagePack,
   type OcrProjectTrainedFont,
   type OcrTrainFontResult,
@@ -75,7 +77,15 @@ import {
   type OcrTrainingSampleLine,
   type OcrValidateTrainingResult,
 } from '@/rpc/types';
+import {
+  normalizeInlineStyles,
+  stylesEqual,
+} from '@/features/ocr/workspace/ocrInlineStyles';
 
+import {
+  OcrVerificationRichEditor,
+  type OcrVerificationRichEditorHandle,
+} from './OcrVerificationRichEditor';
 import type {
   OcrLanguagePackDialogOptions,
   OcrLanguagePackDialogOutcome,
@@ -879,7 +889,7 @@ export function OcrFontTrainingDialog({
   const [setAsDefaultOnApply, setSetAsDefaultOnApply] = useState(false);
   const [combineWithAreaOnApply, setCombineWithAreaOnApply] = useState(false);
 
-  const lineInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const lineInputRefs = useRef(new Map<string, OcrVerificationRichEditorHandle>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1172,10 +1182,9 @@ export function OcrFontTrainingDialog({
 
   const focusLineInput = useCallback((lineId: string) => {
     const focusNow = (): boolean => {
-      const el = lineInputRefs.current.get(lineId);
-      if (el && el.isConnected) {
-        el.focus();
-        el.select();
+      const handle = lineInputRefs.current.get(lineId);
+      if (handle) {
+        handle.focus();
         return true;
       }
       return false;
@@ -1969,28 +1978,69 @@ export function OcrFontTrainingDialog({
     }
   };
 
-  const handleLineTextChange = (lineId: string, rawValue: string) => {
+  const handleLineTextChange = (
+    lineId: string,
+    rawValue: string,
+    nextStyles?: readonly OcrInlineStyleSpan[],
+  ) => {
     const cleaned = rawValue.replace(/[\r\n]+/g, ' ');
+    const normalizedStyles =
+      nextStyles !== undefined ? normalizeInlineStyles(nextStyles, cleaned) : undefined;
     clearValidationAndErrors();
     updateWorkingSamples(
       (prev) =>
         prev.map((line) => {
           if (line.id !== lineId) return line;
           const nonEmpty = cleaned.trim().length > 0;
-          // Auto-confirm non-empty lines as soon as the user corrects them so Start Training
-          // enables immediately without requiring a redundant per-row Confirm click.
+          const resolvedStyles = normalizedStyles ?? line.styles ?? [];
+          const textOrStyleChanged =
+            cleaned !== line.text || !stylesEqual(resolvedStyles, line.styles);
+          // Auto-confirm non-empty lines as soon as the user corrects text or marks inline styles
+          // so Start Training enables immediately without requiring a redundant Confirm click.
           const nextStatus = !nonEmpty
             ? 'pending'
-            : line.status === 'pending' && cleaned !== line.text
+            : line.status === 'pending' && textOrStyleChanged
               ? 'confirmed'
               : line.status;
-          return { ...line, text: cleaned, status: nextStatus };
+          return {
+            ...line,
+            text: cleaned,
+            styles: resolvedStyles,
+            status: nextStatus,
+          };
         }),
       {
         label: t('ocrTraining.trainer.title'),
         coalesceKey: `ocr-training-line-${workingFontId}-${lineId}`,
       },
     );
+  };
+
+  const formatStyleCalibrationSummary = (cal: OcrFontStyleCalibration | undefined): string | null => {
+    if (!cal) return null;
+    const parts: string[] = [];
+    if (cal.italicSlantThresholdDeg !== undefined) {
+      parts.push(
+        t('ocrTraining.trainer.calibrationItalic', {
+          deg: cal.italicSlantThresholdDeg.toFixed(1),
+        }),
+      );
+    }
+    if (cal.boldStrokeRatio !== undefined) {
+      parts.push(
+        t('ocrTraining.trainer.calibrationBold', {
+          ratio: cal.boldStrokeRatio.toFixed(2),
+        }),
+      );
+    }
+    if (cal.supMaxHeightRatio !== undefined) {
+      parts.push(t('ocrTraining.trainer.calibrationSup'));
+    }
+    if (cal.subMaxHeightRatio !== undefined) {
+      parts.push(t('ocrTraining.trainer.calibrationSub'));
+    }
+    if (parts.length === 0) return null;
+    return t('ocrTraining.trainer.calibrationSummary', { details: parts.join(' · ') });
   };
 
   const handleConfirmAllPending = () => {
@@ -4013,6 +4063,15 @@ export function OcrFontTrainingDialog({
                   })}
                 </div>
 
+                {formatStyleCalibrationSummary(singleReviewItem.result.styleCalibration) ? (
+                  <div
+                    className="mfbe-ocr-add-notice"
+                    data-testid="ocr-training-review-calibration"
+                  >
+                    {formatStyleCalibrationSummary(singleReviewItem.result.styleCalibration)}
+                  </div>
+                ) : null}
+
                 {singleReviewItem.result.stoppedEarly ? (
                   <div
                     className="mfbe-ocr-add-notice"
@@ -4131,6 +4190,15 @@ export function OcrFontTrainingDialog({
                         eval: item.result.evalLines,
                       })}
                     </div>
+
+                    {formatStyleCalibrationSummary(item.result.styleCalibration) ? (
+                      <div
+                        className="mfbe-ocr-add-notice"
+                        data-testid={`ocr-training-review-calibration-${item.fontId}`}
+                      >
+                        {formatStyleCalibrationSummary(item.result.styleCalibration)}
+                      </div>
+                    ) : null}
 
                     {item.result.stoppedEarly ? (
                       <div
@@ -4647,32 +4715,24 @@ export function OcrFontTrainingDialog({
                           />
                         </div>
 
-                        <input
-                          ref={(el) => {
-                            if (el) lineInputRefs.current.set(line.id, el);
+                        <OcrVerificationRichEditor
+                          ref={(handle) => {
+                            if (handle) lineInputRefs.current.set(line.id, handle);
                             else lineInputRefs.current.delete(line.id);
                           }}
-                          type="text"
-                          className="mfbe-ocr-training-line-input"
-                          value={line.text}
+                          mode="training"
+                          text={line.text}
+                          styles={line.styles ?? []}
                           disabled={busyAction !== null}
                           placeholder={t('ocrTraining.trainer.lineInputPlaceholder')}
-                          data-testid={`ocr-training-line-input-${line.id}`}
-                          {...tip(t('tip.ocrTraining.lineTextInput'))}
-                          onChange={(event) => handleLineTextChange(line.id, event.target.value)}
-                          onKeyDown={(event) => {
-                            if (
-                              event.key === 'Enter' &&
-                              !event.shiftKey &&
-                              !event.ctrlKey &&
-                              !event.metaKey &&
-                              !event.altKey
-                            ) {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              handleConfirmLineAndAdvance(line.id, true);
-                            }
-                          }}
+                          testId={`ocr-training-line-input-${line.id}`}
+                          toolbarTestIdPrefix={`ocr-training-line-style-${line.id}`}
+                          ariaLabel={t('ocrTraining.trainer.lineInputPlaceholder')}
+                          tooltip={t('tip.ocrTraining.lineTextInput')}
+                          onChange={(nextText, nextStyles) =>
+                            handleLineTextChange(line.id, nextText, nextStyles)
+                          }
+                          onEnterConfirm={() => handleConfirmLineAndAdvance(line.id, true)}
                         />
 
                         {line.rawOcrText && line.rawOcrText !== line.text ? (

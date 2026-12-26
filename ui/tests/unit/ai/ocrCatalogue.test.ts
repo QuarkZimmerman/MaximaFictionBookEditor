@@ -826,6 +826,8 @@ describe('Manual OCR WorkingContext, systemPrompt & summaries privacy', () => {
       type: 'text',
       language: 'eng',
       sectionTitle: false,
+      semanticRole: 'body',
+      inlineStyleCount: 0,
       userEdited: false,
       stale: true,
       charCount: 39,

@@ -17,6 +17,7 @@ import {
 } from '@/features/ocr/ocrSessionModel';
 import type {
   OcrAreaRecognition,
+  OcrAreaSemanticRole,
   OcrLogicalPage,
   OcrPageArea,
   OcrProjectDocument,
@@ -34,6 +35,8 @@ export interface OcrActiveAreaSummary {
   type: 'text' | 'notes';
   language: string;
   sectionTitle: boolean;
+  semanticRole: OcrAreaSemanticRole;
+  inlineStyleCount: number;
   userEdited: boolean;
   stale: boolean;
   charCount: number;
@@ -47,6 +50,8 @@ export interface OcrPageAreaMetadataSummary {
   type: 'text' | 'notes';
   language: string;
   sectionTitle: boolean;
+  semanticRole: OcrAreaSemanticRole;
+  inlineStyleCount: number;
   recognized: boolean;
   userEdited: boolean;
   stale: boolean;
@@ -188,6 +193,11 @@ export function reconcileUncertainWords(
   return kept;
 }
 
+function areaSemanticRoleOf(area: OcrPageArea): OcrAreaSemanticRole {
+  if (area.type !== 'text') return 'body';
+  return area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body');
+}
+
 function summarizeAreaMetadata(
   area: OcrPageArea,
   pageNumber: number,
@@ -200,6 +210,8 @@ function summarizeAreaMetadata(
     type: area.type as 'text' | 'notes',
     language: area.language,
     sectionTitle: area.sectionTitle,
+    semanticRole: areaSemanticRoleOf(area),
+    inlineStyleCount: recognition?.styles?.length ?? 0,
     recognized: recognition !== null,
     userEdited: recognition?.userEdited ?? false,
     stale: recognition?.stale ?? false,
@@ -232,6 +244,8 @@ export function ocrWorkingContextFromState(
       type: area.type,
       language: area.language,
       sectionTitle: area.sectionTitle,
+      semanticRole: areaSemanticRoleOf(area),
+      inlineStyleCount: recognition?.styles?.length ?? 0,
       userEdited: recognition?.userEdited ?? false,
       stale: recognition?.stale ?? false,
       charCount: recognition?.text.length ?? 0,
@@ -339,6 +353,8 @@ export class OcrAreaTextDraft {
       type: this.area.type,
       language: this.area.language,
       sectionTitle: this.area.sectionTitle,
+      semanticRole: areaSemanticRoleOf(this.area),
+      inlineStyleCount: recognition?.styles?.length ?? 0,
       userEdited: recognition?.userEdited ?? false,
       stale: recognition?.stale ?? false,
       charCount: recognition?.text.length ?? 0,

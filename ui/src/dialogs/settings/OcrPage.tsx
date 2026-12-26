@@ -75,6 +75,9 @@ export function OcrPage({
   const [refreshing, setRefreshing] = useState(false);
   const folder = draft.ocr?.folder ?? '';
   const autoDetect = draft.ocr?.autoDetect ?? true;
+  const autoDetectTitles = draft.ocr?.autoDetectTitles ?? true;
+  const autoDetectInlineStyles = draft.ocr?.autoDetectInlineStyles ?? true;
+  const autoDetectScripts = draft.ocr?.autoDetectScripts ?? true;
   const enabledLanguages = draft.ocr?.enabledLanguages ?? ['eng', 'rus'];
   const importDpiMode = draft.ocr?.importDpiMode ?? 'current';
   const importDpi = draft.ocr?.importDpi ?? 300;
@@ -332,6 +335,27 @@ export function OcrPage({
           testId="settings-ocr-auto-detect"
         />
         <div className="mfbe-settings-note">{t('ocr.settings.autoDetectHint')}</div>
+        <CheckField
+          label={t('ocr.settings.autoDetectTitles')}
+          tooltip={t('tip.settings.ocr.autoDetectTitles')}
+          checked={autoDetectTitles}
+          onChange={(checked) => onChange({ autoDetectTitles: checked })}
+          testId="settings-ocr-auto-detect-titles"
+        />
+        <CheckField
+          label={t('ocr.settings.autoDetectInlineStyles')}
+          tooltip={t('tip.settings.ocr.autoDetectInlineStyles')}
+          checked={autoDetectInlineStyles}
+          onChange={(checked) => onChange({ autoDetectInlineStyles: checked })}
+          testId="settings-ocr-auto-detect-inline-styles"
+        />
+        <CheckField
+          label={t('ocr.settings.autoDetectScripts')}
+          tooltip={t('tip.settings.ocr.autoDetectScripts')}
+          checked={autoDetectScripts}
+          onChange={(checked) => onChange({ autoDetectScripts: checked })}
+          testId="settings-ocr-auto-detect-scripts"
+        />
         <div className="mfbe-settings-note">{t('ocr.settings.languagesLabel')}</div>
         <div className="mfbe-settings-note">{t('ocr.settings.languagesHint')}</div>
 

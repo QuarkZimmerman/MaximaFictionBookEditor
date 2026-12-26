@@ -53,9 +53,11 @@ import {
   copyAreaImageToClipboard,
   copyPageToClipboard,
   cropPagesAtCut,
+  effectiveAreaSemanticRole,
   extractEmbeddedText,
   extractPageToPng,
   markPageAsImage,
+  OCR_SEMANTIC_ROLES,
   openFontTrainingCommand,
   recognizeArea,
   removeArea,
@@ -66,13 +68,13 @@ import {
   setActiveTool,
   setAreaAsCover,
   setAreaLanguage,
+  setAreaSemanticRole,
   setAreaType,
   setPageAsCover,
   setZoom,
   splitPage,
   stepPage,
   toggleAreaApplyCleanup,
-  toggleAreaSectionTitle,
   toggleHideAreaOverlays,
   toggleIgnorePages,
   unsetCover,
@@ -81,7 +83,12 @@ import {
   zoomBy,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
-import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
+import type {
+  NormalizedRect,
+  OcrAreaSemanticRole,
+  OcrPageArea,
+  OcrPageAreaType,
+} from '@/rpc/types';
 
 import { OcrEmptyProjectState } from './OcrEmptyProjectState';
 import {
@@ -830,12 +837,19 @@ export function OcrPageView() {
     });
 
     if (menuArea.type === 'text') {
+      const currentRole = effectiveAreaSemanticRole(menuArea);
       items.push({
-        id: 'sectionTitle',
-        label: t('ocrEditor.area.context.toggleSectionTitle'),
-        checked: menuArea.sectionTitle,
+        id: 'semanticRole',
+        label: t('ocrEditor.area.context.roleSubmenu'),
         enabled: !runLocked,
-        run: () => toggleAreaSectionTitle(ctx, page.id, menuArea.id),
+        run: () => undefined,
+        items: OCR_SEMANTIC_ROLES.map((role) => ({
+          id: `role-${role}`,
+          label: t(`ocrEditor.area.roles.${role}`),
+          checked: currentRole === role,
+          enabled: !runLocked,
+          run: () => setAreaSemanticRole(ctx, page.id, menuArea.id, role),
+        })),
       });
     }
 
@@ -1628,17 +1642,31 @@ export function OcrPageView() {
               ) : null}
 
               {selectedArea.type === 'text' ? (
-                <button
-                  type="button"
-                  className={`mfbe-ocr-tb-btn${selectedArea.sectionTitle ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                  aria-pressed={selectedArea.sectionTitle}
-                  data-testid="ocr-tb-section-title"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.sectionTitle'))}
-                  onClick={() => toggleAreaSectionTitle(ctx, page.id, selectedArea.id)}
-                >
-                  {t('ocrEditor.toolbar.sectionTitle')}
-                </button>
+                <label className="mfbe-ocr-tb-field" {...tip(t('tip.ocrEditor.semanticRole'))}>
+                  <span>{t('ocrEditor.toolbar.roleLabel')}</span>
+                  <select
+                    className="mfbe-ocr-tb-select"
+                    data-testid="ocr-tb-semantic-role"
+                    disabled={runLocked}
+                    value={effectiveAreaSemanticRole(selectedArea)}
+                    aria-label={t('ocrEditor.toolbar.roleLabel')}
+                    {...tip(t('tip.ocrEditor.semanticRole'))}
+                    onChange={(event) =>
+                      setAreaSemanticRole(
+                        ctx,
+                        page.id,
+                        selectedArea.id,
+                        event.target.value as OcrAreaSemanticRole,
+                      )
+                    }
+                  >
+                    {OCR_SEMANTIC_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {t(`ocrEditor.area.roles.${role}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               ) : null}
 
               {selectedArea.type !== 'ignored' ? (
@@ -1884,6 +1912,7 @@ export function OcrPageView() {
                         false,
                       )
                     : null;
+                  const effectiveRole = effectiveAreaSemanticRole(area);
                   const nearTopEdge = activeRect.y < 0.035;
                   const spansPageHeight = nearTopEdge && activeRect.y + activeRect.h > 0.965;
                   const badgesPosClass = spansPageHeight
@@ -1912,6 +1941,7 @@ export function OcrPageView() {
                       data-area-id={area.id}
                       data-area-type={area.type}
                       data-area-order={area.order}
+                      data-semantic-role={effectiveRole}
                       data-selected={isSelected ? 'true' : 'false'}
                       data-cover={isAreaCover ? 'true' : 'false'}
                       data-stale={area.recognition?.stale ? 'true' : 'false'}
@@ -1992,12 +2022,13 @@ export function OcrPageView() {
                                 )}
                               </span>
                             ) : null}
-                            {area.type === 'text' && area.sectionTitle ? (
+                            {area.type === 'text' && effectiveRole !== 'body' ? (
                               <span
                                 className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
-                                data-testid={`ocr-area-section-title-${area.id}`}
+                                data-testid={`ocr-area-role-${area.id}`}
+                                data-role={effectiveRole}
                               >
-                                {t('ocrEditor.area.sectionTitleBadge')}
+                                {t(`ocrEditor.area.roles.${effectiveRole}`)}
                               </span>
                             ) : null}
                             {isAreaCover ? (

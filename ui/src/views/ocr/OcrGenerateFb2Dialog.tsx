@@ -20,12 +20,14 @@ import './ocrWorkspace.css';
 export interface OcrGenerateFb2DialogResult {
   rejoinHyphens: boolean;
   mergeParagraphs: boolean;
+  linkSuperscriptNotes: boolean;
 }
 
 export interface OcrGenerateFb2DialogProps {
   project: OcrProjectDocument;
   initialRejoinHyphens: boolean;
   initialMergeParagraphs: boolean;
+  initialLinkSuperscriptNotes?: boolean;
   onResolve: (result: OcrGenerateFb2DialogResult | null) => void;
 }
 
@@ -33,11 +35,13 @@ export function OcrGenerateFb2Dialog({
   project,
   initialRejoinHyphens,
   initialMergeParagraphs,
+  initialLinkSuperscriptNotes = true,
   onResolve,
 }: OcrGenerateFb2DialogProps) {
   const { t } = useTranslation();
   const [rejoinHyphens, setRejoinHyphens] = useState(initialRejoinHyphens);
   const [mergeParagraphs, setMergeParagraphs] = useState(initialMergeParagraphs);
+  const [linkSuperscriptNotes, setLinkSuperscriptNotes] = useState(initialLinkSuperscriptNotes);
 
   const summary = useMemo(() => summarizeOcrProjectForGenerate(project), [project]);
 
@@ -60,7 +64,7 @@ export function OcrGenerateFb2Dialog({
       testId: 'ocr-generate-confirm',
       label: t('ocrEditor.generateDialog.generate'),
       title: t('tip.ocrEditor.generate'),
-      onClick: () => onResolve({ rejoinHyphens, mergeParagraphs }),
+      onClick: () => onResolve({ rejoinHyphens, mergeParagraphs, linkSuperscriptNotes }),
     },
     {
       id: 'cancel',
@@ -121,6 +125,20 @@ export function OcrGenerateFb2Dialog({
             onChange={(event) => setMergeParagraphs(event.target.checked)}
           />
           <span>{t('ocrEditor.generateDialog.mergeParagraphs')}</span>
+        </label>
+
+        <label
+          className="mfbe-ocr-checkbox-row"
+          {...tip(t('tip.ocrEditor.linkSuperscriptNotes'))}
+        >
+          <input
+            type="checkbox"
+            checked={linkSuperscriptNotes}
+            data-testid="ocr-generate-link-superscript-notes"
+            {...tip(t('tip.ocrEditor.linkSuperscriptNotes'))}
+            onChange={(event) => setLinkSuperscriptNotes(event.target.checked)}
+          />
+          <span>{t('ocrEditor.generateDialog.linkSuperscriptNotes')}</span>
         </label>
       </div>
     </Dialog>

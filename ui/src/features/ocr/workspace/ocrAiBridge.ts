@@ -64,11 +64,13 @@ import {
   rotatePages,
   saveProjectAccuracyConfig,
   setAreaLanguage,
+  setAreaSemanticRole,
   setAreaType,
   setPageAsCover,
   setProjectDefaultTrainedFont,
   setProjectTrainedFontBaseLanguage,
-  toggleAreaSectionTitle,
+  isHeadingSemanticRole,
+  isValidSemanticRole,
   toggleIgnorePages,
   unsetCover,
   updateProjectFontSamples,
@@ -719,6 +721,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       newOrder,
       language,
       sectionTitle,
+      semanticRole,
       templateName,
     }) {
       const ocr = requireOcrState(runtime);
@@ -900,10 +903,44 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         }
         case 'set_section_title': {
           const desired = sectionTitle ?? !area.sectionTitle;
-          if (Boolean(area.sectionTitle) !== desired) {
-            toggleAreaSectionTitle(ctx, page.id, area.id);
+          const targetRole = desired ? 'heading1' : 'body';
+          setAreaSemanticRole(ctx, page.id, area.id, targetRole);
+          return {
+            ok: true,
+            action,
+            pageNumber,
+            areaId,
+            sectionTitle: desired,
+            semanticRole: targetRole,
+          };
+        }
+        case 'set_semantic_role': {
+          if (!isValidSemanticRole(semanticRole)) {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              'semanticRole is required when action is "set_semantic_role".',
+              {
+                expected: 'body | heading1 | heading2 | heading3 | subtitle | cite | epigraph | poem',
+              },
+            );
           }
-          return { ok: true, action, pageNumber, areaId, sectionTitle: desired };
+          if (area.type !== 'text') {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              `Semantic roles can only be assigned to Text areas (area "${areaId}" is "${area.type}").`,
+            );
+          }
+          setAreaSemanticRole(ctx, page.id, area.id, semanticRole);
+          return {
+            ok: true,
+            action,
+            pageNumber,
+            areaId,
+            semanticRole,
+            sectionTitle: isHeadingSemanticRole(semanticRole),
+          };
         }
         case 'delete_area':
           removeArea(ctx, page.id, area.id);
@@ -1360,13 +1397,17 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       };
     },
 
-    async proposeGenerateFb2({ rejoinHyphens, mergeParagraphs }) {
+    async proposeGenerateFb2({ rejoinHyphens, mergeParagraphs, linkSuperscriptNotes }) {
       const ocr = requireOcrState(runtime);
       const summary = summarizeOcrProjectForGenerate(ocr.project);
       const rejoin =
         rejoinHyphens ?? ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
       const merge =
         mergeParagraphs ?? ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+      const linkSup =
+        linkSuperscriptNotes ??
+        ctx.store.getState().settings?.ocrEditor?.linkSuperscriptNotes ??
+        true;
 
       const warnings: string[] = [];
       if (!summary.hasAnyContent) {
@@ -1412,7 +1453,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           { labelKey: 'aiContext.proposal.labels.pages', value: String(summary.includedPages) },
           {
             labelKey: 'aiContext.proposal.labels.options',
-            value: `rejoinHyphens=${rejoin}, mergeParagraphs=${merge}`,
+            value: `rejoinHyphens=${rejoin}, mergeParagraphs=${merge}, linkSuperscriptNotes=${linkSup}`,
           },
         ],
         warnings,
@@ -1428,11 +1469,13 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             generateFb2FromOcrProject(ctx, {
               rejoinHyphens: rejoin,
               mergeParagraphs: merge,
+              linkSuperscriptNotes: linkSup,
             }),
           )
         : generateFb2FromOcrProject(ctx, {
             rejoinHyphens: rejoin,
             mergeParagraphs: merge,
+            linkSuperscriptNotes: linkSup,
           }));
       return {
         approved: true,

@@ -190,6 +190,16 @@
         "image": "Image",
         "ignored": "Ignored"
       },
+      "roles": {
+        "body": "Body",
+        "heading1": "Title (Level 1)",
+        "heading2": "Title (Level 2)",
+        "heading3": "Title (Level 3)",
+        "subtitle": "Subtitle",
+        "cite": "Cite",
+        "epigraph": "Epigraph",
+        "poem": "Poem"
+      },
       "languageAuto": "Auto",
       "languageMissing": "{{code}} (not installed)",
       "sectionTitleBadge": "Section Title",
@@ -201,6 +211,7 @@
         "reRecognize": "Re-recognize Area (OCR)",
         "extractEmbedded": "Extract Embedded Text",
         "typeSubmenu": "Area Type",
+        "roleSubmenu": "Block Role",
         "languageSubmenu": "Recognition Language",
         "toggleSectionTitle": "Section Title (Starts New Section)",
         "toggleApplyCleanup": "Apply Page Cleanup to Image",
@@ -259,6 +270,7 @@
       "generate": "Generate FB2",
       "generateOp": "Generate FB2...",
       "areaTypeLabel": "Type:",
+      "roleLabel": "Role:",
       "languageLabel": "Lang:",
       "sectionTitle": "Section Title",
       "orderUp": "Order ↑",
@@ -311,7 +323,12 @@
       "tabEmbedded": "Embedded",
       "copyEmbedded": "Copy Embedded Text",
       "embeddedLoading": "Loading embedded PDF text...",
-      "embeddedEmpty": "No embedded PDF text found in this area."
+      "embeddedEmpty": "No embedded PDF text found in this area.",
+      "inlineStylesToolbarAria": "Inline text formatting",
+      "styleBold": "Bold (Ctrl+B)",
+      "styleItalic": "Italic (Ctrl+I)",
+      "styleSup": "Superscript",
+      "styleSub": "Subscript"
     },
     "coverPreview": {
       "label": "OCR Cover",
@@ -333,6 +350,7 @@
       "parityEven": "Even pages only",
       "overwriteExisting": "Overwrite already recognized or edited text",
       "markHeadersFooters": "Mark detected running headers and footers as Ignored",
+      "detectTitles": "Auto-detect titles and subtitles",
       "splitDirection": "Split orientation:",
       "splitVerticalLr": "Vertical (Left -> Right)",
       "splitVerticalRl": "Vertical (Right -> Left)",
@@ -407,6 +425,7 @@
       "summaryCoverNone": "Cover: None",
       "rejoinHyphens": "Rejoin hyphenated words across lines and pages",
       "mergeParagraphs": "Merge split paragraphs across page boundaries",
+      "linkSuperscriptNotes": "Link superscript footnote numbers to matching notes",
       "generate": "Generate FB2",
       "cancel": "Cancel",
       "doneSummary": "Generated FB2 from {{pages}} pages ({{reused}} reused areas, {{recognized}} recognized on the fly, {{images}} images, {{notes}} notes)."
@@ -674,7 +693,14 @@
       "addPagesSelectAll": "Check all listed files to include them in the import batch.",
       "addPagesDeselectAll": "Uncheck all listed files so you can pick only specific items to import.",
       "addPagesConfirm": "Import the checked files into the project in the displayed order.",
-      "addPagesCancel": "Close Add Pages without importing any files."
+      "addPagesCancel": "Close Add Pages without importing any files.",
+      "semanticRole": "Choose the FB2 block role for this text area (Body, Title Levels 1–3, Subtitle, Cite, Epigraph, or Poem).",
+      "detectTitles": "Conservatively tag prominent heading and subtitle areas during Auto-Analyze Layout.",
+      "linkSuperscriptNotes": "Automatically turn unambiguous superscript numbers into FB2 footnote links when a matching Notes entry exists on the same page.",
+      "styleBold": "Toggle bold formatting on the selected text (Ctrl+B).",
+      "styleItalic": "Toggle italic formatting on the selected text (Ctrl+I).",
+      "styleSup": "Toggle superscript formatting on the selected text (mutually exclusive with subscript).",
+      "styleSub": "Toggle subscript formatting on the selected text (mutually exclusive with superscript)."
     }
   }
 }

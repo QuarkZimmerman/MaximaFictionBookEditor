@@ -307,6 +307,7 @@ export function EditableCombobox({
                     data-option-index={idx}
                     data-option-value={opt.value}
                     data-testid={testId ? `${testId}-option-${idx}` : undefined}
+                    title={opt.label}
                     className={`mfbe-settings-combobox-option${active ? ' is-active' : ''}${selected ? ' is-selected' : ''}`}
                     onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setActiveIndex(idx)}

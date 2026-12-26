@@ -2849,3 +2849,120 @@
   font-weight: 600;
   color: var(--mfbe-color-fg);
 }
+
+/* Feature 029 (T039, T041, T042): Lightweight 4-mark ProseMirror inline editor & role picker */
+.mfbe-ocr-verify-role-select {
+  height: 22px;
+  max-width: 145px;
+  padding: 0 6px;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 3px;
+  background: var(--mfbe-color-input-bg);
+  color: var(--mfbe-color-fg);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.mfbe-ocr-rich-editor {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--mfbe-color-border-strong);
+  border-radius: 3px;
+  background: var(--mfbe-color-input-bg);
+  overflow: hidden;
+}
+
+.mfbe-ocr-rich-editor:focus-within {
+  border-color: var(--mfbe-color-accent);
+  box-shadow: 0 0 0 1px var(--mfbe-color-accent);
+}
+
+.mfbe-ocr-rich-editor-disabled {
+  opacity: 0.65;
+}
+
+.mfbe-ocr-rich-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--mfbe-color-border);
+  background: var(--mfbe-color-chrome-bg);
+}
+
+.mfbe-ocr-rich-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--mfbe-color-fg);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mfbe-ocr-rich-btn:hover:not(:disabled) {
+  background: var(--mfbe-color-hover-bg, rgba(128, 128, 128, 0.14));
+  border-color: var(--mfbe-color-border);
+}
+
+.mfbe-ocr-rich-btn-active {
+  background: var(--mfbe-color-accent-soft, rgba(37, 99, 235, 0.18));
+  border-color: var(--mfbe-color-accent);
+  color: var(--mfbe-color-fg);
+}
+
+.mfbe-ocr-rich-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.mfbe-ocr-rich-host {
+  position: relative;
+  min-width: 0;
+}
+
+.mfbe-ocr-rich-content {
+  min-height: 64px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  color: var(--mfbe-color-fg);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+}
+
+.mfbe-ocr-rich-content-training {
+  min-height: 28px;
+  max-height: 52px;
+  padding: 4px 8px;
+  line-height: 1.35;
+}
+
+.mfbe-ocr-rich-content p {
+  margin: 0;
+}
+
+.mfbe-ocr-rich-content-empty::before {
+  content: attr(data-placeholder);
+  color: var(--mfbe-color-fg-muted);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+.mfbe-ocr-rich-content sup,
+.mfbe-ocr-rich-content sub {
+  font-size: 0.78em;
+  line-height: 0;
+}
+

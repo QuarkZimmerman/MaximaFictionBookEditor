@@ -85,13 +85,18 @@ export function showOcrAutoAnalyzeConflictDialog(
 export function showOcrGenerateFb2Dialog(
   dialogs: Dialogs,
   project: OcrProjectDocument,
-  defaults: { rejoinHyphens: boolean; mergeParagraphs: boolean },
+  defaults: {
+    rejoinHyphens: boolean;
+    mergeParagraphs: boolean;
+    linkSuperscriptNotes?: boolean;
+  },
 ): Promise<OcrGenerateFb2DialogResult | null> {
   return dialogs.openCustom<OcrGenerateFb2DialogResult | null>((close) =>
     createElement(OcrGenerateFb2Dialog, {
       project,
       initialRejoinHyphens: defaults.rejoinHyphens,
       initialMergeParagraphs: defaults.mergeParagraphs,
+      initialLinkSuperscriptNotes: defaults.linkSuperscriptNotes ?? true,
       onResolve: close,
     }),
   );

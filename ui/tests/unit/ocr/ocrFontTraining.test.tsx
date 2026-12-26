@@ -92,9 +92,27 @@ import { fakeDialogs, fakeDocument, fakeRpc, makeContext } from '../features/tes
 import { defaultSettings } from '../settings/fixtures';
 
 beforeAll(async () => {
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value: () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }),
+  });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  });
+  document.elementFromPoint = () => null;
   await initI18n({ language: 'en' });
   await changeLanguage('en');
 });
+
+async function setRichTrainingLineText(testId: string, nextText: string): Promise<void> {
+  const el = screen.getByTestId(testId);
+  await act(async () => {
+    const p = el.querySelector('p') ?? el;
+    p.textContent = nextText;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 function makeCatalogReport(overrides: Partial<OcrCatalogReport> = {}): OcrCatalogReport {
   return {
@@ -1105,9 +1123,7 @@ describe('Workspace badges, Project fonts picker, Toolbar, close guard & Undo re
     expect(screen.getByTestId('ocr-training-start-btn')).toBeDisabled();
 
     // Editing a single line in area mode auto-confirms it and immediately enables Start Training (>= 1 line)!
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_area_1'), {
-      target: { value: 'Привет, мир!' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_area_1', 'Привет, мир!');
     expect(screen.getByTestId('ocr-training-line-ln_area_1')).toHaveAttribute(
       'data-status',
       'confirmed',
@@ -1878,9 +1894,7 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
 
     // Edit line 2 from Russian Т -> Latin I (auto-confirms line 2) -> live cross-script banner
     // appears IMMEDIATELY with both "+ Add English (eng)" and "Switch to English (eng)" actions!
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_ru_2'), {
-      target: { value: 'I' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_ru_2', 'I');
     expect(screen.getByTestId('ocr-training-line-ln_ru_2')).toHaveAttribute(
       'data-status',
       'confirmed',
@@ -1905,9 +1919,7 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
         'confirmed',
       ),
     );
-    expect((screen.getByTestId('ocr-training-line-input-ln_en_2') as HTMLInputElement).value).toBe(
-      'I',
-    );
+    expect(screen.getByTestId('ocr-training-line-input-ln_en_2').textContent).toBe('I');
     expect(screen.getByTestId('ocr-training-line-ln_en_1')).toHaveAttribute(
       'data-status',
       'pending',
@@ -2079,9 +2091,7 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
     await waitFor(() =>
       expect(screen.getByTestId('ocr-training-line-input-ln_same_1')).toBeInTheDocument(),
     );
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_same_1'), {
-      target: { value: 'Привет!' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_same_1', 'Привет!');
     await waitFor(() => expect(screen.getByTestId('ocr-training-start-btn')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
     await waitFor(() => expect(screen.getByTestId('ocr-font-training-review')).toBeInTheDocument());
@@ -2171,9 +2181,7 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
     fireEvent.click(screen.getByTestId('ocr-training-line-switch-lang-ln_manual_1'));
     await waitFor(() => expect(cropCalls).toHaveLength(1));
     // Global collision avoidance (T099) allocates `ln_manual_2` since `pf_man` already owns `ln_manual_1`.
-    expect(
-      (screen.getByTestId('ocr-training-line-input-ln_manual_2') as HTMLInputElement).value,
-    ).toBe('I');
+    expect(screen.getByTestId('ocr-training-line-input-ln_manual_2').textContent).toBe('I');
     expect(screen.getByTestId('ocr-training-line-ln_manual_2')).toHaveAttribute(
       'data-status',
       'confirmed',
@@ -2383,9 +2391,7 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
     await waitFor(() =>
       expect(screen.getByTestId('ocr-training-line-input-ln_extra_1')).toBeInTheDocument(),
     );
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_extra_1'), {
-      target: { value: 'I' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_extra_1', 'I');
     await waitFor(() =>
       expect(screen.getByTestId('ocr-training-line-switch-lang-ln_extra_1')).toBeInTheDocument(),
     );
@@ -2645,18 +2651,14 @@ describe('Multi-font training, area-focus isolation, and per-base Auto defaults 
     );
 
     // 1. Mixed-script single line ("Глава I") shows crop hint and blocks Start Training cleanly.
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_mix_en'), {
-      target: { value: 'Глава I' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_mix_en', 'Глава I');
     expect(screen.getByTestId('ocr-training-line-mixed-ln_mix_en')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('ocr-training-start-btn'));
     expect(screen.getByTestId('ocr-training-error')).toHaveTextContent(/mix multiple scripts/i);
     expect(trainCalls).toHaveLength(0);
 
     // 2. Fix line 2 to pure Latin "I" (clears error immediately!) and confirm line 1 ("ШЛЕЗВИГ-ГОЛЬШТЕЙН").
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_mix_en'), {
-      target: { value: 'I' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_mix_en', 'I');
     expect(screen.queryByTestId('ocr-training-error')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('ocr-training-line-confirm-ln_mix_ru'));
 
@@ -4306,9 +4308,7 @@ describe('Multi-font training, area-focus isolation, and per-base Auto defaults 
     expect(screen.queryByTestId('ocr-training-draft-badge')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('ocr-training-line-confirm-ln_a2_ru'));
-    fireEvent.change(screen.getByTestId('ocr-training-line-input-ln_a2_en'), {
-      target: { value: 'I' },
-    });
+    await setRichTrainingLineText('ocr-training-line-input-ln_a2_en', 'I');
     fireEvent.click(screen.getByTestId('ocr-training-add-lang-btn'));
     expect((screen.getByTestId('ocr-training-font-input-1') as HTMLInputElement).value).toBe(
       'English Font 1',

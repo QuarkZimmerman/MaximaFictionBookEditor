@@ -33,7 +33,10 @@
         "importDpiCurrent": "Preserve each scanned PDF page's native image resolution (fallback 300 DPI for vector pages) and keep inserted image pixels unchanged",
         "importDpiFixed": "Rasterize PDF pages at a fixed resolution (100–600 DPI) when opening a PDF or inserting PDF pages in Manual OCR mode",
         "importDpiValue": "Fixed rasterization resolution in DPI (100–600) used when Fixed DPI is selected",
-        "defaultPageView": "Default zoom/fit mode used when opening a new PDF in Manual OCR mode (saved .fb2ocr projects restore their last viewed page and zoom mode)"
+        "defaultPageView": "Default zoom/fit mode used when opening a new PDF in Manual OCR mode (saved .fb2ocr projects restore their last viewed page and zoom mode)",
+        "autoDetectTitles": "Conservatively classify prominent heading and subtitle blocks during Auto-Analyze Layout in Manual OCR",
+        "autoDetectInlineStyles": "Detect italic and bold words geometrically from scan images during both Manual OCR and automatic PDF OCR",
+        "autoDetectScripts": "Detect superscript and subscript characters geometrically during both Manual OCR and automatic PDF OCR"
       }
     }
   },
@@ -71,6 +74,9 @@
       "defaultPageViewActualSize": "100% (Actual size)",
       "autoDetect": "Automatically detect language (within enabled languages)",
       "autoDetectHint": "When enabled, OCR detects page orientation and language(s) across the checked languages below. Turn off to force Tesseract to use all checked languages directly.",
+      "autoDetectTitles": "Auto-detect titles and subtitles",
+      "autoDetectInlineStyles": "Auto-detect italic and bold formatting",
+      "autoDetectScripts": "Auto-detect superscript and subscript",
       "languagesLabel": "Enabled OCR languages:",
       "languagesHint": "Only checked installed languages are considered during OCR and automatic detection.",
       "noEnabledInstalled": "Select at least one installed OCR language before saving.",

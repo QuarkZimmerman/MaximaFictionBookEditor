@@ -4299,7 +4299,7 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List Text and Notes areas on an OCR page',
       description:
-        'Lists read-only metadata for all Text and Notes areas on the active OCR page (or the specified 1-based pageNumber) in ascending reading order: areaId, pageNumber, order, type, language, sectionTitle, recognized, userEdited, stale, charCount, and uncertainWordCount. Never returns raw text, images, PDF bytes, or bounding boxes; call get_ocr_area_text to read an area.',
+        'Lists read-only metadata for all Text and Notes areas on the active OCR page (or the specified 1-based pageNumber) in ascending reading order: areaId, pageNumber, order, type, language, sectionTitle, semanticRole, inlineStyleCount, recognized, userEdited, stale, charCount, and uncertainWordCount. Never returns raw text, images, PDF bytes, or bounding boxes; call get_ocr_area_text to read an area.',
       inputSchema: z.object({
         pageNumber: z
           .number()
@@ -4321,6 +4321,17 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
             type: z.enum(['text', 'notes']),
             language: z.string(),
             sectionTitle: z.boolean(),
+            semanticRole: z.enum([
+              'body',
+              'heading1',
+              'heading2',
+              'heading3',
+              'subtitle',
+              'cite',
+              'epigraph',
+              'poem',
+            ]),
+            inlineStyleCount: z.number(),
             recognized: z.boolean(),
             userEdited: z.boolean(),
             stale: z.boolean(),
