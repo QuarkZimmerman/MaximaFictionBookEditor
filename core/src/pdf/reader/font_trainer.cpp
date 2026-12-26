@@ -676,14 +676,14 @@ int run_font_trainer(const fs::path& manifest_path, const fs::path& out_dir) {
                 std::vector<ocr_project::OcrInlineStyleSpan> line_styles;
                 if (item.contains("styles") && item["styles"].is_array()) {
                     for (const auto& sp : item["styles"]) {
-                        if (!sp.is_object()) continue;
+                        if (!sp.is_object())
+                            continue;
                         ocr_project::OcrInlineStyleSpan s;
                         s.start = sp.value("start", 0);
                         s.end = sp.value("end", 0);
                         s.style = sp.value("style", std::string{});
-                        if (s.end > s.start &&
-                            (s.style == "italic" || s.style == "bold" || s.style == "sup" ||
-                             s.style == "sub")) {
+                        if (s.end > s.start && (s.style == "italic" || s.style == "bold" ||
+                                                s.style == "sup" || s.style == "sub")) {
                             line_styles.push_back(std::move(s));
                         }
                     }

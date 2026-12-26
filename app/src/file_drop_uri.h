@@ -18,13 +18,14 @@ inline constexpr bool kDefaultWindowsFileDropPaths = false;
 // Decodes a local `file:///...` or `file://localhost/...` URI into an OS file path (UTF-8).
 // Rejects non-`file` schemes, remote hosts (e.g. `file://evil.example/...`), malformed percent
 // sequences, and embedded NUL bytes (`%00`).
-std::optional<std::string> decodeLocalFileUri(
-    std::string_view url, bool windows_paths = kDefaultWindowsFileDropPaths);
+std::optional<std::string> decodeLocalFileUri(std::string_view url,
+                                              bool windows_paths = kDefaultWindowsFileDropPaths);
 
 enum class LocalFileDropOutcome {
     // Not a `file:` URI at all (e.g. http/https/mailto/data).
     NotFileUri,
-    // A valid local `file://` URI whose path matches `isDocumentPath` (.fb2/.fbd/.fb2ocr/.xml/.zip).
+    // A valid local `file://` URI whose path matches `isDocumentPath`
+    // (.fb2/.fbd/.fb2ocr/.xml/.zip).
     Document,
     // A `file:` URI that is malformed, remote, or points to a non-document file; must be swallowed
     // without browser navigation or `OpenExternal`.

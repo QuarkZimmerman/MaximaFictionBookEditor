@@ -305,14 +305,19 @@ void normalize_inline_styles(std::vector<OcrInlineStyleSpan>& styles, int text_u
     }
 
     auto style_rank = [](std::string_view s) -> int {
-        if (s == "bold") return 0;
-        if (s == "italic") return 1;
-        if (s == "sup") return 2;
-        if (s == "sub") return 3;
+        if (s == "bold")
+            return 0;
+        if (s == "italic")
+            return 1;
+        if (s == "sup")
+            return 2;
+        if (s == "sub")
+            return 3;
         return 4;
     };
 
-    // Pass 1: clamp ranges, drop invalid/empty spans, enforce sup/sub mutual exclusion (later wins).
+    // Pass 1: clamp ranges, drop invalid/empty spans, enforce sup/sub mutual exclusion (later
+    // wins).
     std::vector<OcrInlineStyleSpan> cleaned;
     cleaned.reserve(styles.size());
     for (const auto& raw : styles) {
@@ -375,8 +380,10 @@ void normalize_inline_styles(std::vector<OcrInlineStyleSpan>& styles, int text_u
     // Pass 3: canonical sort by (start, end, style).
     std::sort(merged.begin(), merged.end(),
               [&](const OcrInlineStyleSpan& a, const OcrInlineStyleSpan& b) {
-                  if (a.start != b.start) return a.start < b.start;
-                  if (a.end != b.end) return a.end < b.end;
+                  if (a.start != b.start)
+                      return a.start < b.start;
+                  if (a.end != b.end)
+                      return a.end < b.end;
                   return style_rank(a.style) < style_rank(b.style);
               });
     styles = std::move(merged);
@@ -416,18 +423,24 @@ json to_json(const OcrInlineStyleSpan& span) {
 
 json to_json(const OcrFontStyleCalibration& cal) {
     json j = json::object();
-    if (cal.normal_slant_deg.has_value()) j["normalSlantDeg"] = *cal.normal_slant_deg;
-    if (cal.italic_slant_deg.has_value()) j["italicSlantDeg"] = *cal.italic_slant_deg;
+    if (cal.normal_slant_deg.has_value())
+        j["normalSlantDeg"] = *cal.normal_slant_deg;
+    if (cal.italic_slant_deg.has_value())
+        j["italicSlantDeg"] = *cal.italic_slant_deg;
     if (cal.italic_slant_threshold_deg.has_value())
         j["italicSlantThresholdDeg"] = *cal.italic_slant_threshold_deg;
     if (cal.normal_stroke_width_px.has_value())
         j["normalStrokeWidthPx"] = *cal.normal_stroke_width_px;
-    if (cal.bold_stroke_width_px.has_value()) j["boldStrokeWidthPx"] = *cal.bold_stroke_width_px;
-    if (cal.bold_stroke_ratio.has_value()) j["boldStrokeRatio"] = *cal.bold_stroke_ratio;
-    if (cal.sup_max_height_ratio.has_value()) j["supMaxHeightRatio"] = *cal.sup_max_height_ratio;
+    if (cal.bold_stroke_width_px.has_value())
+        j["boldStrokeWidthPx"] = *cal.bold_stroke_width_px;
+    if (cal.bold_stroke_ratio.has_value())
+        j["boldStrokeRatio"] = *cal.bold_stroke_ratio;
+    if (cal.sup_max_height_ratio.has_value())
+        j["supMaxHeightRatio"] = *cal.sup_max_height_ratio;
     if (cal.sup_baseline_lift_ratio.has_value())
         j["supBaselineLiftRatio"] = *cal.sup_baseline_lift_ratio;
-    if (cal.sub_max_height_ratio.has_value()) j["subMaxHeightRatio"] = *cal.sub_max_height_ratio;
+    if (cal.sub_max_height_ratio.has_value())
+        j["subMaxHeightRatio"] = *cal.sub_max_height_ratio;
     if (cal.sub_baseline_drop_ratio.has_value())
         j["subBaselineDropRatio"] = *cal.sub_baseline_drop_ratio;
     if (cal.has_sample_counts) {
@@ -1337,7 +1350,8 @@ void normalize_project(OcrProjectDocument& doc) {
                     a.semantic_role = a.section_title ? "heading1" : "body";
                 } else if (a.semantic_role == "body" && a.section_title) {
                     // Legacy callers may set `section_title = true` while leaving `semantic_role`
-                    // at its default `"body"`; promote to `"heading1"` so compatibility is preserved.
+                    // at its default `"body"`; promote to `"heading1"` so compatibility is
+                    // preserved.
                     a.semantic_role = "heading1";
                 }
                 // Keep legacy section_title mirror strictly synced with heading1/2/3 roles.

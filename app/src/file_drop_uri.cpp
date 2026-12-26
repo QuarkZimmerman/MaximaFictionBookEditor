@@ -26,9 +26,12 @@ bool asciiEqualsCaseInsensitive(std::string_view a, std::string_view b) {
 }
 
 int hexValue(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F')
+        return 10 + (c - 'A');
     return -1;
 }
 
@@ -94,8 +97,7 @@ std::optional<std::string> decodeLocalFileUri(std::string_view url, bool windows
     if (windows_paths) {
         // Expect "/C:/..." or "/C:" (drive-letter local path).
         if (decoded->size() < 3 || (*decoded)[0] != '/' ||
-            std::isalpha(static_cast<unsigned char>((*decoded)[1])) == 0 ||
-            (*decoded)[2] != ':') {
+            std::isalpha(static_cast<unsigned char>((*decoded)[1])) == 0 || (*decoded)[2] != ':') {
             return std::nullopt;
         }
         if (decoded->size() > 3 && (*decoded)[3] != '/' && (*decoded)[3] != '\\') {

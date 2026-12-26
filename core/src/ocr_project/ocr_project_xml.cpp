@@ -298,24 +298,27 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                            fmt_double(*cal.italic_slant_threshold_deg) + "\"";
                 }
                 if (cal.normal_stroke_width_px.has_value()) {
-                    out += " normal-stroke-width-px=\"" +
-                           fmt_double(*cal.normal_stroke_width_px) + "\"";
+                    out += " normal-stroke-width-px=\"" + fmt_double(*cal.normal_stroke_width_px) +
+                           "\"";
                 }
                 if (cal.bold_stroke_width_px.has_value()) {
-                    out += " bold-stroke-width-px=\"" + fmt_double(*cal.bold_stroke_width_px) + "\"";
+                    out +=
+                        " bold-stroke-width-px=\"" + fmt_double(*cal.bold_stroke_width_px) + "\"";
                 }
                 if (cal.bold_stroke_ratio.has_value()) {
                     out += " bold-stroke-ratio=\"" + fmt_double(*cal.bold_stroke_ratio) + "\"";
                 }
                 if (cal.sup_max_height_ratio.has_value()) {
-                    out += " sup-max-height-ratio=\"" + fmt_double(*cal.sup_max_height_ratio) + "\"";
+                    out +=
+                        " sup-max-height-ratio=\"" + fmt_double(*cal.sup_max_height_ratio) + "\"";
                 }
                 if (cal.sup_baseline_lift_ratio.has_value()) {
                     out += " sup-baseline-lift-ratio=\"" +
                            fmt_double(*cal.sup_baseline_lift_ratio) + "\"";
                 }
                 if (cal.sub_max_height_ratio.has_value()) {
-                    out += " sub-max-height-ratio=\"" + fmt_double(*cal.sub_max_height_ratio) + "\"";
+                    out +=
+                        " sub-max-height-ratio=\"" + fmt_double(*cal.sub_max_height_ratio) + "\"";
                 }
                 if (cal.sub_baseline_drop_ratio.has_value()) {
                     out += " sub-baseline-drop-ratio=\"" +
@@ -324,9 +327,9 @@ std::string serialize_project_xml(const OcrProjectDocument& input_doc) {
                 if (cal.has_sample_counts) {
                     out += " count-normal=\"" + std::to_string(cal.count_normal) +
                            "\" count-italic=\"" + std::to_string(cal.count_italic) +
-                           "\" count-bold=\"" + std::to_string(cal.count_bold) +
-                           "\" count-sup=\"" + std::to_string(cal.count_sup) +
-                           "\" count-sub=\"" + std::to_string(cal.count_sub) + "\"";
+                           "\" count-bold=\"" + std::to_string(cal.count_bold) + "\" count-sup=\"" +
+                           std::to_string(cal.count_sup) + "\" count-sub=\"" +
+                           std::to_string(cal.count_sub) + "\"";
                 }
                 out += "/>\n";
             }
@@ -671,8 +674,8 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                                         }
                                         OcrInlineStyleSpan sp;
                                         sp.start = std::max(0, get_attr_int(sn, "start", 0));
-                                        sp.end = std::max(sp.start,
-                                                          get_attr_int(sn, "end", sp.start));
+                                        sp.end =
+                                            std::max(sp.start, get_attr_int(sn, "end", sp.start));
                                         sp.style = get_attr_str(sn, "style");
                                         if (sp.end > sp.start && is_valid_inline_style(sp.style)) {
                                             line.styles.push_back(std::move(sp));

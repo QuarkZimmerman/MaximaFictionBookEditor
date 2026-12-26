@@ -126,16 +126,14 @@ void register_app_handlers(rpc::RpcRouter& router, Services& services) {
                     update_params, status, resources_dir, allow_loopback,
                     [&services, &control](const std::string& phase, std::int64_t done,
                                           std::int64_t total) {
-                        const int percent =
-                            total > 0 ? static_cast<int>(std::clamp<std::int64_t>(
-                                            (done * 100) / total, 0, 100))
-                                      : 0;
-                        services.notifier.notify("job.progress",
-                                                 json{{"jobId", control.id()},
-                                                      {"phase", phase},
-                                                      {"done", done},
-                                                      {"total", total},
-                                                      {"percent", percent}});
+                        const int percent = total > 0 ? static_cast<int>(std::clamp<std::int64_t>(
+                                                            (done * 100) / total, 0, 100))
+                                                      : 0;
+                        services.notifier.notify("job.progress", json{{"jobId", control.id()},
+                                                                      {"phase", phase},
+                                                                      {"done", done},
+                                                                      {"total", total},
+                                                                      {"percent", percent}});
                     },
                     [&control]() { return control.cancelled(); });
                 if (auto* err = std::get_if<AppImageUpdateError>(&outcome)) {

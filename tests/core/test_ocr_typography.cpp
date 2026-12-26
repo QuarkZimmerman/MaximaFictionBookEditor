@@ -90,19 +90,25 @@ public:
     }
 
     ~SyntheticScanCanvas() {
-        if (regular_) FT_Done_Face(regular_);
-        if (bold_) FT_Done_Face(bold_);
-        if (italic_) FT_Done_Face(italic_);
-        if (ft_) FT_Done_FreeType(ft_);
+        if (regular_)
+            FT_Done_Face(regular_);
+        if (bold_)
+            FT_Done_Face(bold_);
+        if (italic_)
+            FT_Done_Face(italic_);
+        if (ft_)
+            FT_Done_FreeType(ft_);
     }
 
     enum class FaceKind { regular, bold, italic };
 
     void fill_disk(int cx, int cy, int r) {
         for (int y = cy - r; y <= cy + r; ++y) {
-            if (y < 0 || y >= bmp_.height) continue;
+            if (y < 0 || y >= bmp_.height)
+                continue;
             for (int x = cx - r; x <= cx + r; ++x) {
-                if (x < 0 || x >= bmp_.width) continue;
+                if (x < 0 || x >= bmp_.width)
+                    continue;
                 const int dx = x - cx;
                 const int dy = y - cy;
                 if (dx * dx + dy * dy <= r * r) {
@@ -114,9 +120,11 @@ public:
 
     void fill_square(int x0, int y0, int size) {
         for (int y = y0; y < y0 + size; ++y) {
-            if (y < 0 || y >= bmp_.height) continue;
+            if (y < 0 || y >= bmp_.height)
+                continue;
             for (int x = x0; x < x0 + size; ++x) {
-                if (x < 0 || x >= bmp_.width) continue;
+                if (x < 0 || x >= bmp_.width)
+                    continue;
                 set_dark(x, y, 255);
             }
         }
@@ -136,13 +144,15 @@ public:
             const int gy = baseline_y - slot->bitmap_top;
             for (unsigned int row = 0; row < slot->bitmap.rows; ++row) {
                 const int py = gy + static_cast<int>(row);
-                if (py < 0 || py >= bmp_.height) continue;
+                if (py < 0 || py >= bmp_.height)
+                    continue;
                 for (unsigned int col = 0; col < slot->bitmap.width; ++col) {
                     const int px = gx + static_cast<int>(col);
-                    if (px < 0 || px >= bmp_.width) continue;
+                    if (px < 0 || px >= bmp_.width)
+                        continue;
                     const std::uint8_t alpha =
-                        slot->bitmap.buffer[row * static_cast<unsigned int>(slot->bitmap.pitch) +
-                                            col];
+                        slot->bitmap
+                            .buffer[row * static_cast<unsigned int>(slot->bitmap.pitch) + col];
                     if (alpha > 0) {
                         set_dark(px, py, alpha);
                     }
@@ -196,8 +206,8 @@ pdf_import::ReaderOcrOptions make_ocr_opts(std::vector<std::string> langs = {"en
     return o;
 }
 
-bool has_style_on_substring(const std::string& text, const json& styles,
-                            std::string_view needle, std::string_view expected_style) {
+bool has_style_on_substring(const std::string& text, const json& styles, std::string_view needle,
+                            std::string_view expected_style) {
     const auto pos = text.find(needle);
     if (pos == std::string::npos || !styles.is_array()) {
         return false;
@@ -205,8 +215,10 @@ bool has_style_on_substring(const std::string& text, const json& styles,
     const int n_start = utf16_length(std::string_view(text).substr(0, pos));
     const int n_end = n_start + utf16_length(needle);
     for (const auto& sp : styles) {
-        if (!sp.is_object()) continue;
-        if (sp.value("style", "") != expected_style) continue;
+        if (!sp.is_object())
+            continue;
+        if (sp.value("style", "") != expected_style)
+            continue;
         const int s = sp.value("start", -1);
         const int e = sp.value("end", -1);
         if (s <= n_start && e >= n_end) {
@@ -218,12 +230,14 @@ bool has_style_on_substring(const std::string& text, const json& styles,
 
 }  // namespace
 
-TEST_CASE("OCR typography detects solid round/square bullets cleanly with 0% control false positives",
-          "[ocr][typography][029]") {
+TEST_CASE(
+    "OCR typography detects solid round/square bullets cleanly with 0% control false positives",
+    "[ocr][typography][029]") {
     REQUIRE_FALSE(pdf_import::find_reader().empty());
     test::TempDir work;
 
-    // 1. English 300 DPI bulleted list (2 circular bullets + wrapped continuation + 1 square bullet)
+    // 1. English 300 DPI bulleted list (2 circular bullets + wrapped continuation + 1 square
+    // bullet)
     {
         SyntheticScanCanvas canvas(1200, 620, 300);
         // Line 1: solid circle bullet + English text
@@ -340,7 +354,8 @@ TEST_CASE("OCR typography detects Title/Subtitle roles, Bold, Italic, Sup, Sub, 
     REQUIRE_FALSE(pdf_import::find_reader().empty());
     test::TempDir work;
 
-    // 1. Page with large centered Chapter Title, medium centered Subtitle, and regular multi-line Body
+    // 1. Page with large centered Chapter Title, medium centered Subtitle, and regular multi-line
+    // Body
     {
         SyntheticScanCanvas page(1200, 1500, 300);
         // Large title (66px vs 34px body -> ratio ~1.94 -> heading1)
@@ -378,7 +393,8 @@ TEST_CASE("OCR typography detects Title/Subtitle roles, Bold, Italic, Sup, Sub, 
         x2 = styles.draw_text(x2 + 6, 246, 34, SyntheticScanCanvas::FaceKind::regular, "34");
         styles.draw_text(x2 + 12, 240, 48, SyntheticScanCanvas::FaceKind::regular, "formula.");
 
-        // Descender & punctuation control line (Latin + Cyrillic descenders; MUST produce 0 sup/sub)
+        // Descender & punctuation control line (Latin + Cyrillic descenders; MUST produce 0
+        // sup/sub)
         styles.draw_text(80, 340, 42, SyntheticScanCanvas::FaceKind::regular,
                          "gypsy puppy quality, \"quoted.\" — test.");
         styles.draw_text(80, 415, 36, SyntheticScanCanvas::FaceKind::regular,
@@ -538,12 +554,12 @@ TEST_CASE("OCR typography detects Title/Subtitle roles, Bold, Italic, Sup, Sub, 
         {"maxSteps", 5},
         {"learningRate", 0.0005},
         {"trainSamples",
-         json::array({{{"id", "ln_cal_1"},
-                       {"imagePath", platform::utf8_from_path(crop_path)},
-                       {"text", "Plain ItalicWord BoldWord"},
-                       {"styles",
-                        json::array({{{"start", 6}, {"end", 16}, {"style", "italic"}},
-                                     {{"start", 17}, {"end", 25}, {"style", "bold"}}})}}})},
+         json::array(
+             {{{"id", "ln_cal_1"},
+               {"imagePath", platform::utf8_from_path(crop_path)},
+               {"text", "Plain ItalicWord BoldWord"},
+               {"styles", json::array({{{"start", 6}, {"end", 16}, {"style", "italic"}},
+                                       {{"start", 17}, {"end", 25}, {"style", "bold"}}})}}})},
         {"evalSamples", json::array()},
     };
     atomic_file::write_atomic(manifest_path, manifest.dump());
@@ -603,7 +619,8 @@ std::string make_styled_embedded_pdf() {
         "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
         "/Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n");
     objs.push_back("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
-    objs.push_back("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n");
+    objs.push_back(
+        "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n");
     objs.push_back(
         "6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>\nendobj\n");
     objs.push_back("7 0 obj\n<< /Length " + std::to_string(stream.size()) + " >>\nstream\n" +
@@ -638,8 +655,7 @@ TEST_CASE("OCR typography extracts Poppler embedded bold, italic, sup, and sub w
     const fs::path pdf_path = work.path() / "styled.pdf";
     atomic_file::write_atomic(pdf_path, make_styled_embedded_pdf());
 
-    OcrInteractiveWorker worker(pdf_path, work.path(), bundled_fonts_dir(),
-                                make_ocr_opts({"eng"}));
+    OcrInteractiveWorker worker(pdf_path, work.path(), bundled_fonts_dir(), make_ocr_opts({"eng"}));
     REQUIRE(worker.start().opened);
 
     const json emb_resp = worker.request({

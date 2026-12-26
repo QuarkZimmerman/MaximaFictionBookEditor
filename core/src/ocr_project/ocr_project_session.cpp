@@ -127,7 +127,8 @@ void OcrProjectSession::update_project(const OcrProjectDocument& next_project) {
             }
         }
     }
-    // Preserve page image/text and font model/line/calibration bindings when callers sync partial JSON.
+    // Preserve page image/text and font model/line/calibration bindings when callers sync partial
+    // JSON.
     std::map<std::string, std::string> font_models_by_id;
     std::map<std::string, std::pair<int, OcrFontStyleCalibration>> font_calibration_by_id;
     std::map<std::string, std::map<std::string, std::string>> font_line_entries;

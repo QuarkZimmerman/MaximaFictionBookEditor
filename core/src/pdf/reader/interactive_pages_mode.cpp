@@ -550,13 +550,11 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
         const TextFontInfo* fi = word->getFontInfo(0);
         const std::string fname =
             (fi != nullptr && fi->getFontName() != nullptr) ? fi->getFontName()->toStr() : "";
-        const bool w_italic =
-            (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
-            font_name_has(fname, "oblique");
-        const bool w_bold =
-            (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
-            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
-            font_name_has(fname, "semibold");
+        const bool w_italic = (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
+                              font_name_has(fname, "oblique");
+        const bool w_bold = (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
+                            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
+                            font_name_has(fname, "semibold");
         const double fsize =
             word->getFontSize() > 0.5 ? word->getFontSize() : std::max(6.0, y1 - y0);
         const double base_y = word->getBaseline();

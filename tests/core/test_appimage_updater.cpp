@@ -9,9 +9,8 @@
 #include <mfbe/rpc.hpp>
 #include <mfbe/utf8_paths.hpp>
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -33,8 +32,7 @@ struct TempDir {
         static std::atomic<int> counter{1};
         path = fs::temp_directory_path() /
                ("mfbe_test_appimage_" + std::to_string(counter.fetch_add(1)) + "_" +
-                std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count()));
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(path);
     }
     ~TempDir() {
@@ -148,23 +146,23 @@ TEST_CASE("appimage: release_from_github extracts matching-arch AppImage and SHA
 }
 
 TEST_CASE("appimage: parse_sha256sums_entry and URL security policy", "[appimage]") {
-    const std::string expected =
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const std::string expected = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const std::string sums =
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.dmg\n"
         "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF *./Maxima.AppImage\r\n"
         "short  broken.AppImage\n";
 
     CHECK(mfbe::server::parse_sha256sums_entry(sums, "Maxima.AppImage") == expected);
-    CHECK(mfbe::server::parse_sha256sums_entry(sums, "other.dmg") ==
-          std::string(64, 'a'));
+    CHECK(mfbe::server::parse_sha256sums_entry(sums, "other.dmg") == std::string(64, 'a'));
     CHECK_FALSE(mfbe::server::parse_sha256sums_entry(sums, "broken.AppImage").has_value());
     CHECK_FALSE(mfbe::server::parse_sha256sums_entry(sums, "missing.AppImage").has_value());
 
     // HTTPS-only policy unless loopback override is explicitly enabled.
     CHECK(mfbe::server::is_allowed_update_url("https://github.com/org/repo/file.AppImage", false));
-    CHECK_FALSE(mfbe::server::is_allowed_update_url("http://github.com/org/repo/file.AppImage", false));
-    CHECK_FALSE(mfbe::server::is_allowed_update_url("http://github.com/org/repo/file.AppImage", true));
+    CHECK_FALSE(
+        mfbe::server::is_allowed_update_url("http://github.com/org/repo/file.AppImage", false));
+    CHECK_FALSE(
+        mfbe::server::is_allowed_update_url("http://github.com/org/repo/file.AppImage", true));
     CHECK_FALSE(mfbe::server::is_allowed_update_url("file:///tmp/a.AppImage", true));
     CHECK_FALSE(mfbe::server::is_allowed_update_url("http://127.0.0.1:8080/a.AppImage", false));
     CHECK(mfbe::server::is_allowed_update_url("http://127.0.0.1:8080/a.AppImage", true));
@@ -172,7 +170,8 @@ TEST_CASE("appimage: parse_sha256sums_entry and URL security policy", "[appimage
     CHECK(mfbe::server::is_allowed_update_url("http://[::1]:8080/a.AppImage", true));
 }
 
-TEST_CASE("appimage: probe_appimage_status resolves symlinks and checks writability", "[appimage]") {
+TEST_CASE("appimage: probe_appimage_status resolves symlinks and checks writability",
+          "[appimage]") {
     TempDir tmp;
     const fs::path real_file = tmp.path / "MFBE.AppImage";
     write_bytes(real_file, "old-appimage-bytes");
@@ -234,17 +233,18 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
                  mfbe::test::ScriptedResponse::text(200, new_sha + "  " + asset_name + "\n"));
     server.route("GET", "/good.AppImage",
                  mfbe::test::ScriptedResponse::text(200, new_bytes, "application/octet-stream"));
-    server.route("GET", "/bad-hash.AppImage",
-                 mfbe::test::ScriptedResponse::text(200, "CORRUPTED-BYTES",
-                                                    "application/octet-stream"));
+    server.route(
+        "GET", "/bad-hash.AppImage",
+        mfbe::test::ScriptedResponse::text(200, "CORRUPTED-BYTES", "application/octet-stream"));
     server.route("GET", "/SHA256SUMS-missing",
                  mfbe::test::ScriptedResponse::text(200, new_sha + "  other.AppImage\n"));
     server.route("GET", "/http500.AppImage", mfbe::test::ScriptedResponse::text(500, "boom"));
     server.route("GET", "/slow.AppImage",
                  mfbe::test::ScriptedResponse::text(200, new_bytes, "application/octet-stream")
                      .with_delay(1500));
-    server.route("GET", "/redir-http",
-                 mfbe::test::ScriptedResponse::redirect(302, "http://example.com/downgrade.AppImage"));
+    server.route(
+        "GET", "/redir-http",
+        mfbe::test::ScriptedResponse::redirect(302, "http://example.com/downgrade.AppImage"));
 
     auto make_status = [&]() {
         mfbe::server::AppImageOverrideConfig cfg;
@@ -256,8 +256,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
 
     SECTION("HTTPS-only enforced when loopback override is false") {
         write_bytes(target, original_bytes);
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/good.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/good.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, make_status(), {}, false, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -271,8 +271,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
         auto st = make_status();
         st.writable = false;
         st.reason = "readOnly";
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/good.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/good.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, st, {}, true, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -283,8 +283,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
     SECTION("Valid download verifies SHA-256, sets 0755, and replaces atomically") {
         write_bytes(target, original_bytes);
         std::vector<std::string> phases;
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/good.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/good.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(
             p, make_status(), {}, true,
             [&](const std::string& phase, std::int64_t, std::int64_t) {
@@ -304,7 +304,7 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
         CHECK(phases == std::vector<std::string>{"downloadingChecksums", "downloadingAppImage",
                                                  "verifying", "replacing"});
 #if !defined(_WIN32)
-        struct stat st {};
+        struct stat st{};
         REQUIRE(::stat(target.c_str(), &st) == 0);
         CHECK((st.st_mode & 0777) == 0755);
 #endif
@@ -312,8 +312,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
 
     SECTION("Checksum mismatch deletes temp file and leaves original untouched") {
         write_bytes(target, original_bytes);
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/bad-hash.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/bad-hash.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, make_status(), {}, true, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -324,8 +324,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
 
     SECTION("Missing checksum entry returns kUpdateChecksumMissing") {
         write_bytes(target, original_bytes);
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/good.AppImage"), asset_name, server.url("/SHA256SUMS-missing"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/good.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS-missing"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, make_status(), {}, true, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -336,8 +336,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
 
     SECTION("HTTP 500 error returns kUpdateDownloadFailed and cleans up temp file") {
         write_bytes(target, original_bytes);
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/http500.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/http500.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, make_status(), {}, true, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -353,10 +353,10 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
             std::this_thread::sleep_for(std::chrono::milliseconds(150));
             cancel_flag.store(true);
         });
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/slow.AppImage"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
-        auto res = mfbe::server::run_appimage_update(
-            p, make_status(), {}, true, nullptr, [&]() { return cancel_flag.load(); });
+        mfbe::server::AppImageUpdateParams p{server.url("/slow.AppImage"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
+        auto res = mfbe::server::run_appimage_update(p, make_status(), {}, true, nullptr,
+                                                     [&]() { return cancel_flag.load(); });
         canceller.join();
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==
@@ -367,8 +367,8 @@ TEST_CASE("appimage: run_appimage_update handles valid replace, security, errors
 
     SECTION("Redirect to non-loopback HTTP is rejected before connecting") {
         write_bytes(target, original_bytes);
-        mfbe::server::AppImageUpdateParams p{
-            server.url("/redir-http"), asset_name, server.url("/SHA256SUMS"), "0.0.19"};
+        mfbe::server::AppImageUpdateParams p{server.url("/redir-http"), asset_name,
+                                             server.url("/SHA256SUMS"), "0.0.19"};
         auto res = mfbe::server::run_appimage_update(p, make_status(), {}, true, nullptr, nullptr);
         REQUIRE(std::holds_alternative<mfbe::server::AppImageUpdateError>(res));
         CHECK(std::get<mfbe::server::AppImageUpdateError>(res).code ==

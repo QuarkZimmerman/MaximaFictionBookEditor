@@ -87,12 +87,13 @@ struct OcrPageArea {
     std::string id;
     std::string type = "text";  // "text" | "notes" | "image" | "ignored"
     NormalizedRect rect{};
-    int order = 0;                      // 1..K for non-ignored areas; 0 for ignored
-    std::string language = "auto";      // "auto" or Tesseract pack code
-    bool section_title = false;         // legacy compat mirror of heading1/2/3 semantic roles
-    std::string semantic_role = "body"; // "body"|"heading1"|"heading2"|"heading3"|"subtitle"|"cite"|"epigraph"|"poem"
-    bool role_user_edited = false;      // prevents Auto-Analyze from overwriting user role edits
-    bool apply_page_cleanup = false;    // image areas only
+    int order = 0;                  // 1..K for non-ignored areas; 0 for ignored
+    std::string language = "auto";  // "auto" or Tesseract pack code
+    bool section_title = false;     // legacy compat mirror of heading1/2/3 semantic roles
+    std::string semantic_role =
+        "body";  // "body"|"heading1"|"heading2"|"heading3"|"subtitle"|"cite"|"epigraph"|"poem"
+    bool role_user_edited = false;    // prevents Auto-Analyze from overwriting user role edits
+    bool apply_page_cleanup = false;  // image areas only
     std::optional<OcrAreaRecognition> recognition;
 };
 
@@ -167,11 +168,11 @@ struct OcrFontStyleCalibration {
     std::optional<double> italic_slant_threshold_deg;  // clamped [4.5, 14.0]
     std::optional<double> normal_stroke_width_px;
     std::optional<double> bold_stroke_width_px;
-    std::optional<double> bold_stroke_ratio;           // clamped [1.15, 1.75]
-    std::optional<double> sup_max_height_ratio;        // clamped [0.45, 0.80]
-    std::optional<double> sup_baseline_lift_ratio;     // clamped [0.12, 0.45]
-    std::optional<double> sub_max_height_ratio;        // clamped [0.45, 0.80]
-    std::optional<double> sub_baseline_drop_ratio;     // clamped [0.08, 0.35]
+    std::optional<double> bold_stroke_ratio;        // clamped [1.15, 1.75]
+    std::optional<double> sup_max_height_ratio;     // clamped [0.45, 0.80]
+    std::optional<double> sup_baseline_lift_ratio;  // clamped [0.12, 0.45]
+    std::optional<double> sub_max_height_ratio;     // clamped [0.45, 0.80]
+    std::optional<double> sub_baseline_drop_ratio;  // clamped [0.08, 0.35]
     bool has_sample_counts = false;
     int count_normal = 0;
     int count_italic = 0;

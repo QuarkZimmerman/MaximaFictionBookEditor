@@ -100,9 +100,10 @@ std::vector<ocr_project::OcrInlineStyleSpan> detect_inline_styles_for_area(
     const std::vector<TypographyWordBox>& words, const TypographyOptions& opts, int text_utf16_len);
 
 // Computes per-word geometric `bold`, `italic`, `sup`, and `sub` flags for automatic PDF OCR pages.
-std::vector<WordStyleFlags> detect_word_styles_for_page(
-    Pix* page_gray, const std::vector<TypographyLineBox>& lines,
-    const std::vector<TypographyWordBox>& words, const TypographyOptions& opts);
+std::vector<WordStyleFlags> detect_word_styles_for_page(Pix* page_gray,
+                                                        const std::vector<TypographyLineBox>& lines,
+                                                        const std::vector<TypographyWordBox>& words,
+                                                        const TypographyOptions& opts);
 
 // Conservatively classifies text areas as `heading1`, `heading2`, `subtitle`, or `body` from
 // page-relative line heights and centering when `detect_titles` is true.

@@ -1210,9 +1210,9 @@ OcrPageResult OcrRuntime::recognize_single_pix(int page_num, Pix* raw_gray, int 
     }
     const std::string primary_fb2 = ocr::language_info_for_code(page_primary_pack).fb2_lang;
     const auto primary_pct = mapped_percent(5, 68);
-    PassOutput pass = run_tesseract_pass(*primary_api, upright.get(), dpi, primary_fb2, true,
-                                         cancelled, &primary_pct, options_.detect_inline_styles,
-                                         options_.detect_scripts);
+    PassOutput pass =
+        run_tesseract_pass(*primary_api, upright.get(), dpi, primary_fb2, true, cancelled,
+                           &primary_pct, options_.detect_inline_styles, options_.detect_scripts);
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         return res;
     }
@@ -1246,10 +1246,9 @@ OcrPageResult OcrRuntime::recognize_single_pix(int page_num, Pix* raw_gray, int 
                 const auto alt_pct = mapped_percent(lo, hi);
                 if (auto* api = get_or_create_api(tessdata_dir_, cand, api_cache, keep_spec)) {
                     const std::string fb2 = ocr::language_info_for_code(cand).fb2_lang;
-                    PassOutput alt = run_tesseract_pass(*api, upright.get(), dpi, fb2, true,
-                                                        cancelled, &alt_pct,
-                                                        options_.detect_inline_styles,
-                                                        options_.detect_scripts);
+                    PassOutput alt =
+                        run_tesseract_pass(*api, upright.get(), dpi, fb2, true, cancelled, &alt_pct,
+                                           options_.detect_inline_styles, options_.detect_scripts);
                     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
                         return res;
                     }
@@ -1773,9 +1772,9 @@ OcrTextBlockResult OcrRuntime::recognize_embedded_region(
                        : std::function<void(int)>{};
         const std::string pack_for_lang = options_.auto_detect ? spec : active_packs_.front();
         const std::string fb2 = ocr::language_info_for_code(pack_for_lang).fb2_lang;
-        PassOutput pass = run_tesseract_pass(*api, gray_region, dpi, fb2, false, cancelled,
-                                             &cand_pct, options_.detect_inline_styles,
-                                             options_.detect_scripts);
+        PassOutput pass =
+            run_tesseract_pass(*api, gray_region, dpi, fb2, false, cancelled, &cand_pct,
+                               options_.detect_inline_styles, options_.detect_scripts);
         if (pass.plain_count < 3) {
             continue;
         }

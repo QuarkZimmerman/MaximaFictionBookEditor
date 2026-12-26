@@ -300,8 +300,7 @@ std::size_t curl_header_cb(char* buffer, std::size_t size, std::size_t nitems, v
     auto* ctx = static_cast<CurlTransferContext*>(userdata);
     std::string_view line(buffer, total);
     constexpr std::string_view kPrefix = "location:";
-    if (line.size() >= kPrefix.size() &&
-        ascii_lower(line.substr(0, kPrefix.size())) == kPrefix) {
+    if (line.size() >= kPrefix.size() && ascii_lower(line.substr(0, kPrefix.size())) == kPrefix) {
         std::string_view val = line.substr(kPrefix.size());
         while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) {
             val.remove_prefix(1);
@@ -310,7 +309,8 @@ std::size_t curl_header_cb(char* buffer, std::size_t size, std::size_t nitems, v
                                 val.back() == '\t')) {
             val.remove_suffix(1);
         }
-        // Reject absolute redirects to disallowed schemes/hosts before libcurl resolves or connects.
+        // Reject absolute redirects to disallowed schemes/hosts before libcurl resolves or
+        // connects.
         if (val.find("://") != std::string_view::npos &&
             !is_allowed_update_url(val, ctx->allow_loopback_http)) {
             ctx->invalid_redirect = true;
@@ -368,7 +368,8 @@ TransferOutcome perform_curl_download(const std::string& url, const fs::path& re
     TransferOutcome outcome;
     mfbe::net::global_init_once();
 
-    const bool is_https = ascii_lower(url.substr(0, std::min<std::size_t>(url.size(), 8))) == "https://";
+    const bool is_https =
+        ascii_lower(url.substr(0, std::min<std::size_t>(url.size(), 8))) == "https://";
     const auto env = mfbe::net::process_env();
     const auto ca = mfbe::net::select_ca_bundle(env, {}, resources_dir);
     if (is_https && ca.source == mfbe::net::CaSource::none) {
@@ -419,11 +420,10 @@ TransferOutcome perform_curl_download(const std::string& url, const fs::path& re
     const std::string no_proxy = mfbe::net::merged_no_proxy(env);
     curl_easy_setopt(easy, CURLOPT_NOPROXY, no_proxy.c_str());
 
-    const std::string ca_file =
-        ca.source == mfbe::net::CaSource::native || ca.source == mfbe::net::CaSource::none ||
-                ca.path.empty()
-            ? std::string()
-            : platform::utf8_from_path(ca.path);
+    const std::string ca_file = ca.source == mfbe::net::CaSource::native ||
+                                        ca.source == mfbe::net::CaSource::none || ca.path.empty()
+                                    ? std::string()
+                                    : platform::utf8_from_path(ca.path);
     const char* const no_path = nullptr;
 #if defined(_WIN32)
     (void)no_path;
@@ -492,7 +492,8 @@ TransferOutcome perform_curl_download(const std::string& url, const fs::path& re
 
     curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &outcome.http_status);
     char* eff_url = nullptr;
-    if (curl_easy_getinfo(easy, CURLINFO_EFFECTIVE_URL, &eff_url) == CURLE_OK && eff_url != nullptr) {
+    if (curl_easy_getinfo(easy, CURLINFO_EFFECTIVE_URL, &eff_url) == CURLE_OK &&
+        eff_url != nullptr) {
         outcome.effective_url = eff_url;
     }
 
@@ -646,7 +647,8 @@ std::optional<std::string> parse_sha256sums_entry(std::string_view body,
             nl == std::string_view::npos ? body.substr(pos) : body.substr(pos, nl - pos);
         pos = nl == std::string_view::npos ? body.size() : nl + 1;
 
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        while (!line.empty() &&
+               (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
             line.remove_suffix(1);
         }
         while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) {
@@ -724,9 +726,8 @@ bool is_allowed_update_url(std::string_view url, bool allow_loopback_http) {
 }
 
 std::variant<AppImageUpdateResult, AppImageUpdateError> run_appimage_update(
-    const AppImageUpdateParams& params, const AppImageStatus& status,
-    const fs::path& resources_dir, bool allow_loopback_http, AppImageProgressFn on_progress,
-    AppImageCancelFn is_cancelled) {
+    const AppImageUpdateParams& params, const AppImageStatus& status, const fs::path& resources_dir,
+    bool allow_loopback_http, AppImageProgressFn on_progress, AppImageCancelFn is_cancelled) {
     auto report = [&](const std::string& phase, std::int64_t done, std::int64_t total) {
         if (on_progress) {
             on_progress(phase, done, total);
@@ -775,8 +776,9 @@ std::variant<AppImageUpdateResult, AppImageUpdateError> run_appimage_update(
             checksums_body.append(data, len);
             return true;
         };
-        const TransferOutcome sum_res = perform_curl_download(
-            params.sha256_sums_url, resources_dir, allow_loopback_http, kChecksumsTimeoutMs, sum_ctx);
+        const TransferOutcome sum_res =
+            perform_curl_download(params.sha256_sums_url, resources_dir, allow_loopback_http,
+                                  kChecksumsTimeoutMs, sum_ctx);
         if (sum_res.cancelled) {
             return AppImageUpdateError{rpc::codes::kCancelled, "cancelled", "Update cancelled"};
         }
@@ -829,8 +831,8 @@ std::variant<AppImageUpdateResult, AppImageUpdateError> run_appimage_update(
             bytes_written += static_cast<std::uint64_t>(len);
             return true;
         };
-        const TransferOutcome bin_res = perform_curl_download(
-            params.asset_url, resources_dir, allow_loopback_http, 0, bin_ctx);
+        const TransferOutcome bin_res =
+            perform_curl_download(params.asset_url, resources_dir, allow_loopback_http, 0, bin_ctx);
         if (bin_res.cancelled) {
             return AppImageUpdateError{rpc::codes::kCancelled, "cancelled", "Update cancelled"};
         }

@@ -608,9 +608,12 @@ void apply_effective_substitutions_to_recognition(
             };
             auto map_pos = [&](int p, bool is_end) {
                 int mapped = p;
-                if (p <= prefix) mapped = p;
-                else if (p >= old_end) mapped = p + delta;
-                else mapped = is_end ? new_end : prefix;
+                if (p <= prefix)
+                    mapped = p;
+                else if (p >= old_end)
+                    mapped = p + delta;
+                else
+                    mapped = is_end ? new_end : prefix;
                 return is_end ? snap_end(mapped) : snap_start(mapped);
             };
             for (auto& sp : rec.styles) {
@@ -886,9 +889,8 @@ ocr_project::OcrAreaRecognition recognition_from_worker_reply(const json& reply,
             sp.start = std::max(0, item.value("start", 0));
             sp.end = std::max(sp.start, item.value("end", sp.start));
             sp.style = item.value("style", std::string{});
-            if (sp.end > sp.start &&
-                (sp.style == "italic" || sp.style == "bold" || sp.style == "sup" ||
-                 sp.style == "sub")) {
+            if (sp.end > sp.start && (sp.style == "italic" || sp.style == "bold" ||
+                                      sp.style == "sup" || sp.style == "sub")) {
                 rec.styles.push_back(std::move(sp));
             }
         }
@@ -1607,207 +1609,207 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
     // -------------------------------------------------------------------------
     // ocrProject.analyzeLayout (async job)
     // -------------------------------------------------------------------------
-    router.add_method(
-        "ocrProject.analyzeLayout", [&services](const json& params, rpc::RpcContext& ctx) {
-            auto session = require_session(services, params);
-            const auto page_ids = rpc::params::string_array_or(params, "pageIds");
-            const bool mark_hf = rpc::params::boolean_or(params, "markHeadersFootersIgnored", true);
-            const bool detect_titles = rpc::params::boolean_or(
-                params, "detectTitles", services.settings.get_bool("ocr.autoDetectTitles", true));
-            const std::string job_id =
-                ctx.jobs.start([session, page_ids, mark_hf,
-                                detect_titles](rpc::JobControl& control) -> json {
-                    json pages_out = json::array();
-                    const int total = static_cast<int>(page_ids.size());
-                    int done = 0;
-                    for (const std::string& pid : page_ids) {
-                        control.check_cancelled();
-                        const auto page = session->find_page(pid);
-                        if (!page.has_value() || page->ignored) {
-                            ++done;
-                            continue;
-                        }
-                        const json reply = session->worker().request(
-                            json{{"op", "analyze-layout"},
-                                 {"imageEntry", page->image_entry},
-                                 {"dpi", page->dpi},
-                                 {"transform", transform_req_json(page->transform)},
-                                 {"cleanup", cleanup_req_json(page->cleanup)},
-                                 {"markHeadersFootersIgnored", mark_hf},
-                                 {"detectTitles", detect_titles}},
-                            std::chrono::seconds(90));
-                        if (reply.value("ok", false) && reply.contains("areas") &&
-                            reply["areas"].is_array()) {
-                            auto rect_iou = [](const ocr_project::NormalizedRect& a,
-                                               const ocr_project::NormalizedRect& b) -> double {
-                                const double x1 = std::max(a.x, b.x);
-                                const double y1 = std::max(a.y, b.y);
-                                const double x2 = std::min(a.x + a.w, b.x + b.w);
-                                const double y2 = std::min(a.y + a.h, b.y + b.h);
-                                const double iw = std::max(0.0, x2 - x1);
-                                const double ih = std::max(0.0, y2 - y1);
-                                const double inter = iw * ih;
-                                if (inter <= 0.0) return 0.0;
-                                const double uni = (a.w * a.h) + (b.w * b.h) - inter;
-                                return uni > 0.0 ? inter / uni : 0.0;
-                            };
-                            json areas = json::array();
-                            std::vector<std::string> used_prev_edited;
-                            int order = 1;
-                            int idx = 1;
-                            for (const auto& raw_a : reply["areas"]) {
-                                if (!raw_a.is_object() || !raw_a.contains("rect")) {
-                                    continue;
-                                }
-                                const std::string type = raw_a.value("type", std::string("text"));
-                                ocr_project::OcrPageArea a;
-                                a.id = "a_" + pid + "_" + std::to_string(idx++);
-                                a.type = (type == "image" || type == "ignored") ? type : "text";
-                                const auto& r = raw_a["rect"];
-                                a.rect = ocr_project::NormalizedRect{
-                                    r.value("x", 0.0), r.value("y", 0.0), r.value("w", 0.0),
-                                    r.value("h", 0.0)};
-                                a.order = (a.type == "ignored") ? 0 : order++;
-                                a.language = "auto";
-                                if (a.type == "text" && detect_titles) {
-                                    const std::string role =
-                                        raw_a.value("semanticRole", std::string("body"));
-                                    if (role == "heading1" || role == "heading2" ||
-                                        role == "heading3" || role == "subtitle") {
-                                        a.semantic_role = role;
-                                    } else {
-                                        a.semantic_role = "body";
-                                    }
-                                } else {
-                                    a.semantic_role = "body";
-                                }
-                                a.role_user_edited = false;
-                                // Never overwrite a user-edited semantic role on a matching region (FR-019).
-                                if (a.type == "text") {
-                                    double best_iou = 0.5;
-                                    const ocr_project::OcrPageArea* preserved = nullptr;
-                                    for (const auto& prev : page->areas) {
-                                        if (prev.type != "text" || !prev.role_user_edited ||
-                                            std::find(used_prev_edited.begin(),
-                                                      used_prev_edited.end(),
-                                                      prev.id) != used_prev_edited.end()) {
-                                            continue;
-                                        }
-                                        const double iou = rect_iou(a.rect, prev.rect);
-                                        if (iou >= best_iou) {
-                                            best_iou = iou;
-                                            preserved = &prev;
-                                        }
-                                    }
-                                    if (preserved != nullptr) {
-                                        used_prev_edited.push_back(preserved->id);
-                                        a.semantic_role = preserved->semantic_role;
-                                        a.role_user_edited = true;
-                                    }
-                                }
-                                a.section_title = (a.semantic_role == "heading1" ||
-                                                   a.semantic_role == "heading2" ||
-                                                   a.semantic_role == "heading3");
-                                a.apply_page_cleanup = false;
-                                areas.push_back(ocr_project::to_json(a));
-                            }
-                            pages_out.push_back(json{{"pageId", pid}, {"areas", std::move(areas)}});
-                        }
-                        control.progress("analyzeLayout", ++done, total);
-                    }
-                    return json{{"pages", std::move(pages_out)}};
-                });
-            return json{{"jobId", job_id}};
-        });
-
-    // -------------------------------------------------------------------------
-    // ocrProject.recognizeArea (async job)
-    // -------------------------------------------------------------------------
-    router.add_method("ocrProject.recognizeArea", [&services](const json& params,
+    router.add_method("ocrProject.analyzeLayout", [&services](const json& params,
                                                               rpc::RpcContext& ctx) {
         auto session = require_session(services, params);
-        const std::string page_id = rpc::params::string(params, "pageId");
-        const std::string area_id = rpc::params::string(params, "areaId");
-        const bool ignore_script_mismatch =
-            rpc::params::boolean_or(params, "ignoreDetectedScriptMismatch", false);
-        const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
-
-        const std::string job_id = ctx.jobs.start(
-            [&services, session, page_id, area_id, ignore_script_mismatch,
-             enabled_langs = ocr_opts.languages,
-             detect_inline_styles = ocr_opts.detect_inline_styles,
-             detect_scripts = ocr_opts.detect_scripts](rpc::JobControl& control) -> json {
+        const auto page_ids = rpc::params::string_array_or(params, "pageIds");
+        const bool mark_hf = rpc::params::boolean_or(params, "markHeadersFootersIgnored", true);
+        const bool detect_titles = rpc::params::boolean_or(
+            params, "detectTitles", services.settings.get_bool("ocr.autoDetectTitles", true));
+        const std::string job_id = ctx.jobs.start([session, page_ids, mark_hf, detect_titles](
+                                                      rpc::JobControl& control) -> json {
+            json pages_out = json::array();
+            const int total = static_cast<int>(page_ids.size());
+            int done = 0;
+            for (const std::string& pid : page_ids) {
                 control.check_cancelled();
-                const auto snap = session->project_snapshot();
-                const auto page = session->find_page(page_id);
-                if (!page.has_value()) {
-                    throw project_invalid("unknown pageId: " + page_id);
+                const auto page = session->find_page(pid);
+                if (!page.has_value() || page->ignored) {
+                    ++done;
+                    continue;
                 }
-                const ocr_project::OcrPageArea* target = nullptr;
-                for (const auto& a : page->areas) {
-                    if (a.id == area_id) {
-                        target = &a;
-                        break;
-                    }
-                }
-                if (target == nullptr) {
-                    throw project_invalid("unknown areaId: " + area_id);
-                }
-                if (target->type != "text" && target->type != "notes") {
-                    throw project_invalid("only text and notes areas can be recognized");
-                }
-
-                // Resolve project default / multi-language / trained font bindings for this area.
-                const ResolvedAreaLanguageSpec resolved =
-                    resolve_area_language_spec(snap, session->scratch_dir(), target->language);
-                const auto global_acc = services.ocr_accuracy.load();
-                const std::string user_words_file = resolve_area_user_words_path(
-                    global_acc, snap, session->scratch_dir(), resolved);
-
-                json req{{"op", "recognize-area"},
+                const json reply = session->worker().request(
+                    json{{"op", "analyze-layout"},
                          {"imageEntry", page->image_entry},
                          {"dpi", page->dpi},
                          {"transform", transform_req_json(page->transform)},
                          {"cleanup", cleanup_req_json(page->cleanup)},
-                         {"rect",
-                          {{"x", target->rect.x},
-                           {"y", target->rect.y},
-                           {"w", target->rect.w},
-                           {"h", target->rect.h}}},
-                         {"ignoredMasks", ignored_masks_for_page(*page)},
-                         {"language", resolved.effective_lang},
-                         {"ignoreDetectedScriptMismatch", ignore_script_mismatch},
-                         {"enabledLanguages", enabled_langs},
-                         {"detectInlineStyles", detect_inline_styles},
-                         {"detectScripts", detect_scripts}};
-                attach_resolved_project_fonts(req, resolved);
-                if (!user_words_file.empty()) {
-                    req["userWordsFile"] = user_words_file;
+                         {"markHeadersFootersIgnored", mark_hf},
+                         {"detectTitles", detect_titles}},
+                    std::chrono::seconds(90));
+                if (reply.value("ok", false) && reply.contains("areas") &&
+                    reply["areas"].is_array()) {
+                    auto rect_iou = [](const ocr_project::NormalizedRect& a,
+                                       const ocr_project::NormalizedRect& b) -> double {
+                        const double x1 = std::max(a.x, b.x);
+                        const double y1 = std::max(a.y, b.y);
+                        const double x2 = std::min(a.x + a.w, b.x + b.w);
+                        const double y2 = std::min(a.y + a.h, b.y + b.h);
+                        const double iw = std::max(0.0, x2 - x1);
+                        const double ih = std::max(0.0, y2 - y1);
+                        const double inter = iw * ih;
+                        if (inter <= 0.0)
+                            return 0.0;
+                        const double uni = (a.w * a.h) + (b.w * b.h) - inter;
+                        return uni > 0.0 ? inter / uni : 0.0;
+                    };
+                    json areas = json::array();
+                    std::vector<std::string> used_prev_edited;
+                    int order = 1;
+                    int idx = 1;
+                    for (const auto& raw_a : reply["areas"]) {
+                        if (!raw_a.is_object() || !raw_a.contains("rect")) {
+                            continue;
+                        }
+                        const std::string type = raw_a.value("type", std::string("text"));
+                        ocr_project::OcrPageArea a;
+                        a.id = "a_" + pid + "_" + std::to_string(idx++);
+                        a.type = (type == "image" || type == "ignored") ? type : "text";
+                        const auto& r = raw_a["rect"];
+                        a.rect = ocr_project::NormalizedRect{r.value("x", 0.0), r.value("y", 0.0),
+                                                             r.value("w", 0.0), r.value("h", 0.0)};
+                        a.order = (a.type == "ignored") ? 0 : order++;
+                        a.language = "auto";
+                        if (a.type == "text" && detect_titles) {
+                            const std::string role =
+                                raw_a.value("semanticRole", std::string("body"));
+                            if (role == "heading1" || role == "heading2" || role == "heading3" ||
+                                role == "subtitle") {
+                                a.semantic_role = role;
+                            } else {
+                                a.semantic_role = "body";
+                            }
+                        } else {
+                            a.semantic_role = "body";
+                        }
+                        a.role_user_edited = false;
+                        // Never overwrite a user-edited semantic role on a matching region
+                        // (FR-019).
+                        if (a.type == "text") {
+                            double best_iou = 0.5;
+                            const ocr_project::OcrPageArea* preserved = nullptr;
+                            for (const auto& prev : page->areas) {
+                                if (prev.type != "text" || !prev.role_user_edited ||
+                                    std::find(used_prev_edited.begin(), used_prev_edited.end(),
+                                              prev.id) != used_prev_edited.end()) {
+                                    continue;
+                                }
+                                const double iou = rect_iou(a.rect, prev.rect);
+                                if (iou >= best_iou) {
+                                    best_iou = iou;
+                                    preserved = &prev;
+                                }
+                            }
+                            if (preserved != nullptr) {
+                                used_prev_edited.push_back(preserved->id);
+                                a.semantic_role = preserved->semantic_role;
+                                a.role_user_edited = true;
+                            }
+                        }
+                        a.section_title =
+                            (a.semantic_role == "heading1" || a.semantic_role == "heading2" ||
+                             a.semantic_role == "heading3");
+                        a.apply_page_cleanup = false;
+                        areas.push_back(ocr_project::to_json(a));
+                    }
+                    pages_out.push_back(json{{"pageId", pid}, {"areas", std::move(areas)}});
                 }
-                const json reply = session->worker().request(req, std::chrono::seconds(120));
-                control.check_cancelled();
-                if (!reply.value("ok", false)) {
-                    throw worker_failed(reply.value("message", std::string("OCR failed")));
-                }
-                if (reply.contains("languageIssue") && reply["languageIssue"].is_object()) {
-                    json issue = reply["languageIssue"];
-                    issue["affectedAreas"] = 1;
-                    return json{{"pageId", page_id},
-                                {"areaId", area_id},
-                                {"languageIssue", std::move(issue)}};
-                }
-                auto rec = recognition_from_worker_reply(reply, "ocr");
-                const std::string used_pack = reply.value("usedPack", resolved.effective_lang);
-                const std::string used_base = reply.value("usedBaseLang", resolved.base_langs);
-                apply_effective_substitutions_to_recognition(rec, global_acc, snap.accuracy,
-                                                             used_pack, used_base);
-                session->set_area_recognition(page_id, area_id, rec);
-                return json{{"pageId", page_id},
-                            {"areaId", area_id},
-                            {"recognition", ocr_project::to_json(rec)}};
-            });
+                control.progress("analyzeLayout", ++done, total);
+            }
+            return json{{"pages", std::move(pages_out)}};
+        });
         return json{{"jobId", job_id}};
     });
+
+    // -------------------------------------------------------------------------
+    // ocrProject.recognizeArea (async job)
+    // -------------------------------------------------------------------------
+    router.add_method(
+        "ocrProject.recognizeArea", [&services](const json& params, rpc::RpcContext& ctx) {
+            auto session = require_session(services, params);
+            const std::string page_id = rpc::params::string(params, "pageId");
+            const std::string area_id = rpc::params::string(params, "areaId");
+            const bool ignore_script_mismatch =
+                rpc::params::boolean_or(params, "ignoreDetectedScriptMismatch", false);
+            const pdf_import::ReaderOcrOptions ocr_opts = build_ocr_reader_options(services);
+
+            const std::string job_id = ctx.jobs.start(
+                [&services, session, page_id, area_id, ignore_script_mismatch,
+                 enabled_langs = ocr_opts.languages,
+                 detect_inline_styles = ocr_opts.detect_inline_styles,
+                 detect_scripts = ocr_opts.detect_scripts](rpc::JobControl& control) -> json {
+                    control.check_cancelled();
+                    const auto snap = session->project_snapshot();
+                    const auto page = session->find_page(page_id);
+                    if (!page.has_value()) {
+                        throw project_invalid("unknown pageId: " + page_id);
+                    }
+                    const ocr_project::OcrPageArea* target = nullptr;
+                    for (const auto& a : page->areas) {
+                        if (a.id == area_id) {
+                            target = &a;
+                            break;
+                        }
+                    }
+                    if (target == nullptr) {
+                        throw project_invalid("unknown areaId: " + area_id);
+                    }
+                    if (target->type != "text" && target->type != "notes") {
+                        throw project_invalid("only text and notes areas can be recognized");
+                    }
+
+                    // Resolve project default / multi-language / trained font bindings for this
+                    // area.
+                    const ResolvedAreaLanguageSpec resolved =
+                        resolve_area_language_spec(snap, session->scratch_dir(), target->language);
+                    const auto global_acc = services.ocr_accuracy.load();
+                    const std::string user_words_file = resolve_area_user_words_path(
+                        global_acc, snap, session->scratch_dir(), resolved);
+
+                    json req{{"op", "recognize-area"},
+                             {"imageEntry", page->image_entry},
+                             {"dpi", page->dpi},
+                             {"transform", transform_req_json(page->transform)},
+                             {"cleanup", cleanup_req_json(page->cleanup)},
+                             {"rect",
+                              {{"x", target->rect.x},
+                               {"y", target->rect.y},
+                               {"w", target->rect.w},
+                               {"h", target->rect.h}}},
+                             {"ignoredMasks", ignored_masks_for_page(*page)},
+                             {"language", resolved.effective_lang},
+                             {"ignoreDetectedScriptMismatch", ignore_script_mismatch},
+                             {"enabledLanguages", enabled_langs},
+                             {"detectInlineStyles", detect_inline_styles},
+                             {"detectScripts", detect_scripts}};
+                    attach_resolved_project_fonts(req, resolved);
+                    if (!user_words_file.empty()) {
+                        req["userWordsFile"] = user_words_file;
+                    }
+                    const json reply = session->worker().request(req, std::chrono::seconds(120));
+                    control.check_cancelled();
+                    if (!reply.value("ok", false)) {
+                        throw worker_failed(reply.value("message", std::string("OCR failed")));
+                    }
+                    if (reply.contains("languageIssue") && reply["languageIssue"].is_object()) {
+                        json issue = reply["languageIssue"];
+                        issue["affectedAreas"] = 1;
+                        return json{{"pageId", page_id},
+                                    {"areaId", area_id},
+                                    {"languageIssue", std::move(issue)}};
+                    }
+                    auto rec = recognition_from_worker_reply(reply, "ocr");
+                    const std::string used_pack = reply.value("usedPack", resolved.effective_lang);
+                    const std::string used_base = reply.value("usedBaseLang", resolved.base_langs);
+                    apply_effective_substitutions_to_recognition(rec, global_acc, snap.accuracy,
+                                                                 used_pack, used_base);
+                    session->set_area_recognition(page_id, area_id, rec);
+                    return json{{"pageId", page_id},
+                                {"areaId", area_id},
+                                {"recognition", ocr_project::to_json(rec)}};
+                });
+            return json{{"jobId", job_id}};
+        });
 
     // -------------------------------------------------------------------------
     // ocrProject.recognizeScope (async job emitting completed recognition per area)

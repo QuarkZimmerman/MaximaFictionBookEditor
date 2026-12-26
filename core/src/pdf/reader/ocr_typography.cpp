@@ -347,8 +347,8 @@ SlantMeasure measure_word_slant(Pix* bin, int x1, int y1, int x2, int y2) {
         return sum_sq;
     };
 
-    static constexpr std::array<double, 12> kAngles = {
-        -6.0, -3.0, 0.0, 3.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0};
+    static constexpr std::array<double, 12> kAngles = {-6.0, -3.0, 0.0,  3.0,  6.0,  8.0,
+                                                       10.0, 12.0, 14.0, 16.0, 18.0, 20.0};
     const double s0 = std::max(1.0, score_angle(0.0));
     double best_score = s0;
     double best_deg = 0.0;
@@ -420,10 +420,14 @@ double measure_word_stroke_width(Pix* bin, int x1, int y1, int x2, int y2) {
             if (GET_DATA_BIT(row, x) == 0) {
                 continue;
             }
-            if (GET_DATA_BIT(row, x - 1) == 0) ++edges;
-            if (GET_DATA_BIT(row, x + 1) == 0) ++edges;
-            if (GET_DATA_BIT(up, x) == 0) ++edges;
-            if (GET_DATA_BIT(dn, x) == 0) ++edges;
+            if (GET_DATA_BIT(row, x - 1) == 0)
+                ++edges;
+            if (GET_DATA_BIT(row, x + 1) == 0)
+                ++edges;
+            if (GET_DATA_BIT(up, x) == 0)
+                ++edges;
+            if (GET_DATA_BIT(dn, x) == 0)
+                ++edges;
         }
     }
     const double area_perim_sw =
@@ -516,9 +520,8 @@ LineTypographyStats compute_line_stats(const TypographyLineBox& line_box,
     if (heights.size() < 2) {
         if (line_box.y2 > line_box.y1 + 6) {
             st.line_h = static_cast<double>(line_box.y2 - line_box.y1);
-            st.base_y = line_box.baseline_y > 0
-                            ? static_cast<double>(line_box.baseline_y)
-                            : (line_box.y1 + 0.80 * st.line_h);
+            st.base_y = line_box.baseline_y > 0 ? static_cast<double>(line_box.baseline_y)
+                                                : (line_box.y1 + 0.80 * st.line_h);
             st.top_y = static_cast<double>(line_box.y1);
             st.valid = true;
         }
@@ -555,14 +558,19 @@ std::vector<ocr_project::OcrInlineStyleSpan> normalize_spans(
         }
     }
     auto order_key = [](const std::string& st) {
-        if (st == "bold") return 0;
-        if (st == "italic") return 1;
-        if (st == "sup") return 2;
+        if (st == "bold")
+            return 0;
+        if (st == "italic")
+            return 1;
+        if (st == "sup")
+            return 2;
         return 3;
     };
     std::sort(cleaned.begin(), cleaned.end(), [&](const auto& a, const auto& b) {
-        if (a.start != b.start) return a.start < b.start;
-        if (a.end != b.end) return a.end < b.end;
+        if (a.start != b.start)
+            return a.start < b.start;
+        if (a.end != b.end)
+            return a.end < b.end;
         return order_key(a.style) < order_key(b.style);
     });
 
@@ -582,8 +590,10 @@ std::vector<ocr_project::OcrInlineStyleSpan> normalize_spans(
         }
     }
     std::sort(merged.begin(), merged.end(), [&](const auto& a, const auto& b) {
-        if (a.start != b.start) return a.start < b.start;
-        if (a.end != b.end) return a.end < b.end;
+        if (a.start != b.start)
+            return a.start < b.start;
+        if (a.end != b.end)
+            return a.end < b.end;
         return order_key(a.style) < order_key(b.style);
     });
     return merged;
@@ -599,8 +609,9 @@ struct WordMetrics {
     int alnum = 0;
 };
 
-std::vector<WordMetrics> compute_word_bold_italic(
-    Pix* bin, const std::vector<TypographyWordBox>& words, const TypographyOptions& opts) {
+std::vector<WordMetrics> compute_word_bold_italic(Pix* bin,
+                                                  const std::vector<TypographyWordBox>& words,
+                                                  const TypographyOptions& opts) {
     std::vector<WordMetrics> metrics(words.size());
     if (!opts.detect_inline_styles || bin == nullptr || words.empty()) {
         return metrics;
@@ -656,9 +667,9 @@ std::vector<WordMetrics> compute_word_bold_italic(
     }
 
     // Bold classification against calibrated normal stroke width or page/area lower-half baseline.
-    const bool has_cal_sw =
-        opts.calibration.has_value() && opts.calibration->normal_stroke_width_px.has_value() &&
-        *opts.calibration->normal_stroke_width_px > 0.4;
+    const bool has_cal_sw = opts.calibration.has_value() &&
+                            opts.calibration->normal_stroke_width_px.has_value() &&
+                            *opts.calibration->normal_stroke_width_px > 0.4;
     double normal_sw = 0.0;
     if (has_cal_sw) {
         normal_sw = *opts.calibration->normal_stroke_width_px;
@@ -824,10 +835,12 @@ BulletMaskResult detect_and_mask_leading_bullets(Pix* gray, int dpi) {
             const int cy = bh / 2;
             for (int dy = -1; dy <= 1 && !center_has_ink; ++dy) {
                 const int py = cy + dy;
-                if (py < 0 || py >= bh) continue;
+                if (py < 0 || py >= bh)
+                    continue;
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int px = cx + dx;
-                    if (px < 0 || px >= bw) continue;
+                    if (px < 0 || px >= bw)
+                        continue;
                     l_uint32 val = 0;
                     if (pixGetPixel(cpix, px, py, &val) == 0 && val != 0) {
                         center_has_ink = true;
@@ -1071,8 +1084,8 @@ std::vector<ocr_project::OcrInlineStyleSpan> detect_inline_styles_for_area(
                 if (words[i].line_index != words[i + 1].line_index) {
                     continue;
                 }
-                const bool a_has =
-                    (std::string_view(style_name) == "italic") ? metrics[i].italic : metrics[i].bold;
+                const bool a_has = (std::string_view(style_name) == "italic") ? metrics[i].italic
+                                                                              : metrics[i].bold;
                 const bool b_has = (std::string_view(style_name) == "italic")
                                        ? metrics[i + 1].italic
                                        : metrics[i + 1].bold;
@@ -1118,8 +1131,7 @@ std::vector<ocr_project::OcrInlineStyleSpan> detect_inline_styles_for_area(
             if (lw.empty()) {
                 continue;
             }
-            const TypographyLineBox lbox =
-                li < lines.size() ? lines[li] : TypographyLineBox{};
+            const TypographyLineBox lbox = li < lines.size() ? lines[li] : TypographyLineBox{};
             const LineTypographyStats st = compute_line_stats(lbox, lw);
             if (!st.valid || st.line_h < 8.0) {
                 continue;
@@ -1202,7 +1214,8 @@ std::vector<ocr_project::OcrInlineStyleSpan> detect_inline_styles_for_area(
                 flush_run();
             }
 
-            // Never tag more than half of a line as superscript/subscript (protects small-font lines).
+            // Never tag more than half of a line as superscript/subscript (protects small-font
+            // lines).
             if (total_line_syms >= 3 && script_syms * 2 <= total_line_syms) {
                 for (auto& s : line_scripts) {
                     spans.push_back(std::move(s));
@@ -1214,9 +1227,10 @@ std::vector<ocr_project::OcrInlineStyleSpan> detect_inline_styles_for_area(
     return normalize_spans(std::move(spans), text_utf16_len);
 }
 
-std::vector<WordStyleFlags> detect_word_styles_for_page(
-    Pix* page_gray, const std::vector<TypographyLineBox>& lines,
-    const std::vector<TypographyWordBox>& words, const TypographyOptions& opts) {
+std::vector<WordStyleFlags> detect_word_styles_for_page(Pix* page_gray,
+                                                        const std::vector<TypographyLineBox>& lines,
+                                                        const std::vector<TypographyWordBox>& words,
+                                                        const TypographyOptions& opts) {
     std::vector<WordStyleFlags> flags(words.size());
     if (page_gray == nullptr || words.empty()) {
         return flags;
@@ -1254,8 +1268,7 @@ std::vector<WordStyleFlags> detect_word_styles_for_page(
             for (std::size_t wi : idxs) {
                 lw.push_back(&words[wi]);
             }
-            const TypographyLineBox lbox =
-                li < lines.size() ? lines[li] : TypographyLineBox{};
+            const TypographyLineBox lbox = li < lines.size() ? lines[li] : TypographyLineBox{};
             const LineTypographyStats st = compute_line_stats(lbox, lw);
             if (!st.valid || st.line_h < 8.0) {
                 continue;
@@ -1348,8 +1361,7 @@ void classify_layout_semantic_roles(Pix* page_gray, std::vector<LayoutAreaMetric
         }
         const double ratio = a.median_line_height_px / median_body_h;
         const double area_cx = a.rect.x + 0.5 * a.rect.w;
-        const bool centered =
-            std::fabs(area_cx - page_cx) <= 0.10 && a.rect.w <= body_width * 0.90;
+        const bool centered = std::fabs(area_cx - page_cx) <= 0.10 && a.rect.w <= body_width * 0.90;
 
         if (ratio >= 1.45 && a.line_count <= 2) {
             a.semantic_role = "heading1";
@@ -1420,8 +1432,8 @@ std::optional<ocr_project::OcrFontStyleCalibration> compute_font_style_calibrati
 
         // Map UTF-16 character index -> pixel x within [ink_x0, ink_x1].
         auto u16_to_x = [&](int pos) {
-            const double frac = std::clamp(static_cast<double>(pos) / static_cast<double>(u16_len),
-                                           0.0, 1.0);
+            const double frac =
+                std::clamp(static_cast<double>(pos) / static_cast<double>(u16_len), 0.0, 1.0);
             return ink_x0 + static_cast<int>(std::lround(frac * (ink_x1 - ink_x0)));
         };
 
@@ -1433,11 +1445,16 @@ std::optional<ocr_project::OcrFontStyleCalibration> compute_font_style_calibrati
         constexpr std::uint8_t kSub = 8;
         for (const auto& s : input.styles) {
             std::uint8_t bit = 0;
-            if (s.style == "italic") bit = kItalic;
-            else if (s.style == "bold") bit = kBold;
-            else if (s.style == "sup") bit = kSup;
-            else if (s.style == "sub") bit = kSub;
-            if (bit == 0) continue;
+            if (s.style == "italic")
+                bit = kItalic;
+            else if (s.style == "bold")
+                bit = kBold;
+            else if (s.style == "sup")
+                bit = kSup;
+            else if (s.style == "sub")
+                bit = kSub;
+            if (bit == 0)
+                continue;
             const int a = std::clamp(s.start, 0, u16_len);
             const int b = std::clamp(s.end, a, u16_len);
             for (int i = a; i < b; ++i) {
@@ -1465,9 +1482,8 @@ std::optional<ocr_project::OcrFontStyleCalibration> compute_font_style_calibrati
                 }
             }
         }
-        const double host_line_h =
-            (host_y1 > host_y0 + 6) ? static_cast<double>(host_y1 - host_y0)
-                                    : static_cast<double>(ink_y1 - ink_y0);
+        const double host_line_h = (host_y1 > host_y0 + 6) ? static_cast<double>(host_y1 - host_y0)
+                                                           : static_cast<double>(ink_y1 - ink_y0);
         const double host_base_y =
             (host_y1 > host_y0 + 6) ? static_cast<double>(host_y1) : static_cast<double>(ink_y1);
 
@@ -1548,7 +1564,8 @@ std::optional<ocr_project::OcrFontStyleCalibration> compute_font_style_calibrati
     if (!italic_slants.empty()) {
         cal.italic_slant_deg = median_of(italic_slants);
         const double n_sl = cal.normal_slant_deg.value_or(0.0);
-        cal.italic_slant_threshold_deg = std::clamp(0.5 * (n_sl + *cal.italic_slant_deg), 4.5, 14.0);
+        cal.italic_slant_threshold_deg =
+            std::clamp(0.5 * (n_sl + *cal.italic_slant_deg), 4.5, 14.0);
     }
     if (!normal_sws.empty()) {
         cal.normal_stroke_width_px = median_of(normal_sws);

@@ -129,20 +129,17 @@ json to_json(const OcrPageEmbeddedText& embedded) {
     json words = json::array();
     for (const auto& w : embedded.words) {
         json item{
-            {"x", w.x},
-            {"y", w.y},
-            {"w", w.w},
-            {"h", w.h},
-            {"b", w.block},
-            {"p", w.para},
-            {"l", w.line},
-            {"t", w.text},
-            {"s", w.space_after},
+            {"x", w.x},    {"y", w.y},    {"w", w.w},    {"h", w.h},           {"b", w.block},
+            {"p", w.para}, {"l", w.line}, {"t", w.text}, {"s", w.space_after},
         };
-        if (w.italic) item["italic"] = true;
-        if (w.bold) item["bold"] = true;
-        if (w.sup) item["sup"] = true;
-        if (w.sub) item["sub"] = true;
+        if (w.italic)
+            item["italic"] = true;
+        if (w.bold)
+            item["bold"] = true;
+        if (w.sup)
+            item["sup"] = true;
+        if (w.sub)
+            item["sub"] = true;
         words.push_back(std::move(item));
     }
     return json{{"version", 1}, {"words", std::move(words)}};
@@ -396,7 +393,8 @@ ExtractedEmbeddedArea extract_embedded_text_and_styles_for_rect(
                     out.erase(out.size() - strip);
                     u16 = std::max(0, u16 - 1);
                     for (auto& sp : result.styles) {
-                        if (sp.end > u16) sp.end = u16;
+                        if (sp.end > u16)
+                            sp.end = u16;
                     }
                 } else if (!out.empty() && out.back() != '\n' && out.back() != ' ') {
                     space_start = u16;
@@ -425,10 +423,14 @@ ExtractedEmbeddedArea extract_embedded_text_and_styles_for_rect(
         u16 += utf16_len(h.text);
         const int word_end = u16;
         if (word_end > word_start) {
-            if (h.italic) result.styles.push_back({word_start, word_end, "italic"});
-            if (h.bold) result.styles.push_back({word_start, word_end, "bold"});
-            if (h.sup) result.styles.push_back({word_start, word_end, "sup"});
-            else if (h.sub) result.styles.push_back({word_start, word_end, "sub"});
+            if (h.italic)
+                result.styles.push_back({word_start, word_end, "italic"});
+            if (h.bold)
+                result.styles.push_back({word_start, word_end, "bold"});
+            if (h.sup)
+                result.styles.push_back({word_start, word_end, "sup"});
+            else if (h.sub)
+                result.styles.push_back({word_start, word_end, "sub"});
         }
         need_space = h.space_after;
         prev_block = h.block;

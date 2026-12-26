@@ -78,9 +78,12 @@ void write_ocr_page_json(const std::filesystem::path& out_dir,
                          const mfbe::pdf_reader::OcrPageResult& res,
                          const nlohmann::json& pictures) {
     auto ocr_font_id = [](bool bold, bool italic) -> const char* {
-        if (bold && italic) return "ocr_bi";
-        if (bold) return "ocr_b";
-        if (italic) return "ocr_i";
+        if (bold && italic)
+            return "ocr_bi";
+        if (bold)
+            return "ocr_b";
+        if (italic)
+            return "ocr_i";
         return "ocr";
     };
     nlohmann::json words = nlohmann::json::array();

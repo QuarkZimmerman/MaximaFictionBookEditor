@@ -120,9 +120,9 @@ TEST_CASE("sha256: known vectors and the address\\0key\\0model fingerprint", "[s
         CHECK(empty_hasher.final_hex() == util::sha256_hex(""));
 
         const std::string payload(1000000, 'a');
-        for (const std::size_t chunk : {std::size_t{1}, std::size_t{7}, std::size_t{55},
-                                        std::size_t{63}, std::size_t{64}, std::size_t{65},
-                                        std::size_t{4096}, std::size_t{65536}}) {
+        for (const std::size_t chunk :
+             {std::size_t{1}, std::size_t{7}, std::size_t{55}, std::size_t{63}, std::size_t{64},
+              std::size_t{65}, std::size_t{4096}, std::size_t{65536}}) {
             util::Sha256Hasher h;
             const std::size_t limit = chunk < 64 ? 200 : payload.size();
             for (std::size_t off = 0; off < limit; off += chunk) {

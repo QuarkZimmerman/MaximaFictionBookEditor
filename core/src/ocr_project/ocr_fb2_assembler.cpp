@@ -87,7 +87,8 @@ std::vector<OcrInlineStyleSpan> slice_styles_for_byte_range(
         return {};
     }
     const int base_u16 = utf16_length(full_text.substr(0, sub_byte_start));
-    const int sub_u16_len = utf16_length(full_text.substr(sub_byte_start, sub_byte_end - sub_byte_start));
+    const int sub_u16_len =
+        utf16_length(full_text.substr(sub_byte_start, sub_byte_end - sub_byte_start));
     std::vector<OcrInlineStyleSpan> out;
     for (const auto& sp : styles) {
         const int a = std::max(0, sp.start - base_u16);
@@ -342,10 +343,10 @@ struct BodyBlock {
     enum class Kind { paragraph, subtitle, cite, poem, image };
     Kind kind = Kind::paragraph;
     std::string page_id;
-    RichParagraph para;                             // for paragraph / subtitle
-    std::vector<RichParagraph> cite_paras;          // for cite
-    std::vector<std::vector<RichParagraph>> poem;   // stanzas -> verses for poem
-    std::string image_id;                           // for image
+    RichParagraph para;                            // for paragraph / subtitle
+    std::vector<RichParagraph> cite_paras;         // for cite
+    std::vector<std::vector<RichParagraph>> poem;  // stanzas -> verses for poem
+    std::string image_id;                          // for image
 };
 
 struct BodySection {
@@ -380,11 +381,16 @@ std::string render_styled_inline_xml(const std::string& text,
     bstyles.reserve(styles.size());
     for (const auto& sp : styles) {
         int bit = 0;
-        if (sp.style == "bold") bit = 1;
-        else if (sp.style == "italic") bit = 2;
-        else if (sp.style == "sup") bit = 4;
-        else if (sp.style == "sub") bit = 8;
-        if (bit == 0) continue;
+        if (sp.style == "bold")
+            bit = 1;
+        else if (sp.style == "italic")
+            bit = 2;
+        else if (sp.style == "sup")
+            bit = 4;
+        else if (sp.style == "sub")
+            bit = 8;
+        if (bit == 0)
+            continue;
         const int ua = std::clamp(sp.start, 0, u16_total);
         const int ub = std::clamp(sp.end, ua, u16_total);
         const std::size_t ba = u16_map[static_cast<std::size_t>(ua)];
@@ -400,7 +406,8 @@ std::string render_styled_inline_xml(const std::string& text,
         }
         std::vector<std::size_t> cuts = {r0, r1};
         for (const auto& bs : bstyles) {
-            if (bs.end <= r0 || bs.start >= r1) continue;
+            if (bs.end <= r0 || bs.start >= r1)
+                continue;
             cuts.push_back(std::max(r0, bs.start));
             cuts.push_back(std::min(r1, bs.end));
         }
@@ -411,7 +418,8 @@ std::string render_styled_inline_xml(const std::string& text,
         for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
             const std::size_t a = cuts[i];
             const std::size_t b = cuts[i + 1];
-            if (b <= a) continue;
+            if (b <= a)
+                continue;
             int mask = force_sup ? 4 : 0;
             for (const auto& bs : bstyles) {
                 if (bs.start <= a && bs.end >= b) {
@@ -421,15 +429,23 @@ std::string render_styled_inline_xml(const std::string& text,
             if ((mask & 4) != 0 && (mask & 8) != 0) {
                 mask &= ~8;
             }
-            if (mask & 1) out += "<strong>";
-            if (mask & 2) out += "<emphasis>";
-            if (mask & 4) out += "<sup>";
-            else if (mask & 8) out += "<sub>";
+            if (mask & 1)
+                out += "<strong>";
+            if (mask & 2)
+                out += "<emphasis>";
+            if (mask & 4)
+                out += "<sup>";
+            else if (mask & 8)
+                out += "<sub>";
             out += xml::escape_text(std::string_view(text).substr(a, b - a));
-            if (mask & 4) out += "</sup>";
-            else if (mask & 8) out += "</sub>";
-            if (mask & 2) out += "</emphasis>";
-            if (mask & 1) out += "</strong>";
+            if (mask & 4)
+                out += "</sup>";
+            else if (mask & 8)
+                out += "</sub>";
+            if (mask & 2)
+                out += "</emphasis>";
+            if (mask & 1)
+                out += "</strong>";
         }
         return out;
     };
@@ -481,8 +497,8 @@ struct MarkerMatch {
 };
 
 void scan_paragraph_for_marker(RichParagraph& rp, const std::string& page_id,
-                               const std::string& marker, bool numeric,
-                               bool link_superscript_notes, std::vector<MarkerMatch>& matches) {
+                               const std::string& marker, bool numeric, bool link_superscript_notes,
+                               std::vector<MarkerMatch>& matches) {
     if (rp.page_id != page_id || rp.text.empty()) {
         return;
     }
@@ -500,7 +516,8 @@ void scan_paragraph_for_marker(RichParagraph& rp, const std::string& page_id,
     while (!needle.empty() && (search = rp.text.find(needle, search)) != std::string::npos) {
         bool valid = true;
         if (!numeric && needle[0] == '*') {
-            if (search > 0 && rp.text[search - 1] == '*') valid = false;
+            if (search > 0 && rp.text[search - 1] == '*')
+                valid = false;
             if (search + needle.size() < rp.text.size() && rp.text[search + needle.size()] == '*')
                 valid = false;
         }
@@ -522,9 +539,12 @@ void scan_paragraph_for_marker(RichParagraph& rp, const std::string& page_id,
             const int ub = std::clamp(sp.end, ua, u16_total);
             std::size_t ba = u16_map[static_cast<std::size_t>(ua)];
             std::size_t bb = u16_map[static_cast<std::size_t>(ub)];
-            while (ba < bb && std::isspace(static_cast<unsigned char>(rp.text[ba])) != 0) ++ba;
-            while (bb > ba && std::isspace(static_cast<unsigned char>(rp.text[bb - 1])) != 0) --bb;
-            if (bb <= ba) continue;
+            while (ba < bb && std::isspace(static_cast<unsigned char>(rp.text[ba])) != 0)
+                ++ba;
+            while (bb > ba && std::isspace(static_cast<unsigned char>(rp.text[bb - 1])) != 0)
+                --bb;
+            if (bb <= ba)
+                continue;
             if (std::string_view(rp.text).substr(ba, bb - ba) != marker) {
                 continue;
             }
@@ -586,8 +606,8 @@ void serialize_blocks_xml(std::string& xml, const std::vector<BodyBlock>& blocks
                     xml += indent + "<empty-line/>\n";
                     saw_text_block = true;
                 }
-                xml += indent + "<image l:href=\"#" + xml::escape_attribute(blk.image_id) +
-                       "\"/>\n";
+                xml +=
+                    indent + "<image l:href=\"#" + xml::escape_attribute(blk.image_id) + "\"/>\n";
                 if (!saw_text_block) {
                     saw_leading_image = true;
                 }
@@ -641,7 +661,8 @@ void serialize_section_xml(std::string& xml, const BodySection& sec, const std::
         xml += inner_ind + "</title>\n";
     }
     for (const auto& epi : sec.epigraphs) {
-        if (epi.empty()) continue;
+        if (epi.empty())
+            continue;
         xml += inner_ind + "<epigraph>\n";
         for (const auto& ep : epi) {
             xml += inner_ind + "\t" + render_p_element("p", ep, book_lang) + "\n";
@@ -686,9 +707,12 @@ std::string strip_extension(std::string name) {
 }
 
 int heading_level_for_role(const std::string& role) {
-    if (role == "heading1") return 1;
-    if (role == "heading2") return 2;
-    if (role == "heading3") return 3;
+    if (role == "heading1")
+        return 1;
+    if (role == "heading2")
+        return 2;
+    if (role == "heading3")
+        return 3;
     return 0;
 }
 
@@ -787,8 +811,10 @@ OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& in
         } else {
             for (auto& a : authors) {
                 if (!a.nickname.has_value() || trim(*a.nickname).empty()) {
-                    if (!a.firstName.has_value()) a.firstName = "";
-                    if (!a.lastName.has_value()) a.lastName = "";
+                    if (!a.firstName.has_value())
+                        a.firstName = "";
+                    if (!a.lastName.has_value())
+                        a.lastName = "";
                 }
             }
         }
@@ -1071,18 +1097,19 @@ OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& in
                     if (input.rejoin_hyphens &&
                         ends_with_hyphen_for_rejoin(last_body_para->text, strip_bytes) &&
                         starts_with_lowercase_continuation(p.text)) {
-                        const int removed_u16 = utf16_length(std::string_view(last_body_para->text)
-                                                                 .substr(last_body_para->text.size() -
-                                                                         strip_bytes));
+                        const int removed_u16 =
+                            utf16_length(std::string_view(last_body_para->text)
+                                             .substr(last_body_para->text.size() - strip_bytes));
                         last_body_para->text.erase(last_body_para->text.size() - strip_bytes);
                         const int base_u16 = utf16_length(last_body_para->text);
                         (void)removed_u16;
                         for (auto& sp : last_body_para->styles) {
-                            if (sp.end > base_u16) sp.end = base_u16;
+                            if (sp.end > base_u16)
+                                sp.end = base_u16;
                         }
                         for (const auto& sp : p.styles) {
-                            last_body_para->styles.push_back(
-                                OcrInlineStyleSpan{sp.start + base_u16, sp.end + base_u16, sp.style});
+                            last_body_para->styles.push_back(OcrInlineStyleSpan{
+                                sp.start + base_u16, sp.end + base_u16, sp.style});
                         }
                         last_body_para->text += p.text;
                         normalize_inline_styles(last_body_para->styles,
@@ -1094,8 +1121,8 @@ OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& in
                         last_body_para->text.push_back(' ');
                         const int base_u16 = utf16_length(last_body_para->text);
                         for (const auto& sp : p.styles) {
-                            last_body_para->styles.push_back(
-                                OcrInlineStyleSpan{sp.start + base_u16, sp.end + base_u16, sp.style});
+                            last_body_para->styles.push_back(OcrInlineStyleSpan{
+                                sp.start + base_u16, sp.end + base_u16, sp.style});
                         }
                         last_body_para->text += p.text;
                         normalize_inline_styles(last_body_para->styles,
@@ -1122,9 +1149,8 @@ OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& in
         if (note.marker.empty()) {
             continue;
         }
-        const bool numeric =
-            std::all_of(note.marker.begin(), note.marker.end(),
-                        [](unsigned char c) { return std::isdigit(c) != 0; });
+        const bool numeric = std::all_of(note.marker.begin(), note.marker.end(),
+                                         [](unsigned char c) { return std::isdigit(c) != 0; });
         std::vector<MarkerMatch> matches;
         for (auto& root : root_sections) {
             collect_section_marker_matches(*root, note.page_id, note.marker, numeric,

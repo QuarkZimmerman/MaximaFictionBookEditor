@@ -449,7 +449,8 @@ void register_test_handlers(rpc::RpcRouter& router, Services& services) {
         });
 
     // Feature 029 (contracts/rpc-api-029.md §6): configures mock AppImage path, writability, arch,
-    // and loopback HTTP allowance for headless Playwright E2E testing of Linux AppImage self-update.
+    // and loopback HTTP allowance for headless Playwright E2E testing of Linux AppImage
+    // self-update.
     router.add_method("test.setAppImageConfig", [&services](const json& params, rpc::RpcContext&) {
         if (!params.is_object() || !params.contains("active") || !params["active"].is_boolean()) {
             throw rpc::invalid_params("active must be a boolean", json{{"field", "active"}});
@@ -458,9 +459,11 @@ void register_test_handlers(rpc::RpcRouter& router, Services& services) {
         cfg.enabled = true;
         cfg.active = params["active"].get<bool>();
         cfg.path = rpc::params::string_or(params, "path", "");
-        if (const json* w = rpc::params::opt_field(params, "writable"); w != nullptr && !w->is_null()) {
+        if (const json* w = rpc::params::opt_field(params, "writable");
+            w != nullptr && !w->is_null()) {
             if (!w->is_boolean()) {
-                throw rpc::invalid_params("writable must be a boolean", json{{"field", "writable"}});
+                throw rpc::invalid_params("writable must be a boolean",
+                                          json{{"field", "writable"}});
             }
             cfg.writable = w->get<bool>();
         }

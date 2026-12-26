@@ -13,9 +13,8 @@ TEST_CASE("decodeLocalFileUri decodes POSIX paths with spaces, Cyrillic, #, ?, a
     CHECK(decodeLocalFileUri("FILE://LOCALHOST/home/user/my%20book.fb2", false) ==
           "/home/user/my book.fb2");
     // UTF-8 Cyrillic + space + '#' (%23) + '?' (%3F) percent-encoded by Chromium.
-    CHECK(decodeLocalFileUri(
-              "file:///home/user/%D0%9A%D0%BD%D0%B8%D0%B3%D0%B0%20%231%3F.fb2ocr", false) ==
-          "/home/user/Книга #1?.fb2ocr");
+    CHECK(decodeLocalFileUri("file:///home/user/%D0%9A%D0%BD%D0%B8%D0%B3%D0%B0%20%231%3F.fb2ocr",
+                             false) == "/home/user/Книга #1?.fb2ocr");
     // Unencoded query/fragment is stripped cleanly.
     CHECK(decodeLocalFileUri("file:///tmp/sample.xml?foo=1#bar", false) == "/tmp/sample.xml");
 }
@@ -40,8 +39,9 @@ TEST_CASE("decodeLocalFileUri rejects non-file schemes, remote hosts, malformed 
     CHECK_FALSE(decodeLocalFileUri("file://", false).has_value());
 }
 
-TEST_CASE("classifyLocalFileDrop routes native document formats and swallows unsupported local files",
-          "[shell][dnd][029]") {
+TEST_CASE(
+    "classifyLocalFileDrop routes native document formats and swallows unsupported local files",
+    "[shell][dnd][029]") {
     for (const char* url : {
              "file:///tmp/a.fb2",
              "file:///tmp/a.FBD",

@@ -258,8 +258,8 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
         }
 
         int bx1 = 0, by1 = 0, bx2 = 0, by2 = 0;
-        const bool have_box = ri->BoundingBox(tesseract::RIL_WORD, &bx1, &by1, &bx2, &by2) &&
-                              bx2 > bx1 && by2 > by1;
+        const bool have_box =
+            ri->BoundingBox(tesseract::RIL_WORD, &bx1, &by1, &bx2, &by2) && bx2 > bx1 && by2 > by1;
 
         // Check whether this first word of a textline follows a detected leading bullet.
         bool matched_bullet = false;
@@ -411,8 +411,8 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
     api.Clear();
 
     if ((typo_opts.detect_inline_styles || typo_opts.detect_scripts) && !typo_words.empty()) {
-        out.styles = detect_inline_styles_for_area(ocr_pix, typo_lines, typo_words, typo_opts,
-                                                   utf16_cursor);
+        out.styles =
+            detect_inline_styles_for_area(ocr_pix, typo_lines, typo_words, typo_opts, utf16_cursor);
     }
 
     if (out.word_count > 0) {
@@ -1358,14 +1358,13 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
         const TextFontInfo* fi = word->getFontInfo(0);
         const std::string fname =
             (fi != nullptr && fi->getFontName() != nullptr) ? fi->getFontName()->toStr() : "";
-        const bool w_italic =
-            (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
-            font_name_has(fname, "oblique");
-        const bool w_bold =
-            (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
-            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
-            font_name_has(fname, "semibold");
-        const double fsize = word->getFontSize() > 0.5 ? word->getFontSize() : std::max(6.0, y1 - y0);
+        const bool w_italic = (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
+                              font_name_has(fname, "oblique");
+        const bool w_bold = (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
+                            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
+                            font_name_has(fname, "semibold");
+        const double fsize =
+            word->getFontSize() > 0.5 ? word->getFontSize() : std::max(6.0, y1 - y0);
         const double base_y = word->getBaseline();
 
         const double cx = ((x0 + x1) * 0.5) / pw;
@@ -1479,7 +1478,8 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
                     assembled.erase(assembled.size() - strip_bytes);
                     u16 = std::max(0, u16 - 1);
                     for (auto& sp : styles) {
-                        if (sp.end > u16) sp.end = u16;
+                        if (sp.end > u16)
+                            sp.end = u16;
                     }
                 } else {
                     const int sp_start = u16;
@@ -1512,10 +1512,14 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
             u16 += utf16_length(w.text);
             const int we = u16;
             if (we > ws) {
-                if (w.italic) styles.push_back({ws, we, "italic"});
-                if (w.bold) styles.push_back({ws, we, "bold"});
-                if (w.sup) styles.push_back({ws, we, "sup"});
-                else if (w.sub) styles.push_back({ws, we, "sub"});
+                if (w.italic)
+                    styles.push_back({ws, we, "italic"});
+                if (w.bold)
+                    styles.push_back({ws, we, "bold"});
+                if (w.sup)
+                    styles.push_back({ws, we, "sup"});
+                else if (w.sub)
+                    styles.push_back({ws, we, "sub"});
             }
             prev_italic = w.italic;
             prev_bold = w.bold;

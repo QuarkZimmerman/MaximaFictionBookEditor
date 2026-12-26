@@ -80,12 +80,11 @@ TEST_CASE("ocr & imports settings: validation rejects empty, duplicate, or inval
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 99}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"importDpi", 601}}}}), SettingsError);
 
-    REQUIRE_NOTHROW(validate_patch(json{
-        {"ocr",
-         {{"autoDetectTitles", false},
-          {"autoDetectInlineStyles", false},
-          {"autoDetectScripts", false}}},
-        {"ocrEditor", {{"linkSuperscriptNotes", false}}}}));
+    REQUIRE_NOTHROW(validate_patch(json{{"ocr",
+                                         {{"autoDetectTitles", false},
+                                          {"autoDetectInlineStyles", false},
+                                          {"autoDetectScripts", false}}},
+                                        {"ocrEditor", {{"linkSuperscriptNotes", false}}}}));
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectTitles", "yes"}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectInlineStyles", 1}}}}), SettingsError);
     CHECK_THROWS_AS(validate_patch(json{{"ocr", {{"autoDetectScripts", "off"}}}}), SettingsError);
@@ -141,14 +140,13 @@ TEST_CASE("ocr & imports settings: settings.set applies live without restartRequ
     CHECK(rep["customFolderIssue"] == "missing");
 
     // Feature 029 OCR typography & footnote-linking toggles apply live without restartRequired.
-    const json typo_ok = ws.call(
-        "settings.set",
-        json{{"patch",
-              {{"ocr",
-                {{"autoDetectTitles", false},
-                 {"autoDetectInlineStyles", false},
-                 {"autoDetectScripts", false}}},
-               {"ocrEditor", {{"linkSuperscriptNotes", false}}}}}});
+    const json typo_ok =
+        ws.call("settings.set", json{{"patch",
+                                      {{"ocr",
+                                        {{"autoDetectTitles", false},
+                                         {"autoDetectInlineStyles", false},
+                                         {"autoDetectScripts", false}}},
+                                       {"ocrEditor", {{"linkSuperscriptNotes", false}}}}}});
     REQUIRE(typo_ok.contains("result"));
     CHECK(typo_ok["result"]["restartRequired"] == false);
     CHECK(typo_ok["result"]["settings"]["ocr"]["autoDetectTitles"] == false);

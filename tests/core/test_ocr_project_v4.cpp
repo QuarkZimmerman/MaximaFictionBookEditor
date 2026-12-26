@@ -20,8 +20,7 @@ using Catch::Matchers::WithinAbs;
 namespace {
 
 OcrPageArea make_text_area(const std::string& id, int order, const std::string& role,
-                           const std::string& text,
-                           std::vector<OcrInlineStyleSpan> styles = {},
+                           const std::string& text, std::vector<OcrInlineStyleSpan> styles = {},
                            const std::string& lang = "en") {
     OcrPageArea a;
     a.id = id;
@@ -58,13 +57,12 @@ TEST_CASE("fb2ocr v4 XML & JSON round-trip preserves all 8 roles, styles, and fo
     p1.height_px = 1600;
     p1.dpi = 300;
 
-    const std::vector<std::string> roles = {
-        "heading1", "heading2", "heading3", "subtitle", "epigraph", "cite", "poem", "body"};
+    const std::vector<std::string> roles = {"heading1", "heading2", "heading3", "subtitle",
+                                            "epigraph", "cite",     "poem",     "body"};
     for (std::size_t i = 0; i < roles.size(); ++i) {
-        auto area = make_text_area(
-            "a_" + std::to_string(i + 1), static_cast<int>(i + 1), roles[i],
-            "Alpha Beta Gamma 2",
-            {{0, 5, "bold"}, {6, 10, "italic"}, {17, 18, "sup"}});
+        auto area = make_text_area("a_" + std::to_string(i + 1), static_cast<int>(i + 1), roles[i],
+                                   "Alpha Beta Gamma 2",
+                                   {{0, 5, "bold"}, {6, 10, "italic"}, {17, 18, "sup"}});
         p1.areas.push_back(std::move(area));
     }
     doc.pages.push_back(std::move(p1));
@@ -154,12 +152,16 @@ TEST_CASE("fb2ocr v1-v3 legacy section-title migrates to heading1 and v5+ is rej
           "[fb2ocr][029]") {
     const std::string v3_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-        "<fb2ocr-project version=\"3\" xmlns=\"urn:mfbe:ocr-project:3\" source-name=\"legacy.pdf\">\n"
+        "<fb2ocr-project version=\"3\" xmlns=\"urn:mfbe:ocr-project:3\" "
+        "source-name=\"legacy.pdf\">\n"
         "  <pages>\n"
-        "    <page id=\"p1\" source-page=\"1\" image=\"pages/p1.png\" width=\"100\" height=\"100\" dpi=\"300\">\n"
+        "    <page id=\"p1\" source-page=\"1\" image=\"pages/p1.png\" width=\"100\" height=\"100\" "
+        "dpi=\"300\">\n"
         "      <areas>\n"
-        "        <area id=\"a1\" type=\"text\" x=\"0.1\" y=\"0.1\" w=\"0.8\" h=\"0.1\" order=\"1\" language=\"eng\" section-title=\"true\"/>\n"
-        "        <area id=\"a2\" type=\"text\" x=\"0.1\" y=\"0.3\" w=\"0.8\" h=\"0.4\" order=\"2\" language=\"eng\" section-title=\"false\"/>\n"
+        "        <area id=\"a1\" type=\"text\" x=\"0.1\" y=\"0.1\" w=\"0.8\" h=\"0.1\" order=\"1\" "
+        "language=\"eng\" section-title=\"true\"/>\n"
+        "        <area id=\"a2\" type=\"text\" x=\"0.1\" y=\"0.3\" w=\"0.8\" h=\"0.4\" order=\"2\" "
+        "language=\"eng\" section-title=\"false\"/>\n"
         "      </areas>\n"
         "    </page>\n"
         "  </pages>\n"
@@ -178,7 +180,8 @@ TEST_CASE("fb2ocr v1-v3 legacy section-title migrates to heading1 and v5+ is rej
 
     const std::string v5_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-        "<fb2ocr-project version=\"5\" xmlns=\"urn:mfbe:ocr-project:5\" source-name=\"future.pdf\">\n"
+        "<fb2ocr-project version=\"5\" xmlns=\"urn:mfbe:ocr-project:5\" "
+        "source-name=\"future.pdf\">\n"
         "  <pages/>\n"
         "</fb2ocr-project>\n";
     const auto future = parse_project_xml(v5_xml);
@@ -190,9 +193,11 @@ TEST_CASE("fb2ocr v1-v3 legacy section-title migrates to heading1 and v5+ is rej
 TEST_CASE("OcrPageEmbeddedText preserves italic, bold, sup, sub flags across JSON & rect extract",
           "[fb2ocr][029]") {
     OcrPageEmbeddedText emb;
-    emb.words.push_back({0.10, 0.20, 0.12, 0.03, 0, 0, 0, "Plain", true, false, false, false, false});
+    emb.words.push_back(
+        {0.10, 0.20, 0.12, 0.03, 0, 0, 0, "Plain", true, false, false, false, false});
     emb.words.push_back({0.25, 0.20, 0.12, 0.03, 0, 0, 0, "Bold", true, false, true, false, false});
-    emb.words.push_back({0.40, 0.20, 0.14, 0.03, 0, 0, 0, "Italic", true, true, false, false, false});
+    emb.words.push_back(
+        {0.40, 0.20, 0.14, 0.03, 0, 0, 0, "Italic", true, true, false, false, false});
     emb.words.push_back({0.56, 0.19, 0.03, 0.02, 0, 0, 0, "1", false, false, false, true, false});
 
     const auto rt = embedded_text_from_json(to_json(emb));
@@ -201,8 +206,8 @@ TEST_CASE("OcrPageEmbeddedText preserves italic, bold, sup, sub flags across JSO
     CHECK(rt.words[2].italic);
     CHECK(rt.words[3].sup);
 
-    const auto extracted = extract_embedded_text_and_styles_for_rect(
-        rt, OcrPageTransform{}, {0.0, 0.0, 1.0, 1.0}, {});
+    const auto extracted =
+        extract_embedded_text_and_styles_for_rect(rt, OcrPageTransform{}, {0.0, 0.0, 1.0, 1.0}, {});
     CHECK(extracted.text == "Plain Bold Italic 1");
     REQUIRE(extracted.styles.size() == 3);
     CHECK(extracted.styles[0].style == "bold");
@@ -234,19 +239,20 @@ TEST_CASE("assemble_fb2_from_ocr_project emits XSD-valid FB2 2.1 for all 8 roles
     // -> H2 -> subtitle -> cite -> poem (2 stanzas) -> H3 -> cross-page hyphenated body
     p1.areas.push_back(make_text_area("a1", 1, "heading1", "Chapter One"));
     p1.areas.push_back(make_text_area("a2", 2, "epigraph", "Opening motto.", {{0, 14, "italic"}}));
-    p1.areas.push_back(make_text_area(
-        "a3", 3, "body", "Very important1 and H2O formula.",
-        {{0, 14, "bold"}, {5, 14, "italic"}, {14, 15, "sup"}, {21, 22, "sub"}}));
+    p1.areas.push_back(
+        make_text_area("a3", 3, "body", "Very important1 and H2O formula.",
+                       {{0, 14, "bold"}, {5, 14, "italic"}, {14, 15, "sup"}, {21, 22, "sub"}}));
     p1.areas.push_back(make_text_area("a4", 4, "epigraph", "Mid-section quote fallback."));
     p1.areas.push_back(make_text_area("a5", 5, "heading2", "Part 1.1"));
-    p1.areas.push_back(make_text_area("a6", 6, "subtitle", "A Centered Subtitle", {{2, 10, "italic"}}));
+    p1.areas.push_back(
+        make_text_area("a6", 6, "subtitle", "A Centered Subtitle", {{2, 10, "italic"}}));
     p1.areas.push_back(make_text_area("a7", 7, "cite", "First cited line.\nSecond cited line."));
-    p1.areas.push_back(make_text_area(
-        "a8", 8, "poem", "Line one of verse\nLine two of verse\n\nSecond stanza line",
-        {{0, 8, "italic"}}));
+    p1.areas.push_back(make_text_area("a8", 8, "poem",
+                                      "Line one of verse\nLine two of verse\n\nSecond stanza line",
+                                      {{0, 8, "italic"}}));
     p1.areas.push_back(make_text_area("a9", 9, "heading3", "Deep Subsection"));
-    p1.areas.push_back(make_text_area("a10", 10, "body", "Continues across hyphen-",
-                                      {{0, 9, "bold"}}));
+    p1.areas.push_back(
+        make_text_area("a10", 10, "body", "Continues across hyphen-", {{0, 9, "bold"}}));
 
     // Footnote area on page 1 for marker "1".
     OcrPageArea notes1;
@@ -268,7 +274,8 @@ TEST_CASE("assemble_fb2_from_ocr_project emits XSD-valid FB2 2.1 for all 8 roles
     p2.source_page = 2;
     p2.image_entry = "pages/p2.png";
     // Cross-page body continuation with italic span on the second half.
-    p2.areas.push_back(make_text_area("b1", 1, "body", "ated word on page two.", {{5, 9, "italic"}}));
+    p2.areas.push_back(
+        make_text_area("b1", 1, "body", "ated word on page two.", {{5, 9, "italic"}}));
 
     proj.pages.push_back(std::move(p1));
     proj.pages.push_back(std::move(p2));
@@ -292,10 +299,11 @@ TEST_CASE("assemble_fb2_from_ocr_project emits XSD-valid FB2 2.1 for all 8 roles
         CHECK_THAT(res.fb2_xml, ContainsSubstring("<poem>"));
         CHECK_THAT(res.fb2_xml, ContainsSubstring("<stanza>"));
         CHECK_THAT(res.fb2_xml, ContainsSubstring("<v><emphasis>Line one</emphasis> of verse</v>"));
-        CHECK_THAT(res.fb2_xml, ContainsSubstring("<a l:href=\"#n_1\" type=\"note\"><sup>1</sup></a>"));
-        CHECK_THAT(res.fb2_xml, ContainsSubstring("H<sub>2</sub>O"));
         CHECK_THAT(res.fb2_xml,
-                   ContainsSubstring("<strong>Continues</strong> across hyphenated <emphasis>word</emphasis> on page two."));
+                   ContainsSubstring("<a l:href=\"#n_1\" type=\"note\"><sup>1</sup></a>"));
+        CHECK_THAT(res.fb2_xml, ContainsSubstring("H<sub>2</sub>O"));
+        CHECK_THAT(res.fb2_xml, ContainsSubstring("<strong>Continues</strong> across hyphenated "
+                                                  "<emphasis>word</emphasis> on page two."));
         CHECK_THAT(res.fb2_xml, ContainsSubstring("<emphasis>emphasis</emphasis>"));
 
         const auto report = validation::validate_xml_text(res.fb2_xml);

@@ -535,7 +535,8 @@ ReleaseResult release_result_from_json(const json& j) {
         asset.url = str_or(asset_obj, "url");
         asset.arch = str_or(asset_obj, "arch");
         if (const auto sz = asset_obj.find("size"); sz != asset_obj.end() && !sz->is_null()) {
-            if (!sz->is_number_unsigned() && !(sz->is_number_integer() && sz->get<std::int64_t>() >= 0)) {
+            if (!sz->is_number_unsigned() &&
+                !(sz->is_number_integer() && sz->get<std::int64_t>() >= 0)) {
                 throw std::invalid_argument("appImageAsset.size must be a non-negative integer");
             }
             asset.size = sz->get<std::uint64_t>();
