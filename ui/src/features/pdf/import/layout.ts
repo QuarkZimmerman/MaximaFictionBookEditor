@@ -769,16 +769,24 @@ export function layoutParts(
         if (nonEmptyWords.length > 0) {
           const leadingBullet =
             text.startsWith('• ') && !nonEmptyWords[0]!.t.startsWith('•') ? '• ' : '';
-          runs = nonEmptyWords.map((word, index) => {
+          const first = nonEmptyWords[0]!;
+          const firstHasStyle = Boolean(first.bold || first.italic || first.sup || first.sub);
+          runs = [];
+          if (leadingBullet && firstHasStyle) {
+            runs.push({ text: leadingBullet, page: figure.page });
+          }
+          nonEmptyWords.forEach((word, index) => {
+            const prefix =
+              index === 0 ? (leadingBullet && !firstHasStyle ? leadingBullet : '') : ' ';
             const run: Run = {
-              text: (index === 0 ? leadingBullet : ' ') + word.t,
+              text: prefix + word.t,
               page: figure.page,
               ...(word.bold ? { bold: true } : {}),
               ...(word.italic ? { italic: true } : {}),
               ...(word.sup ? { sup: true } : word.sub ? { sub: true } : {}),
               ...(word.lang ? { lang: word.lang } : {}),
             };
-            return run;
+            runs.push(run);
           });
         } else {
           runs = [{ text, page: figure.page, ...(lang ? { lang } : {}) }];

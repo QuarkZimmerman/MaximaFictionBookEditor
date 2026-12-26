@@ -249,9 +249,7 @@ describe('US2 mixed PDF layout and FB2 emission', () => {
     );
 
     expect(xml).toContain('<p style="ocr-image">');
-    expect(xml).toContain('• ');
-    expect(xml).toContain('<strong>');
-    expect(xml).toContain('Bold');
+    expect(xml).toContain('• <strong>Bold</strong>');
     expect(xml).toContain('<emphasis>');
     expect(xml).toContain('Italic');
     expect(xml).toContain('<sub>');

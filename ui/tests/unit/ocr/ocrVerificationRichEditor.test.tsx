@@ -16,7 +16,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppProvider } from '@/app/AppContext';
 import { createAppServices } from '@/app/services';
-import { OcrAreaTextDraft } from '@/ai/ocrAreaDraft';
+import { OcrAreaTextDraft, remapInlineStylesForPlainEdit } from '@/ai/ocrAreaDraft';
 import { createOcrUiState } from '@/features/ocr/ocrSessionModel';
 import { createOcrAiBridges } from '@/features/ocr/workspace/ocrAiBridge';
 import {
@@ -429,6 +429,23 @@ describe('OcrVerificationPane roles, style-only userEdited + Undo/Redo, and AI p
     expect(afterDraft?.pages[0]?.areas[0]?.recognition?.styles).toEqual([
       { start: 8, end: 14, style: 'bold' },
       { start: 15, end: 20, style: 'italic' },
+    ]);
+
+    // T072: Non-BMP UTF-16 surrogate pairs are never split, and sup/sub mutual exclusion holds.
+    expect(
+      remapInlineStylesForPlainEdit('😀', '😁', [{ start: 0, end: 2, style: 'bold' }]),
+    ).toEqual([]);
+    expect(
+      remapInlineStylesForPlainEdit('A 😀 B', 'A 😁 B', [
+        { start: 0, end: 1, style: 'bold' },
+        { start: 5, end: 6, style: 'italic' },
+        { start: 5, end: 6, style: 'sup' },
+        { start: 5, end: 6, style: 'sub' },
+      ]),
+    ).toEqual([
+      { start: 0, end: 1, style: 'bold' },
+      { start: 5, end: 6, style: 'italic' },
+      { start: 5, end: 6, style: 'sub' },
     ]);
 
     // T061: analyzePagesDirect preserves roleUserEdited === true on overlapping areas (IoU >= 0.5).

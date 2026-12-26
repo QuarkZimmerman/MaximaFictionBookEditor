@@ -202,9 +202,32 @@ const INLINE_STYLE_ORDER: Record<OcrInlineStyleKind, number> = {
   sub: 3,
 };
 
+function snapSurrogateStart(text: string, idx: number): number {
+  if (idx <= 0) return 0;
+  if (idx >= text.length) return text.length;
+  const code = text.charCodeAt(idx);
+  const prev = text.charCodeAt(idx - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+    return idx - 1;
+  }
+  return idx;
+}
+
+function snapSurrogateEnd(text: string, idx: number): number {
+  if (idx <= 0) return 0;
+  if (idx >= text.length) return text.length;
+  const code = text.charCodeAt(idx);
+  const prev = text.charCodeAt(idx - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+    return idx + 1;
+  }
+  return idx;
+}
+
 /**
  * Remaps inline style spans across an AI plain-text edit using a common-prefix / common-suffix
- * diff so untouched styled phrases retain their marks. Kept self-contained in the `ai-assistant`
+ * diff so untouched styled phrases retain their marks, snapping to UTF-16 surrogate-pair
+ * boundaries and enforcing `sup`/`sub` mutual exclusion. Kept self-contained in the `ai-assistant`
  * chunk to preserve strict chunk isolation from `ocr-editor`.
  */
 export function remapInlineStylesForPlainEdit(
@@ -213,60 +236,96 @@ export function remapInlineStylesForPlainEdit(
   spans: readonly OcrInlineStyleSpan[] | undefined,
 ): OcrInlineStyleSpan[] {
   if (!spans || spans.length === 0 || newText.length === 0) return [];
+
+  let rawMapped: OcrInlineStyleSpan[];
   if (oldText === newText) {
-    return spans
-      .filter((s) => s.start >= 0 && s.end > s.start && s.end <= newText.length)
-      .map((s) => ({ ...s }));
-  }
-
-  const minLen = Math.min(oldText.length, newText.length);
-  let prefixLen = 0;
-  while (prefixLen < minLen && oldText.charCodeAt(prefixLen) === newText.charCodeAt(prefixLen)) {
-    prefixLen += 1;
-  }
-  let suffixLen = 0;
-  const maxSuffix = minLen - prefixLen;
-  while (
-    suffixLen < maxSuffix &&
-    oldText.charCodeAt(oldText.length - 1 - suffixLen) ===
-      newText.charCodeAt(newText.length - 1 - suffixLen)
-  ) {
-    suffixLen += 1;
-  }
-
-  const editStart = prefixLen;
-  const editEnd = oldText.length - suffixLen;
-  const insertedLen = newText.length - prefixLen - suffixLen;
-  const delta = newText.length - oldText.length;
-
-  const mapped: OcrInlineStyleSpan[] = [];
-  for (const sp of spans) {
-    let s = sp.start;
-    let e = sp.end;
-    if (e <= editStart) {
-      // Strictly before edit.
-    } else if (s >= editEnd) {
-      s += delta;
-      e += delta;
-    } else if (s < editStart && e > editEnd) {
-      e += delta;
-    } else if (editStart <= s && editEnd >= e) {
-      continue;
-    } else if (s < editStart) {
-      e = editStart;
-    } else {
-      s = editStart + Math.max(0, insertedLen);
-      e += delta;
+    rawMapped = spans.map((s) => ({ ...s }));
+  } else {
+    const minLen = Math.min(oldText.length, newText.length);
+    let prefixLen = 0;
+    while (prefixLen < minLen && oldText.charCodeAt(prefixLen) === newText.charCodeAt(prefixLen)) {
+      prefixLen += 1;
     }
-    s = Math.max(0, Math.min(newText.length, s));
-    e = Math.max(0, Math.min(newText.length, e));
-    if (e > s) mapped.push({ start: s, end: e, style: sp.style });
+    // Never split a UTF-16 surrogate pair across the prefix boundary.
+    if (
+      prefixLen > 0 &&
+      oldText.charCodeAt(prefixLen - 1) >= 0xd800 &&
+      oldText.charCodeAt(prefixLen - 1) <= 0xdbff
+    ) {
+      prefixLen -= 1;
+    }
+    let suffixLen = 0;
+    const maxSuffix = minLen - prefixLen;
+    while (
+      suffixLen < maxSuffix &&
+      oldText.charCodeAt(oldText.length - 1 - suffixLen) ===
+        newText.charCodeAt(newText.length - 1 - suffixLen)
+    ) {
+      suffixLen += 1;
+    }
+    // Never split a UTF-16 surrogate pair across the suffix boundary.
+    if (
+      suffixLen > 0 &&
+      oldText.charCodeAt(oldText.length - suffixLen) >= 0xdc00 &&
+      oldText.charCodeAt(oldText.length - suffixLen) <= 0xdfff
+    ) {
+      suffixLen -= 1;
+    }
+
+    const editStart = prefixLen;
+    const editEnd = oldText.length - suffixLen;
+    const insertedLen = newText.length - prefixLen - suffixLen;
+    const delta = newText.length - oldText.length;
+
+    rawMapped = [];
+    for (const sp of spans) {
+      let s = sp.start;
+      let e = sp.end;
+      if (e <= editStart) {
+        // Strictly before edit.
+      } else if (s >= editEnd) {
+        s += delta;
+        e += delta;
+      } else if (s < editStart && e > editEnd) {
+        e += delta;
+      } else if (editStart <= s && editEnd >= e) {
+        continue;
+      } else if (s < editStart) {
+        e = editStart;
+      } else {
+        s = editStart + Math.max(0, insertedLen);
+        e += delta;
+      }
+      rawMapped.push({ start: s, end: e, style: sp.style });
+    }
+  }
+
+  // Clamp to surrogate boundaries and enforce sup/sub mutual exclusion (later span wins).
+  let cleaned: OcrInlineStyleSpan[] = [];
+  for (const raw of rawMapped) {
+    const start = snapSurrogateStart(newText, Math.max(0, Math.min(newText.length, raw.start)));
+    const end = snapSurrogateEnd(newText, Math.max(0, Math.min(newText.length, raw.end)));
+    if (end <= start) continue;
+    if (raw.style === 'sup' || raw.style === 'sub') {
+      const opposite: OcrInlineStyleKind = raw.style === 'sup' ? 'sub' : 'sup';
+      const next: OcrInlineStyleSpan[] = [];
+      for (const prev of cleaned) {
+        if (prev.style !== opposite || prev.end <= start || prev.start >= end) {
+          next.push(prev);
+        } else {
+          if (prev.start < start) next.push({ start: prev.start, end: start, style: prev.style });
+          if (prev.end > end) next.push({ start: end, end: prev.end, style: prev.style });
+        }
+      }
+      cleaned = next;
+    }
+    cleaned.push({ start, end, style: raw.style });
   }
 
   // Merge overlapping/adjacent same-style spans and sort canonically.
   const merged: OcrInlineStyleSpan[] = [];
   for (const kind of ['bold', 'italic', 'sup', 'sub'] as const) {
-    const group = mapped
+    const group = cleaned
       .filter((s) => s.style === kind)
       .sort((a, b) => a.start - b.start || a.end - b.end);
     for (const sp of group) {

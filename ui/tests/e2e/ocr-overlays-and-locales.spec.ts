@@ -286,9 +286,9 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
       expect(
         await measureSelects(
           page.locator('[data-testid="ocr-tb-area-lang"]:visible'),
-          'selectedOption',
+          'allOptions',
         ),
-        `Clipped inspector language <select> in locale ${lang}`,
+        `Clipped inspector language <select> options in locale ${lang}`,
       ).toEqual([]);
 
       // 2. Verification Pane selects (switch role to heading1 — longest role in RU/UK — and check all options).
@@ -302,9 +302,9 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
       expect(
         await measureSelects(
           page.locator('[data-testid^="ocr-verify-lang-"]:visible').first(),
-          'selectedOption',
+          'allOptions',
         ),
-        `Clipped verification language <select> in locale ${lang}`,
+        `Clipped verification language <select> options in locale ${lang}`,
       ).toEqual([]);
 
       // 3. Full-book Font Training dialog via OCR Training menu (all options of every visible select).

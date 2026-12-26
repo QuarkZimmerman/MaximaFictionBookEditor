@@ -171,6 +171,12 @@ export function EditableCombobox({
       ref={rootRef}
       className={`mfbe-settings-combobox${isOpen ? ' is-open' : ''}${disabled ? ' is-disabled' : ''}`}
       data-testid={testId ? `${testId}-combobox` : undefined}
+      onBlurCapture={(event) => {
+        const nextTarget = event.relatedTarget as Node | null;
+        if (open && (!nextTarget || !rootRef.current?.contains(nextTarget))) {
+          closePopup();
+        }
+      }}
     >
       <input
         ref={inputRef}

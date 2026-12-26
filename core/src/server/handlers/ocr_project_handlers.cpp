@@ -561,11 +561,16 @@ void apply_effective_substitutions_to_recognition(
             };
             const auto old_u16 = to_u16(rec.text);
             const auto new_u16 = to_u16(applied.text);
+            const auto is_high_surrogate = [](char16_t c) { return c >= 0xD800u && c <= 0xDBFFu; };
+            const auto is_low_surrogate = [](char16_t c) { return c >= 0xDC00u && c <= 0xDFFFu; };
             int prefix = 0;
             const int min_len = static_cast<int>(std::min(old_u16.size(), new_u16.size()));
             while (prefix < min_len && old_u16[static_cast<std::size_t>(prefix)] ==
                                            new_u16[static_cast<std::size_t>(prefix)]) {
                 ++prefix;
+            }
+            if (prefix > 0 && is_high_surrogate(old_u16[static_cast<std::size_t>(prefix - 1)])) {
+                --prefix;
             }
             int old_end = static_cast<int>(old_u16.size());
             int new_end = static_cast<int>(new_u16.size());
@@ -575,17 +580,44 @@ void apply_effective_substitutions_to_recognition(
                 --old_end;
                 --new_end;
             }
+            if (old_end < static_cast<int>(old_u16.size()) &&
+                new_end < static_cast<int>(new_u16.size()) &&
+                is_low_surrogate(old_u16[static_cast<std::size_t>(old_end)])) {
+                ++old_end;
+                ++new_end;
+            }
             const int delta = new_end - old_end;
+            const int new_len = static_cast<int>(new_u16.size());
+            auto snap_start = [&](int p) {
+                p = std::clamp(p, 0, new_len);
+                if (p > 0 && p < new_len &&
+                    is_low_surrogate(new_u16[static_cast<std::size_t>(p)]) &&
+                    is_high_surrogate(new_u16[static_cast<std::size_t>(p - 1)])) {
+                    return p - 1;
+                }
+                return p;
+            };
+            auto snap_end = [&](int p) {
+                p = std::clamp(p, 0, new_len);
+                if (p > 0 && p < new_len &&
+                    is_low_surrogate(new_u16[static_cast<std::size_t>(p)]) &&
+                    is_high_surrogate(new_u16[static_cast<std::size_t>(p - 1)])) {
+                    return p + 1;
+                }
+                return p;
+            };
             auto map_pos = [&](int p, bool is_end) {
-                if (p <= prefix) return p;
-                if (p >= old_end) return p + delta;
-                return is_end ? new_end : prefix;
+                int mapped = p;
+                if (p <= prefix) mapped = p;
+                else if (p >= old_end) mapped = p + delta;
+                else mapped = is_end ? new_end : prefix;
+                return is_end ? snap_end(mapped) : snap_start(mapped);
             };
             for (auto& sp : rec.styles) {
                 sp.start = map_pos(sp.start, false);
                 sp.end = map_pos(sp.end, true);
             }
-            ocr_project::normalize_inline_styles(rec.styles, static_cast<int>(new_u16.size()));
+            ocr_project::normalize_inline_styles(rec.styles, new_len);
         }
         rec.text = applied.text;
         // Post-OCR substitutions can shift UTF-16 offsets across arbitrary text spans; clear
@@ -1620,6 +1652,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                                 return uni > 0.0 ? inter / uni : 0.0;
                             };
                             json areas = json::array();
+                            std::vector<std::string> used_prev_edited;
                             int order = 1;
                             int idx = 1;
                             for (const auto& raw_a : reply["areas"]) {
@@ -1654,7 +1687,10 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                                     double best_iou = 0.5;
                                     const ocr_project::OcrPageArea* preserved = nullptr;
                                     for (const auto& prev : page->areas) {
-                                        if (prev.type != "text" || !prev.role_user_edited) {
+                                        if (prev.type != "text" || !prev.role_user_edited ||
+                                            std::find(used_prev_edited.begin(),
+                                                      used_prev_edited.end(),
+                                                      prev.id) != used_prev_edited.end()) {
                                             continue;
                                         }
                                         const double iou = rect_iou(a.rect, prev.rect);
@@ -1664,6 +1700,7 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                                         }
                                     }
                                     if (preserved != nullptr) {
+                                        used_prev_edited.push_back(preserved->id);
                                         a.semantic_role = preserved->semantic_role;
                                         a.role_user_edited = true;
                                     }

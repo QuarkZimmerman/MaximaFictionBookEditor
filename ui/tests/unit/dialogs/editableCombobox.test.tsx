@@ -221,6 +221,29 @@ describe('EditableCombobox & localFonts (Feature 029 US2)', () => {
     expect(screen.queryByTestId('reopen-font-listbox')).not.toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'F4' });
     expect(screen.getAllByRole('option')).toHaveLength(BODY_FONTS.length);
+
+    // T073: Blur / Tab out of the combobox closes the popup and resets filterText.
+    fireEvent.change(input, { target: { value: 'Rob' } });
+    rerender(
+      <div>
+        <button type="button" data-testid="outside-btn">
+          Outside
+        </button>
+        <EditableCombobox
+          value={current}
+          onChange={onChange}
+          groups={[{ options: BODY_FONTS }]}
+          tooltip="Body font"
+          toggleTooltip="Open fonts"
+          testId="reopen-font"
+        />
+      </div>,
+    );
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.blur(input, { relatedTarget: screen.getByTestId('outside-btn') });
+    expect(screen.queryByTestId('reopen-font-listbox')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole('option')).toHaveLength(BODY_FONTS.length);
   });
 
   it('deduplicates multi-weight local fonts and falls back silently when queryLocalFonts is absent or rejected', async () => {
