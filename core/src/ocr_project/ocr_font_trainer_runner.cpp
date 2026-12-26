@@ -63,9 +63,17 @@ json samples_to_manifest_json(const std::vector<OcrTrainingSampleLine>& lines,
     json arr = json::array();
     for (const auto& s : lines) {
         const fs::path img = scratch_dir / platform::path_from_utf8(s.image_entry);
-        arr.push_back(json{{"id", s.id},
-                           {"imagePath", platform::utf8_from_path(img)},
-                           {"text", trim_copy(s.text)}});
+        json item{{"id", s.id},
+                  {"imagePath", platform::utf8_from_path(img)},
+                  {"text", trim_copy(s.text)}};
+        if (!s.styles.empty()) {
+            json st_arr = json::array();
+            for (const auto& sp : s.styles) {
+                st_arr.push_back(to_json(sp));
+            }
+            item["styles"] = std::move(st_arr);
+        }
+        arr.push_back(std::move(item));
     }
     return arr;
 }
@@ -517,13 +525,22 @@ FontTrainingRunResult run_font_training_job(
                     res.eval_samples.push_back(std::move(sample));
                 }
             }
+            if (ev.contains("styleCalibration") && ev["styleCalibration"].is_object()) {
+                res.style_calibration = style_calibration_from_json(ev["styleCalibration"]);
+            }
             finished = true;
         } else if (kind == "cancelled") {
             res.cancelled = true;
+            if (ev.contains("styleCalibration") && ev["styleCalibration"].is_object()) {
+                res.style_calibration = style_calibration_from_json(ev["styleCalibration"]);
+            }
             finished = true;
         } else if (kind == "error") {
             res.error_code = ev.value("code", std::string("trainingFailed"));
             res.error_message = ev.value("message", std::string("Font training failed"));
+            if (ev.contains("styleCalibration") && ev["styleCalibration"].is_object()) {
+                res.style_calibration = style_calibration_from_json(ev["styleCalibration"]);
+            }
             finished = true;
         }
     }

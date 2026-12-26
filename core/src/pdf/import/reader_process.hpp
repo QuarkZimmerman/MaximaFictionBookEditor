@@ -19,6 +19,8 @@ struct ReaderOcrOptions {
     std::vector<std::string> languages;
     std::vector<std::filesystem::path> dirs;
     int threads = 1;
+    bool detect_inline_styles = true;
+    bool detect_scripts = true;
 };
 
 struct ReaderOptions {

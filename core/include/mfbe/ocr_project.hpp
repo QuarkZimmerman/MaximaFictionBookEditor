@@ -269,10 +269,24 @@ SplitEmbeddedTextResult split_embedded_text(const OcrPageEmbeddedText& src,
                                             const OcrPageTransform& transform,
                                             std::string_view axis, double ratio);
 
+struct ExtractedEmbeddedArea {
+    std::string text;
+    std::vector<OcrInlineStyleSpan> styles;
+};
+
+ExtractedEmbeddedArea extract_embedded_text_and_styles_for_rect(
+    const OcrPageEmbeddedText& src, const OcrPageTransform& transform, const NormalizedRect& rect,
+    const std::vector<NormalizedRect>& ignored_masks);
+
 std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
                                            const OcrPageTransform& transform,
                                            const NormalizedRect& rect,
                                            const std::vector<NormalizedRect>& ignored_masks);
+
+nlohmann::json to_json(const OcrInlineStyleSpan& span);
+nlohmann::json to_json(const OcrFontStyleCalibration& cal);
+OcrFontStyleCalibration style_calibration_from_json(const nlohmann::json& j);
+void normalize_inline_styles(std::vector<OcrInlineStyleSpan>& styles, int text_utf16_len);
 
 // Sanitizes / clamps numeric ranges and invariants on a project document in place.
 void normalize_project(OcrProjectDocument& doc);

@@ -156,6 +156,7 @@
       "validateButton": "Validate Dataset",
       "validatingButton": "Validating…",
       "unsupportedCharsWarning": "Characters unsupported by the \"{{base}}\" base pack: {{chars}}. Edit those lines or switch base language to avoid dropped glyphs.",
+      "unsupportedBulletHint": "Bullet symbols ({{chars}}) are not included in stock Tesseract tessdata_best packs and cannot be trained into an existing base pack. Leading list bullets (•) are detected automatically during OCR — crop or omit the bullet when training text glyphs.",
       "unsupportedCharsConfirmCaption": "Unsupported Characters Found",
       "unsupportedCharsConfirmText": "Confirmed training lines include characters missing from the \"{{base}}\" base pack: {{chars}}. Start training anyway?",
       "unsupportedCharsSkipConfirmText": "{{skipped}} confirmed line(s) contain characters missing from the \"{{base}}\" base pack ({{chars}}) and will be skipped. Start training on the remaining {{usable}} usable line(s)?",

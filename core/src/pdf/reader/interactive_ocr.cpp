@@ -4,6 +4,7 @@
 #include "pdf/reader/interactive_ocr.hpp"
 
 #include "pdf/reader/ocr_lang.hpp"
+#include "pdf/reader/ocr_typography.hpp"
 #include "pdf/reader/reader.hpp"
 #include "pdf/reader/scan_preprocess.hpp"
 
@@ -186,10 +187,12 @@ struct AreaPassOutput {
     double plain_ratio = 0.0;
     int word_count = 0;
     std::vector<ocr_project::OcrUncertainWord> uncertain_words;
+    std::vector<ocr_project::OcrInlineStyleSpan> styles;
 };
 
 AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, int dpi,
-                                  const ocr_project::NormalizedRect& area_rect) {
+                                  const ocr_project::NormalizedRect& area_rect,
+                                  const TypographyOptions& typo_opts) {
     AreaPassOutput out;
     if (crop_gray == nullptr) {
         return out;
@@ -199,7 +202,14 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
     if (cw <= 0 || ch <= 0) {
         return out;
     }
-    api.SetImage(crop_gray);
+
+    // Geometrically detect and white-mask leading solid list bullets before Tesseract LSTM runs
+    // so first words recognize cleanly, then prepend `• ` at the matched line start (+2 UTF-16).
+    BulletMaskResult bullet_res = detect_and_mask_leading_bullets(crop_gray, dpi);
+    Pix* ocr_pix = bullet_res.masked_gray ? bullet_res.masked_gray.get() : crop_gray;
+    std::vector<bool> bullet_used(bullet_res.bullets.size(), false);
+
+    api.SetImage(ocr_pix);
     api.SetSourceResolution(std::clamp(dpi, 72, 600));
     if (api.Recognize(nullptr) != 0) {
         api.Clear();
@@ -218,6 +228,8 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
     bool first_para = true;
     bool at_para_start = true;
     bool at_line_start = true;
+    std::vector<TypographyLineBox> typo_lines;
+    std::vector<TypographyWordBox> typo_words;
 
     do {
         if (ri->IsAtBeginningOf(tesseract::RIL_PARA)) {
@@ -228,8 +240,12 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
             first_para = false;
             at_para_start = true;
             at_line_start = true;
-        } else if (ri->IsAtBeginningOf(tesseract::RIL_TEXTLINE)) {
+        }
+        if (ri->IsAtBeginningOf(tesseract::RIL_TEXTLINE)) {
             at_line_start = true;
+            int lx1 = 0, ly1 = 0, lx2 = 0, ly2 = 0;
+            ri->BoundingBox(tesseract::RIL_TEXTLINE, &lx1, &ly1, &lx2, &ly2);
+            typo_lines.push_back(TypographyLineBox{lx1, ly1, lx2, ly2, 0});
         }
 
         std::unique_ptr<char[]> raw(ri->GetUTF8Text(tesseract::RIL_WORD));
@@ -241,6 +257,34 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
             continue;
         }
 
+        int bx1 = 0, by1 = 0, bx2 = 0, by2 = 0;
+        const bool have_box = ri->BoundingBox(tesseract::RIL_WORD, &bx1, &by1, &bx2, &by2) &&
+                              bx2 > bx1 && by2 > by1;
+
+        // Check whether this first word of a textline follows a detected leading bullet.
+        bool matched_bullet = false;
+        if (at_line_start && have_box && !bullet_res.bullets.empty()) {
+            const int cur_li = std::max(0, static_cast<int>(typo_lines.size()) - 1);
+            const int ly1 =
+                !typo_lines.empty() ? typo_lines[static_cast<std::size_t>(cur_li)].y1 : by1;
+            const int ly2 =
+                !typo_lines.empty() ? typo_lines[static_cast<std::size_t>(cur_li)].y2 : by2;
+            const int lh = std::max(8, ly2 - ly1);
+            for (std::size_t bi = 0; bi < bullet_res.bullets.size(); ++bi) {
+                if (bullet_used[bi]) {
+                    continue;
+                }
+                const auto& b = bullet_res.bullets[bi];
+                const double bcy = b.y + 0.5 * b.h;
+                if (bcy >= ly1 - 0.35 * lh && bcy <= ly2 + 0.35 * lh && b.x + b.w <= bx1 + 4 &&
+                    bx1 - (b.x + b.w) <= std::max(48, 3 * lh)) {
+                    bullet_used[bi] = true;
+                    matched_bullet = true;
+                    break;
+                }
+            }
+        }
+
         const float conf = ri->Confidence(tesseract::RIL_WORD);
         conf_sum += static_cast<double>(conf);
         ++out.word_count;
@@ -249,7 +293,16 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
         }
 
         bool rejoined_hyphen = false;
-        if (!at_para_start) {
+        if (matched_bullet) {
+            // Every bulleted item starts on its own paragraph even if Tesseract grouped items.
+            if (!out.text.empty() && out.text.back() != '\n') {
+                out.text.push_back('\n');
+                utf16_cursor += 1;
+            }
+            out.text += "\xE2\x80\xA2 ";
+            utf16_cursor += 2;  // U+2022 (1 UTF-16 unit) + space (1 UTF-16 unit)
+            at_para_start = false;
+        } else if (!at_para_start) {
             std::size_t strip_bytes = 0;
             if (at_line_start && ends_with_soft_or_ascii_hyphen(out.text, strip_bytes) &&
                 starts_with_letter_not_upper_ascii(word)) {
@@ -264,6 +317,9 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
                         out.uncertain_words.pop_back();
                     }
                 }
+                if (!typo_words.empty() && typo_words.back().utf16_end > utf16_cursor) {
+                    typo_words.back().utf16_end = utf16_cursor;
+                }
                 rejoined_hyphen = true;
             } else {
                 out.text.push_back(' ');
@@ -277,15 +333,56 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
         utf16_cursor += word_len_u16;
         const int word_end_u16 = utf16_cursor;
 
+        if (have_box && (typo_opts.detect_inline_styles || typo_opts.detect_scripts)) {
+            TypographyWordBox tw;
+            tw.utf16_start = word_start_u16;
+            tw.utf16_end = word_end_u16;
+            tw.text = word;
+            tw.x1 = bx1;
+            tw.y1 = by1;
+            tw.x2 = bx2;
+            tw.y2 = by2;
+            tw.line_index = std::max(0, static_cast<int>(typo_lines.size()) - 1);
+
+            if (typo_opts.detect_scripts) {
+                tesseract::ResultIterator sym_it(*ri);
+                std::size_t byte_pos = 0;
+                int sym_u16 = word_start_u16;
+                do {
+                    std::unique_ptr<char[]> sraw(sym_it.GetUTF8Text(tesseract::RIL_SYMBOL));
+                    if (sraw && sraw[0] != '\0') {
+                        const std::string st(sraw.get());
+                        const std::size_t found = word.find(st, byte_pos);
+                        if (found != std::string::npos) {
+                            sym_u16 += utf16_length(
+                                std::string_view(word).substr(byte_pos, found - byte_pos));
+                            const int slen = utf16_length(st);
+                            int sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0;
+                            if (sym_it.BoundingBox(tesseract::RIL_SYMBOL, &sx1, &sy1, &sx2, &sy2) &&
+                                sx2 > sx1 && sy2 > sy1) {
+                                tw.symbols.push_back(TypographySymbolBox{
+                                    sym_u16, std::min(word_end_u16, sym_u16 + slen), st, sx1, sy1,
+                                    sx2, sy2});
+                            }
+                            sym_u16 += slen;
+                            byte_pos = found + st.size();
+                        }
+                    }
+                    if (sym_it.IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL)) {
+                        break;
+                    }
+                } while (sym_it.Next(tesseract::RIL_SYMBOL));
+            }
+            typo_words.push_back(std::move(tw));
+        }
+
         const int conf_int = std::clamp(static_cast<int>(std::lround(conf)), 0, 100);
         if (conf_int < kUncertainConfThreshold && word_end_u16 > word_start_u16) {
             ocr_project::OcrUncertainWord uw;
             uw.start = word_start_u16;
             uw.end = word_end_u16;
             uw.conf = conf_int;
-            int bx1 = 0, by1 = 0, bx2 = 0, by2 = 0;
-            if (ri->BoundingBox(tesseract::RIL_WORD, &bx1, &by1, &bx2, &by2) && bx2 > bx1 &&
-                by2 > by1) {
+            if (have_box) {
                 ocr_project::NormalizedRect nb;
                 nb.x = std::clamp(area_rect.x + (static_cast<double>(bx1) / cw) * area_rect.w, 0.0,
                                   1.0);
@@ -312,6 +409,12 @@ AreaPassOutput run_area_tesseract(tesseract::TessBaseAPI& api, Pix* crop_gray, i
     } while (ri->Next(tesseract::RIL_WORD));
 
     api.Clear();
+
+    if ((typo_opts.detect_inline_styles || typo_opts.detect_scripts) && !typo_words.empty()) {
+        out.styles = detect_inline_styles_for_area(ocr_pix, typo_lines, typo_words, typo_opts,
+                                                   utf16_cursor);
+    }
+
     if (out.word_count > 0) {
         out.mean_conf = conf_sum / static_cast<double>(out.word_count);
         out.plain_ratio = static_cast<double>(plain_count) / static_cast<double>(out.word_count);
@@ -679,7 +782,7 @@ bool InteractiveOcrEngine::detect_orientation(Pix* gray_pix, int& delta_cw_out,
 }
 
 std::vector<InteractiveLayoutArea> InteractiveOcrEngine::analyze_layout(
-    Pix* rgb_or_gray_pix, bool mark_headers_footers_ignored) {
+    Pix* rgb_or_gray_pix, bool mark_headers_footers_ignored, bool detect_titles) {
     std::vector<InteractiveLayoutArea> areas;
     if (rgb_or_gray_pix == nullptr) {
         return areas;
@@ -770,6 +873,18 @@ std::vector<InteractiveLayoutArea> InteractiveOcrEngine::analyze_layout(
                          }
                          return a.rect.x < b.rect.x;
                      });
+
+    if (detect_titles && !areas.empty()) {
+        std::vector<LayoutAreaMetrics> metrics;
+        metrics.reserve(areas.size());
+        for (const auto& a : areas) {
+            metrics.push_back(LayoutAreaMetrics{a.type, a.rect, "body", 0.0, 0});
+        }
+        classify_layout_semantic_roles(gray.get(), metrics, true);
+        for (std::size_t i = 0; i < areas.size(); ++i) {
+            areas[i].semantic_role = std::move(metrics[i].semantic_role);
+        }
+    }
     return areas;
 }
 
@@ -944,7 +1059,24 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
             res.error_message = "Failed to initialize Tesseract for " + join_plus(tokens);
             return res;
         }
-        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        std::optional<ocr_project::OcrFontStyleCalibration> active_cal = opts.style_calibration;
+        if (!active_cal.has_value()) {
+            for (const std::string& tok : tokens) {
+                if (tok.rfind("project:", 0) == 0) {
+                    if (const auto* pf = find_project_font(tok.substr(8));
+                        pf != nullptr && pf->style_calibration.has_value()) {
+                        active_cal = pf->style_calibration;
+                        break;
+                    }
+                }
+            }
+        }
+        TypographyOptions typo_opts;
+        typo_opts.detect_inline_styles = opts.detect_inline_styles;
+        typo_opts.detect_scripts = opts.detect_scripts;
+        typo_opts.calibration = active_cal;
+
+        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect, typo_opts);
         const std::string primary_base = base_tokens.empty() ? "eng" : base_tokens.front();
         res.ok = true;
         res.text = std::move(pass.text);
@@ -953,6 +1085,7 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         res.used_base_lang = used_base_spec;
         res.mean_conf = pass.mean_conf;
         res.uncertain_words = std::move(pass.uncertain_words);
+        res.styles = std::move(pass.styles);
         return res;
     }
 
@@ -963,6 +1096,7 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         std::string base_lang;
         std::string report_pack;
         std::string font_path;
+        std::optional<ocr_project::OcrFontStyleCalibration> style_calibration;
     };
     std::unordered_map<std::string, InteractiveProjectFontSpec> auto_default_by_base;
     for (const auto& pf : opts.auto_default_fonts) {
@@ -990,9 +1124,10 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
             continue;
         }
         if (const auto it = auto_default_by_base.find(lang); it != auto_default_by_base.end()) {
-            candidates.push_back(AutoCandidate{lang, "project:" + it->second.id, it->second.path});
+            candidates.push_back(AutoCandidate{lang, "project:" + it->second.id, it->second.path,
+                                               it->second.style_calibration});
         } else {
-            candidates.push_back(AutoCandidate{lang, lang, {}});
+            candidates.push_back(AutoCandidate{lang, lang, {}, std::nullopt});
         }
     }
     // Embedded default project fonts (verified present on disk above) remain usable even on
@@ -1001,7 +1136,8 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         const auto it = auto_default_by_base.find(pf.base_lang);
         if (it != auto_default_by_base.end() && it->second.id == pf.id &&
             placed_bases.insert(pf.base_lang).second) {
-            candidates.push_back(AutoCandidate{pf.base_lang, "project:" + pf.id, pf.path});
+            candidates.push_back(
+                AutoCandidate{pf.base_lang, "project:" + pf.id, pf.path, pf.style_calibration});
         }
     }
     if (candidates.empty()) {
@@ -1089,7 +1225,12 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
             res.error_message = "Failed to initialize Tesseract for " + only.report_pack;
             return res;
         }
-        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        TypographyOptions typo_opts;
+        typo_opts.detect_inline_styles = opts.detect_inline_styles;
+        typo_opts.detect_scripts = opts.detect_scripts;
+        typo_opts.calibration =
+            only.style_calibration.has_value() ? only.style_calibration : opts.style_calibration;
+        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect, typo_opts);
         res.ok = true;
         res.text = std::move(pass.text);
         res.detected_lang = ocr::language_info_for_code(only.base_lang).fb2_lang;
@@ -1097,6 +1238,7 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         res.used_base_lang = only.base_lang;
         res.mean_conf = pass.mean_conf;
         res.uncertain_words = std::move(pass.uncertain_words);
+        res.styles = std::move(pass.styles);
         return res;
     }
 
@@ -1116,7 +1258,12 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
         if (api == nullptr) {
             continue;
         }
-        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect);
+        TypographyOptions typo_opts;
+        typo_opts.detect_inline_styles = opts.detect_inline_styles;
+        typo_opts.detect_scripts = opts.detect_scripts;
+        typo_opts.calibration =
+            cand.style_calibration.has_value() ? cand.style_calibration : opts.style_calibration;
+        AreaPassOutput pass = run_area_tesseract(*api, crop.get(), dpi, rect, typo_opts);
         const auto ev = evaluate_ocr_candidate(pass.text, cand.base_lang, pass.mean_conf,
                                                pass.plain_ratio, pass.word_count);
         if (!have_best || ev.total_score > best_score.total_score) {
@@ -1146,6 +1293,7 @@ InteractiveRecognizeResult InteractiveOcrEngine::recognize_area(
     res.used_base_lang = best_cand.base_lang;
     res.mean_conf = best_pass.mean_conf;
     res.uncertain_words = std::move(best_pass.uncertain_words);
+    res.styles = std::move(best_pass.styles);
     return res;
 }
 
@@ -1177,6 +1325,18 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
         double lx = 0.0;
         double ly = 0.0;
         double lh = 0.015;
+        double font_size = 11.0;
+        double baseline = 0.0;
+        bool italic = false;
+        bool bold = false;
+        bool sup = false;
+        bool sub = false;
+    };
+    auto font_name_has = [](std::string_view name, std::string_view needle) {
+        std::string low(name);
+        std::transform(low.begin(), low.end(), low.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return low.find(needle) != std::string::npos;
     };
     std::vector<MappedWord> all_words;
     std::vector<MappedWord> kept;
@@ -1195,6 +1355,19 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
 
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         word->getBBox(&x0, &y0, &x1, &y1);
+        const TextFontInfo* fi = word->getFontInfo(0);
+        const std::string fname =
+            (fi != nullptr && fi->getFontName() != nullptr) ? fi->getFontName()->toStr() : "";
+        const bool w_italic =
+            (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
+            font_name_has(fname, "oblique");
+        const bool w_bold =
+            (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
+            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
+            font_name_has(fname, "semibold");
+        const double fsize = word->getFontSize() > 0.5 ? word->getFontSize() : std::max(6.0, y1 - y0);
+        const double base_y = word->getBaseline();
+
         const double cx = ((x0 + x1) * 0.5) / pw;
         const double cy = ((y0 + y1) * 0.5) / ph;
         double lx = 0.0, ly = 0.0;
@@ -1202,7 +1375,8 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
             continue;
         }
         const double lh = std::max(0.005, (y1 - y0) / ph);
-        all_words.push_back(MappedWord{t, lx, ly, lh});
+        MappedWord mw{t, lx, ly, lh, fsize, base_y, w_italic, w_bold, false, false};
+        all_words.push_back(mw);
         if (!point_in_rect(lx, ly, rect)) {
             continue;
         }
@@ -1214,7 +1388,7 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
             }
         }
         if (!masked) {
-            kept.push_back(MappedWord{t, lx, ly, lh});
+            kept.push_back(std::move(mw));
         }
     }
 
@@ -1245,47 +1419,111 @@ InteractiveEmbeddedResult InteractiveOcrEngine::extract_embedded_text(
 
     struct Line {
         double y = 0.0;
-        std::vector<std::string> words;
+        std::vector<MappedWord> words;
     };
     std::vector<Line> lines;
     for (const auto& w : kept) {
         if (lines.empty() || std::fabs(w.ly - lines.back().y) > med_h * 0.65) {
-            lines.push_back(Line{w.ly, {w.text}});
+            lines.push_back(Line{w.ly, {w}});
         } else {
-            lines.back().words.push_back(w.text);
+            lines.back().words.push_back(w);
+        }
+    }
+
+    // Detect Poppler superscript / subscript per line against the line's median font size & base.
+    for (auto& ln : lines) {
+        if (ln.words.size() < 2) {
+            continue;
+        }
+        std::vector<double> sizes;
+        std::vector<double> bases;
+        for (const auto& w : ln.words) {
+            sizes.push_back(w.font_size);
+            bases.push_back(w.baseline);
+        }
+        std::sort(sizes.begin(), sizes.end());
+        std::sort(bases.begin(), bases.end());
+        const double line_size = sizes[sizes.size() / 2];
+        const double line_base = bases[bases.size() / 2];
+        for (auto& w : ln.words) {
+            if (w.font_size < line_size * 0.85) {
+                const double shift = line_base - w.baseline;
+                if (shift > w.font_size * 0.25) {
+                    w.sup = true;
+                } else if (shift < -w.font_size * 0.15) {
+                    w.sub = true;
+                }
+            }
         }
     }
 
     std::string assembled;
+    int u16 = 0;
+    std::vector<ocr_project::OcrInlineStyleSpan> styles;
+    bool prev_italic = false;
+    bool prev_bold = false;
+
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        std::string line_text;
-        for (std::size_t j = 0; j < lines[i].words.size(); ++j) {
-            if (j > 0) {
-                line_text.push_back(' ');
-            }
-            line_text += lines[i].words[j];
-        }
-        if (i == 0) {
-            assembled += line_text;
-            continue;
-        }
-        const double gap = lines[i].y - lines[i - 1].y;
-        if (gap > med_h * 1.75) {
-            assembled.push_back('\n');
-            assembled += line_text;
-        } else {
-            std::size_t strip_bytes = 0;
-            if (ends_with_soft_or_ascii_hyphen(assembled, strip_bytes) &&
-                starts_with_letter_not_upper_ascii(line_text)) {
-                assembled.erase(assembled.size() - strip_bytes);
-                assembled += line_text;
+        if (i > 0) {
+            const double gap = lines[i].y - lines[i - 1].y;
+            if (gap > med_h * 1.75) {
+                assembled.push_back('\n');
+                ++u16;
+                prev_italic = false;
+                prev_bold = false;
             } else {
-                assembled.push_back(' ');
-                assembled += line_text;
+                std::size_t strip_bytes = 0;
+                const std::string& first_w = lines[i].words.front().text;
+                if (ends_with_soft_or_ascii_hyphen(assembled, strip_bytes) &&
+                    starts_with_letter_not_upper_ascii(first_w)) {
+                    assembled.erase(assembled.size() - strip_bytes);
+                    u16 = std::max(0, u16 - 1);
+                    for (auto& sp : styles) {
+                        if (sp.end > u16) sp.end = u16;
+                    }
+                } else {
+                    const int sp_start = u16;
+                    assembled.push_back(' ');
+                    ++u16;
+                    if (prev_italic && lines[i].words.front().italic) {
+                        styles.push_back({sp_start, sp_start + 1, "italic"});
+                    }
+                    if (prev_bold && lines[i].words.front().bold) {
+                        styles.push_back({sp_start, sp_start + 1, "bold"});
+                    }
+                }
             }
+        }
+        for (std::size_t j = 0; j < lines[i].words.size(); ++j) {
+            const auto& w = lines[i].words[j];
+            if (j > 0) {
+                const int sp_start = u16;
+                assembled.push_back(' ');
+                ++u16;
+                if (prev_italic && w.italic) {
+                    styles.push_back({sp_start, sp_start + 1, "italic"});
+                }
+                if (prev_bold && w.bold) {
+                    styles.push_back({sp_start, sp_start + 1, "bold"});
+                }
+            }
+            const int ws = u16;
+            assembled += w.text;
+            u16 += utf16_length(w.text);
+            const int we = u16;
+            if (we > ws) {
+                if (w.italic) styles.push_back({ws, we, "italic"});
+                if (w.bold) styles.push_back({ws, we, "bold"});
+                if (w.sup) styles.push_back({ws, we, "sup"});
+                else if (w.sub) styles.push_back({ws, we, "sub"});
+            }
+            prev_italic = w.italic;
+            prev_bold = w.bold;
         }
     }
+    ocr_project::normalize_inline_styles(styles, u16);
     out.text = std::move(assembled);
+    out.styles = std::move(styles);
 
     out.detected_lang = guess_text_language(out.text);
     return out;

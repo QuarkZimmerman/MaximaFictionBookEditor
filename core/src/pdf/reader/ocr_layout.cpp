@@ -340,14 +340,22 @@ nlohmann::json build_ocr_image_block_json(const EmbeddedImageCandidate& candidat
             if (!w->lang.empty()) {
                 para_lang = w->lang;
             }
+            const char* fid = (w->bold && w->italic) ? "ocr_bi"
+                              : w->bold              ? "ocr_b"
+                              : w->italic            ? "ocr_i"
+                                                     : "ocr";
             words_json.push_back({{"t", w->text},
                                   {"box", {w->box[0], w->box[1], w->box[2], w->box[3]}},
-                                  {"f", "ocr"},
+                                  {"f", fid},
                                   {"s", w->font_size},
                                   {"c", "#000000"},
                                   {"base", w->box[1] + w->box[3] * 0.85},
                                   {"lang", w->lang},
-                                  {"conf", static_cast<int>(std::lround(w->conf))}});
+                                  {"conf", static_cast<int>(std::lround(w->conf))},
+                                  {"bold", w->bold},
+                                  {"italic", w->italic},
+                                  {"sup", w->sup},
+                                  {"sub", w->sub}});
         }
         if (!text.empty()) {
             paragraphs.push_back(

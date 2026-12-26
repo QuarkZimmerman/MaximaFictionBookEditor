@@ -2,6 +2,7 @@
 #include "pdf/reader/ocr.hpp"
 
 #include "pdf/reader/ocr_lang.hpp"
+#include "pdf/reader/ocr_typography.hpp"
 #include "pdf/reader/reader.hpp"
 
 #include <mfbe/images.hpp>
@@ -251,7 +252,8 @@ bool ocr_progress_callback(tesseract::ETEXT_DESC* ths, int, int, int, int) {
 PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
                               const std::string& default_fb2_lang, bool collect_images,
                               std::atomic<bool>* cancelled = nullptr,
-                              const std::function<void(int)>* on_percent = nullptr) {
+                              const std::function<void(int)>* on_percent = nullptr,
+                              bool detect_inline_styles = false, bool detect_scripts = false) {
     PassOutput out;
     if (gray == nullptr || dpi <= 0) {
         return out;
@@ -259,7 +261,14 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         return out;
     }
-    api.SetImage(gray);
+
+    // Geometrically detect and white-mask leading solid bullets before Tesseract LSTM runs so
+    // first words on bulleted lines recognize cleanly without corrupt glyphs.
+    BulletMaskResult bullet_res = detect_and_mask_leading_bullets(gray, dpi);
+    Pix* ocr_pix = bullet_res.masked_gray ? bullet_res.masked_gray.get() : gray;
+    std::vector<bool> bullet_used(bullet_res.bullets.size(), false);
+
+    api.SetImage(ocr_pix);
     api.SetSourceResolution(dpi);
     int rc = 0;
     if (cancelled != nullptr || (on_percent != nullptr && *on_percent)) {
@@ -278,8 +287,8 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
     }
 
     const double px_to_pt = 72.0 / static_cast<double>(dpi);
-    const int img_w = pixGetWidth(gray);
-    const int img_h = pixGetHeight(gray);
+    const int img_w = pixGetWidth(ocr_pix);
+    const int img_h = pixGetHeight(ocr_pix);
     std::unique_ptr<tesseract::ResultIterator> ri(api.GetIterator());
     if (!ri) {
         api.Clear();
@@ -289,9 +298,13 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
     int block_id = 0;
     int para_id = 0;
     int line_id = 0;
+    bool at_line_start = true;
     double conf_sum = 0.0;
     int token_count = 0;
     std::set<std::array<int, 4>> seen_image_boxes;
+    std::vector<TypographyLineBox> typo_lines;
+    std::vector<TypographyWordBox> typo_words;
+    std::vector<std::size_t> typo_word_indices;
 
     do {
         if (ri->IsAtBeginningOf(tesseract::RIL_BLOCK)) {
@@ -326,6 +339,10 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
         }
         if (ri->IsAtBeginningOf(tesseract::RIL_TEXTLINE)) {
             ++line_id;
+            at_line_start = true;
+            int lx1 = 0, ly1 = 0, lx2 = 0, ly2 = 0;
+            ri->BoundingBox(tesseract::RIL_TEXTLINE, &lx1, &ly1, &lx2, &ly2);
+            typo_lines.push_back(TypographyLineBox{lx1, ly1, lx2, ly2, 0});
         }
 
         const tesseract::PolyBlockType bt = ri->BlockType();
@@ -349,31 +366,61 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
         if (!ri->BoundingBox(tesseract::RIL_WORD, &x1, &y1, &x2, &y2)) {
             continue;
         }
+
+        // If this first word on a line matches a masked leading bullet, emit a bullet token on
+        // its own paragraph so downstream layout preserves list items cleanly.
+        if (at_line_start && !bullet_res.bullets.empty()) {
+            const int cur_li = std::max(0, static_cast<int>(typo_lines.size()) - 1);
+            const int ly1 =
+                !typo_lines.empty() ? typo_lines[static_cast<std::size_t>(cur_li)].y1 : y1;
+            const int ly2 =
+                !typo_lines.empty() ? typo_lines[static_cast<std::size_t>(cur_li)].y2 : y2;
+            const int lh = std::max(8, ly2 - ly1);
+            for (std::size_t bi = 0; bi < bullet_res.bullets.size(); ++bi) {
+                if (bullet_used[bi]) {
+                    continue;
+                }
+                const auto& b = bullet_res.bullets[bi];
+                const double bcy = b.y + 0.5 * b.h;
+                if (bcy >= ly1 - 0.35 * lh && bcy <= ly2 + 0.35 * lh && b.x + b.w <= x1 + 4 &&
+                    x1 - (b.x + b.w) <= std::max(48, 3 * lh)) {
+                    bullet_used[bi] = true;
+                    ++para_id;
+                    OcrWord bw;
+                    bw.text = "\xE2\x80\xA2";
+                    bw.box = {b.x * px_to_pt, b.y * px_to_pt, std::max(1.0, b.w * px_to_pt),
+                              std::max(1.0, b.h * px_to_pt)};
+                    bw.font_size = std::clamp(lh * px_to_pt * 0.85, 7.0, 48.0);
+                    bw.conf = 95.0;
+                    bw.lang = default_fb2_lang;
+                    bw.block_id = block_id;
+                    bw.para_id = para_id;
+                    bw.line_id = line_id;
+                    if (!out.full_text.empty()) {
+                        out.full_text.push_back(' ');
+                    }
+                    out.full_text += bw.text;
+                    out.words.push_back(std::move(bw));
+                    break;
+                }
+            }
+        }
+        at_line_start = false;
+
         const double conf =
             static_cast<double>(std::clamp(ri->Confidence(tesseract::RIL_WORD), 0.0f, 100.0f));
-        bool is_bold = false;
-        bool is_italic = false;
-        bool is_underlined = false;
-        bool is_monospace = false;
-        bool is_serif = false;
-        bool is_smallcaps = false;
-        int pointsize = 0;
-        int font_id = 0;
-        ri->WordFontAttributes(&is_bold, &is_italic, &is_underlined, &is_monospace, &is_serif,
-                               &is_smallcaps, &pointsize, &font_id);
-
         const double w_pt = std::max(1.0, (x2 - x1) * px_to_pt);
         const double h_pt = std::max(1.0, (y2 - y1) * px_to_pt);
-        const double fsize = (pointsize >= 6 && pointsize <= 72)
-                                 ? static_cast<double>(pointsize)
-                                 : std::clamp(h_pt * 0.85, 7.0, 48.0);
+        const double fsize = std::clamp(h_pt * 0.85, 7.0, 48.0);
 
         OcrWord word;
-        word.text = std::move(text);
+        word.text = text;
         word.box = {x1 * px_to_pt, y1 * px_to_pt, w_pt, h_pt};
         word.font_size = fsize;
-        word.bold = is_bold;
-        word.italic = is_italic;
+        word.bold = false;
+        word.italic = false;
+        word.sup = false;
+        word.sub = false;
         word.conf = conf;
         word.lang = default_fb2_lang;
         word.block_id = block_id;
@@ -389,8 +436,35 @@ PassOutput run_tesseract_pass(tesseract::TessBaseAPI& api, Pix* gray, int dpi,
         if (is_plain_word(word.text)) {
             ++out.plain_count;
         }
+        const std::size_t word_idx = out.words.size();
         out.words.push_back(std::move(word));
+
+        if (detect_inline_styles || detect_scripts) {
+            TypographyWordBox tw;
+            tw.text = std::move(text);
+            tw.x1 = x1;
+            tw.y1 = y1;
+            tw.x2 = x2;
+            tw.y2 = y2;
+            tw.line_index = std::max(0, static_cast<int>(typo_lines.size()) - 1);
+            typo_words.push_back(std::move(tw));
+            typo_word_indices.push_back(word_idx);
+        }
     } while (ri->Next(tesseract::RIL_WORD));
+
+    if ((detect_inline_styles || detect_scripts) && !typo_words.empty()) {
+        TypographyOptions topts;
+        topts.detect_inline_styles = detect_inline_styles;
+        topts.detect_scripts = detect_scripts;
+        const auto flags = detect_word_styles_for_page(ocr_pix, typo_lines, typo_words, topts);
+        for (std::size_t i = 0; i < flags.size() && i < typo_word_indices.size(); ++i) {
+            auto& w = out.words[typo_word_indices[i]];
+            w.bold = flags[i].bold;
+            w.italic = flags[i].italic;
+            w.sup = flags[i].sup;
+            w.sub = flags[i].sub;
+        }
+    }
 
     if (token_count > 0) {
         out.mean_conf = conf_sum / static_cast<double>(token_count);
@@ -1137,7 +1211,8 @@ OcrPageResult OcrRuntime::recognize_single_pix(int page_num, Pix* raw_gray, int 
     const std::string primary_fb2 = ocr::language_info_for_code(page_primary_pack).fb2_lang;
     const auto primary_pct = mapped_percent(5, 68);
     PassOutput pass = run_tesseract_pass(*primary_api, upright.get(), dpi, primary_fb2, true,
-                                         cancelled, &primary_pct);
+                                         cancelled, &primary_pct, options_.detect_inline_styles,
+                                         options_.detect_scripts);
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         return res;
     }
@@ -1172,7 +1247,9 @@ OcrPageResult OcrRuntime::recognize_single_pix(int page_num, Pix* raw_gray, int 
                 if (auto* api = get_or_create_api(tessdata_dir_, cand, api_cache, keep_spec)) {
                     const std::string fb2 = ocr::language_info_for_code(cand).fb2_lang;
                     PassOutput alt = run_tesseract_pass(*api, upright.get(), dpi, fb2, true,
-                                                        cancelled, &alt_pct);
+                                                        cancelled, &alt_pct,
+                                                        options_.detect_inline_styles,
+                                                        options_.detect_scripts);
                     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
                         return res;
                     }
@@ -1291,7 +1368,8 @@ OcrPageResult OcrRuntime::recognize_single_pix(int page_num, Pix* raw_gray, int 
                 }
                 const std::string fb2 = ocr::language_info_for_code(cand).fb2_lang;
                 PassOutput alt =
-                    run_tesseract_pass(*api, block_pix.get(), dpi, fb2, false, cancelled, &blk_pct);
+                    run_tesseract_pass(*api, block_pix.get(), dpi, fb2, false, cancelled, &blk_pct,
+                                       options_.detect_inline_styles, options_.detect_scripts);
                 if (alt.words.empty()) {
                     continue;
                 }
@@ -1695,8 +1773,9 @@ OcrTextBlockResult OcrRuntime::recognize_embedded_region(
                        : std::function<void(int)>{};
         const std::string pack_for_lang = options_.auto_detect ? spec : active_packs_.front();
         const std::string fb2 = ocr::language_info_for_code(pack_for_lang).fb2_lang;
-        PassOutput pass =
-            run_tesseract_pass(*api, gray_region, dpi, fb2, false, cancelled, &cand_pct);
+        PassOutput pass = run_tesseract_pass(*api, gray_region, dpi, fb2, false, cancelled,
+                                             &cand_pct, options_.detect_inline_styles,
+                                             options_.detect_scripts);
         if (pass.plain_count < 3) {
             continue;
         }

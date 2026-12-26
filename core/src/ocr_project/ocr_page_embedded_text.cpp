@@ -128,7 +128,7 @@ std::string generate_page_uuid() {
 json to_json(const OcrPageEmbeddedText& embedded) {
     json words = json::array();
     for (const auto& w : embedded.words) {
-        words.push_back(json{
+        json item{
             {"x", w.x},
             {"y", w.y},
             {"w", w.w},
@@ -138,7 +138,12 @@ json to_json(const OcrPageEmbeddedText& embedded) {
             {"l", w.line},
             {"t", w.text},
             {"s", w.space_after},
-        });
+        };
+        if (w.italic) item["italic"] = true;
+        if (w.bold) item["bold"] = true;
+        if (w.sup) item["sup"] = true;
+        if (w.sub) item["sub"] = true;
+        words.push_back(std::move(item));
     }
     return json{{"version", 1}, {"words", std::move(words)}};
 }
@@ -163,6 +168,13 @@ OcrPageEmbeddedText embedded_text_from_json(const json& j) {
         w.line = item.value("l", 0);
         w.text = item.value("t", std::string{});
         w.space_after = item.value("s", true);
+        w.italic = item.value("italic", false);
+        w.bold = item.value("bold", false);
+        w.sup = item.value("sup", false);
+        w.sub = item.value("sub", false);
+        if (w.sup && w.sub) {
+            w.sub = false;
+        }
         if (!w.text.empty()) {
             out.words.push_back(std::move(w));
         }
@@ -257,10 +269,10 @@ SplitEmbeddedTextResult split_embedded_text(const OcrPageEmbeddedText& src,
     return res;
 }
 
-std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
-                                           const OcrPageTransform& transform,
-                                           const NormalizedRect& rect,
-                                           const std::vector<NormalizedRect>& ignored_masks) {
+ExtractedEmbeddedArea extract_embedded_text_and_styles_for_rect(
+    const OcrPageEmbeddedText& src, const OcrPageTransform& transform, const NormalizedRect& rect,
+    const std::vector<NormalizedRect>& ignored_masks) {
+    ExtractedEmbeddedArea result;
     struct Hit {
         int block = 0;
         int para = 0;
@@ -270,7 +282,36 @@ std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
         std::size_t orig_idx = 0;
         std::string text;
         bool space_after = true;
+        bool italic = false;
+        bool bold = false;
+        bool sup = false;
+        bool sub = false;
     };
+    auto utf16_len = [](std::string_view s) {
+        int n = 0;
+        std::size_t i = 0;
+        while (i < s.size()) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c < 0x80u) {
+                ++n;
+                ++i;
+            } else if ((c & 0xE0u) == 0xC0u) {
+                ++n;
+                i += 2;
+            } else if ((c & 0xF0u) == 0xE0u) {
+                ++n;
+                i += 3;
+            } else if ((c & 0xF8u) == 0xF0u) {
+                n += 2;
+                i += 4;
+            } else {
+                ++n;
+                ++i;
+            }
+        }
+        return n;
+    };
+
     std::vector<Hit> hits;
     for (std::size_t idx = 0; idx < src.words.size(); ++idx) {
         const auto& w = src.words[idx];
@@ -293,14 +334,13 @@ std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
         if (masked) {
             continue;
         }
-        hits.push_back(Hit{w.block, w.para, w.line, cy, cx, idx, w.text, w.space_after});
+        hits.push_back(Hit{w.block, w.para, w.line, cy, cx, idx, w.text, w.space_after, w.italic,
+                           w.bold, w.sup, w.sub});
     }
     if (hits.empty()) {
-        return {};
+        return result;
     }
 
-    // Preserve Poppler/document block/paragraph/line ordering when unrotated; when rotated, order
-    // by transformed reading order (line band then left-to-right).
     const int rot = ((transform.rotation_cw % 360) + 360) % 360;
     if (rot == 0) {
         std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
@@ -318,23 +358,29 @@ std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
         });
     }
 
-    std::string out;
+    std::string& out = result.text;
+    int u16 = 0;
     int prev_block = hits[0].block;
     int prev_para = hits[0].para;
     int prev_line = hits[0].line;
     bool need_space = false;
+    bool prev_italic = false;
+    bool prev_bold = false;
 
     for (std::size_t i = 0; i < hits.size(); ++i) {
         const auto& h = hits[i];
+        bool added_space = false;
+        int space_start = u16;
         if (i > 0) {
             if (h.block != prev_block || h.para != prev_para) {
                 if (!out.empty() && out.back() != '\n') {
                     out.push_back('\n');
+                    ++u16;
                 }
                 need_space = false;
+                prev_italic = false;
+                prev_bold = false;
             } else if (h.line != prev_line) {
-                // Rejoin soft/ASCII line-wrap hyphenation when next word starts with a lowercase
-                // letter or non-ASCII UTF-8 letter.
                 const bool has_ascii_hyphen =
                     out.size() >= 2 && out.back() == '-' &&
                     (static_cast<unsigned char>(out[out.size() - 2]) >= 0x80u ||
@@ -346,26 +392,65 @@ std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
                     !h.text.empty() && (static_cast<unsigned char>(h.text[0]) >= 0x80u ||
                                         std::islower(static_cast<unsigned char>(h.text[0])) != 0);
                 if ((has_ascii_hyphen || has_soft_hyphen) && next_lower_or_utf8) {
-                    out.erase(out.size() - (has_soft_hyphen ? 2u : 1u));
+                    const std::size_t strip = has_soft_hyphen ? 2u : 1u;
+                    out.erase(out.size() - strip);
+                    u16 = std::max(0, u16 - 1);
+                    for (auto& sp : result.styles) {
+                        if (sp.end > u16) sp.end = u16;
+                    }
                 } else if (!out.empty() && out.back() != '\n' && out.back() != ' ') {
+                    space_start = u16;
                     out.push_back(' ');
+                    ++u16;
+                    added_space = true;
                 }
                 need_space = false;
             } else if (need_space && !out.empty() && out.back() != ' ' && out.back() != '\n') {
+                space_start = u16;
                 out.push_back(' ');
+                ++u16;
+                added_space = true;
             }
         }
+        if (added_space) {
+            if (prev_italic && h.italic) {
+                result.styles.push_back({space_start, space_start + 1, "italic"});
+            }
+            if (prev_bold && h.bold) {
+                result.styles.push_back({space_start, space_start + 1, "bold"});
+            }
+        }
+        const int word_start = u16;
         out += h.text;
+        u16 += utf16_len(h.text);
+        const int word_end = u16;
+        if (word_end > word_start) {
+            if (h.italic) result.styles.push_back({word_start, word_end, "italic"});
+            if (h.bold) result.styles.push_back({word_start, word_end, "bold"});
+            if (h.sup) result.styles.push_back({word_start, word_end, "sup"});
+            else if (h.sub) result.styles.push_back({word_start, word_end, "sub"});
+        }
         need_space = h.space_after;
         prev_block = h.block;
         prev_para = h.para;
         prev_line = h.line;
+        prev_italic = h.italic;
+        prev_bold = h.bold;
     }
 
     while (!out.empty() && (out.back() == ' ' || out.back() == '\n' || out.back() == '\r')) {
         out.pop_back();
+        --u16;
     }
-    return out;
+    normalize_inline_styles(result.styles, std::max(0, u16));
+    return result;
+}
+
+std::string extract_embedded_text_for_rect(const OcrPageEmbeddedText& src,
+                                           const OcrPageTransform& transform,
+                                           const NormalizedRect& rect,
+                                           const std::vector<NormalizedRect>& ignored_masks) {
+    return extract_embedded_text_and_styles_for_rect(src, transform, rect, ignored_masks).text;
 }
 
 }  // namespace mfbe::ocr_project

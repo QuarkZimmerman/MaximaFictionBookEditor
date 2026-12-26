@@ -30,6 +30,8 @@ struct OcrOptions {
     std::vector<std::string> languages;           // enabled Tesseract pack codes
     std::vector<std::filesystem::path> ocr_dirs;  // descending priority (settings > user > bundled)
     int threads = 1;                              // 1..8
+    bool detect_inline_styles = true;
+    bool detect_scripts = true;
 };
 
 struct OcrWord {
@@ -38,6 +40,8 @@ struct OcrWord {
     double font_size = 11.0;
     bool bold = false;
     bool italic = false;
+    bool sup = false;
+    bool sub = false;
     double conf = 0.0;  // 0..100
     std::string lang;   // FB2 ISO language code (e.g. "en", "ru")
     int block_id = 0;

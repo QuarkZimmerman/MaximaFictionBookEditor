@@ -225,6 +225,18 @@ interface CropDraft {
   hPct: number;
 }
 
+const BULLET_GLYPHS = new Set(['•', '●', '◦', '▪', '■']);
+
+function extractBulletGlyphs(chars: readonly string[]): string[] {
+  const found: string[] = [];
+  for (const ch of chars) {
+    if (BULLET_GLYPHS.has(ch) && !found.includes(ch)) {
+      found.push(ch);
+    }
+  }
+  return found;
+}
+
 function errorDetail(error: unknown): string {
   if (error instanceof RpcError) {
     const data = error.data as { detail?: unknown; reason?: unknown } | undefined;
@@ -4377,6 +4389,16 @@ export function OcrFontTrainingDialog({
                             chars: bannerUnsupportedChars.join(' '),
                           })}
                   </span>
+                  {extractBulletGlyphs(bannerUnsupportedChars).length > 0 ? (
+                    <div
+                      className="mfbe-ocr-training-bullet-hint"
+                      data-testid="ocr-training-bullet-hint"
+                    >
+                      {t('ocrTraining.trainer.unsupportedBulletHint', {
+                        chars: extractBulletGlyphs(bannerUnsupportedChars).join(' '),
+                      })}
+                    </div>
+                  ) : null}
                   <div className="mfbe-ocr-training-warning-actions">
                     {canAddSuggestedLang && bannerSuggestedLang ? (
                       <button
@@ -4684,6 +4706,11 @@ export function OcrFontTrainingDialog({
                                   : activeTargetBaseLanguages.join(' + '),
                                 chars: lineBadChars.join(' '),
                               })}
+                              {extractBulletGlyphs(lineBadChars).length > 0
+                                ? ` ${t('ocrTraining.trainer.unsupportedBulletHint', {
+                                    chars: extractBulletGlyphs(lineBadChars).join(' '),
+                                  })}`
+                                : ''}
                             </span>
                             <div className="mfbe-ocr-training-warning-actions">
                               {canAddLineSuggested && lineSuggested ? (

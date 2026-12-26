@@ -4,14 +4,17 @@
 // events to stdout, and polls stdin for `{"action":"stop-best"}` and `{"action":"cancel"}`.
 #include "pdf/reader/font_trainer.hpp"
 
+#include "pdf/reader/ocr_typography.hpp"
 #include "pdf/reader/reader.hpp"
 
 #include <mfbe/atomic_file.hpp>
+#include <mfbe/ocr_project.hpp>
 #include <mfbe/utf8_paths.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <allheaders.h>
 #include <atomic>
 #include <ccstruct/imagedata.h>
 #include <ccutil/serialis.h>
@@ -649,14 +652,83 @@ int run_font_trainer(const fs::path& manifest_path, const fs::path& out_dir) {
                                      {"after", final_eval.predictions[i]}});
     }
     const bool degraded = final_eval.cer > (baseline.cer + 0.05);
-    emit(dumped(json{{"event", "done"},
-                     {"stoppedEarly", stopped_early},
-                     {"stepsRun", steps_run},
-                     {"baselineCer", baseline.cer},
-                     {"trainedCer", final_eval.cer},
-                     {"degraded", degraded},
-                     {"outputTraineddata", platform::utf8_from_path(output_path)},
-                     {"evalSamples", std::move(final_samples)}}));
+
+    // Compute per-font geometric style calibration from any confirmed samples carrying inline
+    // style spans (`styles[]`), plus unstyled normal baseline lines.
+    std::optional<ocr_project::OcrFontStyleCalibration> style_cal;
+    {
+        std::vector<PixPtr> owned_pix;
+        std::vector<std::pair<Pix*, TrainingLineStyleInput>> cal_inputs;
+        bool any_styled = false;
+        for (const char* key : {"trainSamples", "evalSamples"}) {
+            if (!manifest.contains(key) || !manifest[key].is_array()) {
+                continue;
+            }
+            for (const auto& item : manifest[key]) {
+                if (!item.is_object()) {
+                    continue;
+                }
+                const std::string img_str = item.value("imagePath", std::string{});
+                const std::string truth = trim_line(item.value("text", std::string{}));
+                if (img_str.empty() || truth.empty()) {
+                    continue;
+                }
+                std::vector<ocr_project::OcrInlineStyleSpan> line_styles;
+                if (item.contains("styles") && item["styles"].is_array()) {
+                    for (const auto& sp : item["styles"]) {
+                        if (!sp.is_object()) continue;
+                        ocr_project::OcrInlineStyleSpan s;
+                        s.start = sp.value("start", 0);
+                        s.end = sp.value("end", 0);
+                        s.style = sp.value("style", std::string{});
+                        if (s.end > s.start &&
+                            (s.style == "italic" || s.style == "bold" || s.style == "sup" ||
+                             s.style == "sub")) {
+                            line_styles.push_back(std::move(s));
+                        }
+                    }
+                }
+                if (!line_styles.empty()) {
+                    any_styled = true;
+                } else if (cal_inputs.size() >= 24) {
+                    continue;
+                }
+                std::string png_bytes;
+                try {
+                    png_bytes = atomic_file::read_file(platform::path_from_utf8(img_str));
+                } catch (...) {
+                    continue;
+                }
+                if (png_bytes.empty()) {
+                    continue;
+                }
+                PixPtr pix(pixReadMem(reinterpret_cast<const l_uint8*>(png_bytes.data()),
+                                      png_bytes.size()));
+                if (!pix) {
+                    continue;
+                }
+                Pix* raw = pix.get();
+                owned_pix.push_back(std::move(pix));
+                cal_inputs.emplace_back(raw, TrainingLineStyleInput{truth, std::move(line_styles)});
+            }
+        }
+        if (any_styled && !cal_inputs.empty()) {
+            style_cal = compute_font_style_calibration(cal_inputs);
+        }
+    }
+
+    json done_ev{{"event", "done"},
+                 {"stoppedEarly", stopped_early},
+                 {"stepsRun", steps_run},
+                 {"baselineCer", baseline.cer},
+                 {"trainedCer", final_eval.cer},
+                 {"degraded", degraded},
+                 {"outputTraineddata", platform::utf8_from_path(output_path)},
+                 {"evalSamples", std::move(final_samples)}};
+    if (style_cal.has_value()) {
+        done_ev["styleCalibration"] = ocr_project::to_json(*style_cal);
+    }
+    emit(dumped(done_ev));
     return 0;
 }
 

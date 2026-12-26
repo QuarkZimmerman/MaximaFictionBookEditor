@@ -77,21 +77,47 @@ nlohmann::json load_page_json(const std::filesystem::path& out_dir, int n) {
 void write_ocr_page_json(const std::filesystem::path& out_dir,
                          const mfbe::pdf_reader::OcrPageResult& res,
                          const nlohmann::json& pictures) {
+    auto ocr_font_id = [](bool bold, bool italic) -> const char* {
+        if (bold && italic) return "ocr_bi";
+        if (bold) return "ocr_b";
+        if (italic) return "ocr_i";
+        return "ocr";
+    };
     nlohmann::json words = nlohmann::json::array();
     for (const auto& w : res.words) {
-        words.push_back({{"t", w.text},
-                         {"box", {w.box[0], w.box[1], w.box[2], w.box[3]}},
-                         {"f", "ocr"},
-                         {"s", w.font_size},
-                         {"c", "#000000"},
-                         {"base", w.box[1] + w.box[3] * 0.85},
-                         {"lang", w.lang},
-                         {"conf", static_cast<int>(std::lround(w.conf))}});
+        nlohmann::json item{{"t", w.text},
+                            {"box", {w.box[0], w.box[1], w.box[2], w.box[3]}},
+                            {"f", ocr_font_id(w.bold, w.italic)},
+                            {"s", w.font_size},
+                            {"c", "#000000"},
+                            {"base", w.box[1] + w.box[3] * 0.85},
+                            {"lang", w.lang},
+                            {"conf", static_cast<int>(std::lround(w.conf))},
+                            {"bold", w.bold},
+                            {"italic", w.italic},
+                            {"sup", w.sup},
+                            {"sub", w.sub}};
+        words.push_back(std::move(item));
     }
     nlohmann::json fonts = nlohmann::json::array();
     if (!words.empty()) {
         fonts.push_back(
             {{"id", "ocr"}, {"name", "OCR"}, {"bold", false}, {"italic", false}, {"mono", false}});
+        fonts.push_back({{"id", "ocr_b"},
+                         {"name", "OCR-Bold"},
+                         {"bold", true},
+                         {"italic", false},
+                         {"mono", false}});
+        fonts.push_back({{"id", "ocr_i"},
+                         {"name", "OCR-Italic"},
+                         {"bold", false},
+                         {"italic", true},
+                         {"mono", false}});
+        fonts.push_back({{"id", "ocr_bi"},
+                         {"name", "OCR-BoldItalic"},
+                         {"bold", true},
+                         {"italic", true},
+                         {"mono", false}});
     }
     nlohmann::json page{
         {"n", res.page},
@@ -235,6 +261,12 @@ int main(int argc, char** argv) {
             ++i;
         } else if (flag == "--ocr-threads") {
             ocr_opts.threads = std::clamp(std::atoi(value.c_str()), 1, 8);
+            ++i;
+        } else if (flag == "--ocr-detect-inline-styles") {
+            ocr_opts.detect_inline_styles = (value != "0");
+            ++i;
+        } else if (flag == "--ocr-detect-scripts") {
+            ocr_opts.detect_scripts = (value != "0");
             ++i;
         }
     }

@@ -517,8 +517,20 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
         double h = 0.0;
         double cy = 0.0;
         double cx = 0.0;
+        double font_size = 11.0;
+        double baseline = 0.0;
         std::string text;
         bool space_after = true;
+        bool italic = false;
+        bool bold = false;
+        bool sup = false;
+        bool sub = false;
+    };
+    auto font_name_has = [](std::string_view name, std::string_view needle) {
+        std::string low(name);
+        std::transform(low.begin(), low.end(), low.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return low.find(needle) != std::string::npos;
     };
     std::vector<RawWord> raw_words;
     json words_json = json::array();
@@ -535,6 +547,19 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
         words_json.push_back({{"t", t}});
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         word->getBBox(&x0, &y0, &x1, &y1);
+        const TextFontInfo* fi = word->getFontInfo(0);
+        const std::string fname =
+            (fi != nullptr && fi->getFontName() != nullptr) ? fi->getFontName()->toStr() : "";
+        const bool w_italic =
+            (fi != nullptr && fi->isItalic()) || font_name_has(fname, "italic") ||
+            font_name_has(fname, "oblique");
+        const bool w_bold =
+            (fi != nullptr && fi->isBold()) || font_name_has(fname, "bold") ||
+            font_name_has(fname, "black") || font_name_has(fname, "heavy") ||
+            font_name_has(fname, "semibold");
+        const double fsize =
+            word->getFontSize() > 0.5 ? word->getFontSize() : std::max(6.0, y1 - y0);
+        const double base_y = word->getBaseline();
         const double nx0 = std::clamp(x0 / pw, 0.0, 1.0);
         const double ny0 = std::clamp(y0 / ph, 0.0, 1.0);
         const double nx1 = std::clamp(x1 / pw, nx0, 1.0);
@@ -546,8 +571,14 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
             std::max(0.001, ny1 - ny0),
             0.5 * (ny0 + ny1),
             0.5 * (nx0 + nx1),
+            fsize,
+            base_y,
             t,
             word->hasSpaceAfter() != 0,
+            w_italic,
+            w_bold,
+            false,
+            false,
         });
     }
 
@@ -583,6 +614,10 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
     double cur_line_y = raw_words[0].cy;
     out.words.reserve(raw_words.size());
 
+    // Assign visual line numbers first so per-line superscript/subscript detection can compare
+    // against each line's median font size and baseline.
+    std::vector<int> word_lines(raw_words.size(), 0);
+    std::vector<int> word_paras(raw_words.size(), 0);
     for (std::size_t i = 0; i < raw_words.size(); ++i) {
         const auto& rw = raw_words[i];
         if (i > 0) {
@@ -595,16 +630,59 @@ bool extract_pdf_page_embedded_text(PDFDoc& doc, int page_num,
                 cur_line_y = rw.cy;
             }
         }
+        word_lines[i] = cur_line;
+        word_paras[i] = cur_para;
+    }
+
+    // Detect Poppler superscript / subscript within each visual line.
+    std::size_t line_start = 0;
+    while (line_start < raw_words.size()) {
+        std::size_t line_end = line_start + 1;
+        while (line_end < raw_words.size() && word_lines[line_end] == word_lines[line_start]) {
+            ++line_end;
+        }
+        if (line_end - line_start >= 2) {
+            std::vector<double> sizes;
+            std::vector<double> bases;
+            for (std::size_t k = line_start; k < line_end; ++k) {
+                sizes.push_back(raw_words[k].font_size);
+                bases.push_back(raw_words[k].baseline);
+            }
+            std::sort(sizes.begin(), sizes.end());
+            std::sort(bases.begin(), bases.end());
+            const double line_size = sizes[sizes.size() / 2];
+            const double line_base = bases[bases.size() / 2];
+            for (std::size_t k = line_start; k < line_end; ++k) {
+                auto& rw = raw_words[k];
+                if (rw.font_size < line_size * 0.85) {
+                    const double shift = line_base - rw.baseline;
+                    if (shift > rw.font_size * 0.25) {
+                        rw.sup = true;
+                    } else if (shift < -rw.font_size * 0.15) {
+                        rw.sub = true;
+                    }
+                }
+            }
+        }
+        line_start = line_end;
+    }
+
+    for (std::size_t i = 0; i < raw_words.size(); ++i) {
+        const auto& rw = raw_words[i];
         ocr_project::OcrEmbeddedWord ew;
         ew.x = rw.x;
         ew.y = rw.y;
         ew.w = rw.w;
         ew.h = rw.h;
         ew.block = 0;
-        ew.para = cur_para;
-        ew.line = cur_line;
+        ew.para = word_paras[i];
+        ew.line = word_lines[i];
         ew.text = rw.text;
         ew.space_after = rw.space_after;
+        ew.italic = rw.italic;
+        ew.bold = rw.bold;
+        ew.sup = rw.sup;
+        ew.sub = rw.sub;
         out.words.push_back(std::move(ew));
     }
     return !out.words.empty();
@@ -888,15 +966,20 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
             const auto transform = parse_transform(req);
             const auto rect = parse_rect(req["rect"]);
             const auto masks = parse_masks(req);
-            const std::string text =
-                ocr_project::extract_embedded_text_for_rect(embedded, transform, rect, masks);
+            const auto extracted = ocr_project::extract_embedded_text_and_styles_for_rect(
+                embedded, transform, rect, masks);
             const std::string detected_lang =
-                text.empty() ? std::string{} : engine.guess_text_language(text);
+                extracted.text.empty() ? std::string{} : engine.guess_text_language(extracted.text);
+            json emb_styles = json::array();
+            for (const auto& sp : extracted.styles) {
+                emb_styles.push_back(ocr_project::to_json(sp));
+            }
             emit(dumped(json{{"id", id},
                              {"ok", true},
                              {"available", true},
-                             {"text", text},
-                             {"detectedLang", detected_lang}}));
+                             {"text", extracted.text},
+                             {"detectedLang", detected_lang},
+                             {"styles", std::move(emb_styles)}}));
             continue;
         }
 
@@ -1253,11 +1336,13 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                 continue;
             }
             const bool mark_hf = req.value("markHeadersFootersIgnored", true);
-            const auto detected = engine.analyze_layout(gray.get(), mark_hf);
+            const bool detect_titles = req.value("detectTitles", true);
+            const auto detected = engine.analyze_layout(gray.get(), mark_hf, detect_titles);
             json arr = json::array();
             for (const auto& a : detected) {
                 arr.push_back(
                     json{{"type", a.type},
+                         {"semanticRole", a.semantic_role},
                          {"rect",
                           {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}}});
             }
@@ -1296,6 +1381,10 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                     spec.id = item.value("id", std::string{});
                     spec.path = item.value("path", std::string{});
                     spec.base_lang = item.value("baseLang", std::string{});
+                    if (item.contains("styleCalibration") && item["styleCalibration"].is_object()) {
+                        spec.style_calibration =
+                            ocr_project::style_calibration_from_json(item["styleCalibration"]);
+                    }
                     if (!spec.id.empty() && !spec.path.empty()) {
                         rec_opts.project_fonts.push_back(std::move(spec));
                     }
@@ -1310,10 +1399,20 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                     spec.id = item.value("id", std::string{});
                     spec.path = item.value("path", std::string{});
                     spec.base_lang = item.value("baseLang", std::string{});
+                    if (item.contains("styleCalibration") && item["styleCalibration"].is_object()) {
+                        spec.style_calibration =
+                            ocr_project::style_calibration_from_json(item["styleCalibration"]);
+                    }
                     if (!spec.id.empty() && !spec.path.empty()) {
                         rec_opts.auto_default_fonts.push_back(std::move(spec));
                     }
                 }
+            }
+            rec_opts.detect_inline_styles = req.value("detectInlineStyles", true);
+            rec_opts.detect_scripts = req.value("detectScripts", true);
+            if (req.contains("styleCalibration") && req["styleCalibration"].is_object()) {
+                rec_opts.style_calibration =
+                    ocr_project::style_calibration_from_json(req["styleCalibration"]);
             }
             rec_opts.user_words_file = req.value("userWordsFile", std::string{});
             rec_opts.ignore_detected_script_mismatch =
@@ -1353,6 +1452,10 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                 }
                 uw_json.push_back(std::move(item));
             }
+            json styles_json = json::array();
+            for (const auto& sp : ocr_res.styles) {
+                styles_json.push_back(ocr_project::to_json(sp));
+            }
             emit(dumped(json{{"id", id},
                              {"ok", true},
                              {"recognized", true},
@@ -1361,7 +1464,8 @@ int run_interactive_pages_mode(const Options& options, const OcrOptions& ocr_opt
                              {"usedPack", ocr_res.used_pack},
                              {"usedBaseLang", ocr_res.used_base_lang},
                              {"meanConf", ocr_res.mean_conf},
-                             {"uncertainWords", std::move(uw_json)}}));
+                             {"uncertainWords", std::move(uw_json)},
+                             {"styles", std::move(styles_json)}}));
             trim_heap_pages();
             continue;
         }

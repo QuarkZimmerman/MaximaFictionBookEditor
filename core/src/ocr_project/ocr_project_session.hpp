@@ -105,6 +105,7 @@ public:
         std::string font_id;
         std::filesystem::path model_path;
         OcrTrainingIterationRecord record;
+        std::optional<OcrFontStyleCalibration> style_calibration;
     };
     void put_training_candidate(TrainingCandidate candidate);
     std::optional<TrainingCandidate> take_training_candidate(const std::string& candidate_id);

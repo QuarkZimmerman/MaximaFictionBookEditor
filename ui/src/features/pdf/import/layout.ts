@@ -449,14 +449,20 @@ function runsOfLine(
       top: word.box[1],
       left: word.box[0],
       right: word.box[0] + word.box[2],
-      ...(font?.bold ? { bold: true } : {}),
-      ...(font?.italic ? { italic: true } : {}),
+      ...(font?.bold || word.bold ? { bold: true } : {}),
+      ...(font?.italic || word.italic ? { italic: true } : {}),
       ...(font?.mono ? { mono: true } : {}),
       ...(word.lang ? { lang: word.lang } : {}),
     };
-    // A smaller word raised or lowered against the line's baseline: a superscript or a subscript (D11).
-    if (small && shift > word.s * 0.25) run.sup = true;
-    if (small && shift < -word.s * 0.15) run.sub = true;
+    // Honor explicit OCR script flags when present (feature 029, T034); otherwise fall back to
+    // the vector-PDF baseline shift heuristic (D11).
+    if (word.sup !== undefined || word.sub !== undefined) {
+      if (word.sup) run.sup = true;
+      else if (word.sub) run.sub = true;
+    } else {
+      if (small && shift > word.s * 0.25) run.sup = true;
+      if (small && shift < -word.s * 0.15) run.sub = true;
+    }
     runs.push(run);
     void bodySize;
   });

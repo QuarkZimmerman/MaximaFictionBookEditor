@@ -432,11 +432,13 @@ int run_interactive_mode(PDFDoc& doc, const Options& options, const OcrOptions& 
                 continue;
             }
             const bool mark_hf = req.value("markHeadersFootersIgnored", true);
-            const auto detected = engine.analyze_layout(gray.get(), mark_hf);
+            const bool detect_titles = req.value("detectTitles", true);
+            const auto detected = engine.analyze_layout(gray.get(), mark_hf, detect_titles);
             json arr = json::array();
             for (const auto& a : detected) {
                 arr.push_back(
                     json{{"type", a.type},
+                         {"semanticRole", a.semantic_role},
                          {"rect",
                           {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}}});
             }
@@ -467,8 +469,15 @@ int run_interactive_mode(PDFDoc& doc, const Options& options, const OcrOptions& 
             }
             const auto rect = parse_rect(req["rect"]);
             const auto masks = parse_masks(req);
-            const std::string lang = req.value("language", std::string("auto"));
-            const auto ocr_res = engine.recognize_area(gray.get(), used_dpi, rect, masks, lang);
+            InteractiveRecognizeOptions rec_opts;
+            rec_opts.requested_language = req.value("language", std::string("auto"));
+            rec_opts.detect_inline_styles = req.value("detectInlineStyles", true);
+            rec_opts.detect_scripts = req.value("detectScripts", true);
+            if (req.contains("styleCalibration") && req["styleCalibration"].is_object()) {
+                rec_opts.style_calibration =
+                    ocr_project::style_calibration_from_json(req["styleCalibration"]);
+            }
+            const auto ocr_res = engine.recognize_area(gray.get(), used_dpi, rect, masks, rec_opts);
             if (!ocr_res.ok) {
                 emit_error(id, ocr_res.error_code, ocr_res.error_message);
                 continue;
@@ -482,12 +491,17 @@ int run_interactive_mode(PDFDoc& doc, const Options& options, const OcrOptions& 
                 }
                 uw_json.push_back(std::move(item));
             }
+            json styles_json = json::array();
+            for (const auto& sp : ocr_res.styles) {
+                styles_json.push_back(ocr_project::to_json(sp));
+            }
             emit(dumped(json{{"id", id},
                              {"ok", true},
                              {"text", ocr_res.text},
                              {"detectedLang", ocr_res.detected_lang},
                              {"meanConf", ocr_res.mean_conf},
-                             {"uncertainWords", std::move(uw_json)}}));
+                             {"uncertainWords", std::move(uw_json)},
+                             {"styles", std::move(styles_json)}}));
             trim_heap_interactive();
             continue;
         }
@@ -503,11 +517,16 @@ int run_interactive_mode(PDFDoc& doc, const Options& options, const OcrOptions& 
             const auto masks = parse_masks(req);
             const auto emb =
                 engine.extract_embedded_text(doc, source_page, split, transform, rect, masks);
+            json emb_styles = json::array();
+            for (const auto& sp : emb.styles) {
+                emb_styles.push_back(ocr_project::to_json(sp));
+            }
             emit(dumped(json{{"id", id},
                              {"ok", true},
                              {"available", emb.available},
                              {"text", emb.text},
-                             {"detectedLang", emb.detected_lang}}));
+                             {"detectedLang", emb.detected_lang},
+                             {"styles", std::move(emb_styles)}}));
             continue;
         }
 
