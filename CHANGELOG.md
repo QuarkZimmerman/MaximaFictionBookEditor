@@ -3,7 +3,7 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.0.18 - unreleased
+## 0.0.18 - 2026-12-26
 
 ### In short
 
