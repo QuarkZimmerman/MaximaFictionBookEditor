@@ -764,12 +764,20 @@ remains non-interactive and always uses Automatic OCR.
   unrecognized areas while preserving edited text, and transition straight into normal FB2 editing
   mode with a valid FB2 2.1 document in memory.
 - **AI Assistant in Manual OCR mode**: when an AI provider is enabled, the AI Assistant panel
-  operates in a text-only OCR proofreading mode with eight tools scoped to *Description* metadata
-  and already-recognized Text/Notes areas (`list_ocr_page_areas`, `get_ocr_area_text`, and
-  `set_ocr_area_text`, never sending PDF bytes or page images). Right-click any Text/Notes area or
-  recognized text selection to ask or reference it in AI, attach areas via the `+ Area` picker, or
-  run one-click *Proofread area*, *Proofread page*, and *Fill Description* actions with atomic
-  one-step Undo. When AI is set to *Disabled*, all AI controls remain completely hidden.
+  exposes context-scoped Manual OCR tools covering *Description* metadata, recognized Text/Notes
+  plain text (`list_ocr_page_areas`, `get_ocr_area_text`, `set_ocr_area_text`), and non-geometry
+  OCR workflows (project status, paginated page lists, uncertain-word inspection, page rotation,
+  deskew, scan cleanup, Cover/Image/Ignored page roles, area type/order/language/templates without
+  wiping existing recognized text, single- and confirmed multi-page layout analysis and OCR with
+  language-pack diagnostics, regex-validated Project and Global accuracy rules, and confirmed FB2
+  assembly). Deferred **OCR Font Training** tools unlock automatically when *Train Custom Book
+  Font* opens or on demand when you ask the assistant to prepare, diagnose, validate, or propose
+  a font training run (launching the interactive training dialog with visual Before/After review
+  on approval). Reversible workflow edits undo cleanly in one step, and scan images, line-crop
+  PNGs, PDF bytes, `.traineddata` binaries, and raw OS paths are never transmitted. Right-click
+  any Text/Notes area or recognized text selection to ask or reference it in AI, attach areas via
+  the `+ Area` picker, or run one-click *Proofread area*, *Proofread page*, and *Fill Description*
+  actions. When AI is set to *Disabled*, all AI controls remain completely hidden.
 
 ## Batch Converter
 
@@ -853,6 +861,14 @@ each format converter load on demand only when used.
     Skipped, Failed) plus Failed, Skipped, and Fixed entries with filter buttons. *Save report…* writes
     a UTF-8 plain-text report atomically to disk containing run options, summary counts, Failed,
     Skipped, Fixed, and *Warnings on converted files* (non-fatal warnings from succeeded books).
+- **AI-assisted Batch Conversion**:
+  - When an AI service is enabled, switch the AI Assistant panel header from **Workspace** to
+    **Batch Conversion** to configure conversion direction, formats, naming patterns, and options,
+    open native folder pickers (exposing only leaf folder names — never full OS paths — to the AI
+    service), review an inline confirmation card before launching the strictly modal *Tools > Batch
+    Converter…* dialog, and analyze the resulting conversion report. Your Workspace and Batch
+    Conversion conversations stay separate in memory and clear together when the assistant is
+    turned off.
 
 ## The Styles view
 
@@ -991,4 +1007,19 @@ and the assistant, its tools and *Test connection* work as with any other servic
 for Anthropic's automatic prompt caching, so the next request of a conversation reads the repeated
 instructions and earlier turns from Anthropic's cache at a fraction of the price; the other services
 cache repeated prompts on their own.
+
+## Built-in Help and context-scoped AI assistance
+
+*Help > Help Contents…* (`F1`) opens the editor's offline localized Help viewer in English, Russian,
+or Ukrainian. Browse categories, filter topics by keyword, and follow related links to read both
+*What it is* and *How to use it* — with zero network access and even when *Settings > AI assistant*
+is set to *Disabled*.
+
+When the AI assistant is enabled, the same compact topic chunks back its built-in `search_help` and
+`read_help_topic` tools in every mode, while keeping active tool catalogues strictly scoped to your
+current context (**FB2 Editing**, **FBD ZIP Package**, **Manual OCR**, or **Batch Conversion**).
+Specialized groups such as **Scripts** (in FB2), **Tables** (when a book has no tables), and **OCR
+Font Training** (in Manual OCR) stay deferred until needed so prompt size stays lean, and heavy,
+global, destructive, or disk-affecting actions always pause for your explicit confirmation in an
+inline chat proposal card before executing.
 

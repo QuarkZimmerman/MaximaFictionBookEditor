@@ -119,7 +119,9 @@ describe('the production build', () => {
     );
     expect(chunkSource).not.toContain('react.transitional.element');
     expect(chunkSource).not.toContain('setTreeWidth');
-    expect(chunkSource.length).toBeLessThan(800_000);
+    // Feature 028 adds Help/OCR/Font Training/Batch tool modules and ActionProposalCard (~815 kB);
+    // the 950 kB ceiling still cleanly catches accidental duplication of the ~1.5 MB main bundle.
+    expect(chunkSource.length).toBeLessThan(950_000);
     // The resource texts travel with the chunk, not the main bundle (vite.config.ts).
     expect(chunkSource).toContain('declare namespace mfbe');
     expect(indexSource).not.toContain('declare namespace mfbe');

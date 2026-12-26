@@ -911,12 +911,15 @@ test.describe('US11 (006) - the AI assistant edits tables reliably', () => {
     const before = await documentXml(page);
     await caretIn(page, cellId(t2, 'r1c1'));
     await queue(standin, [
+      toolCall('c-enable-scripts', 'enable_tool_group', { group: 'scripts' }),
       toolCall('s1', 'run_script', { id: 'tables.toggleRegular' }),
       { text: 'Ran.' },
     ]);
     const done = await sendAndWait(page, 'run the table script', 120_000);
     expect(done.state).toBe('committed');
-    const [message] = await lastToolMessages(standin);
+    const [message] = (await lastToolMessages(standin)).filter(
+      (m) => m.tool_call_id !== 'c-enable-scripts',
+    );
     const result = parse<{
       status: string;
       changed: boolean;
@@ -1226,9 +1229,10 @@ test.describe('US11 (006) - the AI assistant edits tables reliably', () => {
         'get_context',
         'get_selection',
         'get_schema',
-        'read_resource',
         'validate',
         'replace_selection',
+        'search_help',
+        'read_help_topic',
       ].sort(),
     );
     expect(body.messages[0]!.content).toContain('Tables: a table cell');

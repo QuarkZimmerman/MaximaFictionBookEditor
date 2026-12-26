@@ -82,7 +82,6 @@ never linked.
 | Component | Version | Licence | Full text |
 |---|---|---|---|
 | @antfu/install-pkg | 2.1.0 | MIT | `ui/node_modules/@antfu/install-pkg/LICENSE` |
-| @babel/runtime | 7.29.10 | MIT | `ui/node_modules/@babel/runtime/LICENSE` |
 | @braintree/sanitize-url | 7.1.2 | MIT | `ui/node_modules/@braintree/sanitize-url/LICENSE` |
 | @chevrotain/cst-dts-gen | 13.2.0 | Apache-2.0 | `ui/node_modules/@chevrotain/cst-dts-gen/LICENSE.txt` |
 | @chevrotain/gast | 13.2.0 | Apache-2.0 | `ui/node_modules/@chevrotain/gast/LICENSE.txt` |
@@ -109,9 +108,10 @@ never linked.
 | @mathjax/mathjax-newcm-font | 4.1.3 | Apache-2.0 | `ui/node_modules/@mathjax/src/LICENSE` |
 | @mathjax/src | 4.1.3 | Apache-2.0 | `ui/node_modules/@mathjax/src/LICENSE` |
 | @mermaid-js/parser | 2.0.1 | MIT | `ui/node_modules/@mermaid-js/parser/LICENSE` |
-| @modelcontextprotocol/client | 2.3.1 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/client/LICENSE` |
-| @modelcontextprotocol/core | 2.3.1 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/core/LICENSE` |
-| @modelcontextprotocol/server | 2.3.1 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/server/LICENSE` |
+| @modelcontextprotocol/client | 2.6.0 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/client/LICENSE` |
+| @modelcontextprotocol/core | 2.6.0 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/core/LICENSE` |
+| @modelcontextprotocol/server | 2.6.0 | Apache-2.0 | `ui/node_modules/@modelcontextprotocol/server/LICENSE` |
+| @opentelemetry/api | 1.9.1 | Apache-2.0 | `ui/node_modules/@opentelemetry/api/LICENSE` |
 | @types/d3 | 7.4.3 | MIT | `ui/node_modules/@types/d3/LICENSE` |
 | @types/d3-array | 3.2.2 | MIT | `ui/node_modules/@types/d3-array/LICENSE` |
 | @types/d3-axis | 3.0.6 | MIT | `ui/node_modules/@types/d3-axis/LICENSE` |
@@ -205,7 +205,7 @@ never linked.
 | eventsource-parser | 3.1.1 | MIT | `ui/node_modules/eventsource-parser/LICENSE` |
 | hachure-fill | 0.5.2 | MIT | `ui/node_modules/hachure-fill/LICENSE` |
 | html-parse-stringify | 4.0.1 | MIT | `ui/node_modules/html-parse-stringify/LICENSE` |
-| i18next | 26.4.4 | MIT | `ui/node_modules/i18next/LICENSE` |
+| i18next | 27.2.17 | MIT | `ui/node_modules/i18next/LICENSE` |
 | iconv-lite | 0.6.3 | MIT | `ui/node_modules/iconv-lite/LICENSE` |
 | import-meta-resolve | 4.2.0 | MIT | `ui/node_modules/import-meta-resolve/license` |
 | internmap | 1.0.1 | ISC | `ui/node_modules/d3-sankey/node_modules/internmap/LICENSE` |
@@ -246,9 +246,9 @@ never linked.
 | prosemirror-transform | 1.12.2 | MIT | `ui/node_modules/prosemirror-transform/LICENSE` |
 | prosemirror-view | 1.42.6 | MIT | `ui/node_modules/prosemirror-view/LICENSE` |
 | punycode.js | 2.3.1 | MIT | `ui/node_modules/punycode.js/LICENSE-MIT.txt` |
-| react | 19.3.0 | MIT | `ui/node_modules/react/LICENSE` |
-| react-dom | 19.3.0 | MIT | `ui/node_modules/react-dom/LICENSE` |
-| react-i18next | 17.0.16 | MIT | `ui/node_modules/react-i18next/LICENSE` |
+| react | 19.3.1 | MIT | `ui/node_modules/react/LICENSE` |
+| react-dom | 19.3.1 | MIT | `ui/node_modules/react-dom/LICENSE` |
+| react-i18next | 18.0.5 | MIT | `ui/node_modules/react-i18next/LICENSE` |
 | robust-predicates | 3.0.3 | Unlicense | `ui/node_modules/robust-predicates/LICENSE` |
 | rope-sequence | 1.3.4 | MIT | `ui/node_modules/rope-sequence/LICENSE` |
 | roughjs | 4.6.6 | MIT | `ui/node_modules/roughjs/LICENSE` |
@@ -257,14 +257,13 @@ never linked.
 | scheduler | 0.28.0 | MIT | `ui/node_modules/scheduler/LICENSE` |
 | shebang-command | 2.0.0 | MIT | `ui/node_modules/shebang-command/license` |
 | shebang-regex | 3.0.0 | MIT | `ui/node_modules/shebang-regex/license` |
-| source-map-js | 1.2.2 | BSD-3-Clause | `ui/node_modules/source-map-js/LICENSE` |
+| source-map-js | 1.3.0 | BSD-3-Clause | `ui/node_modules/source-map-js/LICENSE` |
 | speech-rule-engine | 5.0.0-rc.4 | Apache-2.0 | `ui/node_modules/speech-rule-engine/LICENSE` |
 | style-mod | 4.1.4 | MIT | `ui/node_modules/style-mod/LICENSE` |
 | stylis | 4.4.0 | MIT | `ui/node_modules/stylis/LICENSE` |
 | tinyexec | 1.3.1 | MIT | `ui/node_modules/tinyexec/LICENSE` |
 | ts-dedent | 2.3.0 | MIT | `ui/node_modules/ts-dedent/LICENSE` |
 | uc.micro | 3.0.0 | MIT | `ui/node_modules/uc.micro/LICENSE.txt` |
-| use-sync-external-store | 1.7.0 | MIT | `ui/node_modules/use-sync-external-store/LICENSE` |
 | uuid | 14.0.3 | MIT | `ui/node_modules/uuid/LICENSE.md` |
 | w3c-keyname | 2.2.8 | MIT | `ui/node_modules/w3c-keyname/LICENSE` |
 | which | 2.0.2 | ISC | `ui/node_modules/which/LICENSE` |
@@ -324,9 +323,9 @@ ship with the Linux packages only (resources/certs/, refreshed by tools/refresh-
 
 | Licence | Components |
 |---|---|
-| MIT | 138 |
+| MIT | 136 |
 | ISC | 36 |
-| Apache-2.0 | 18 |
+| Apache-2.0 | 19 |
 | BSD-3-Clause | 13 |
 | BSL-1.0 | 7 |
 | BSD-2-Clause | 5 |

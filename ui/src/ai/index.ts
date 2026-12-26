@@ -85,7 +85,13 @@ import { cmdKeys } from '@/features/editing/common';
 import { registerBeforeApply } from '@/features/settings/index';
 import { getScriptsFeature } from '@/scripting/catalog';
 import { testHooksRequested } from '@/scripting/testHooks';
-import { actions, emptyConversation, isRunLocked, type AppStore } from '@/model/store';
+import {
+  actions,
+  emptyConversation,
+  isRunLocked,
+  type AppStore,
+  type DeferredToolGroup,
+} from '@/model/store';
 import type { RpcClient } from '@/rpc/client';
 import type { Settings } from '@/rpc/types';
 import { registerContextMenuExtension } from '@/views/body/contextMenuExtensions';
@@ -168,7 +174,12 @@ export class AiFeature {
     if (options.testHooks || testHooksRequested()) this.installHooks();
     this.unsubscribe = store.subscribe((state, previous) => {
       if (state.settings !== previous.settings) void this.onSettings(state.settings);
-      if (state.editorMode !== previous.editorMode && state.ai.on) {
+      if (
+        (state.editorMode !== previous.editorMode ||
+          state.ai.panelContext !== previous.ai.panelContext) &&
+        state.ai.on &&
+        !this.module?.isDocumentTransitionInProgress?.()
+      ) {
         this.module?.syncCatalogueMode?.(this.store);
       }
       if (state.docId !== previous.docId && state.ai.on) {
@@ -177,7 +188,7 @@ export class AiFeature {
           previous.editorMode === 'package' &&
           state.packageState?.packageId !== undefined &&
           state.packageState?.packageId === previous.packageState?.packageId;
-        if (!samePackageSwitch) {
+        if (!samePackageSwitch && !this.module?.isDocumentTransitionInProgress?.()) {
           // After the notification round: the clearing is a store update of its own.
           void Promise.resolve().then(() => this.onDocumentReplaced());
         }
@@ -261,10 +272,25 @@ export class AiFeature {
     );
   }
 
-  /** The panel's Send predicate without the target part (data-model §3.1 `canSend`; the target is US1/US3's). */
+  /** The panel's Send predicate without the target part (data-model §3.1 `canSend`; Batch context needs no open document). */
   canSend(ctx: Pick<CommandContext, 'store'>): boolean {
     const state = ctx.store.getState();
-    return this.enabled() && state.ai.on && state.document !== null && !isRunLocked(state);
+    const needsDocument = state.ai.panelContext !== 'batch';
+    return (
+      this.enabled() &&
+      state.ai.on &&
+      (!needsDocument || state.document !== null) &&
+      !isRunLocked(state)
+    );
+  }
+
+  /**
+   * Activates a deferred specialized MCP tool group (e.g. `font_training` when Font Training opens)
+   * when the assistant is already live; strictly a no-op while off or disabled (never loads chunk).
+   */
+  async activateToolGroup(group: DeferredToolGroup): Promise<boolean> {
+    if (!this.store.getState().ai.on || !this.module?.activateToolGroup) return false;
+    return this.module.activateToolGroup(this.store, group);
   }
 
   /** Notifies on every status change (the settings page re-renders its "core too old" line). */
@@ -384,6 +410,10 @@ export class AiFeature {
       request: null,
       catalogue: null,
       conversation: emptyConversation(),
+      batchConversation: emptyConversation(),
+      panelContext: 'workspace',
+      activeToolGroups: [],
+      pendingProposal: null,
       panelFocus: false,
     });
   }
@@ -414,16 +444,30 @@ export class AiFeature {
    * conversation is cleared (FR-045) - the panel stays open and empty.
    */
   private async onDocumentReplaced(): Promise<void> {
-    if (this.requestRunning()) await this.cancelAndWait();
+    if (this.module?.isDocumentTransitionInProgress?.()) return;
+    if (this.requestRunning() && this.store.getState().ai.panelContext !== 'batch') {
+      await this.cancelAndWait();
+    }
     const state = this.store.getState();
     if (!state.ai.on) return;
-    const { conversation } = state.ai;
+    const { conversation, activeToolGroups } = state.ai;
     const empty =
       conversation.docId === null &&
       conversation.messages.length === 0 &&
       conversation.activity.length === 0 &&
       conversation.droppedTurns === 0;
-    if (!empty) actions.updateAi(this.store, { conversation: emptyConversation() });
+    if (!empty || activeToolGroups.length > 0) {
+      actions.updateAi(this.store, {
+        ...(!empty ? { conversation: emptyConversation() } : {}),
+        ...(activeToolGroups.length > 0 ? { activeToolGroups: [] } : {}),
+      });
+    }
+    // Rebuild the workspace catalogue for the new document/project so prior deferred groups
+    // (tables, scripts, font_training) never leak across documents (data-model §2.2), without
+    // disturbing an active Batch Conversion catalogue.
+    if (state.ai.panelContext !== 'batch') {
+      this.module?.syncCatalogueMode?.(this.store, { forceRebuild: true });
+    }
   }
 
   /**

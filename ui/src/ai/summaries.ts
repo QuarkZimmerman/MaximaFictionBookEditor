@@ -221,20 +221,21 @@ export interface CallSummaryOptions {
 export function callSummary(
   t: TFunction,
   call: SummarisedCall,
-  document: Document,
+  document: Document | null,
   options?: CallSummaryOptions,
 ): string {
   const { name, args } = call;
   const node = asString(args.node);
+  const ref = (value: string) => (document ? referenceLabel(t, document, value) : value);
   switch (name) {
     case 'get_context':
       return t('ai.activity.summary.getContext');
     case 'get_outline':
       return node
-        ? t('ai.activity.summary.getOutlineOf', { target: referenceLabel(t, document, node) })
+        ? t('ai.activity.summary.getOutlineOf', { target: ref(node) })
         : t('ai.activity.summary.getOutline');
     case 'read_part':
-      return t('ai.activity.summary.readPart', { target: referenceLabel(t, document, node) });
+      return t('ai.activity.summary.readPart', { target: ref(node) });
     case 'get_selection':
       return t('ai.activity.summary.getSelection');
     case 'get_description':
@@ -254,19 +255,19 @@ export function callSummary(
     case 'replace_selection':
       return t('ai.activity.summary.replaceSelection');
     case 'replace_node':
-      return t('ai.activity.summary.replaceNode', { target: referenceLabel(t, document, node) });
+      return t('ai.activity.summary.replaceNode', { target: ref(node) });
     case 'insert_node': {
       const where = asString(args.where);
       const known = where === 'before' || where === 'after' || where === 'append';
       return t('ai.activity.summary.insertNode', {
         where: t(`ai.activity.summary.where.${known ? where : 'after'}`),
-        target: referenceLabel(t, document, node),
+        target: ref(node),
       });
     }
     case 'remove_node':
-      return t('ai.activity.summary.removeNode', { target: referenceLabel(t, document, node) });
+      return t('ai.activity.summary.removeNode', { target: ref(node) });
     case 'set_text':
-      return t('ai.activity.summary.setText', { target: referenceLabel(t, document, node) });
+      return t('ai.activity.summary.setText', { target: ref(node) });
     case 'replace_all':
       return t('ai.activity.summary.replaceAll', { text: asString(args.text) });
     case 'set_description':
@@ -285,6 +286,64 @@ export function callSummary(
       return t('ocrEditor.ai.writeAreaSummary', {
         page: asNumber(args.pageNumber) ?? options?.ocrPageNumber ?? '—',
         chars: asString(args.text).length,
+      });
+    // Feature 028: Help, deferred group meta-tool, Manual OCR workflow, Font Training, and Batch tools.
+    case 'search_help':
+      return t('ai.activity.summary.searchHelp', { count: 0 });
+    case 'read_help_topic': {
+      const ids = Array.isArray(args.ids)
+        ? args.ids.filter((id): id is string => typeof id === 'string').join(', ')
+        : '';
+      return t('ai.activity.summary.readHelpTopic', { ids: ids || '—' });
+    }
+    case 'enable_tool_group':
+      return t('ai.activity.summary.enableToolGroup', { group: asString(args.group) || '—' });
+    case 'get_ocr_project_status':
+      return t('ai.activity.summary.ocrProjectStatus');
+    case 'list_ocr_pages':
+      return t('ai.activity.summary.listOcrPages', { count: 0 });
+    case 'find_ocr_uncertain_words':
+      return t('ai.activity.summary.findOcrUncertain', { count: 0 });
+    case 'prepare_ocr_pages':
+      return t('ai.activity.summary.prepareOcrPages', {
+        action: asString(args.action) || '—',
+        count: Array.isArray(args.pageNumbers) ? args.pageNumbers.length : 0,
+      });
+    case 'manage_ocr_areas':
+      return t('ai.activity.summary.manageOcrAreas', { action: asString(args.action) || '—' });
+    case 'run_ocr_action':
+      return t('ai.activity.summary.runOcrAction', { action: asString(args.action) || '—' });
+    case 'get_ocr_accuracy_rules':
+      return t('ai.activity.summary.getOcrAccuracy', {
+        scope: asString(args.scope) || 'effective',
+      });
+    case 'update_ocr_accuracy_rules':
+      return t('ai.activity.summary.updateOcrAccuracy', { action: asString(args.action) || '—' });
+    case 'propose_ocr_generate_fb2':
+      return t('ai.activity.summary.proposeOcrGenerateFb2');
+    case 'get_ocr_font_training_state':
+      return t('ai.activity.summary.getFontTrainingState');
+    case 'list_ocr_training_lines':
+      return t('ai.activity.summary.listTrainingLines', { count: 0 });
+    case 'edit_ocr_training_dataset':
+      return t('ai.activity.summary.editTrainingDataset', {
+        action: asString(args.action) || '—',
+      });
+    case 'propose_ocr_font_training_run':
+      return t('ai.activity.summary.proposeFontTraining');
+    case 'manage_ocr_trained_font':
+      return t('ai.activity.summary.manageTrainedFont', { action: asString(args.action) || '—' });
+    case 'get_batch_config':
+      return t('ai.activity.summary.getBatchConfig');
+    case 'update_batch_config':
+      return t('ai.activity.summary.updateBatchConfig');
+    case 'request_batch_folder_selection':
+      return t('ai.activity.summary.requestBatchFolder', { target: asString(args.target) || '—' });
+    case 'propose_batch_run':
+      return t('ai.activity.summary.proposeBatchRun');
+    case 'get_batch_report':
+      return t('ai.activity.summary.getBatchReport', {
+        filter: asString(args.filter) || 'summary',
       });
     // US6: the script tools name the script id or the resource URI - never a file's content.
     case 'list_scripts': {
@@ -515,6 +574,26 @@ function ownResultSummary(
       const chars = asNumber(result.charCount);
       if (page === undefined || chars === undefined) return null;
       return t('ocrEditor.ai.writeAreaSummary', { page, chars });
+    }
+    case 'search_help': {
+      const matches = Array.isArray(result.matches) ? result.matches.length : undefined;
+      return matches === undefined ? null : t('ai.activity.summary.searchHelp', { count: matches });
+    }
+    case 'list_ocr_pages': {
+      const pages = Array.isArray(result.pages) ? result.pages.length : undefined;
+      return pages === undefined ? null : t('ai.activity.summary.listOcrPages', { count: pages });
+    }
+    case 'find_ocr_uncertain_words': {
+      const items = Array.isArray(result.items) ? result.items.length : undefined;
+      return items === undefined
+        ? null
+        : t('ai.activity.summary.findOcrUncertain', { count: items });
+    }
+    case 'list_ocr_training_lines': {
+      const lines = Array.isArray(result.lines) ? result.lines.length : undefined;
+      return lines === undefined
+        ? null
+        : t('ai.activity.summary.listTrainingLines', { count: lines });
     }
     default:
       return null;

@@ -7,6 +7,8 @@
  * chunk on demand via `import('./workspace/ocrWorkspaceCommands')`.
  */
 
+import type { AiBridgeRuntime } from '@/ai/assistant';
+import type { OcrFontTrainingCatalogueDeps, OcrWorkflowCatalogueDeps } from '@/ai/catalogue';
 import {
   setOcrConfirmDiscardHandler,
   switchView,
@@ -96,6 +98,15 @@ export interface OcrFileBridgeApi {
 }
 
 const loadWorkspace = () => import('./workspace/ocrWorkspaceCommands');
+
+/** Lazily loads the Manual OCR workflow & font-training AI bridge from the `ocr-editor` chunk. */
+export async function loadOcrAiBridges(runtime: AiBridgeRuntime): Promise<{
+  ocrWorkflow: OcrWorkflowCatalogueDeps;
+  ocrFontTraining: OcrFontTrainingCatalogueDeps;
+}> {
+  const mod = await import('./workspace/ocrAiBridge');
+  return mod.createOcrAiBridges(runtime);
+}
 
 const ocrFilesByStore = new WeakMap<AppStore, FileFeature>();
 

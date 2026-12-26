@@ -19,7 +19,7 @@ const translators: Record<string, Translate> = {};
 beforeAll(async () => {
   for (const language of ['en', 'ru', 'uk'] as const) {
     const i18n = await initI18n({ instance: createInstance(), react: false, language });
-    translators[language] = (key, vars) => i18n.t(key, vars);
+    translators[language] = (key, vars) => (vars ? i18n.t(key, vars) : i18n.t(key));
   }
 });
 

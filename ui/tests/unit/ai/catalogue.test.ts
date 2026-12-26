@@ -18,6 +18,7 @@ import {
   CATALOGUE_VERSION,
   CHANGE_TOOL_NAMES,
   EXAMPLE_SCRIPT_ID,
+  HELP_TOOL_NAMES,
   MAX_DESCRIPTION_LENGTH,
   MFBE_RESOURCE_URIS,
   RESOURCE_URIS,
@@ -54,7 +55,7 @@ import {
 let h: Harness;
 
 beforeEach(async () => {
-  h = await harness();
+  h = await harness({ activeGroups: ['tables', 'scripts'] });
 });
 
 afterEach(async () => {
@@ -72,9 +73,9 @@ function textOf(copy: Harness['copy'], nodeId: string): string {
 }
 
 describe('tools/list', () => {
-  it('lists the 26 tools in the §3 order, every one once, with the name rule, short descriptions and object schemas', () => {
+  it('lists the 26 FB2 tools in the §3 order plus the 2 Help tools when both deferred groups are active', () => {
     const tools = h.catalogue.listed();
-    expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES]);
+    expect(tools.map((t) => t.name)).toEqual([...TOOL_NAMES, ...HELP_TOOL_NAMES]);
     // §3 order: the read tools (US2's six, then US4's validate and get_schema, then US6's
     // three, then feature 006's read_table, then feature 007's list_script_backups), the
     // selection tools, the structural change tools with feature 006's edit_table after
@@ -181,7 +182,7 @@ describe('tools/list', () => {
   it('builds the service tools array once, with $schema stripped and nothing else changed', () => {
     const tools = h.catalogue.tools();
     expect(h.catalogue.tools()).toBe(tools);
-    expect(tools).toHaveLength(TOOL_NAMES.length);
+    expect(tools).toHaveLength(TOOL_NAMES.length + HELP_TOOL_NAMES.length);
     const listed = h.catalogue.listed();
     tools.forEach((tool, i) => {
       expect(tool.type).toBe('function');
@@ -1991,12 +1992,12 @@ describe('US6: list_scripts, read_script, read_resource (ai-catalogue §3.1)', (
   beforeEach(async () => {
     await h.catalogue.close();
     fake = fakeScripts();
-    h = await harness({ scripts: fake });
+    h = await harness({ scripts: fake, activeGroups: ['scripts'] });
   });
 
   it('answers unavailable for every script tool without the scripts surface', async () => {
     await h.catalogue.close();
-    h = await harness();
+    h = await harness({ activeGroups: ['scripts'] });
     for (const name of [...US6_READ_TOOL_NAMES, ...US6_SCRIPT_TOOL_NAMES]) {
       if (name === 'read_resource') continue;
       const out = await call(name, {
@@ -2158,7 +2159,7 @@ describe('US6: run_script, propose_script, reload_scripts (ai-catalogue §3.4, �
   beforeEach(async () => {
     await h.catalogue.close();
     fake = fakeScripts();
-    h = await harness({ scripts: fake });
+    h = await harness({ scripts: fake, activeGroups: ['scripts'] });
   });
 
   it('run_script: the nested run through the hook with the key run_script:<id>; done takes the document over', async () => {
@@ -2485,7 +2486,11 @@ describe('feature 006: the table tools and the cells selection (T173)', () => {
   it('run_script of a needsSelection script is not refused selectionRequired on a cells selection', async () => {
     await h.catalogue.close();
     const fake = fakeScripts();
-    h = await harness({ document: tablesBook(), scripts: fake });
+    h = await harness({
+      document: tablesBook(),
+      scripts: fake,
+      activeGroups: ['tables', 'scripts'],
+    });
     h.setSelection({
       kind: 'cells',
       anchor: { nodeId: 'tAr1c1', offset: 0 },

@@ -12,10 +12,12 @@ import {
   selectionHolder,
   type Catalogue,
   type CatalogueDeps,
+  type CatalogueMode,
   type ModelSelection,
   type ParsedFragment,
   type ToolErrorEnvelope,
 } from '@/ai/catalogue';
+import type { DeferredToolGroup } from '@/model/store';
 import { runRegexSearch, type RegexRunner } from '@/ai/regexRunner';
 import type { ModelNodeJson } from '@/editor/fromModel';
 import type {
@@ -342,9 +344,14 @@ export interface Harness {
 export const inPlaceRegex: RegexRunner = (request) => Promise.resolve(runRegexSearch(request));
 
 export async function harness(
-  overrides: Partial<CatalogueDeps> & { document?: Document; mode?: 'fb2' | 'package' } = {},
+  overrides: Partial<CatalogueDeps> & {
+    document?: Document;
+    doc?: Document;
+    mode?: CatalogueMode;
+    activeGroups?: Iterable<DeferredToolGroup>;
+  } = {},
 ): Promise<Harness> {
-  const document = overrides.document ?? book();
+  const document = overrides.document ?? overrides.doc ?? book();
   const copy = new WorkingCopy(document);
   const selection = selectionHolder({
     kind: 'none',
@@ -408,7 +415,10 @@ export async function harness(
     },
     ...overrides,
   };
-  const catalogue = await createCatalogue(deps, overrides.mode ? { mode: overrides.mode } : {});
+  const catalogue = await createCatalogue(deps, {
+    ...(overrides.mode ? { mode: overrides.mode } : {}),
+    ...(overrides.activeGroups ? { activeGroups: overrides.activeGroups } : {}),
+  });
   return {
     catalogue,
     copy,

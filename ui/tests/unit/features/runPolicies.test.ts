@@ -21,6 +21,7 @@ const ALLOWED = [
   'edit.gotoFootnote',
   'help.about',
   'help.checkVersion',
+  'help.open',
   'file.exit',
 ];
 

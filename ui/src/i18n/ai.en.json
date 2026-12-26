@@ -265,7 +265,29 @@
           "repair": "repaired the table"
         },
         "tablesLeftIrregular_one": "{{summary}} — {{count}} table still needs repair",
-        "tablesLeftIrregular_other": "{{summary}} — {{count}} tables still need repair"
+        "tablesLeftIrregular_other": "{{summary}} — {{count}} tables still need repair",
+        "searchHelp": "Searched built-in help ({{count}} matches)",
+        "readHelpTopic": "Read help topic(s): {{ids}}",
+        "enableToolGroup": "Activated {{group}} tools",
+        "ocrProjectStatus": "Inspected OCR project status",
+        "listOcrPages": "Listed OCR pages ({{count}} shown)",
+        "findOcrUncertain": "Searched uncertain OCR words ({{count}} shown)",
+        "prepareOcrPages": "Prepared OCR pages ({{action}}, {{count}} page(s))",
+        "manageOcrAreas": "Updated OCR areas ({{action}})",
+        "runOcrAction": "Ran OCR action ({{action}})",
+        "getOcrAccuracy": "Read OCR accuracy rules ({{scope}})",
+        "updateOcrAccuracy": "Updated OCR accuracy rules ({{action}})",
+        "proposeOcrGenerateFb2": "Proposed assembling FB2 from OCR project",
+        "getFontTrainingState": "Inspected OCR font training state",
+        "listTrainingLines": "Listed training lines ({{count}} shown)",
+        "editTrainingDataset": "Updated training dataset ({{action}})",
+        "proposeFontTraining": "Proposed OCR font training run",
+        "manageTrainedFont": "Managed trained font ({{action}})",
+        "getBatchConfig": "Read Batch Converter configuration",
+        "updateBatchConfig": "Updated Batch Converter configuration",
+        "requestBatchFolder": "Requested Batch Converter folder selection ({{target}})",
+        "proposeBatchRun": "Proposed Batch Conversion run",
+        "getBatchReport": "Read Batch Conversion report ({{filter}})"
       },
       "element": {
         "$comment": "Element names as the summaries say them; an element not listed keeps its FB2 name.",
@@ -542,6 +564,59 @@
         "effort": "Thinking effort:",
         "effortDefault": "Model's default"
       }
+    }
+  },
+  "aiContext": {
+    "switcherLabel": "Assistant context",
+    "workspace": "Workspace",
+    "batch": "Batch Conversion",
+    "batchEmpty": "Batch Conversion assistant ready. Ask to configure formats, naming patterns, OCR options, run a batch job, or diagnose the latest conversion report.",
+    "batchPlaceholder": "Describe the batch conversion settings or ask about the latest report…",
+    "proposal": {
+      "approve": "Approve and Run",
+      "approveApply": "Approve and Apply",
+      "approveDelete": "Approve and Delete",
+      "decline": "Decline",
+      "titles": {
+        "ocr_recognize_scope": "Confirm Multi-Page OCR Recognition",
+        "ocr_update_global_accuracy": "Confirm Global OCR Accuracy Change",
+        "ocr_delete_referenced_font": "Confirm Deleting Referenced Trained Font",
+        "ocr_generate_fb2": "Confirm Generating FB2 Book",
+        "ocr_start_font_training": "Confirm CPU Font Training Run",
+        "batch_start_run": "Confirm Batch Conversion Run"
+      },
+      "labels": {
+        "scope": "Scope",
+        "pages": "Pages",
+        "action": "Action",
+        "font": "Font",
+        "baseLanguage": "Base language",
+        "preset": "Preset",
+        "mode": "Mode",
+        "direction": "Direction",
+        "formats": "Formats",
+        "sourceFolder": "Source folder",
+        "destinationFolder": "Destination",
+        "options": "Options",
+        "referencedAreas": "Referenced areas"
+      },
+      "warnings": {
+        "cpuTraining": "Training runs strictly on CPU without GPU acceleration and may take several minutes while project edits stay locked.",
+        "batchOverwrite": "Overwrite existing files is enabled: matching destination files will be replaced.",
+        "batchNonInteractive": "Batch Conversion runs unattended without mid-run prompts once started.",
+        "globalRules": "Global OCR word lists and substitution rules affect all Manual OCR projects.",
+        "referencedFont": "Areas currently using this font will fall back to its base language (existing recognized text is preserved)."
+      },
+      "folderNotSelected": "Not selected yet",
+      "inPlace": "In place (next to source files)"
+    }
+  },
+  "tip": {
+    "ai": {
+      "contextWorkspace": "Use the assistant with the active FB2, Package, or Manual OCR workspace.",
+      "contextBatch": "Switch to Batch Conversion tools and a separate Batch conversation without affecting your workspace chat.",
+      "proposalApprove": "Approve this proposed operation and run it now.",
+      "proposalDecline": "Decline this proposed operation without making changes."
     }
   }
 }

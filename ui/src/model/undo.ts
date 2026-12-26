@@ -204,7 +204,16 @@ export class UndoCoordinator {
    */
   recordSnapshot(view: UndoView, label: string, change: SnapshotChange): void {
     if (this.replaying) return;
-    this.push({ view, label, groupId: 0, snapshot: change });
+    // Participate in an open group so mixed view + snapshot mutations (e.g. Manual OCR AI turns)
+    // undo and roll back atomically in one step.
+    const entry: UndoEntry = {
+      view,
+      label: this.openGroup ? this.openGroup.label : label,
+      groupId: this.openGroup ? this.openGroup.id : 0,
+      snapshot: change,
+    };
+    if (this.openGroup) this.openGroup.entries += 1;
+    this.push(entry);
   }
 
   private push(entry: UndoEntry): void {
@@ -226,6 +235,11 @@ export class UndoCoordinator {
     const id = this.nextGroupId++;
     this.openGroup = { id, label, depth: 1, entries: 0 };
     return id;
+  }
+
+  /** Number of entries recorded inside the currently open group (0 when no group is open). */
+  get openGroupEntries(): number {
+    return this.openGroup?.entries ?? 0;
   }
 
   /** Closes the innermost `beginGroup()`. Returns true when the outermost group was closed. */

@@ -389,7 +389,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
   {
     id: 'help',
     labelKey: 'menu.help.caption',
-    items: [cmd('help.checkVersion'), cmd('help.about')],
+    items: [cmd('help.open'), sep, cmd('help.checkVersion'), cmd('help.about')],
   },
 ];
 

@@ -61,9 +61,15 @@ import type { UndoEntry } from '@/model/undo';
 import type { RpcClient } from '@/rpc/client';
 import { formatElapsed } from '@/scripting/host';
 
+import { ActionProposalCard } from './ActionProposalCard';
 import { clearConversation } from './activity';
 import { displayKeyOf } from './address';
-import { cancelRequest, startRequest, type AiRequestView } from './assistant';
+import {
+  cancelRequest,
+  resolveActionProposal,
+  startRequest,
+  type AiRequestView,
+} from './assistant';
 import { failureText, maskKey, type Failure } from './protocol';
 import { resolveActiveTarget, type ActiveTarget } from './target';
 
@@ -436,7 +442,10 @@ export function AiPanel() {
   const ctx = useCommandContext();
   const { store, rpc } = ctx;
   const settings = useAppState((s) => s.settings, store);
-  const conversation = useAppState((s) => s.ai.conversation, store);
+  const workspaceConversation = useAppState((s) => s.ai.conversation, store);
+  const batchConversation = useAppState((s) => s.ai.batchConversation, store);
+  const panelContext = useAppState((s) => s.ai.panelContext, store);
+  const pendingProposal = useAppState((s) => s.ai.pendingProposal, store);
   const live = useAppState((s) => s.ai.request as AiRequestView | null, store);
   const panelFocus = useAppState((s) => s.ai.panelFocus, store);
   const hasDocument = useAppState((s) => s.document !== null, store);
@@ -445,6 +454,8 @@ export function AiPanel() {
   const ocrState = useAppState((s) => s.ocrState, store);
   const locked = useAppState((s) => isRunLocked(s), store);
   const lockKind = useAppState((s) => s.runLock?.kind ?? null, store);
+  const isBatchContext = panelContext === 'batch';
+  const conversation = isBatchContext ? batchConversation : workspaceConversation;
 
   const [instruction, setInstruction] = useState('');
   const [target, setTarget] = useState<TargetState>({ kind: 'resolving' });
@@ -523,18 +534,18 @@ export function AiPanel() {
     });
   }, [store, ctx.undo]);
 
-  // The newest message and the newest entry stay in view while the request runs.
+  // The newest message, proposal card, and activity entry stay in view while the request runs.
   useEffect(() => {
     const list = messagesRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [conversation.messages.length]);
+  }, [conversation.messages.length, pendingProposal?.id]);
   useEffect(() => {
     const list = activityRef.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [conversation.activity.length]);
 
-  const isPackage = editorMode === 'package';
-  const isOcr = editorMode === 'ocr';
+  const isPackage = !isBatchContext && editorMode === 'package';
+  const isOcr = !isBatchContext && editorMode === 'ocr';
   const activeEntry = isPackage ? activePackageEntry(packageState) : null;
   const activeOcrArea = isOcr ? selectedOcrArea(ocrState) : null;
   const activePage = isOcr ? activeOcrPage(ocrState) : null;
@@ -630,7 +641,8 @@ export function AiPanel() {
   }, [isOcr, ocrState, store, t]);
 
   const running = live !== null;
-  const sendable = hasDocument && !locked && target.kind === 'ok';
+  const switcherLocked = running || pendingProposal !== null;
+  const sendable = (isBatchContext || hasDocument) && !locked && target.kind === 'ok';
   const trimmed = instruction.trim();
   const empty = conversation.messages.length === 0;
   // The configured key (the custom option's) is `•••` wherever the service's or the model's
@@ -652,7 +664,12 @@ export function AiPanel() {
       setInstruction('');
       setOcrSelectionExcerpt(null);
       setSendFailure(null);
-      const before = store.getState().ai.conversation.messages.length;
+      const currentThread = store.getState().ai.panelContext;
+      const threadConv = () =>
+        currentThread === 'batch'
+          ? store.getState().ai.batchConversation
+          : store.getState().ai.conversation;
+      const before = threadConv().messages.length;
       const outcome = await startRequest(ctx, {
         origin: 'panel',
         instruction: text,
@@ -660,7 +677,7 @@ export function AiPanel() {
         ...(isOcr && excerpt ? { ocrSelectionExcerpt: excerpt } : {}),
       });
       if (!mountedRef.current) return;
-      const after = store.getState().ai.conversation.messages.length;
+      const after = threadConv().messages.length;
       if (after === before) {
         // The request never got as far as the lock (no service, a script holding the lock, the
         // notice answered No): the instruction comes back and the reason is shown here.
@@ -723,12 +740,12 @@ export function AiPanel() {
   }, [store]);
 
   const clear = useCallback(() => {
-    clearConversation(store);
+    clearConversation(store, panelContext);
     setSendFailure(null);
-    setUndoEntry(null);
-  }, [store]);
+    if (!isBatchContext) setUndoEntry(null);
+  }, [isBatchContext, panelContext, store]);
 
-  const undoAvailable = requestUndo !== null && latestUndo === requestUndo;
+  const undoAvailable = !isBatchContext && requestUndo !== null && latestUndo === requestUndo;
   const undo = useCallback(() => {
     if (!requestUndo || ctx.undo.peekUndo() !== requestUndo) return;
     ctx.undo.undo();
@@ -748,6 +765,10 @@ export function AiPanel() {
       request: null,
       catalogue: null,
       conversation: emptyConversation(),
+      batchConversation: emptyConversation(),
+      panelContext: 'workspace',
+      activeToolGroups: [],
+      pendingProposal: null,
       panelFocus: false,
     });
     actions.setAiPanelVisible(store, false);
@@ -800,8 +821,9 @@ export function AiPanel() {
   }
 
   let sendTitle: string | undefined;
-  if (!hasDocument) sendTitle = isPackage ? t('package.ai.emptyPackage') : t('ai.panel.noDocument');
-  else if (locked && lockKind === 'script') sendTitle = t('ai.failure.busy');
+  if (!isBatchContext && !hasDocument) {
+    sendTitle = isPackage ? t('package.ai.emptyPackage') : t('ai.panel.noDocument');
+  } else if (locked && lockKind === 'script') sendTitle = t('ai.failure.busy');
   else if (target.kind === 'none') sendTitle = t('ai.failure.noService');
 
   const undoTitle = undoAvailable
@@ -814,6 +836,43 @@ export function AiPanel() {
     <div className="mfbe-ai" data-testid="ai-panel-content">
       <header className="mfbe-ai-header">
         <div className="mfbe-ai-title">{t('ai.panel.title')}</div>
+        <div
+          className="mfbe-ai-context-switch"
+          data-testid="ai-context-switch"
+          role="group"
+          aria-label={t('aiContext.switcherLabel')}
+        >
+          <button
+            {...tip(t('tip.ai.contextWorkspace'))}
+            type="button"
+            className="mfbe-ai-context-tab"
+            data-testid="ai-context-workspace"
+            aria-pressed={!isBatchContext}
+            disabled={switcherLocked}
+            onClick={() => {
+              if (!switcherLocked && isBatchContext) {
+                actions.updateAi(store, { panelContext: 'workspace' });
+              }
+            }}
+          >
+            {t('aiContext.workspace')}
+          </button>
+          <button
+            {...tip(t('tip.ai.contextBatch'))}
+            type="button"
+            className="mfbe-ai-context-tab"
+            data-testid="ai-context-batch"
+            aria-pressed={isBatchContext}
+            disabled={switcherLocked}
+            onClick={() => {
+              if (!switcherLocked && !isBatchContext) {
+                actions.updateAi(store, { panelContext: 'batch' });
+              }
+            }}
+          >
+            {t('aiContext.batch')}
+          </button>
+        </div>
         <div className="mfbe-ai-service-line">
           <span className="mfbe-ai-service" data-testid="ai-service" title={serviceText}>
             {serviceText}
@@ -858,9 +917,19 @@ export function AiPanel() {
         {empty ? (
           <p
             className="mfbe-ai-empty"
-            data-testid={isPackage && !hasDocument ? 'ai-package-empty-notice' : 'ai-empty'}
+            data-testid={
+              isBatchContext
+                ? 'ai-batch-empty'
+                : isPackage && !hasDocument
+                  ? 'ai-package-empty-notice'
+                  : 'ai-empty'
+            }
           >
-            {isPackage && !hasDocument ? t('package.ai.emptyPackage') : t('ai.panel.empty')}
+            {isBatchContext
+              ? t('aiContext.batchEmpty')
+              : isPackage && !hasDocument
+                ? t('package.ai.emptyPackage')
+                : t('ai.panel.empty')}
           </p>
         ) : null}
         {conversation.messages.map((message, index) => (
@@ -873,6 +942,13 @@ export function AiPanel() {
             mark={marks.get(message.id)}
           />
         ))}
+        {pendingProposal ? (
+          <ActionProposalCard
+            proposal={pendingProposal}
+            onDecision={(decision) => resolveActionProposal(store, decision)}
+            isModalOpen={() => ctx.dialogs.isModalOpen === true}
+          />
+        ) : null}
       </div>
 
       <section className="mfbe-ai-activity-section" aria-label={t('ai.panel.activityTitle')}>
@@ -1048,7 +1124,7 @@ export function AiPanel() {
           data-testid="ai-input"
           rows={3}
           value={instruction}
-          placeholder={t('ai.panel.placeholder')}
+          placeholder={isBatchContext ? t('aiContext.batchPlaceholder') : t('ai.panel.placeholder')}
           aria-label={t('ai.panel.inputLabel')}
           onChange={(event) => {
             setInstruction(event.target.value);

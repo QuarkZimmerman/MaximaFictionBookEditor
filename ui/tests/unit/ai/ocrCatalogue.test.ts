@@ -13,6 +13,7 @@ import { AiPanel } from '@/ai/AiPanel';
 import { cancelRequest, startAssistant, startRequest, stopAssistant } from '@/ai/assistant';
 import {
   createCatalogue,
+  HELP_TOOL_NAMES,
   OCR_MODE_TOOL_NAMES,
   PACKAGE_MODE_TOOL_NAMES,
   selectionHolder,
@@ -334,11 +335,11 @@ describe('Manual OCR mode AI catalogue (FR-009a, contracts/ai-catalogue.md)', ()
     const { catalogue } = await createOcrCatalogueHarness();
 
     const listedNames = catalogue.listed().map((t) => t.name);
-    expect(listedNames).toEqual([...OCR_MODE_TOOL_NAMES]);
-    expect(listedNames).toHaveLength(8);
+    expect(listedNames).toEqual([...OCR_MODE_TOOL_NAMES, ...HELP_TOOL_NAMES, 'enable_tool_group']);
+    expect(listedNames).toHaveLength(20);
 
     const openAiNames = catalogue.tools().map((t) => t.function.name);
-    expect(openAiNames).toEqual([...OCR_MODE_TOOL_NAMES]);
+    expect(openAiNames).toEqual([...OCR_MODE_TOOL_NAMES, ...HELP_TOOL_NAMES, 'enable_tool_group']);
 
     // Every one of the 21 excluded FB2/body/table/script/backup tools must be rejected.
     const allowedSet = new Set<string>(OCR_MODE_TOOL_NAMES);

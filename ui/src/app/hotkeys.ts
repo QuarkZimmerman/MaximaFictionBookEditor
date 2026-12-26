@@ -496,6 +496,8 @@ export const DEFAULT_HOTKEYS: readonly DefaultHotkey[] = [
   { commandId: 'ai.ask', keys: 'Mod+K' },
   // Scripts
   { commandId: 'scripts.last', keys: 'Mod+`' },
+  // Help (feature 028 US2: offline built-in Help Contents)
+  { commandId: 'help.open', keys: 'F1' },
 ];
 
 /* ------------------------------------------------------------------------ */

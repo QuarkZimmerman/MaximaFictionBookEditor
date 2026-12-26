@@ -108,6 +108,11 @@ jobs:
         # Every row of docs/parity-matrix.md marked implemented names a command id that exists in
         # the UI registry and is exercised by the listed Playwright journey.
         run: node tools/parity-check.mjs
+      - name: Built-in Help knowledge base (feature 028, FR-014, SC-004)
+        # Validates help/manifest.json and help/{en,ru,uk}/*.md: schema, 3-language parity,
+        # <= 4096-byte chunk limit, cross-reference integrity, no raw HTML, and 100% coverage of
+        # registered menu commands and Settings sections.
+        run: node tools/help-check.mjs
 
   core:
     name: core (${{ matrix.name }})

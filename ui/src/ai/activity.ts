@@ -1,22 +1,16 @@
 /**
  * The conversation and the activity list of the assistant as the request loop writes them
- * (feature 005 T046; data-model §5.1, §5.2; ai-catalogue §6.16; FR-042, FR-045): the
- * `Message` list (`user`, `assistant` - with `interim`, `cutOff`, `appliedLine`, `undoLabel` -
- * and the editor's `notice` lines) and the `ActivityEntry` kinds with their payloads, appended
- * **live** to `store.ai.conversation` so the panel (US3) can show every operation as it
- * happens. In memory only: nothing here is serialised anywhere. A conversation belongs to one
- * document: `conversationFor` clears it when the `docId` differs (FR-045).
- *
- * Payloads never carry book text beyond what the user already sees (the instruction and the
- * assistant's answer are messages, not entries); model- and service-supplied texts travel as
- * plain strings the panel renders as text (review C16).
+ * (feature 005 T046; feature 028 Clarify Q3: separate in-memory workspace vs Batch Conversion
+ * threads). In memory only: nothing here is serialised anywhere.
  */
 
 import {
   actions,
   emptyConversation,
+  type AiPanelContext,
   type AppStore,
   type AssistantActivityEntry,
+  type AssistantConversation,
   type AssistantMessage,
 } from '@/model/store';
 
@@ -54,31 +48,47 @@ export function nextRequestId(): string {
   return `r${requestCounter}`;
 }
 
-/**
- * Makes sure the conversation belongs to `docId`: a conversation of another document is
- * dropped first (FR-045); an empty one adopts the id.
- */
-export function conversationFor(store: AppStore, docId: string): void {
-  const { conversation } = store.getState().ai;
-  if (conversation.docId === docId) return;
-  actions.updateAi(store, { conversation: { ...emptyConversation(), docId } });
+function readThread(store: AppStore, thread: AiPanelContext): AssistantConversation {
+  const ai = store.getState().ai;
+  return thread === 'batch' ? ai.batchConversation : ai.conversation;
 }
 
-/** Appends one message to the conversation and returns it. */
+function writeThread(store: AppStore, thread: AiPanelContext, next: AssistantConversation): void {
+  actions.updateAi(
+    store,
+    thread === 'batch' ? { batchConversation: next } : { conversation: next },
+  );
+}
+
+/**
+ * Makes sure the workspace conversation belongs to `docId`: a conversation of another document is
+ * dropped first (FR-045); an empty one adopts the id. Batch thread is document-independent.
+ */
+export function conversationFor(
+  store: AppStore,
+  docId: string,
+  thread: AiPanelContext = 'workspace',
+): void {
+  if (thread === 'batch') return;
+  const conversation = readThread(store, thread);
+  if (conversation.docId === docId) return;
+  writeThread(store, thread, { ...emptyConversation(), docId });
+}
+
+/** Appends one message to the specified conversation thread and returns it. */
 export function appendMessage(
   store: AppStore,
   message: Omit<AssistantMessage, 'id' | 'at'> & { at?: number },
+  thread: AiPanelContext = 'workspace',
 ): AssistantMessage {
   messageCounter += 1;
   const full: AssistantMessage = { id: `m${messageCounter}`, at: Date.now(), ...message };
-  const { conversation } = store.getState().ai;
-  actions.updateAi(store, {
-    conversation: { ...conversation, messages: [...conversation.messages, full] },
-  });
+  const conversation = readThread(store, thread);
+  writeThread(store, thread, { ...conversation, messages: [...conversation.messages, full] });
   return full;
 }
 
-/** Appends one activity entry (`at` = now) and returns it. */
+/** Appends one activity entry (`at` = now) to the specified thread and returns it. */
 export function appendActivity(
   store: AppStore,
   entry: {
@@ -87,6 +97,7 @@ export function appendActivity(
     kind: ActivityKind;
     payload?: Record<string, unknown>;
   },
+  thread: AiPanelContext = 'workspace',
 ): AssistantActivityEntry {
   const full: AssistantActivityEntry = {
     at: Date.now(),
@@ -95,33 +106,30 @@ export function appendActivity(
     kind: entry.kind,
     payload: entry.payload ?? {},
   };
-  const { conversation } = store.getState().ai;
-  actions.updateAi(store, {
-    conversation: { ...conversation, activity: [...conversation.activity, full] },
-  });
+  const conversation = readThread(store, thread);
+  writeThread(store, thread, { ...conversation, activity: [...conversation.activity, full] });
   return full;
 }
 
 /**
- * Completes the payload of an entry written earlier (the `tool.call` entry is written before
- * the call and gets the result's sizes and counts once it answered - T055): the entry keeps
- * its place, its kind and its time. Nothing happens when the conversation was cleared
- * meanwhile.
+ * Completes the payload of an entry written earlier in the specified thread.
  */
 export function updateActivity(
   store: AppStore,
   entry: AssistantActivityEntry,
   payload: Record<string, unknown>,
+  thread: AiPanelContext = 'workspace',
 ): void {
-  const { conversation } = store.getState().ai;
+  const conversation = readThread(store, thread);
   const at = conversation.activity.indexOf(entry);
   if (at < 0) return;
   const next = [...conversation.activity];
   next[at] = { ...entry, payload: { ...entry.payload, ...payload } };
-  actions.updateAi(store, { conversation: { ...conversation, activity: next } });
+  writeThread(store, thread, { ...conversation, activity: next });
 }
 
-/** Empties the conversation (Clear, turn-off, a document change, exit - FR-045). */
-export function clearConversation(store: AppStore): void {
-  actions.updateAi(store, { conversation: emptyConversation() });
+/** Empties one conversation thread (or the active panel thread when omitted). */
+export function clearConversation(store: AppStore, thread?: AiPanelContext): void {
+  const resolved = thread ?? store.getState().ai.panelContext;
+  writeThread(store, resolved, emptyConversation());
 }

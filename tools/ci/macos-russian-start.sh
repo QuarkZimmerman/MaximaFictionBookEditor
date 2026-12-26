@@ -17,7 +17,7 @@ rm -rf "$work"
 mkdir -p "$folder/user"
 hdiutil attach "$dmg" -mountpoint "$work/dmg" -nobrowse -readonly
 ditto "$work/dmg/mfbe.app" "$folder/mfbe.app"
-hdiutil detach "$work/dmg"
+"$(dirname "$0")/detach-dmg.sh" "$work/dmg"
 
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 # Title of the editor's page in the DevTools target list (stdin), when it shows a document.

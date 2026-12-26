@@ -616,7 +616,8 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.getByTestId('description-book-title')).toHaveValue('AI Proofread Book');
       await page.getByTestId('view-page').click();
 
-      // Verify strictly 8 OCR tools advertised and zero binary/image/PDF data leaked.
+      // Verify strictly scoped Manual OCR tools advertised (core + workflow + Help + enable_tool_group;
+      // zero FB2/table/script/Batch tools, and font_training deferred) and zero binary/image/PDF data leaked.
       const requests = await standin.requests();
       const chatReq = requests.find((r) => r.path.endsWith('/chat/completions'));
       expect(chatReq).toBeTruthy();
@@ -634,6 +635,18 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
         'list_ocr_page_areas',
         'get_ocr_area_text',
         'set_ocr_area_text',
+        'get_ocr_project_status',
+        'list_ocr_pages',
+        'find_ocr_uncertain_words',
+        'prepare_ocr_pages',
+        'manage_ocr_areas',
+        'run_ocr_action',
+        'get_ocr_accuracy_rules',
+        'update_ocr_accuracy_rules',
+        'propose_ocr_generate_fb2',
+        'search_help',
+        'read_help_topic',
+        'enable_tool_group',
       ]);
       const serializedReq = JSON.stringify(chatBody);
       expect(serializedReq).not.toContain('data:image/');

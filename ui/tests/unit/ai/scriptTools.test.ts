@@ -207,7 +207,7 @@ let fake: FakeScripts;
 
 beforeEach(async () => {
   fake = fakeScripts();
-  h = await harness({ scripts: fake });
+  h = await harness({ scripts: fake, activeGroups: ['scripts'] });
 });
 
 afterEach(async () => {
@@ -602,11 +602,11 @@ describe('list_script_backups and restore_script_backup (feature 007)', () => {
 /* ------------------------------------------------------------------------ */
 
 describe('the catalogue version', () => {
-  it('is 3, in the catalogue, the working context and get_context', async () => {
-    expect(CATALOGUE_VERSION).toBe(3);
-    expect(CONTEXT_CATALOGUE_VERSION).toBe(3);
+  it('is 4, in the catalogue, the working context and get_context', async () => {
+    expect(CATALOGUE_VERSION).toBe(4);
+    expect(CONTEXT_CATALOGUE_VERSION).toBe(4);
     const out = await call('get_context', {});
-    expect(out.result.catalogueVersion).toBe(3);
+    expect(out.result.catalogueVersion).toBe(4);
     expect(TOOL_NAMES).toContain('list_script_backups');
     expect(TOOL_NAMES).toContain('restore_script_backup');
   });

@@ -155,6 +155,10 @@ export const FBE_DEFAULT_HOTKEYS: readonly FbeDefaultHotkey[] = [
   },
   // "Ask AI..." on the selection (feature 005 US2): an addition of this editor.
   { group: 'tools', fbeName: '', commandId: 'ai.ask', keys: 'Mod+K' },
+
+  // ---- Help ------------------------------------------------------------
+  // Built-in offline Help viewer (feature 028 US2): an addition of this editor.
+  { group: 'help', fbeName: '', commandId: 'help.open', keys: 'F1' },
 ];
 
 function collapseExpandDefaults(): FbeDefaultHotkey[] {

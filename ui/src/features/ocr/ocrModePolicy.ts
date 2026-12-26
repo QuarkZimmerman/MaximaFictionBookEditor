@@ -47,7 +47,8 @@ export const OCR_MODE_ALLOWED_COMMANDS: ReadonlySet<string> = new Set([
   'tools.settings',
   'tools.batchConverter',
 
-  // Help (FR-009)
+  // Help (FR-009, feature 028 US2)
+  'help.open',
   'help.checkVersion',
   'help.about',
 ]);

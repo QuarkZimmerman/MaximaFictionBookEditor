@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { PACKAGE_MODE_TOOL_NAMES, TOOL_NAMES } from '@/ai/catalogue';
+import { HELP_TOOL_NAMES, PACKAGE_MODE_TOOL_NAMES, TOOL_NAMES } from '@/ai/catalogue';
 import { buildWorkingContext, systemPrompt } from '@/ai/context';
 
 import { book, harness, type Harness } from './catalogueHarness';
@@ -48,11 +48,11 @@ describe('Package mode AI catalogue (FR-021)', () => {
     });
 
     const listedNames = activeHarness.catalogue.listed().map((t) => t.name);
-    expect(listedNames).toEqual([...PACKAGE_MODE_TOOL_NAMES]);
-    expect(listedNames).toHaveLength(5);
+    expect(listedNames).toEqual([...PACKAGE_MODE_TOOL_NAMES, ...HELP_TOOL_NAMES]);
+    expect(listedNames).toHaveLength(7);
 
     const openAiNames = activeHarness.catalogue.tools().map((t) => t.function.name);
-    expect(openAiNames).toEqual([...PACKAGE_MODE_TOOL_NAMES]);
+    expect(openAiNames).toEqual([...PACKAGE_MODE_TOOL_NAMES, ...HELP_TOOL_NAMES]);
 
     // Every one of the 21 excluded FB2/body/table/script tools must be rejected.
     const allowedSet = new Set<string>(PACKAGE_MODE_TOOL_NAMES);
