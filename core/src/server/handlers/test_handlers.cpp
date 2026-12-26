@@ -447,6 +447,31 @@ void register_test_handlers(rpc::RpcRouter& router, Services& services) {
             image.contentType = rpc::params::string_or(params, "contentType", "");
             return json{{"queued", services.queued_clipboard->enqueue(std::move(image))}};
         });
+
+    // Feature 029 (contracts/rpc-api-029.md §6): configures mock AppImage path, writability, arch,
+    // and loopback HTTP allowance for headless Playwright E2E testing of Linux AppImage self-update.
+    router.add_method("test.setAppImageConfig", [&services](const json& params, rpc::RpcContext&) {
+        if (!params.is_object() || !params.contains("active") || !params["active"].is_boolean()) {
+            throw rpc::invalid_params("active must be a boolean", json{{"field", "active"}});
+        }
+        AppImageOverrideConfig cfg;
+        cfg.enabled = true;
+        cfg.active = params["active"].get<bool>();
+        cfg.path = rpc::params::string_or(params, "path", "");
+        if (const json* w = rpc::params::opt_field(params, "writable"); w != nullptr && !w->is_null()) {
+            if (!w->is_boolean()) {
+                throw rpc::invalid_params("writable must be a boolean", json{{"field", "writable"}});
+            }
+            cfg.writable = w->get<bool>();
+        }
+        cfg.arch = rpc::params::string_or(params, "arch", "");
+        cfg.allow_loopback_http = rpc::params::boolean_or(params, "allowLoopbackHttp", false);
+        {
+            std::lock_guard<std::mutex> lock(services.appimage_mutex);
+            services.appimage_override = std::move(cfg);
+        }
+        return json::object();
+    });
 }
 
 void register_test_http(LoopbackServer& server, Services& services) {

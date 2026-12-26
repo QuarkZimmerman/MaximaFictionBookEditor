@@ -8,6 +8,7 @@
 #include "pdf/import/session.hpp"
 #include "print/queued_print_service.hpp"
 #include "server/ai_state.hpp"
+#include "server/appimage_updater.hpp"
 
 #include <mfbe/about_audio_player.hpp>
 #include <mfbe/clipboard_provider.hpp>
@@ -62,6 +63,9 @@ struct Services {
     std::atomic<int> hold_next_connection_ms{0};
     // Feature 019 (test.setCpuCores, test hooks only): 0 = real hardware_concurrency().
     std::atomic<int> cpu_cores_override{0};
+    // Feature 029 (test.setAppImageConfig, test hooks only): mock AppImage path/status override.
+    mutable std::mutex appimage_mutex;
+    AppImageOverrideConfig appimage_override;
 
     settings::SettingsStore settings;
     settings::RecentFiles recent;

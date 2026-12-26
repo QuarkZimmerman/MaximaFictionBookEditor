@@ -279,8 +279,20 @@ json to_json(const MessageResult& r) {
 
 json to_json(const ReleaseResult& r) {
     if (r.release) {
-        return json{
-            {"tag", r.release->tag}, {"version", r.release->version}, {"url", r.release->url}};
+        json j{{"tag", r.release->tag}, {"version", r.release->version}, {"url", r.release->url}};
+        if (r.release->appimage_asset) {
+            const auto& asset = *r.release->appimage_asset;
+            j["appImageAsset"] = json{
+                {"name", asset.name},
+                {"url", asset.url},
+                {"size", asset.size},
+                {"arch", asset.arch},
+            };
+        }
+        if (r.release->sha256_sums_url) {
+            j["sha256SumsUrl"] = *r.release->sha256_sums_url;
+        }
+        return j;
     }
     return json{{"error", {{"reason", r.error}}}};
 }
@@ -446,6 +458,53 @@ MessageResult message_result_from_json(const json& j) {
     return r;
 }
 
+namespace {
+
+std::string default_release_arch() {
+#if defined(__x86_64__) || defined(_M_X64)
+    return "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return "aarch64";
+#else
+    return {};
+#endif
+}
+
+std::string ascii_lower(std::string_view in) {
+    std::string out(in);
+    for (auto& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string normalize_arch(std::string_view arch) {
+    const std::string low = ascii_lower(arch);
+    if (low == "x86_64" || low == "amd64" || low == "x64") {
+        return "x86_64";
+    }
+    if (low == "aarch64" || low == "arm64") {
+        return "aarch64";
+    }
+    return low;
+}
+
+bool asset_matches_arch(std::string_view asset_name, std::string_view normalized_arch) {
+    const std::string low = ascii_lower(asset_name);
+    if (low.size() < 9 || low.compare(low.size() - 9, 9, ".appimage") != 0) {
+        return false;
+    }
+    if (normalized_arch == "x86_64") {
+        return low.find("x86_64") != std::string::npos || low.find("amd64") != std::string::npos;
+    }
+    if (normalized_arch == "aarch64") {
+        return low.find("aarch64") != std::string::npos || low.find("arm64") != std::string::npos;
+    }
+    return !normalized_arch.empty() && low.find(normalized_arch) != std::string::npos;
+}
+
+}  // namespace
+
 ReleaseResult release_result_from_json(const json& j) {
     const json& o = require_object(j);
     ReleaseResult r;
@@ -468,11 +527,43 @@ ReleaseResult release_result_from_json(const json& j) {
     release.url = str_or(
         info, "url",
         "https://github.com/QuarkZimmerman/MaximaFictionBookEditor/releases/tag/" + release.tag);
+    if (const auto asset_it = info.find("appImageAsset");
+        asset_it != info.end() && !asset_it->is_null()) {
+        const json& asset_obj = require_object(*asset_it);
+        ReleaseAppImageAsset asset;
+        asset.name = str_or(asset_obj, "name");
+        asset.url = str_or(asset_obj, "url");
+        asset.arch = str_or(asset_obj, "arch");
+        if (const auto sz = asset_obj.find("size"); sz != asset_obj.end() && !sz->is_null()) {
+            if (!sz->is_number_unsigned() && !(sz->is_number_integer() && sz->get<std::int64_t>() >= 0)) {
+                throw std::invalid_argument("appImageAsset.size must be a non-negative integer");
+            }
+            asset.size = sz->get<std::uint64_t>();
+        }
+        if (asset.name.empty() || asset.url.empty()) {
+            throw std::invalid_argument("appImageAsset.name and url must be non-empty strings");
+        }
+        release.appimage_asset = std::move(asset);
+    }
+    if (const auto sums_it = info.find("sha256SumsUrl");
+        sums_it != info.end() && !sums_it->is_null()) {
+        if (!sums_it->is_string()) {
+            throw std::invalid_argument("sha256SumsUrl must be a string");
+        }
+        if (!sums_it->get<std::string>().empty()) {
+            release.sha256_sums_url = sums_it->get<std::string>();
+        }
+    }
     r.release = std::move(release);
     return r;
 }
 
 ReleaseResult release_from_github(int http_status, std::string_view body) {
+    return release_from_github(http_status, body, default_release_arch());
+}
+
+ReleaseResult release_from_github(int http_status, std::string_view body,
+                                  std::string_view target_arch) {
     ReleaseResult r;
     if (http_status != 200) {
         r.error = "http";
@@ -489,7 +580,52 @@ ReleaseResult release_from_github(int http_status, std::string_view body) {
         r.error = "format";
         return r;
     }
-    return release_result_from_json(json{{"tag", tag->get<std::string>()}});
+    r = release_result_from_json(json{{"tag", tag->get<std::string>()}});
+    const std::string norm_arch = normalize_arch(target_arch);
+    const auto assets = answer.find("assets");
+    if (r.release && !norm_arch.empty() && assets != answer.end() && assets->is_array()) {
+        std::optional<ReleaseAppImageAsset> matched_appimage;
+        std::optional<std::string> sha256_url;
+        for (const auto& item : *assets) {
+            if (!item.is_object()) {
+                continue;
+            }
+            const auto name_it = item.find("name");
+            const auto url_it = item.find("browser_download_url");
+            if (name_it == item.end() || !name_it->is_string() || url_it == item.end() ||
+                !url_it->is_string()) {
+                continue;
+            }
+            const std::string name = name_it->get<std::string>();
+            const std::string url = url_it->get<std::string>();
+            if (name.empty() || url.empty()) {
+                continue;
+            }
+            if (name == "SHA256SUMS" && !sha256_url) {
+                sha256_url = url;
+            } else if (!matched_appimage && asset_matches_arch(name, norm_arch)) {
+                ReleaseAppImageAsset asset;
+                asset.name = name;
+                asset.url = url;
+                asset.arch = norm_arch;
+                if (const auto sz = item.find("size");
+                    sz != item.end() &&
+                    (sz->is_number_unsigned() ||
+                     (sz->is_number_integer() && sz->get<std::int64_t>() >= 0))) {
+                    asset.size = sz->get<std::uint64_t>();
+                }
+                matched_appimage = std::move(asset);
+            }
+        }
+        // Only advertise AppImage update metadata when a matching-arch .AppImage exists.
+        if (matched_appimage) {
+            r.release->appimage_asset = std::move(matched_appimage);
+            if (sha256_url) {
+                r.release->sha256_sums_url = std::move(sha256_url);
+            }
+        }
+    }
+    return r;
 }
 
 /* ----------------------------------------------------------------------------------------- */

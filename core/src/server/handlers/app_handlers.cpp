@@ -87,7 +87,75 @@ void register_app_handlers(rpc::RpcRouter& router, Services& services) {
         info["cpuCores"] = override_cores > 0
                                ? override_cores
                                : std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+        AppImageOverrideConfig appimage_override;
+        {
+            std::lock_guard<std::mutex> lock(services.appimage_mutex);
+            appimage_override = services.appimage_override;
+        }
+        info["appImage"] =
+            probe_appimage_status(appimage_override.enabled ? &appimage_override : nullptr)
+                .to_json();
         return info;
+    });
+
+    // Feature 029 (contracts/rpc-api-029.md §3): explicit user-confirmed Linux AppImage self-update
+    // job. Streams SHA256SUMS + .AppImage via libcurl (HTTPS-only outside test loopback override),
+    // verifies SHA-256, and atomically replaces the resolved $APPIMAGE file.
+    router.add_method("app.updateAppImage", [&services](const json& params, rpc::RpcContext& ctx) {
+        AppImageUpdateParams update_params;
+        update_params.asset_url = rpc::params::string(params, "assetUrl");
+        update_params.asset_name = rpc::params::string(params, "assetName");
+        update_params.sha256_sums_url = rpc::params::string(params, "sha256SumsUrl");
+        update_params.version = rpc::params::string(params, "version");
+
+        AppImageOverrideConfig override_cfg;
+        {
+            std::lock_guard<std::mutex> lock(services.appimage_mutex);
+            override_cfg = services.appimage_override;
+        }
+        const std::filesystem::path resources_dir = services.resources_dir;
+        const bool allow_loopback =
+            services.test_hooks && override_cfg.enabled && override_cfg.allow_loopback_http;
+
+        const std::string job_id =
+            ctx.jobs.start([&services, update_params = std::move(update_params), override_cfg,
+                            resources_dir, allow_loopback](rpc::JobControl& control) -> json {
+                const AppImageStatus status =
+                    probe_appimage_status(override_cfg.enabled ? &override_cfg : nullptr);
+                auto outcome = run_appimage_update(
+                    update_params, status, resources_dir, allow_loopback,
+                    [&services, &control](const std::string& phase, std::int64_t done,
+                                          std::int64_t total) {
+                        const int percent =
+                            total > 0 ? static_cast<int>(std::clamp<std::int64_t>(
+                                            (done * 100) / total, 0, 100))
+                                      : 0;
+                        services.notifier.notify("job.progress",
+                                                 json{{"jobId", control.id()},
+                                                      {"phase", phase},
+                                                      {"done", done},
+                                                      {"total", total},
+                                                      {"percent", percent}});
+                    },
+                    [&control]() { return control.cancelled(); });
+                if (auto* err = std::get_if<AppImageUpdateError>(&outcome)) {
+                    if (err->code == rpc::codes::kCancelled) {
+                        control.check_cancelled();
+                        throw rpc::RpcError(rpc::codes::kCancelled, err->detail,
+                                            json{{"reason", err->reason}});
+                    }
+                    throw rpc::RpcError(err->code, err->detail,
+                                        json{{"reason", err->reason}, {"detail", err->detail}});
+                }
+                const auto& res = std::get<AppImageUpdateResult>(outcome);
+                return json{
+                    {"updated", res.updated},
+                    {"version", res.version},
+                    {"sha256", res.sha256},
+                    {"bytesWritten", res.bytes_written},
+                };
+            });
+        return json{{"jobId", job_id}};
     });
 
     router.add_method("app.quit", [&services](const json& params, rpc::RpcContext&) {

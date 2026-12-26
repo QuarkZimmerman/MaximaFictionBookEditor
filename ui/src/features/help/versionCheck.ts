@@ -15,11 +15,20 @@
  * answer) records nothing, so the next start tries again.
  */
 
-import type { Command, CommandContext } from '@/app/commands';
+import { confirmDiscardChanges, type Command, type CommandContext } from '@/app/commands';
+import { startModalJob } from '@/app/modalJob';
 import type { FeatureContext } from '@/app/services';
+import { restartUrl } from '@/app/startup';
 import { openExternalUrl } from '@/dialogs/externalUrl';
+import { leaveDocument } from '@/features/file/fileCommands';
 import { isRunLocked, type AppStore } from '@/model/store';
-import type { ReleaseInfo } from '@/rpc/types';
+import { RpcError } from '@/rpc/client';
+import {
+  RpcErrorCode,
+  type AppImageStatus,
+  type JobProgress,
+  type ReleaseInfo,
+} from '@/rpc/types';
 
 import { cmdKeys } from '../editing/common';
 import { isDue, nextRecord } from './schedule';
@@ -153,13 +162,228 @@ export async function fetchLatest(
     : { status: 'latest', release };
 }
 
+export interface PromptNewerOptions {
+  /** Override for browser-mode reload when `app.restart` returns 1070 (tests inject a recorder). */
+  reloadPage?: (url: string) => void;
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function currentReopenPath(ctx: CommandContext): string | null {
+  const state = ctx.store.getState();
+  if (state.editorMode === 'ocr') return state.ocrState?.projectPath ?? null;
+  if (state.editorMode === 'package') return state.packageState?.zipPath ?? null;
+  return state.path ?? null;
+}
+
+function phaseTitle(ctx: CommandContext, version: string, progress: JobProgress): string {
+  switch (progress.phase) {
+    case 'downloadingChecksums':
+      return ctx.t('msg.versionCheck.phase.downloadingChecksums');
+    case 'downloadingAppImage':
+      if (progress.total > 0) {
+        return ctx.t('msg.versionCheck.phase.downloadingAppImageBytes', {
+          version,
+          done: formatByteSize(progress.done),
+          total: formatByteSize(progress.total),
+        });
+      }
+      return ctx.t('msg.versionCheck.phase.downloadingAppImage', { version });
+    case 'verifying':
+      return ctx.t('msg.versionCheck.phase.verifying');
+    case 'replacing':
+      return ctx.t('msg.versionCheck.phase.replacing');
+    default:
+      return ctx.t('msg.versionCheck.phase.downloadingAppImage', { version });
+  }
+}
+
+function resolveAppImageUpdateError(ctx: CommandContext, error: unknown): string {
+  if (error instanceof RpcError) {
+    switch (error.code) {
+      case RpcErrorCode.updateNotSupported:
+        return ctx.t('msg.versionCheck.errors.notSupported');
+      case RpcErrorCode.updateInvalidUrl:
+        return ctx.t('msg.versionCheck.errors.invalidUrl');
+      case RpcErrorCode.updateDownloadFailed:
+        return ctx.t('msg.versionCheck.errors.downloadFailed');
+      case RpcErrorCode.updateChecksumMissing:
+        return ctx.t('msg.versionCheck.errors.checksumMissing');
+      case RpcErrorCode.updateChecksumMismatch:
+        return ctx.t('msg.versionCheck.errors.checksumMismatch');
+      case RpcErrorCode.updateReplaceFailed:
+        return ctx.t('msg.versionCheck.errors.replaceFailed');
+      default:
+        break;
+    }
+  }
+  return ctx.t('msg.versionCheck.errors.generic');
+}
+
+async function performAppImageUpdate(
+  ctx: CommandContext,
+  release: ReleaseInfo,
+  options?: PromptNewerOptions,
+): Promise<void> {
+  const rpc = ctx.rpc;
+  const asset = release.appImageAsset;
+  const sumsUrl = release.sha256SumsUrl;
+  if (!rpc || !asset || !sumsUrl) return;
+
+  // Check unsaved changes across FB2, FBD Package, and Manual OCR modes BEFORE downloading.
+  if (!(await confirmDiscardChanges(ctx))) return;
+
+  const reopen = currentReopenPath(ctx);
+  let activeJobId: string | null = null;
+  let cancelRequested = false;
+  const modal = startModalJob(ctx.t('msg.versionCheck.phase.downloadingChecksums'), () => {
+    cancelRequested = true;
+    if (activeJobId) {
+      void rpc.call('job.cancel', { jobId: activeJobId }).catch(() => {});
+    }
+  });
+
+  try {
+    await rpc.runJob(
+      'app.updateAppImage',
+      {
+        assetUrl: asset.url,
+        assetName: asset.name,
+        sha256SumsUrl: sumsUrl,
+        version: release.version,
+      },
+      {
+        onStart(jobId) {
+          activeJobId = jobId;
+          if (cancelRequested) {
+            void rpc.call('job.cancel', { jobId }).catch(() => {});
+          }
+        },
+        onProgress(progress) {
+          modal.progress(
+            progress.done,
+            progress.total,
+            phaseTitle(ctx, release.version, progress),
+          );
+        },
+      },
+    );
+  } catch (error) {
+    modal.end();
+    if (error instanceof RpcError && error.code === RpcErrorCode.cancelled) {
+      return;
+    }
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t('msg.versionCheck.updateFailed', {
+        reason: resolveAppImageUpdateError(ctx, error),
+        version: release.version,
+      }),
+      caption: ctx.t('app.name'),
+      buttons: 'yesNo',
+      labels: {
+        yes: ctx.t('msg.versionCheck.openReleasePage'),
+        no: ctx.t('dialog.buttons.close'),
+      },
+      defaultButton: 'yes',
+      icon: 'error',
+      testId: 'dialog-version-update-failed',
+    });
+    if (answer === 'yes') openExternalUrl(rpc, release.url);
+    return;
+  }
+  modal.end();
+
+  if (ctx.store.getState().editorMode === 'fb2') {
+    await leaveDocument(ctx).catch(() => {});
+  }
+  try {
+    await rpc.call('app.restart', reopen ? { reopen } : {});
+  } catch (error) {
+    if (error instanceof RpcError && error.code === RpcErrorCode.restartUnavailable) {
+      if (typeof window !== 'undefined') {
+        const nextUrl = restartUrl(window.location.href, reopen);
+        if (options?.reloadPage) options.reloadPage(nextUrl);
+        else window.location.replace(nextUrl);
+      }
+      return;
+    }
+    const data =
+      error instanceof RpcError ? (error.data as { reason?: string } | undefined) : undefined;
+    await ctx.dialogs.showMessage({
+      text: ctx.t('msg.restartFailed', {
+        reason: data?.reason ?? (error instanceof Error ? error.message : String(error)),
+      }),
+      caption: ctx.t('dialog.error.caption'),
+      icon: 'error',
+      testId: 'dialog-restart-failed',
+    });
+  }
+}
+
 /**
- * "A new version ... is available: <version>. Open its page?" - Yes opens the release's page
- * in the system browser through the core (`app.openUrl`, as every web page the interface
- * opens: the shell's engine opens no window, and no system browser, for `window.open` -
- * feature 007, US5).
+ * Announces a newer published release. On writable Linux AppImage installs whose release publishes
+ * a matching `.AppImage` + `SHA256SUMS`, offers a 3-button prompt (Update Now / Open Release Page /
+ * Later); on read-only AppImage installs explains why in-place update is unavailable and offers
+ * Open Release Page / Later; everywhere else keeps the classic Yes/No release-page prompt.
  */
-export async function promptNewer(ctx: CommandContext, release: ReleaseInfo): Promise<void> {
+export async function promptNewer(
+  ctx: CommandContext,
+  release: ReleaseInfo,
+  options?: PromptNewerOptions,
+): Promise<void> {
+  // Query `app.info` only when the release actually carries a matching AppImage asset so
+  // non-AppImage releases make zero extra RPC calls.
+  let appImage: AppImageStatus | null = null;
+  if (ctx.rpc && release.appImageAsset) {
+    appImage = await ctx.rpc
+      .call('app.info')
+      .then((info) => info.appImage ?? null)
+      .catch(() => null);
+  }
+
+  if (appImage?.active && appImage.writable && release.appImageAsset && release.sha256SumsUrl) {
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t('msg.versionCheck.newVersionAppImage', { version: release.version }),
+      caption: ctx.t('app.name'),
+      buttons: 'yesNoCancel',
+      labels: {
+        yes: ctx.t('msg.versionCheck.updateNow'),
+        no: ctx.t('msg.versionCheck.openReleasePage'),
+        cancel: ctx.t('msg.versionCheck.later'),
+      },
+      defaultButton: 'yes',
+      icon: 'question',
+      testId: 'dialog-version-new-appimage',
+    });
+    if (answer === 'yes') {
+      await performAppImageUpdate(ctx, release, options);
+    } else if (answer === 'no') {
+      openExternalUrl(ctx.rpc, release.url);
+    }
+    return;
+  }
+
+  if (appImage?.active && !appImage.writable && release.appImageAsset) {
+    const answer = await ctx.dialogs.showMessage({
+      text: ctx.t('msg.versionCheck.newVersionReadOnly', { version: release.version }),
+      caption: ctx.t('app.name'),
+      buttons: 'yesNo',
+      labels: {
+        yes: ctx.t('msg.versionCheck.openReleasePage'),
+        no: ctx.t('msg.versionCheck.later'),
+      },
+      defaultButton: 'yes',
+      icon: 'info',
+      testId: 'dialog-version-new-readonly',
+    });
+    if (answer === 'yes') openExternalUrl(ctx.rpc, release.url);
+    return;
+  }
+
   const answer = await ctx.dialogs.showMessage({
     text: ctx.t('msg.versionCheck.newVersion', { version: release.version }),
     caption: ctx.t('app.name'),
@@ -171,7 +395,10 @@ export async function promptNewer(ctx: CommandContext, release: ReleaseInfo): Pr
 }
 
 /** Help > Check for new version: the three messages of the original's update check. */
-export async function checkForNewVersion(ctx: CommandContext): Promise<void> {
+export async function checkForNewVersion(
+  ctx: CommandContext,
+  options?: PromptNewerOptions,
+): Promise<void> {
   if (!ctx.rpc) return;
   const outcome = await fetchLatest(ctx);
   if (outcome.status === 'failed') {
@@ -184,7 +411,7 @@ export async function checkForNewVersion(ctx: CommandContext): Promise<void> {
     return;
   }
   if (outcome.status === 'newer') {
-    await promptNewer(ctx, outcome.release);
+    await promptNewer(ctx, outcome.release, options);
     return;
   }
   await ctx.dialogs.showMessage({
@@ -252,6 +479,7 @@ export async function runScheduledCheck(
   ctx: CommandContext,
   sources: QuietSources,
   now: () => Date = () => new Date(),
+  options?: PromptNewerOptions,
 ): Promise<ScheduledCheckResult> {
   const settings = ctx.store.getState().settings;
   if (!ctx.rpc || !settings) return 'skipped';
@@ -263,7 +491,7 @@ export async function runScheduledCheck(
   const outcome = await fetchLatest(ctx, now);
   if (outcome.status !== 'newer') return outcome.status;
   await whenQuiet(sources);
-  await promptNewer(ctx, outcome.release);
+  await promptNewer(ctx, outcome.release, options);
   return 'newer';
 }
 
