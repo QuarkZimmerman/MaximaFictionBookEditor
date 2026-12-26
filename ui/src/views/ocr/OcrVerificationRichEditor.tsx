@@ -12,7 +12,7 @@
  * - Single-line behavior + whole-line style toggle when selection is empty in `mode="training"`.
  */
 
-import { toggleMark } from 'prosemirror-commands';
+import { baseKeymap, toggleMark } from 'prosemirror-commands';
 import { keymap } from 'prosemirror-keymap';
 import type { MarkType, Node as PmNode } from 'prosemirror-model';
 import { EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
@@ -332,7 +332,15 @@ export const OcrVerificationRichEditor = forwardRef<
         applyStyleToggle('bold');
         return true;
       },
+      'Mod-B': () => {
+        applyStyleToggle('bold');
+        return true;
+      },
       'Mod-i': () => {
+        applyStyleToggle('italic');
+        return true;
+      },
+      'Mod-I': () => {
         applyStyleToggle('italic');
         return true;
       },
@@ -348,7 +356,8 @@ export const OcrVerificationRichEditor = forwardRef<
     const initialDoc = textAndStylesToPmDoc(text, normalizedStyles);
     const state = EditorState.create({
       doc: initialDoc,
-      plugins: [shortcutPlugin, highlightPlugin],
+      // Mount baseKeymap after shortcutPlugin so training-mode Enter still intercepts before splitBlock.
+      plugins: [shortcutPlugin, keymap(baseKeymap), highlightPlugin],
     });
 
     const view = new EditorView(host, {

@@ -30,7 +30,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 
 ### Fixed
 
-- **Desktop OS File Drag-and-Drop in Chrome-Style CEF Builds** (Issue #24): intercepted local `file://` navigation requests (`OnOpenURLFromTab` / `OnBeforeBrowse`) in `mfbe_client` using a dedicated percent-decoding URI parser (handling spaces, Cyrillic UTF-8, `#`, `?`, and Windows drive letters) so dropping `.fb2`, `.fbd`, `.fb2ocr`, `.xml`, and `.zip` files opens them cleanly on Windows, Linux, and macOS while preserving in-editor image drag-and-drop and blocking browser navigation on unsupported files.
+- **Desktop OS File Drag-and-Drop in Chrome-Style CEF Builds** (Issue #25): intercepted local `file://` navigation requests (`OnOpenURLFromTab` / `OnBeforeBrowse`) in `mfbe_client` using a dedicated percent-decoding URI parser (handling spaces, Cyrillic UTF-8, `#`, `?`, and Windows drive letters) so dropping `.fb2`, `.fbd`, `.fb2ocr`, `.xml`, and `.zip` files opens them cleanly on Windows, Linux, and macOS while preserving in-editor image drag-and-drop and blocking browser navigation on unsupported files.
 - **Unobstructed Manual OCR Canvas Overlays & Localized Dropdown Widths** (Issue #26): moved OCR area badges outside above each box (with top-edge fallback), limited unselected areas to a compact `#order` chip, cleared labels and shading on hover while keeping area borders visible, added *OCR -> Hide Area Labels & Fill (H)* (`ocr.toggleAreaOverlays`), and fixed narrow `<select>` dropdowns clipping Russian and Ukrainian labels in OCR and Font Training dialogs.
 
 ## 0.0.18 - 2026-12-26

@@ -1606,12 +1606,14 @@ describe('Phase 12: Multi-language areas, Project Default OCR Languages & cross-
       {
         ...makeSampleLine('old_2', 'I', 'confirmed'),
         rect: { x: 0.4, y: 0.5, w: 0.1, h: 0.2 },
+        styles: [{ start: 0, end: 1, style: 'italic' as const }],
       },
     ];
     const merged = applyPreservedTrainingEdits(extracted, preserved, new Set(['old_2']));
     expect(merged[0]?.status).toBe('pending');
     expect(merged[1]?.text).toBe('I');
     expect(merged[1]?.status).toBe('confirmed');
+    expect(merged[1]?.styles).toEqual([{ start: 0, end: 1, style: 'italic' }]);
   });
 
   it('OcrMultiLanguageDialog configures project defaults, area combinations, ordering, and alsoSetProjectDefault', async () => {

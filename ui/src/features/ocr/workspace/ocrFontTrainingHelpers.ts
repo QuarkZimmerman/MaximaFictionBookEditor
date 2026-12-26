@@ -1190,6 +1190,9 @@ export function applyPreservedTrainingEdits(
     return {
       ...line,
       text: matched.text,
+      ...(matched.styles && matched.styles.length > 0
+        ? { styles: matched.styles.map((s) => ({ ...s })) }
+        : {}),
       status: keepConfirmed && matched.text.trim().length > 0 ? 'confirmed' : 'pending',
     };
   });

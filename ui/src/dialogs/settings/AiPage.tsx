@@ -119,8 +119,7 @@ type ModelsState =
   | { kind: 'ready'; suggestions: ModelSuggestion[] }
   | { kind: 'failed'; text: string };
 
-/** The id of the model field's `<datalist>` (the field's `list` attribute). */
-// Custom AI model suggestions are shown in EditableCombobox (replacing Chromium's native <datalist>).
+// Custom AI model suggestions are shown in EditableCombobox (session-cached in store.ai.customModels).
 
 /** The lazy notice (the `ai-assistant` chunk), imported on the first due notice only. */
 async function requireAgreementLazily(
@@ -356,6 +355,14 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         known: services?.models,
       })
     : null;
+  const cachedModelSuggestions =
+    memory &&
+    ai &&
+    stripTrailingSlash(memory.address.trim()) === stripTrailingSlash(ai.custom.address.trim())
+      ? modelSuggestions(memory.models)
+      : [];
+  const effectiveModelSuggestions =
+    models.kind === 'ready' ? models.suggestions : cachedModelSuggestions;
   const coreTooOld = !ai || featureTooOld || list.kind === 'tooOld';
   const jobRunning = status.kind === 'running' || models.kind === 'running';
 
@@ -923,12 +930,10 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                 emptyLabel={t('dialog.settings.view.comboboxNoMatch')}
                 groups={[
                   {
-                    options: (models.kind === 'ready' ? models.suggestions : []).map(
-                      (suggestion) => ({
-                        value: suggestion.id,
-                        note: suggestionLabel(suggestion) || undefined,
-                      }),
-                    ),
+                    options: effectiveModelSuggestions.map((suggestion) => ({
+                      value: suggestion.id,
+                      note: suggestionLabel(suggestion) || undefined,
+                    })),
                   },
                 ]}
                 onChange={(next) => changeModel(next)}

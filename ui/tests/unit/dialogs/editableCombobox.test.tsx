@@ -151,6 +151,78 @@ describe('EditableCombobox & localFonts (Feature 029 US2)', () => {
     expect(dialogEsc).not.toHaveBeenCalled();
   });
 
+  it('clears filterText on outside-click and toggle close so reopening displays all options (T065)', () => {
+    let current = 'Segoe UI';
+    const onChange = vi.fn((next: string) => {
+      current = next;
+    });
+    const { rerender } = render(
+      <div>
+        <button type="button" data-testid="outside-btn">
+          Outside
+        </button>
+        <EditableCombobox
+          value={current}
+          onChange={onChange}
+          groups={[{ options: BODY_FONTS }]}
+          tooltip="Body font"
+          toggleTooltip="Open fonts"
+          testId="reopen-font"
+        />
+      </div>,
+    );
+
+    const input = screen.getByTestId('reopen-font');
+    const toggle = screen.getByTestId('reopen-font-toggle');
+    fireEvent.click(toggle);
+    fireEvent.change(input, { target: { value: 'Rob' } });
+    rerender(
+      <div>
+        <button type="button" data-testid="outside-btn">
+          Outside
+        </button>
+        <EditableCombobox
+          value={current}
+          onChange={onChange}
+          groups={[{ options: BODY_FONTS }]}
+          tooltip="Body font"
+          toggleTooltip="Open fonts"
+          testId="reopen-font"
+        />
+      </div>,
+    );
+    expect(screen.getAllByRole('option').map((el) => el.textContent)).toEqual(['Roboto']);
+
+    // Close by clicking outside, then reopen via Alt+ArrowDown -> must NOT stay filtered to "Rob".
+    fireEvent.mouseDown(screen.getByTestId('outside-btn'));
+    expect(screen.queryByTestId('reopen-font-listbox')).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'ArrowDown', altKey: true });
+    expect(screen.getAllByRole('option')).toHaveLength(BODY_FONTS.length);
+
+    // Filter again, close via toggle button, reopen via F4 -> must show all options again.
+    fireEvent.change(input, { target: { value: 'Geo' } });
+    rerender(
+      <div>
+        <button type="button" data-testid="outside-btn">
+          Outside
+        </button>
+        <EditableCombobox
+          value={current}
+          onChange={onChange}
+          groups={[{ options: BODY_FONTS }]}
+          tooltip="Body font"
+          toggleTooltip="Open fonts"
+          testId="reopen-font"
+        />
+      </div>,
+    );
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('reopen-font-listbox')).not.toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'F4' });
+    expect(screen.getAllByRole('option')).toHaveLength(BODY_FONTS.length);
+  });
+
   it('deduplicates multi-weight local fonts and falls back silently when queryLocalFonts is absent or rejected', async () => {
     // Absent API -> silent empty fallback.
     expect(await queryInstalledFontFamilies()).toEqual([]);

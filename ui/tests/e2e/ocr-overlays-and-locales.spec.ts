@@ -212,17 +212,13 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
       await openPdfInManualOcr(core, page, SCAN_PDF);
       await drawArea(page, 'ocr-tb-tool-text', 0.1, 0.2, 0.85, 0.45);
 
-      // Open Train Custom Book Font dialog via OCR Training menu.
-      await page.getByTestId('menu-training').click();
-      await page.getByTestId('menu-training-trainFont').click();
-      await expect(page.getByTestId('ocr-font-training-dialog')).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId('ocr-training-preset')).toBeVisible();
-
-      // Measure every visible <select> in the dialog against its selected option text width.
-      const clipped = await page
-        .getByTestId('ocr-font-training-dialog')
-        .locator('select:visible')
-        .evaluateAll((selects) => {
+      // Open Train Custom Book Font dialog via OCR Training menu (full-book mode) and also test
+      // Selected Area Inspector, Verification Pane, and area-focus small-dataset preset labels.
+      const measureSelects = async (
+        locator: ReturnType<Page['locator']>,
+        mode: 'allOptions' | 'selectedOption',
+      ) =>
+        locator.evaluateAll((selects, checkMode) => {
           const g = globalThis as unknown as {
             document: {
               createElement(tag: string): {
@@ -247,27 +243,95 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
               getBoundingClientRect(): { width: number };
               getAttribute(name: string): string | null;
             };
-            const opt = sel.options[sel.selectedIndex];
-            if (!opt) continue;
             const cs = g.getComputedStyle(sel);
             if (ctx) {
               ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
             }
-            const textPx = ctx ? Math.ceil(ctx.measureText(opt.text).width) : opt.text.length * 7;
             const boxPx = Math.floor(sel.getBoundingClientRect().width);
-            // Allow 18px for native dropdown chevron + padding.
-            if (textPx + 18 > boxPx) {
-              issues.push({
-                testId: sel.getAttribute('data-testid') ?? '(select)',
-                text: opt.text,
-                textPx,
-                boxPx,
-              });
+            const indices =
+              checkMode === 'allOptions'
+                ? Array.from({ length: sel.options.length }, (_, i) => i)
+                : sel.selectedIndex >= 0
+                  ? [sel.selectedIndex]
+                  : [];
+            for (const idx of indices) {
+              const opt = sel.options[idx];
+              if (!opt) continue;
+              const textPx = ctx ? Math.ceil(ctx.measureText(opt.text).width) : opt.text.length * 7;
+              // Allow 18px for native dropdown chevron + horizontal padding.
+              if (textPx + 18 > boxPx) {
+                issues.push({
+                  testId: sel.getAttribute('data-testid') ?? '(select)',
+                  text: opt.text,
+                  textPx,
+                  boxPx,
+                });
+              }
             }
           }
           return issues;
-        });
-      expect(clipped, `Clipped <select> controls in locale ${lang}`).toEqual([]);
+        }, mode);
+
+      // 1. Selected Area Inspector selects (type, role check all options; language checks selected).
+      await expect(page.getByTestId('ocr-tb-area-inspector')).toBeVisible();
+      expect(
+        await measureSelects(
+          page.locator(
+            '[data-testid="ocr-tb-area-type"]:visible, [data-testid="ocr-tb-semantic-role"]:visible',
+          ),
+          'allOptions',
+        ),
+        `Clipped inspector type/role <select> options in locale ${lang}`,
+      ).toEqual([]);
+      expect(
+        await measureSelects(
+          page.locator('[data-testid="ocr-tb-area-lang"]:visible'),
+          'selectedOption',
+        ),
+        `Clipped inspector language <select> in locale ${lang}`,
+      ).toEqual([]);
+
+      // 2. Verification Pane selects (switch role to heading1 — longest role in RU/UK — and check all options).
+      const verifyRoleSelect = page.locator('[data-testid^="ocr-verify-role-"]:visible').first();
+      await expect(verifyRoleSelect).toBeVisible();
+      await verifyRoleSelect.selectOption('heading1');
+      expect(
+        await measureSelects(verifyRoleSelect, 'allOptions'),
+        `Clipped verification role <select> options in locale ${lang}`,
+      ).toEqual([]);
+      expect(
+        await measureSelects(
+          page.locator('[data-testid^="ocr-verify-lang-"]:visible').first(),
+          'selectedOption',
+        ),
+        `Clipped verification language <select> in locale ${lang}`,
+      ).toEqual([]);
+
+      // 3. Full-book Font Training dialog via OCR Training menu (all options of every visible select).
+      await page.getByTestId('menu-training').click();
+      await page.getByTestId('menu-training-trainFont').click();
+      await expect(page.getByTestId('ocr-font-training-dialog')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-training-preset')).toBeVisible();
+      expect(
+        await measureSelects(
+          page.getByTestId('ocr-font-training-dialog').locator('select:visible'),
+          'allOptions',
+        ),
+        `Clipped full-book Font Training <select> options in locale ${lang}`,
+      ).toEqual([]);
+      await page.getByTestId('ocr-training-close-btn').click();
+
+      // 4. Area-focus Font Training dialog (checks small-dataset "(gentle)" preset option labels too).
+      await page.locator('[data-testid^="ocr-verify-train-font-"]:visible').first().click();
+      await expect(page.getByTestId('ocr-font-training-dialog')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('ocr-training-preset')).toBeVisible();
+      expect(
+        await measureSelects(
+          page.getByTestId('ocr-font-training-dialog').locator('select:visible'),
+          'allOptions',
+        ),
+        `Clipped area-focus Font Training <select> options in locale ${lang}`,
+      ).toEqual([]);
       await page.getByTestId('ocr-training-close-btn').click();
     });
   }

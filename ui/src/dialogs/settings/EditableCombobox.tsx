@@ -115,11 +115,17 @@ export function EditableCombobox({
     return result;
   }, [filterText, groups]);
 
+  const closePopup = () => {
+    setOpen(false);
+    setFilterText('');
+    setActiveIndex(-1);
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
+        closePopup();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -140,8 +146,10 @@ export function EditableCombobox({
     if (disabled) return;
     setFilterText('');
     onOpen?.();
-    const matchedIdx = flatOptions.findIndex(
-      (opt) => opt.value.toLowerCase() === value.trim().toLowerCase(),
+    const allOptions = groups.flatMap((group) => group.options);
+    const matchedIdx = allOptions.findIndex(
+      (opt) =>
+        (typeof opt === 'string' ? opt : opt.value).toLowerCase() === value.trim().toLowerCase(),
     );
     setActiveIndex(matchedIdx >= 0 ? matchedIdx : 0);
     setOpen(true);
@@ -149,9 +157,7 @@ export function EditableCombobox({
 
   const commitOption = (nextValue: string) => {
     onChange(nextValue);
-    setOpen(false);
-    setFilterText('');
-    setActiveIndex(-1);
+    closePopup();
   };
 
   const hasClearButton = allowClear && !disabled && value.length > 0;
@@ -195,7 +201,7 @@ export function EditableCombobox({
           if ((event.key === 'ArrowDown' && event.altKey) || event.key === 'F4') {
             event.preventDefault();
             if (isOpen) {
-              setOpen(false);
+              closePopup();
             } else {
               openUnfiltered();
             }
@@ -221,7 +227,7 @@ export function EditableCombobox({
               event.stopPropagation();
               commitOption(flatOptions[activeIndex]!.value);
             } else {
-              setOpen(false);
+              closePopup();
             }
             return;
           }
@@ -229,8 +235,7 @@ export function EditableCombobox({
             // Stop Escape from closing the enclosing Settings dialog while only dismissing the popup.
             event.preventDefault();
             event.stopPropagation();
-            setOpen(false);
-            setFilterText('');
+            closePopup();
           }
         }}
       />
@@ -265,7 +270,7 @@ export function EditableCombobox({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (isOpen) {
-            setOpen(false);
+            closePopup();
           } else {
             inputRef.current?.focus();
             openUnfiltered();

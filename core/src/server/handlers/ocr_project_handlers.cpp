@@ -1606,6 +1606,19 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                             std::chrono::seconds(90));
                         if (reply.value("ok", false) && reply.contains("areas") &&
                             reply["areas"].is_array()) {
+                            auto rect_iou = [](const ocr_project::NormalizedRect& a,
+                                               const ocr_project::NormalizedRect& b) -> double {
+                                const double x1 = std::max(a.x, b.x);
+                                const double y1 = std::max(a.y, b.y);
+                                const double x2 = std::min(a.x + a.w, b.x + b.w);
+                                const double y2 = std::min(a.y + a.h, b.y + b.h);
+                                const double iw = std::max(0.0, x2 - x1);
+                                const double ih = std::max(0.0, y2 - y1);
+                                const double inter = iw * ih;
+                                if (inter <= 0.0) return 0.0;
+                                const double uni = (a.w * a.h) + (b.w * b.h) - inter;
+                                return uni > 0.0 ? inter / uni : 0.0;
+                            };
                             json areas = json::array();
                             int order = 1;
                             int idx = 1;
@@ -1636,6 +1649,25 @@ void register_ocr_project_handlers(rpc::RpcRouter& router, Services& services) {
                                     a.semantic_role = "body";
                                 }
                                 a.role_user_edited = false;
+                                // Never overwrite a user-edited semantic role on a matching region (FR-019).
+                                if (a.type == "text") {
+                                    double best_iou = 0.5;
+                                    const ocr_project::OcrPageArea* preserved = nullptr;
+                                    for (const auto& prev : page->areas) {
+                                        if (prev.type != "text" || !prev.role_user_edited) {
+                                            continue;
+                                        }
+                                        const double iou = rect_iou(a.rect, prev.rect);
+                                        if (iou >= best_iou) {
+                                            best_iou = iou;
+                                            preserved = &prev;
+                                        }
+                                    }
+                                    if (preserved != nullptr) {
+                                        a.semantic_role = preserved->semantic_role;
+                                        a.role_user_edited = true;
+                                    }
+                                }
                                 a.section_title = (a.semantic_role == "heading1" ||
                                                    a.semantic_role == "heading2" ||
                                                    a.semantic_role == "heading3");

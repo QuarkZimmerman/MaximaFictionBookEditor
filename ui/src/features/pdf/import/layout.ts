@@ -764,10 +764,29 @@ export function layoutParts(
         const text = para.text.trim();
         if (!text) continue;
         const lang = para.lang || ocrBlock.lang || undefined;
+        const nonEmptyWords = (para.words ?? []).filter((w) => w.t.trim().length > 0);
+        let runs: Run[];
+        if (nonEmptyWords.length > 0) {
+          const leadingBullet =
+            text.startsWith('• ') && !nonEmptyWords[0]!.t.startsWith('•') ? '• ' : '';
+          runs = nonEmptyWords.map((word, index) => {
+            const run: Run = {
+              text: (index === 0 ? leadingBullet : ' ') + word.t,
+              page: figure.page,
+              ...(word.bold ? { bold: true } : {}),
+              ...(word.italic ? { italic: true } : {}),
+              ...(word.sup ? { sup: true } : word.sub ? { sub: true } : {}),
+              ...(word.lang ? { lang: word.lang } : {}),
+            };
+            return run;
+          });
+        } else {
+          runs = [{ text, page: figure.page, ...(lang ? { lang } : {}) }];
+        }
         toInsert.push({
           kind: 'p',
           page: figure.page,
-          runs: [{ text, page: figure.page, ...(lang ? { lang } : {}) }],
+          runs,
           ...(lang ? { lang } : {}),
           style: 'ocr-image',
         });

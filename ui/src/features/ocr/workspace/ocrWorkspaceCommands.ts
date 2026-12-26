@@ -42,6 +42,7 @@ import {
   type OcrCompanionFbdCandidate,
   type OcrCoverTarget,
   type OcrCropMargins,
+  type OcrFb2AssemblySummary,
   type OcrImportPdfMetadata,
   type OcrInlineStyleSpan,
   type OcrLanguageIssue,
@@ -143,6 +144,7 @@ import {
   parseLanguageTokens,
   parseProjectFontId,
   projectFontLanguageCode,
+  rectIoU,
   replaceProjectFontTokenInSpec,
   resolveProjectDefaultLanguageSpec,
   sanitizeTrainedPackCode,
@@ -4405,20 +4407,49 @@ export async function analyzePagesDirect(
           const detected = byPage.get(page.id);
           if (!detected) return page;
           modified = true;
+          const prevEditedTextAreas = page.areas.filter(
+            (a) => a.type === 'text' && a.roleUserEdited,
+          );
+          const usedPrevEdited = new Set<string>();
           const sanitized: OcrPageArea[] = detected.map((area) => {
             const isTextual = area.type === 'text' || area.type === 'notes';
-            const role: OcrAreaSemanticRole =
-              area.type === 'text' &&
-              effectiveDetectTitles &&
-              isValidSemanticRole(area.semanticRole)
-                ? area.semanticRole
-                : 'body';
+            const clamped = clampRect(area.rect);
+            let role: OcrAreaSemanticRole = 'body';
+            let roleUserEdited = false;
+            if (area.type === 'text') {
+              if (area.roleUserEdited && isValidSemanticRole(area.semanticRole)) {
+                role = area.semanticRole;
+                roleUserEdited = true;
+              } else {
+                let bestPrev: OcrPageArea | null = null;
+                let bestIoU = 0.5;
+                for (const prev of prevEditedTextAreas) {
+                  if (usedPrevEdited.has(prev.id)) continue;
+                  const iou = rectIoU(prev.rect, clamped);
+                  if (iou >= bestIoU) {
+                    bestIoU = iou;
+                    bestPrev = prev;
+                  }
+                }
+                if (bestPrev) {
+                  usedPrevEdited.add(bestPrev.id);
+                  role = isValidSemanticRole(bestPrev.semanticRole)
+                    ? bestPrev.semanticRole
+                    : bestPrev.sectionTitle
+                      ? 'heading1'
+                      : 'body';
+                  roleUserEdited = true;
+                } else if (effectiveDetectTitles && isValidSemanticRole(area.semanticRole)) {
+                  role = area.semanticRole;
+                }
+              }
+            }
             return {
               ...area,
               id: nextId(),
-              rect: clampRect(area.rect),
+              rect: clamped,
               semanticRole: role,
-              roleUserEdited: false,
+              roleUserEdited,
               sectionTitle: isHeadingSemanticRole(role),
               language: isTextual ? area.language.trim() || 'auto' : '',
               applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
@@ -5263,16 +5294,26 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
       actions.setModified(ctx.store, true);
     }
 
+    const warnings = (result.summary.warnings ?? []).filter((w) => w.trim().length > 0);
+    const doneSummary = ctx.t('ocrEditor.generateDialog.doneSummary', {
+      pages: result.summary.pagesProcessed,
+      reused: result.summary.areasReused,
+      recognized: result.summary.areasRecognizedOnFly,
+      images: result.summary.imagesCropped,
+      notes: result.summary.notesCount,
+    });
     actions.setStatusMessage(
       ctx.store,
-      ctx.t('ocrEditor.generateDialog.doneSummary', {
-        pages: result.summary.pagesProcessed,
-        reused: result.summary.areasReused,
-        recognized: result.summary.areasRecognizedOnFly,
-        images: result.summary.imagesCropped,
-        notes: result.summary.notesCount,
-      }),
+      warnings.length > 0 ? `${doneSummary} ${warnings.join(' ')}` : doneSummary,
     );
+    if (warnings.length > 0) {
+      await ctx.dialogs.showMessage({
+        text: warnings.join('\n'),
+        caption: ctx.t('ocrEditor.generateDialog.caption'),
+        icon: 'warning',
+        testId: 'ocr-generate-warnings',
+      });
+    }
   } catch (error) {
     modal.end();
     if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
@@ -6021,13 +6062,7 @@ export function createOcrTrainedFontsWorkspaceActions(
 export async function generateFb2FromOcrProject(
   ctx: CommandContext,
   options: { rejoinHyphens: boolean; mergeParagraphs: boolean; linkSuperscriptNotes?: boolean },
-): Promise<{
-  pagesProcessed: number;
-  areasReused: number;
-  areasRecognizedOnFly: number;
-  imagesCropped: number;
-  notesCount: number;
-} | null> {
+): Promise<OcrFb2AssemblySummary | null> {
   const rpc = ctx.rpc;
   if (!rpc) return null;
   await flushSyncState(ctx);
@@ -6079,15 +6114,17 @@ export async function generateFb2FromOcrProject(
       actions.setModified(ctx.store, true);
     }
 
+    const warnings = (result.summary.warnings ?? []).filter((w) => w.trim().length > 0);
+    const doneSummary = ctx.t('ocrEditor.generateDialog.doneSummary', {
+      pages: result.summary.pagesProcessed,
+      reused: result.summary.areasReused,
+      recognized: result.summary.areasRecognizedOnFly,
+      images: result.summary.imagesCropped,
+      notes: result.summary.notesCount,
+    });
     actions.setStatusMessage(
       ctx.store,
-      ctx.t('ocrEditor.generateDialog.doneSummary', {
-        pages: result.summary.pagesProcessed,
-        reused: result.summary.areasReused,
-        recognized: result.summary.areasRecognizedOnFly,
-        images: result.summary.imagesCropped,
-        notes: result.summary.notesCount,
-      }),
+      warnings.length > 0 ? `${doneSummary} ${warnings.join(' ')}` : doneSummary,
     );
     return result.summary;
   } catch (error) {

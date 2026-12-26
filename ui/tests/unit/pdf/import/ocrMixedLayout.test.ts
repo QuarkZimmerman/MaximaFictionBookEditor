@@ -204,4 +204,57 @@ describe('US2 mixed PDF layout and FB2 emission', () => {
     expect(xml).toContain('<section xml:lang="de">');
     expect(xml).not.toContain('<p xml:lang="de">');
   });
+
+  it('preserves word-level bold, italic, sup, sub, and leading bullets on embedded raster ocrImages paragraphs (T069)', () => {
+    const page: PdfPageModel = {
+      n: 1,
+      width: 420,
+      height: 594,
+      rotation: 0,
+      kind: 'text',
+      fonts: [{ id: 'f1', name: 'Times', bold: false, italic: false, mono: false }],
+      words: [makeWord('Caption', 42, 60, 44, 11, undefined, 'f1')],
+      links: [],
+      pictures: [{ id: 'x20-0', box: [42, 120, 320, 140], w: 640, h: 280, jpeg: true }],
+      ocrImages: [
+        {
+          pictureId: 'x20-0',
+          box: [42, 120, 320, 140],
+          lang: 'en',
+          meanConf: 95,
+          paragraphs: [
+            {
+              text: '• Bold Italic H2 O2',
+              lang: 'en',
+              words: [
+                { ...makeWord('Bold', 50, 140, 30), bold: true },
+                { ...makeWord('Italic', 84, 140, 36), italic: true },
+                { ...makeWord('H', 124, 140, 10) },
+                { ...makeWord('2', 135, 140, 6), sub: true },
+                { ...makeWord('O', 146, 140, 10) },
+                { ...makeWord('2', 157, 140, 6), sup: true },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const { parts } = layoutParts([page]);
+    const { xml } = textBody(
+      parts,
+      () => null,
+      (_p, _alt, readerId) => readerId ?? null,
+      { bookLang: 'en' },
+    );
+
+    expect(xml).toContain('<p style="ocr-image">');
+    expect(xml).toContain('• ');
+    expect(xml).toContain('<strong>');
+    expect(xml).toContain('Bold');
+    expect(xml).toContain('<emphasis>');
+    expect(xml).toContain('Italic');
+    expect(xml).toContain('<sub>');
+    expect(xml).toContain('<sup>');
+  });
 });

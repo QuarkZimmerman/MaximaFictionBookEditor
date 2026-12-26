@@ -939,6 +939,31 @@ describe('AiPage - the custom option: Test connection and Fetch models on the dr
     expect(suggestionValues()).toEqual([]);
   });
 
+  it('re-populates Custom Model EditableCombobox suggestions from session-cached store.ai.customModels on reopen (T065)', async () => {
+    const settings = customSettings();
+    const { user, ctx } = await setup({ settings, responses: { 'ai.models': MODELS } });
+
+    // Fetch models once to populate store.ai.customModels in memory.
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() =>
+      expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']),
+    );
+
+    // Simulate closing and reopening Settings -> AI with the same app store (fresh AiPage mount).
+    cleanup();
+    render(<AiPage draft={settings} onChange={vi.fn()} ctx={ctx} />);
+    await screen.findByTestId('settings-page-ai');
+    expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']);
+
+    // Opening the dropdown toggle displays the full cached list even though standin-chat is filled.
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    const options = screen
+      .getByTestId('settings-ai-model-listbox')
+      .querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(3);
+    expect(options[0]!.textContent).toBe('standin-chat');
+  });
+
   it('shows the notice before Fetch models and Test on a hosted draft, re-asks on 1200 noAgreement, never for a local draft', async () => {
     const requireAgreement = vi.fn<RequireAgreementFn>(() => Promise.resolve(true));
     let tests = 0;

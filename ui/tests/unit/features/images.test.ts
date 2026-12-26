@@ -479,6 +479,39 @@ describe('paste and drag-and-drop (T093)', () => {
       expect(drop.defaultPrevented).toBe(false);
       expect(view.dom.classList.contains('mfbe-drop-target')).toBe(false);
       expect(calls).toHaveLength(0);
+
+      // Feature 029 (T060): Non-image OS file drags over non-Body views (e.g. Source CodeMirror)
+      // must stop propagation in capture phase without preventDefault so CodeMirror/ProseMirror
+      // never swallow the file drop as raw text while CEF still receives the native file drop.
+      const sourceHost = document.createElement('div');
+      document.body.appendChild(sourceHost);
+      const childDropSpy = vi.fn();
+      const childOverSpy = vi.fn();
+      const childEnterSpy = vi.fn();
+      sourceHost.addEventListener('dragenter', childEnterSpy);
+      sourceHost.addEventListener('dragover', childOverSpy);
+      sourceHost.addEventListener('drop', childDropSpy);
+      try {
+        const enterOutside = new Event('dragenter', { bubbles: true, cancelable: true });
+        Object.defineProperty(enterOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(enterOutside);
+        expect(enterOutside.defaultPrevented).toBe(false);
+        expect(childEnterSpy).not.toHaveBeenCalled();
+
+        const overOutside = new Event('dragover', { bubbles: true, cancelable: true });
+        Object.defineProperty(overOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(overOutside);
+        expect(overOutside.defaultPrevented).toBe(false);
+        expect(childOverSpy).not.toHaveBeenCalled();
+
+        const dropOutside = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(dropOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(dropOutside);
+        expect(dropOutside.defaultPrevented).toBe(false);
+        expect(childDropSpy).not.toHaveBeenCalled();
+      } finally {
+        sourceHost.remove();
+      }
     } finally {
       off();
       globalThis.fetch = original;

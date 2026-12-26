@@ -19,7 +19,11 @@ import { createAppServices } from '@/app/services';
 import { OcrAreaTextDraft } from '@/ai/ocrAreaDraft';
 import { createOcrUiState } from '@/features/ocr/ocrSessionModel';
 import { createOcrAiBridges } from '@/features/ocr/workspace/ocrAiBridge';
-import { applyOcrCatalogReport } from '@/features/ocr/workspace/ocrWorkspaceCommands';
+import {
+  analyzePagesDirect,
+  applyOcrCatalogReport,
+  generateFb2FromOcrProject,
+} from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { changeLanguage, initI18n } from '@/i18n';
 import { createAppStore } from '@/model/store';
 import type { OcrCatalogReport, OcrInlineStyleSpan, OcrProjectDocument } from '@/rpc/types';
@@ -29,7 +33,7 @@ import {
   type OcrVerificationRichEditorHandle,
 } from '@/views/ocr/OcrVerificationRichEditor';
 
-import { fakeDocument, fakeRpc } from '../features/testUtils';
+import { fakeDocument, fakeRpc, makeContext } from '../features/testUtils';
 import { defaultSettings } from '../settings/fixtures';
 
 beforeAll(async () => {
@@ -200,6 +204,43 @@ describe('OcrVerificationRichEditor (T039, T046)', () => {
     await user.keyboard('{Enter}');
     expect(onEnterConfirm).toHaveBeenCalledTimes(1);
   });
+
+  it('supports Enter paragraph split, Backspace join, and uppercase CapsLock Mod-B / Mod-I in area mode (T062)', async () => {
+    const user = userEvent.setup();
+    const ref = createRef<OcrVerificationRichEditorHandle>();
+    const emitted: { text: string; styles: OcrInlineStyleSpan[] }[] = [];
+
+    render(
+      <OcrVerificationRichEditor
+        ref={ref}
+        mode="area"
+        text="Alpha Beta"
+        styles={[]}
+        testId="area-keymap-rich"
+        toolbarTestIdPrefix="area-keymap-btn"
+        onChange={(nextText, nextStyles) => emitted.push({ text: nextText, styles: nextStyles })}
+      />,
+    );
+
+    const editor = screen.getByTestId('area-keymap-rich');
+    await user.click(editor);
+    // Split between "Alpha" and " Beta" via Enter (index 5) -> "Alpha\n Beta"
+    act(() => ref.current!.setSelectionOffsets(5, 5));
+    await user.keyboard('{Enter}');
+    expect(emitted.at(-1)?.text).toBe('Alpha\n Beta');
+
+    // Join lines back with Backspace at start of second paragraph (index 6) -> "Alpha Beta"
+    act(() => ref.current!.setSelectionOffsets(6, 6));
+    await user.keyboard('{Backspace}');
+    expect(emitted.at(-1)?.text).toBe('Alpha Beta');
+
+    // Uppercase Mod-B and Mod-I (CapsLock) toggle bold and italic cleanly
+    act(() => ref.current!.setSelectionOffsets(0, 5));
+    await user.keyboard('{Control>}B{/Control}');
+    expect(emitted.at(-1)?.styles).toContainEqual({ start: 0, end: 5, style: 'bold' });
+    await user.keyboard('{Control>}I{/Control}');
+    expect(emitted.at(-1)?.styles).toContainEqual({ start: 0, end: 5, style: 'italic' });
+  });
 });
 
 describe('OcrVerificationPane roles, style-only userEdited + Undo/Redo, and AI parity (T040, T041, T043)', () => {
@@ -310,5 +351,102 @@ describe('OcrVerificationPane roles, style-only userEdited + Undo/Redo, and AI p
     });
     expect(titleRes).toMatchObject({ ok: true, semanticRole: 'heading1', sectionTitle: true });
     expect(store.getState().ocrState!.project.pages[0]!.areas[0]!.semanticRole).toBe('heading1');
+  });
+
+  it('preserves user-edited semanticRole across analyzePagesDirect (T061), remaps styles in AI stageWrite (T067), and surfaces generateFb2 warnings (T066)', async () => {
+    const doc = fakeDocument();
+    const project = makeProject();
+    const area0 = project.pages[0]!.areas[0]!;
+    area0.semanticRole = 'epigraph';
+    area0.roleUserEdited = true;
+    area0.recognition!.styles = [
+      { start: 6, end: 12, style: 'bold' },
+      { start: 13, end: 18, style: 'italic' },
+    ];
+
+    const rpc = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocrProject.analyzeLayout': () => ({
+        pages: [
+          {
+            pageId: 'p1',
+            areas: [
+              {
+                id: 'new_1',
+                type: 'text',
+                rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.2 },
+                order: 1,
+                language: 'eng',
+                semanticRole: 'body',
+                roleUserEdited: false,
+                sectionTitle: false,
+                applyPageCleanup: false,
+                recognition: null,
+              },
+            ],
+          },
+        ],
+      }),
+      'ocrProject.generateFb2': () => ({
+        docId: doc.docId,
+        document: doc,
+        summary: {
+          pagesProcessed: 1,
+          areasRecognizedOnFly: 0,
+          areasReused: 1,
+          notesCount: 0,
+          notesLinked: 0,
+          imagesCropped: 0,
+          coverIncluded: false,
+          warnings: [
+            'Page 1, Area 1: epigraph appeared after body content; emitted as <cite> for FB2 validity.',
+          ],
+        },
+      }),
+    });
+    const ctx = await makeContext({ rpc: rpc.client });
+    ctx.store.setState({
+      document: doc,
+      settings: defaultSettings(),
+      editorMode: 'ocr',
+      ocrState: createOcrUiState({
+        sessionId: 'sess-conv',
+        docId: doc.docId,
+        project,
+        fb2TreeWasVisible: true,
+      }),
+    });
+
+    // T067: OcrAreaTextDraft.stageWrite remaps inline styles instead of wiping them.
+    const draft = new OcrAreaTextDraft(
+      ctx.store.getState().ocrState,
+      () => ctx.store.getState().ocrState?.project ?? null,
+    );
+    // Replace "Plain" (5 chars) -> "Updated" (7 chars, delta = +2): "Strong" shifts 6..12 -> 8..14
+    const writeRes = draft.stageWrite('Updated Strong Slant 12', { pageNumber: 1, areaId: 'a1' });
+    expect(writeRes.ok).toBe(true);
+    const afterDraft = draft.buildAfterProject();
+    expect(afterDraft?.pages[0]?.areas[0]?.recognition?.styles).toEqual([
+      { start: 8, end: 14, style: 'bold' },
+      { start: 15, end: 20, style: 'italic' },
+    ]);
+
+    // T061: analyzePagesDirect preserves roleUserEdited === true on overlapping areas (IoU >= 0.5).
+    const analyzed = await analyzePagesDirect(ctx, [project.pages[0]!.id], true);
+    expect(analyzed).toBe(true);
+    const updatedArea = ctx.store.getState().ocrState!.project.pages[0]!.areas[0]!;
+    expect(updatedArea.semanticRole).toBe('epigraph');
+    expect(updatedArea.roleUserEdited).toBe(true);
+
+    // T066: generateFb2FromOcrProject returns warnings and includes them in statusMessage.
+    const genSummary = await generateFb2FromOcrProject(ctx, {
+      rejoinHyphens: true,
+      mergeParagraphs: true,
+      linkSuperscriptNotes: true,
+    });
+    expect(genSummary?.warnings).toEqual([
+      'Page 1, Area 1: epigraph appeared after body content; emitted as <cite> for FB2 validity.',
+    ]);
+    expect(ctx.store.getState().statusMessage).toContain('emitted as <cite>');
   });
 });

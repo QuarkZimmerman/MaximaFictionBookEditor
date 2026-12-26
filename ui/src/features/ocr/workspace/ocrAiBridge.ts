@@ -1482,6 +1482,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         approved: true,
         generated: result !== null,
         ...(result ? { summary: result } : {}),
+        ...(result?.warnings?.length ? { warnings: result.warnings } : {}),
       };
     },
   };

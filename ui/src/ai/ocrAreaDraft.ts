@@ -18,6 +18,8 @@ import {
 import type {
   OcrAreaRecognition,
   OcrAreaSemanticRole,
+  OcrInlineStyleKind,
+  OcrInlineStyleSpan,
   OcrLogicalPage,
   OcrPageArea,
   OcrProjectDocument,
@@ -191,6 +193,98 @@ export function reconcileUncertainWords(
     }
   }
   return kept;
+}
+
+const INLINE_STYLE_ORDER: Record<OcrInlineStyleKind, number> = {
+  bold: 0,
+  italic: 1,
+  sup: 2,
+  sub: 3,
+};
+
+/**
+ * Remaps inline style spans across an AI plain-text edit using a common-prefix / common-suffix
+ * diff so untouched styled phrases retain their marks. Kept self-contained in the `ai-assistant`
+ * chunk to preserve strict chunk isolation from `ocr-editor`.
+ */
+export function remapInlineStylesForPlainEdit(
+  oldText: string,
+  newText: string,
+  spans: readonly OcrInlineStyleSpan[] | undefined,
+): OcrInlineStyleSpan[] {
+  if (!spans || spans.length === 0 || newText.length === 0) return [];
+  if (oldText === newText) {
+    return spans
+      .filter((s) => s.start >= 0 && s.end > s.start && s.end <= newText.length)
+      .map((s) => ({ ...s }));
+  }
+
+  const minLen = Math.min(oldText.length, newText.length);
+  let prefixLen = 0;
+  while (prefixLen < minLen && oldText.charCodeAt(prefixLen) === newText.charCodeAt(prefixLen)) {
+    prefixLen += 1;
+  }
+  let suffixLen = 0;
+  const maxSuffix = minLen - prefixLen;
+  while (
+    suffixLen < maxSuffix &&
+    oldText.charCodeAt(oldText.length - 1 - suffixLen) ===
+      newText.charCodeAt(newText.length - 1 - suffixLen)
+  ) {
+    suffixLen += 1;
+  }
+
+  const editStart = prefixLen;
+  const editEnd = oldText.length - suffixLen;
+  const insertedLen = newText.length - prefixLen - suffixLen;
+  const delta = newText.length - oldText.length;
+
+  const mapped: OcrInlineStyleSpan[] = [];
+  for (const sp of spans) {
+    let s = sp.start;
+    let e = sp.end;
+    if (e <= editStart) {
+      // Strictly before edit.
+    } else if (s >= editEnd) {
+      s += delta;
+      e += delta;
+    } else if (s < editStart && e > editEnd) {
+      e += delta;
+    } else if (editStart <= s && editEnd >= e) {
+      continue;
+    } else if (s < editStart) {
+      e = editStart;
+    } else {
+      s = editStart + Math.max(0, insertedLen);
+      e += delta;
+    }
+    s = Math.max(0, Math.min(newText.length, s));
+    e = Math.max(0, Math.min(newText.length, e));
+    if (e > s) mapped.push({ start: s, end: e, style: sp.style });
+  }
+
+  // Merge overlapping/adjacent same-style spans and sort canonically.
+  const merged: OcrInlineStyleSpan[] = [];
+  for (const kind of ['bold', 'italic', 'sup', 'sub'] as const) {
+    const group = mapped
+      .filter((s) => s.style === kind)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    for (const sp of group) {
+      const prev = merged.at(-1);
+      if (prev && prev.style === kind && sp.start <= prev.end) {
+        prev.end = Math.max(prev.end, sp.end);
+      } else {
+        merged.push({ ...sp });
+      }
+    }
+  }
+  merged.sort(
+    (a, b) =>
+      a.start - b.start ||
+      a.end - b.end ||
+      INLINE_STYLE_ORDER[a.style] - INLINE_STYLE_ORDER[b.style],
+  );
+  return merged;
 }
 
 function areaSemanticRoleOf(area: OcrPageArea): OcrAreaSemanticRole {
@@ -668,8 +762,12 @@ export class OcrAreaTextDraft {
     }
     const base = this.recognitionOf(page.id, area.id);
     const nextUncertain = base ? reconcileUncertainWords(base.text, text, base.uncertainWords) : [];
+    const nextStyles = base?.styles
+      ? remapInlineStylesForPlainEdit(base.text, text, base.styles)
+      : undefined;
     const nextRec: OcrAreaRecognition = {
       text,
+      ...(nextStyles !== undefined ? { styles: nextStyles } : {}),
       source: base?.source ?? 'manual',
       detectedLang: base?.detectedLang ?? (area.language === 'auto' ? '' : area.language),
       userEdited: true,

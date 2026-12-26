@@ -67,15 +67,17 @@ export function moveCaretToPoint(target: ImageTarget, point: { x: number; y: num
 /** `dragover`: accept image file drags over the editor. Returns true when handled. */
 export function handleImageDragOver(store: AppStore, event: DragEvent): boolean {
   const target = imageTargetFor(store, event.target, { x: event.clientX, y: event.clientY });
+  if (isFileDrag(event.dataTransfer) && !hasImageFilesForDragOver(event.dataTransfer)) {
+    // ProseMirror (Body, Description, OCR Verification) and CodeMirror (Source XML) call
+    // preventDefault() on file drags/drops, which would block Chrome-style CEF from forwarding
+    // dropped `.fb2`/`.fbd`/`.fb2ocr`/`.xml`/`.zip` files to `MfbeClient::OnOpenURLFromTab` (or
+    // paste raw XML text into Source view). Stop propagation globally without preventing default.
+    target?.dom?.classList.remove(DROP_TARGET_CLASS);
+    event.stopPropagation();
+    return false;
+  }
   if (!target) return false;
   if (!hasImageFilesForDragOver(event.dataTransfer)) {
-    // ProseMirror's built-in dragenter/dragover listeners unconditionally call preventDefault(),
-    // which would prevent Chromium/CEF from forwarding dropped `.fb2`/`.fb2ocr` files to
-    // `OnOpenURLFromTab`. Stop propagation without preventing default for non-image OS file drags.
-    if (isFileDrag(event.dataTransfer)) {
-      target.dom?.classList.remove(DROP_TARGET_CLASS);
-      event.stopPropagation();
-    }
     return false;
   }
   event.preventDefault();
@@ -99,15 +101,15 @@ export function handleImageDragLeave(store: AppStore, event: DragEvent): void {
 export function handleImageDrop(store: AppStore, event: DragEvent): Promise<number> | null {
   const point = { x: event.clientX, y: event.clientY };
   const target = imageTargetFor(store, event.target, point);
-  if (!target) return null;
   const files = imageFilesFromDataTransfer(event.dataTransfer);
-  target.dom?.classList.remove(DROP_TARGET_CLASS);
+  target?.dom?.classList.remove(DROP_TARGET_CLASS);
   if (files.length === 0) {
     if (isFileDrag(event.dataTransfer)) {
       event.stopPropagation();
     }
     return null;
   }
+  if (!target) return null;
   event.preventDefault();
   event.stopPropagation();
   moveCaretToPoint(target, point);
@@ -129,16 +131,12 @@ export function handleImageDrop(store: AppStore, event: DragEvent): Promise<numb
 export function installImageDragDrop(store: AppStore, target: Document = document): () => void {
   const onDragEnter = (event: Event) => {
     const dragEvent = event as DragEvent;
-    const editorTarget = imageTargetFor(store, dragEvent.target, {
-      x: dragEvent.clientX,
-      y: dragEvent.clientY,
-    });
-    if (
-      editorTarget &&
-      isFileDrag(dragEvent.dataTransfer) &&
-      !hasImageFilesForDragOver(dragEvent.dataTransfer)
-    ) {
-      editorTarget.dom?.classList.remove(DROP_TARGET_CLASS);
+    if (isFileDrag(dragEvent.dataTransfer) && !hasImageFilesForDragOver(dragEvent.dataTransfer)) {
+      const editorTarget = imageTargetFor(store, dragEvent.target, {
+        x: dragEvent.clientX,
+        y: dragEvent.clientY,
+      });
+      editorTarget?.dom?.classList.remove(DROP_TARGET_CLASS);
       dragEvent.stopPropagation();
     }
   };

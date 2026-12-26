@@ -1454,6 +1454,7 @@ export function OcrFontTrainingDialog({
                 return (
                   line.id !== prev.id ||
                   line.text !== prev.text ||
+                  !stylesEqual(line.styles, prev.styles) ||
                   line.status !== prev.status ||
                   line.imageEntry !== prev.imageEntry ||
                   Boolean(line.manualCrop) !== Boolean(prev.manualCrop) ||
