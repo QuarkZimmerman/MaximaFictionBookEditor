@@ -21,8 +21,8 @@ TEST_CASE("OcrTemplatesStore CRUD, case-insensitive uniqueness, and restart pers
 
     OcrAreaTemplate t1;
     t1.name = "  A5 Paperback Odd  ";
-    t1.areas.push_back(OcrTemplateArea{"ignored", {0.25, 0.02, 0.50, 0.05}});
-    t1.areas.push_back(OcrTemplateArea{"text", {0.10, 0.09, 0.80, 0.82}});
+    t1.areas.push_back(OcrTemplateArea{"ignored", {0.25, 0.02, 0.50, 0.05}, ""});
+    t1.areas.push_back(OcrTemplateArea{"text", {0.10, 0.09, 0.80, 0.82}, ""});
 
     std::vector<OcrAreaTemplate> all;
     std::string err;
@@ -124,7 +124,7 @@ TEST_CASE("OcrTemplatesStore handles corrupt JSON safely and isolates config fol
     OcrTemplatesStore portable(portable_dir.path());
     OcrAreaTemplate tpl;
     tpl.name = "Portable Only";
-    tpl.areas.push_back(OcrTemplateArea{"text", {0.1, 0.1, 0.8, 0.8}});
+    tpl.areas.push_back(OcrTemplateArea{"text", {0.1, 0.1, 0.8, 0.8}, ""});
     std::vector<OcrAreaTemplate> all;
     std::string err;
     REQUIRE(portable.save(tpl, all, err));
