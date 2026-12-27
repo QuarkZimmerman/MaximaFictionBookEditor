@@ -329,7 +329,12 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(page.getByTestId(`ocr-area-lang-${titleAreaId}`)).toContainText('eng');
 
       const bodyAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.26, 0.94, 0.62);
-      const notesAreaId = await drawArea(page, 'ocr-tb-tool-notes', 0.06, 0.64, 0.6, 0.8);
+      const notesAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.64, 0.6, 0.8);
+      await page.getByTestId(`ocr-verify-role-${notesAreaId}`).selectOption('note');
+      await expect(page.getByTestId(`ocr-area-${notesAreaId}`)).toHaveAttribute(
+        'data-semantic-role',
+        'note',
+      );
       const imageAreaId = await drawArea(page, 'ocr-tb-tool-image', 0.64, 0.64, 0.94, 0.86);
       const ignoredAreaId = await drawArea(page, 'ocr-tb-tool-ignored', 0.06, 0.88, 0.94, 0.96);
 

@@ -532,6 +532,7 @@ function VerificationCard({
       className={`mfbe-ocr-verify-card${isSelected ? ' mfbe-ocr-verify-card-selected' : ''}`}
       data-testid={`ocr-verify-card-${area.id}`}
       data-area-id={area.id}
+      data-semantic-role={effectiveRole}
       data-selected={isSelected ? 'true' : 'false'}
       onMouseDown={() => selectArea(services.store, area.id)}
     >
@@ -950,9 +951,7 @@ export function OcrVerificationPane() {
 
   const textualAreas = useMemo(() => {
     if (!page) return [];
-    return page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
-      .sort((a, b) => a.order - b.order);
+    return page.areas.filter((a) => a.type === 'text').sort((a, b) => a.order - b.order);
   }, [page]);
 
   const pendingRecognitionCount = useMemo(

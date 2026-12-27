@@ -795,7 +795,8 @@
   border: 2px solid rgba(18, 128, 54, 0.88);
 }
 
-.mfbe-ocr-area-notes {
+.mfbe-ocr-area-notes,
+.mfbe-ocr-area-text[data-semantic-role='note'] {
   background: rgba(224, 152, 0, 0.18);
   border: 2px dashed rgba(186, 118, 0, 0.92);
 }

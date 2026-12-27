@@ -17,13 +17,7 @@ import type {
 } from '@/rpc/types';
 
 export type OcrTool =
-  | 'select'
-  | 'drawText'
-  | 'drawNotes'
-  | 'drawImage'
-  | 'drawIgnored'
-  | 'cutVertical'
-  | 'cutHorizontal';
+  'select' | 'drawText' | 'drawImage' | 'drawIgnored' | 'cutVertical' | 'cutHorizontal';
 
 export type OcrZoomMode = 'fitWidth' | 'fitPage' | 'custom';
 
@@ -191,7 +185,7 @@ export function pruneOcrAiAreaRefs(
     const page = project.pages.find((p) => p.id === ref.pageId);
     if (!page || page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
     const area = page.areas.find((a) => a.id === ref.areaId);
-    if (!area || (area.type !== 'text' && area.type !== 'notes')) continue;
+    if (!area || area.type !== 'text') continue;
     if (!kept.some((k) => k.pageId === ref.pageId && k.areaId === ref.areaId)) {
       kept.push(ref);
     }
@@ -223,7 +217,7 @@ export function hasRecognizableOcrAreas(state: OcrEditorUiState | null): boolean
     (page) =>
       !page.ignored &&
       page.id !== fullCoverPageId &&
-      page.areas.some((area) => area.type === 'text' || area.type === 'notes'),
+      page.areas.some((area) => area.type === 'text'),
   );
 }
 
@@ -234,7 +228,7 @@ export function countOcrUncertainWords(state: OcrEditorUiState | null): number {
   for (const page of state.project.pages) {
     if (page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) continue;
     for (const area of page.areas) {
-      if (area.type !== 'text' && area.type !== 'notes') continue;
+      if (area.type !== 'text') continue;
       const words = area.recognition?.uncertainWords;
       if (!words) continue;
       for (const word of words) {

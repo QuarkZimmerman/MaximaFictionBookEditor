@@ -242,7 +242,7 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
   it('maintains contiguous reading order 1..K for non-ignored areas and 0 for ignored', () => {
     const a1 = makeArea({ id: 'a_1', type: 'text', order: 5 });
     const a2 = makeArea({ id: 'a_2', type: 'ignored', order: 99 });
-    const a3 = makeArea({ id: 'a_3', type: 'notes', order: 2 });
+    const a3 = makeArea({ id: 'a_3', type: 'text', semanticRole: 'note', order: 2 });
     const a4 = makeArea({ id: 'a_4', type: 'image', order: 0 });
 
     const reindexed = reindexReadingOrder([a1, a2, a3, a4]);
@@ -294,17 +294,8 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
       applyPageCleanup: true,
     };
 
-    // Text -> Notes: clears sectionTitle, preserves language & recognition
-    const toNotes = changeAreaType([textArea, imgArea], 'a_1', 'notes', cover, 'lp_1');
-    const notesArea = toNotes.areas.find((a) => a.id === 'a_1')!;
-    expect(notesArea.type).toBe('notes');
-    expect(notesArea.sectionTitle).toBe(false);
-    expect(notesArea.language).toBe('rus');
-    expect(notesArea.recognition).toBe(rec);
-    expect(toNotes.cover).toEqual(cover);
-
-    // Notes -> Ignored: clears language & recognition, sets order = 0, collapses remaining order to 1
-    const toIgnored = changeAreaType(toNotes.areas, 'a_1', 'ignored', toNotes.cover, 'lp_1');
+    // Text -> Ignored: clears language & recognition, sets order = 0, collapses remaining order to 1
+    const toIgnored = changeAreaType([textArea, imgArea], 'a_1', 'ignored', cover, 'lp_1');
     const ignoredArea = toIgnored.areas.find((a) => a.id === 'a_1')!;
     expect(ignoredArea.order).toBe(0);
     expect(ignoredArea.language).toBe('');
@@ -403,7 +394,7 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
     ]);
 
     // Un-ignoring bottom footer places it last (#5).
-    const afterFooter = changeAreaType(afterMiddle.areas, 'footer', 'notes', null, 'lp_1');
+    const afterFooter = changeAreaType(afterMiddle.areas, 'footer', 'text', null, 'lp_1');
     expect(
       afterFooter.areas
         .filter((a) => a.type !== 'ignored')

@@ -282,8 +282,8 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       await expect(page.getByTestId('panel-page')).toBeVisible();
       await waitForPageImageLoaded(page);
 
-      // 3. Draw areas covering all 8 semantic roles + 1 Notes area (`h1Id` spans the real heading text
-      //    so Font Training extracts a live line crop from it).
+      // 3. Draw areas covering all 9 semantic roles (including unified Note role on Text areas;
+      //    `h1Id` spans the real heading text so Font Training extracts a live line crop from it).
       const h1Id = await drawArea(page, 'ocr-tb-tool-text', 0.02, 0.02, 0.98, 0.48);
       const epiId = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.5, 0.46, 0.6);
       const bodyId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.5, 0.96, 0.6);
@@ -292,7 +292,7 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       const citeId = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.74, 0.46, 0.84);
       const poemId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.74, 0.96, 0.84);
       const h3Id = await drawArea(page, 'ocr-tb-tool-text', 0.04, 0.86, 0.46, 0.96);
-      const notesId = await drawArea(page, 'ocr-tb-tool-notes', 0.52, 0.86, 0.96, 0.96);
+      const notesId = await drawArea(page, 'ocr-tb-tool-text', 0.52, 0.86, 0.96, 0.96);
 
       // Assign roles via Inspector (heading1), Verification Pane cards (epigraph, subtitle, cite,
       // poem, heading2, heading3), and verify canvas role badges.
@@ -313,6 +313,11 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       await page.getByTestId(`ocr-verify-role-${citeId}`).selectOption('cite');
       await page.getByTestId(`ocr-verify-role-${poemId}`).selectOption('poem');
       await page.getByTestId(`ocr-verify-role-${h3Id}`).selectOption('heading3');
+      await page.getByTestId(`ocr-verify-role-${notesId}`).selectOption('note');
+      await expect(page.getByTestId(`ocr-area-${notesId}`)).toHaveAttribute(
+        'data-semantic-role',
+        'note',
+      );
 
       // Populate text for each area.
       await page.getByTestId(`ocr-verify-textarea-${h1Id}`).fill('Chapter One');

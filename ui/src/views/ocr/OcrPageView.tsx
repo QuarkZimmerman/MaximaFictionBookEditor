@@ -113,7 +113,7 @@ const DEFAULT_PAGE_WIDTH = 640;
 const DEFAULT_PAGE_HEIGHT = 900;
 const DRAG_THRESHOLD_PX = 3;
 const RESIZE_HANDLES: readonly ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignored'];
+const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'image', 'ignored'];
 
 interface ModeToolDef {
   tool: OcrTool;
@@ -136,13 +136,6 @@ const AREA_MODE_TOOLS: readonly ModeToolDef[] = [
     labelKey: 'ocrEditor.toolbar.text',
     tipKey: 'tip.ocrEditor.toolDrawText',
     swatch: 'text',
-  },
-  {
-    tool: 'drawNotes',
-    testId: 'ocr-tb-tool-notes',
-    labelKey: 'ocrEditor.toolbar.notes',
-    tipKey: 'tip.ocrEditor.toolDrawNotes',
-    swatch: 'notes',
   },
   {
     tool: 'drawImage',
@@ -179,8 +172,6 @@ function drawToolAreaType(tool: OcrTool): OcrPageAreaType | null {
   switch (tool) {
     case 'drawText':
       return 'text';
-    case 'drawNotes':
-      return 'notes';
     case 'drawImage':
       return 'image';
     case 'drawIgnored':
@@ -777,7 +768,7 @@ export function OcrPageView() {
   const contextMenuItems = useMemo<PopupMenuItem[]>(() => {
     if (!menuArea || !page) return [];
     const items: PopupMenuItem[] = [];
-    const isTextual = menuArea.type === 'text' || menuArea.type === 'notes';
+    const isTextual = menuArea.type === 'text';
 
     if (isTextual) {
       items.push(
@@ -1189,7 +1180,11 @@ export function OcrPageView() {
   const hasPageAreas = page.areas.length > 0;
   const hideAreaOverlays = Boolean(ocrState.hideAreaOverlays);
 
-  const selectedIsTextual = selectedArea?.type === 'text' || selectedArea?.type === 'notes';
+  const selectedIsTextual = selectedArea?.type === 'text';
+  const selectedVisualKind =
+    selectedArea?.type === 'text' && effectiveAreaSemanticRole(selectedArea) === 'note'
+      ? 'notes'
+      : selectedArea?.type;
   const selectedIsImage = selectedArea?.type === 'image';
   const selectedIsAreaCover = Boolean(
     selectedIsImage &&
@@ -1562,19 +1557,22 @@ export function OcrPageView() {
             </div>
           ) : selectedArea ? (
             <div
-              className={`mfbe-ocr-inspector-bar mfbe-ocr-inspector-${selectedArea.type}`}
+              className={`mfbe-ocr-inspector-bar mfbe-ocr-inspector-${selectedVisualKind}`}
               role="toolbar"
               aria-label={t('ocrEditor.toolbar.inspectorAria')}
               data-testid="ocr-tb-area-inspector"
             >
               <span
-                className={`mfbe-ocr-inspector-chip mfbe-ocr-inspector-chip-${selectedArea.type}`}
+                className={`mfbe-ocr-inspector-chip mfbe-ocr-inspector-chip-${selectedVisualKind}`}
               >
                 {selectedArea.type === 'ignored'
                   ? t('ocrEditor.area.types.ignored')
                   : t('ocrEditor.toolbar.areaBadgeOrder', {
                       order: selectedArea.order,
-                      type: t(`ocrEditor.area.types.${selectedArea.type}`),
+                      type:
+                        selectedVisualKind === 'notes'
+                          ? t('ocrEditor.area.roles.note')
+                          : t(`ocrEditor.area.types.${selectedArea.type}`),
                     })}
               </span>
 
@@ -1596,7 +1594,6 @@ export function OcrPageView() {
                   }
                 >
                   <option value="text">{t('ocrEditor.area.types.text')}</option>
-                  <option value="notes">{t('ocrEditor.area.types.notes')}</option>
                   <option value="image">{t('ocrEditor.area.types.image')}</option>
                   <option value="ignored">{t('ocrEditor.area.types.ignored')}</option>
                 </select>
@@ -1957,7 +1954,7 @@ export function OcrPageView() {
                     (drag?.kind === 'move' || drag?.kind === 'resize') && drag.areaId === area.id
                       ? drag.preview
                       : area.rect;
-                  const isTextual = area.type === 'text' || area.type === 'notes';
+                  const isTextual = area.type === 'text';
                   const langIssue = isTextual ? resolveSpecLangIssue(area.language) : null;
                   const langIssueKind: 'missing' | 'disabled' | null = langIssue?.kind ?? null;
                   const langBadgeInfo = isTextual

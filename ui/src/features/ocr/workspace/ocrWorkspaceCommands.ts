@@ -1602,7 +1602,7 @@ export function setAreaLanguage(
       let changed = false;
       const areas = page.areas.map((area) => {
         if (area.id !== areaId) return area;
-        if (area.type !== 'text' && area.type !== 'notes') return area;
+        if (area.type !== 'text') return area;
         if (area.language === normalized) return area;
         changed = true;
         return markAreaRecognitionStale({ ...area, language: normalized });
@@ -1625,6 +1625,7 @@ export const OCR_SEMANTIC_ROLES: readonly OcrAreaSemanticRole[] = [
   'cite',
   'epigraph',
   'poem',
+  'note',
 ] as const;
 
 export function isHeadingSemanticRole(role: OcrAreaSemanticRole | undefined | null): boolean {
@@ -1640,13 +1641,15 @@ export function isValidSemanticRole(value: unknown): value is OcrAreaSemanticRol
     value === 'subtitle' ||
     value === 'cite' ||
     value === 'epigraph' ||
-    value === 'poem'
+    value === 'poem' ||
+    value === 'note'
   );
 }
 
 export function effectiveAreaSemanticRole(
   area: Pick<OcrPageArea, 'type' | 'semanticRole' | 'sectionTitle'>,
 ): OcrAreaSemanticRole {
+  if ((area.type as string) === 'notes') return 'note';
   if (area.type !== 'text') return 'body';
   if (isValidSemanticRole(area.semanticRole)) return area.semanticRole;
   return area.sectionTitle ? 'heading1' : 'body';
@@ -1789,7 +1792,7 @@ export function editAreaRecognitionWithStyles(
       let changed = false;
       const areas = page.areas.map((area) => {
         if (area.id !== areaId) return area;
-        if (area.type !== 'text' && area.type !== 'notes') return area;
+        if (area.type !== 'text') return area;
         const prevRec = area.recognition;
         if (
           prevRec &&
@@ -3664,7 +3667,7 @@ export async function openAreaMultiLanguageDialog(
   if (!ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!area || area.type !== 'text') return false;
   await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
   const currentTokens = parseLanguageTokens(area.language);
   const initialSpec =
@@ -3781,7 +3784,7 @@ export async function recognizeArea(
   if (!rpc || !ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
 
   // Never silently overwrite manually edited text (FR-023, T041).
   if (area.recognition?.userEdited) {
@@ -3900,7 +3903,7 @@ export function countPendingRecognitionAreas(
   if (!page || page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) return 0;
   let count = 0;
   for (const area of page.areas) {
-    if (area.type !== 'text' && area.type !== 'notes') continue;
+    if (area.type !== 'text') continue;
     if (area.recognition === null || (area.recognition.stale && !area.recognition.userEdited)) {
       count += 1;
     }
@@ -3934,7 +3937,7 @@ export async function recognizePages(
       continue;
     }
     const orderedTextual = page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
+      .filter((a) => a.type === 'text')
       .sort((a, b) => a.order - b.order);
     for (const area of orderedTextual) {
       if (!overwriteExisting) {
@@ -4164,7 +4167,7 @@ export async function applyEmbeddedTextToArea(
   if (!ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
   if (area.recognition?.userEdited) {
     if (!(await confirmOverwriteEditedText(ctx))) return false;
   }
@@ -4194,7 +4197,7 @@ export async function extractEmbeddedText(
   if (!rpc || !ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
   if (!page.hasEmbeddedText) {
     actions.setStatusMessage(ctx.store, ctx.t('ocrEditor.errors.noEmbeddedText'));
     return false;
@@ -4265,9 +4268,7 @@ export function jumpToNextUncertainWord(ctx: Pick<CommandContext, 'store' | 't'>
   for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
     const page = pages[pIdx]!;
     if (page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
-    const textual = page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
-      .sort((a, b) => a.order - b.order);
+    const textual = page.areas.filter((a) => a.type === 'text').sort((a, b) => a.order - b.order);
     for (const area of textual) {
       const words = area.recognition?.uncertainWords;
       if (!words || words.length === 0) continue;
@@ -4414,7 +4415,7 @@ export async function analyzePagesDirect(
           );
           const usedPrevEdited = new Set<string>();
           const sanitized: OcrPageArea[] = detected.map((area) => {
-            const isTextual = area.type === 'text' || area.type === 'notes';
+            const isTextual = area.type === 'text';
             const clamped = clampRect(area.rect);
             let role: OcrAreaSemanticRole = 'body';
             let roleUserEdited = false;
@@ -5937,7 +5938,7 @@ export async function applyTrainedFontBatch(
       const nextPages = latestProject.pages.map((page) => {
         if (page.id !== pageId) return page;
         const nextAreas = page.areas.map((area) => {
-          if (area.id !== areaId || (area.type !== 'text' && area.type !== 'notes')) return area;
+          if (area.id !== areaId || area.type !== 'text') return area;
           if (area.language === normalized) return area;
           areaChanged = true;
           return { ...area, language: normalized };
@@ -6256,9 +6257,7 @@ export async function openFontTrainingCommand(
   const initialPageId = options.initialPageId ?? activePage?.id;
   const initialAreaId =
     options.initialAreaId ??
-    (selectedArea && (selectedArea.type === 'text' || selectedArea.type === 'notes')
-      ? selectedArea.id
-      : undefined);
+    (selectedArea && selectedArea.type === 'text' ? selectedArea.id : undefined);
 
   await showOcrFontTrainingDialog(ctx.dialogs, {
     ctx,

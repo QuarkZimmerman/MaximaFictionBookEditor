@@ -3089,7 +3089,15 @@ export interface OcrUncertainWord {
 }
 
 export type OcrAreaSemanticRole =
-  'body' | 'heading1' | 'heading2' | 'heading3' | 'subtitle' | 'cite' | 'epigraph' | 'poem';
+  | 'body'
+  | 'heading1'
+  | 'heading2'
+  | 'heading3'
+  | 'subtitle'
+  | 'cite'
+  | 'epigraph'
+  | 'poem'
+  | 'note';
 
 export type OcrInlineStyleKind = 'italic' | 'bold' | 'sup' | 'sub';
 
@@ -3131,7 +3139,7 @@ export interface OcrAreaRecognition {
   styles?: OcrInlineStyleSpan[];
 }
 
-export type OcrPageAreaType = 'text' | 'notes' | 'image' | 'ignored';
+export type OcrPageAreaType = 'text' | 'image' | 'ignored';
 
 export interface OcrPageArea {
   id: string;
@@ -3315,6 +3323,7 @@ export interface OcrProjectDocument {
 
 export interface OcrTemplateArea {
   type: OcrPageAreaType;
+  semanticRole?: OcrAreaSemanticRole;
   rect: NormalizedRect;
 }
 

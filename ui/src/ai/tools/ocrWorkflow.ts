@@ -82,7 +82,15 @@ export interface OcrWorkflowCatalogueDeps {
     language?: string;
     sectionTitle?: boolean;
     semanticRole?:
-      'body' | 'heading1' | 'heading2' | 'heading3' | 'subtitle' | 'cite' | 'epigraph' | 'poem';
+      | 'body'
+      | 'heading1'
+      | 'heading2'
+      | 'heading3'
+      | 'subtitle'
+      | 'cite'
+      | 'epigraph'
+      | 'poem'
+      | 'note';
     templateName?: string;
   }): Promise<Record<string, unknown>>;
   runOcrAction(args: {
@@ -273,7 +281,7 @@ export function registerOcrWorkflowTools(
       {
         title: 'Manage Existing OCR Areas',
         description:
-          'Manages existing Manual OCR areas without numeric bounding-box geometry: set_type, reorder, set_language (auto, pack, multi-lang, or project:<fontId>), set_semantic_role (body, heading1..heading3, subtitle, cite, epigraph, poem), set_section_title (compatibility shorthand), delete_area, clear_areas, or apply_template. Never overwrites existing recognized text when only changing language or template.',
+          'Manages existing Manual OCR areas without numeric bounding-box geometry: set_type (text, image, ignored), reorder, set_language (auto, pack, multi-lang, or project:<fontId>), set_semantic_role (body, heading1..heading3, subtitle, cite, epigraph, poem, note), set_section_title (compatibility shorthand), delete_area, clear_areas, or apply_template. Never overwrites existing recognized text when only changing language or template.',
         inputSchema: z.object({
           action: z.enum([
             'set_type',
@@ -302,6 +310,7 @@ export function registerOcrWorkflowTools(
               'cite',
               'epigraph',
               'poem',
+              'note',
             ])
             .optional(),
           templateName: z.string().min(1).max(128).optional(),

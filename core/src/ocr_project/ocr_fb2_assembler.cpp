@@ -960,7 +960,7 @@ OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& in
             const auto& rec = *area->recognition;
             const std::string area_lang = sanitize_lang_code(rec.detected_lang);
 
-            if (area->type == "notes") {
+            if (area->type == "notes" || (area->type == "text" && area->semantic_role == "note")) {
                 const auto paras = split_non_empty_styled_paragraphs(rec.text, rec.styles);
                 if (paras.empty()) {
                     continue;

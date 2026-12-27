@@ -254,10 +254,11 @@ TEST_CASE("assemble_fb2_from_ocr_project emits XSD-valid FB2 2.1 for all 8 roles
     p1.areas.push_back(
         make_text_area("a10", 10, "body", "Continues across hyphen-", {{0, 9, "bold"}}));
 
-    // Footnote area on page 1 for marker "1".
+    // Footnote area on page 1 for marker "1" (unified Text area with semantic_role = "note").
     OcrPageArea notes1;
     notes1.id = "a11";
-    notes1.type = "notes";
+    notes1.type = "text";
+    notes1.semantic_role = "note";
     notes1.rect = {0.1, 0.85, 0.8, 0.1};
     notes1.order = 11;
     notes1.language = "eng";
@@ -331,4 +332,56 @@ TEST_CASE("assemble_fb2_from_ocr_project emits XSD-valid FB2 2.1 for all 8 roles
         const auto report = validation::validate_xml_text(res.fb2_xml);
         CHECK(report.errorCount == 0);
     }
+}
+
+TEST_CASE("Legacy notes area type migrates cleanly to Text area with note role and links * notes",
+          "[ocr][v4][029]") {
+    const std::string legacy_xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<fb2ocr-project version="3" xmlns="urn:mfbe:ocr-project:3" source-name="legacy.pdf">
+  <pages>
+    <page id="p1" source-page="1" image="pages/p1.png" width="100" height="100" dpi="300">
+      <areas>
+        <area id="a1" type="text" order="1" x="0.1" y="0.1" w="0.8" h="0.4" language="rus">
+          <recognition source="ocr" detected-lang="ru" user-edited="true" stale="false">
+            <text>Письмо по почте из Зальцбурга»*.</text>
+          </recognition>
+        </area>
+        <area id="a2" type="notes" order="2" x="0.1" y="0.85" w="0.8" h="0.08" language="rus">
+          <recognition source="ocr" detected-lang="ru" user-edited="true" stale="false">
+            <text>* Приписка сделана рукой короля карандашом.</text>
+          </recognition>
+        </area>
+      </areas>
+    </page>
+  </pages>
+</fb2ocr-project>
+)";
+
+    const auto parsed = parse_project_xml(legacy_xml);
+    REQUIRE(parsed.ok);
+    const auto& doc = parsed.project;
+    REQUIRE(doc.pages.size() == 1);
+    REQUIRE(doc.pages[0].areas.size() == 2);
+    CHECK(doc.pages[0].areas[1].type == "text");
+    CHECK(doc.pages[0].areas[1].semantic_role == "note");
+    CHECK(doc.pages[0].areas[1].role_user_edited);
+
+    // JSON round-trip also migrates any legacy `type: "notes"` payload into `text` + `note`.
+    auto j = to_json(doc);
+    j["pages"][0]["areas"][1]["type"] = "notes";
+    j["pages"][0]["areas"][1].erase("semanticRole");
+    const auto from_j = project_from_json(j);
+    CHECK(from_j.pages[0].areas[1].type == "text");
+    CHECK(from_j.pages[0].areas[1].semantic_role == "note");
+
+    OcrFb2AssemblyInput in;
+    in.project = from_j;
+    const auto res = assemble_fb2_from_ocr_project(in);
+    REQUIRE(res.ok);
+    CHECK(res.summary.notes_count == 1);
+    CHECK(res.summary.notes_linked == 1);
+    CHECK_THAT(res.fb2_xml, ContainsSubstring("<body name=\"notes\">"));
+    CHECK_THAT(res.fb2_xml, ContainsSubstring("<a l:href=\"#n_1\" type=\"note\">*</a>"));
+    CHECK_THAT(res.fb2_xml, ContainsSubstring("Приписка сделана рукой короля карандашом."));
+    CHECK(validation::validate_xml_text(res.fb2_xml).errorCount == 0);
 }

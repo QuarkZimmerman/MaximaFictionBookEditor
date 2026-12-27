@@ -261,7 +261,8 @@ NormalizedRect rect_from_json(const json& j) {
 
 bool is_valid_semantic_role(std::string_view role) {
     return role == "body" || role == "heading1" || role == "heading2" || role == "heading3" ||
-           role == "subtitle" || role == "cite" || role == "epigraph" || role == "poem";
+           role == "subtitle" || role == "cite" || role == "epigraph" || role == "poem" ||
+           role == "note";
 }
 
 bool is_heading_semantic_role(std::string_view role) {
@@ -581,7 +582,10 @@ OcrPageArea area_from_json(const json& j) {
     }
     a.id = j.value("id", std::string{});
     a.type = j.value("type", std::string("text"));
-    if (!valid_area_type(a.type)) {
+    const bool legacy_notes_type = (a.type == "notes");
+    if (legacy_notes_type) {
+        a.type = "text";
+    } else if (!valid_area_type(a.type)) {
         a.type = "text";
     }
     if (j.contains("rect")) {
@@ -593,7 +597,10 @@ OcrPageArea area_from_json(const json& j) {
         a.language = "auto";
     }
     a.section_title = j.value("sectionTitle", false);
-    if (j.contains("semanticRole") && j["semanticRole"].is_string()) {
+    if (legacy_notes_type) {
+        a.semantic_role = "note";
+        a.section_title = false;
+    } else if (j.contains("semanticRole") && j["semanticRole"].is_string()) {
         const std::string role = j["semanticRole"].get<std::string>();
         a.semantic_role = is_valid_semantic_role(role) ? role : "body";
         a.section_title = is_heading_semantic_role(a.semantic_role);
@@ -1337,7 +1344,13 @@ void normalize_project(OcrProjectDocument& doc) {
                 } while (!used_area_ids.insert(candidate).second);
                 a.id = std::move(candidate);
             }
-            if (!valid_area_type(a.type)) {
+            if (a.type == "notes") {
+                // Migrate legacy separate "notes" area type into unified text area with "note"
+                // role.
+                a.type = "text";
+                a.semantic_role = "note";
+                a.section_title = false;
+            } else if (!valid_area_type(a.type)) {
                 a.type = "text";
             }
             a.rect = normalize_rect(a.rect);

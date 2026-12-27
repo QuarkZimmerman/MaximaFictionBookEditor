@@ -98,7 +98,8 @@ function makeTemplate(overrides: Partial<OcrAreaTemplate> = {}): OcrAreaTemplate
         rect: { x: 0.12, y: 0.1, w: 0.78, h: 0.75 },
       },
       {
-        type: 'notes',
+        type: 'text',
+        semanticRole: 'note',
         rect: { x: 0.12, y: 0.86, w: 0.78, h: 0.08 },
       },
       {
@@ -208,10 +209,12 @@ describe('applyTemplateToPages: fire-and-forget independence, skipping, Replace 
       const page = applied.pages[num - 1]!;
       expect('templateId' in page).toBe(false);
       expect(page.areas).toHaveLength(3);
-      expect(page.areas.map((a) => ({ type: a.type, order: a.order }))).toEqual([
-        { type: 'text', order: 1 },
-        { type: 'notes', order: 2 },
-        { type: 'ignored', order: 0 },
+      expect(
+        page.areas.map((a) => ({ type: a.type, semanticRole: a.semanticRole, order: a.order })),
+      ).toEqual([
+        { type: 'text', semanticRole: 'body', order: 1 },
+        { type: 'text', semanticRole: 'note', order: 2 },
+        { type: 'ignored', semanticRole: 'body', order: 0 },
       ]);
       for (const area of page.areas) {
         expect('templateId' in area).toBe(false);
@@ -298,12 +301,17 @@ describe('applyTemplateToPages: fire-and-forget independence, skipping, Replace 
     expect(added.project.pages[1]!.areas).toHaveLength(0);
     // Add preserves existing area order 1 and appends new areas as 2, 3 (and ignored as 0)
     expect(
-      added.project.pages[3]!.areas.map((a) => ({ id: a.id, type: a.type, order: a.order })),
+      added.project.pages[3]!.areas.map((a) => ({
+        id: a.id,
+        type: a.type,
+        semanticRole: a.semanticRole,
+        order: a.order,
+      })),
     ).toEqual([
-      { id: 'a_2', type: 'text', order: 1 },
-      { id: added.project.pages[3]!.areas[1]!.id, type: 'text', order: 2 },
-      { id: added.project.pages[3]!.areas[2]!.id, type: 'notes', order: 3 },
-      { id: added.project.pages[3]!.areas[3]!.id, type: 'ignored', order: 0 },
+      { id: 'a_2', type: 'text', semanticRole: undefined, order: 1 },
+      { id: added.project.pages[3]!.areas[1]!.id, type: 'text', semanticRole: 'body', order: 2 },
+      { id: added.project.pages[3]!.areas[2]!.id, type: 'text', semanticRole: 'note', order: 3 },
+      { id: added.project.pages[3]!.areas[3]!.id, type: 'ignored', semanticRole: 'body', order: 0 },
     ]);
 
     // Image-area Cover on lp_3: page is NOT skipped; Replace mode clears the replaced cover area cleanly!
@@ -489,7 +497,7 @@ describe('adjustUncertainWordsAfterEdit & summarizeOcrProjectForGenerate', () =>
     populated.pages[1]!.areas = [makeArea('a_on_ignored', { type: 'text' })];
     populated.pages[2]!.areas = [
       makeArea('a_1', { type: 'text', order: 1, recognition: makeRecognition() }),
-      makeArea('a_2', { type: 'notes', order: 2, recognition: null }),
+      makeArea('a_2', { type: 'text', semanticRole: 'note', order: 2, recognition: null }),
       makeArea('a_3', { type: 'image', order: 3, language: '' }),
     ];
     populated.pages[3]!.areas = [makeArea('a_4', { type: 'text', order: 1, recognition: null })];

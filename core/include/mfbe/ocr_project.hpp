@@ -85,13 +85,14 @@ struct OcrAreaRecognition {
 
 struct OcrPageArea {
     std::string id;
-    std::string type = "text";  // "text" | "notes" | "image" | "ignored"
+    std::string type =
+        "text";  // "text" | "image" | "ignored" (legacy "notes" migrates to text+note)
     NormalizedRect rect{};
     int order = 0;                  // 1..K for non-ignored areas; 0 for ignored
     std::string language = "auto";  // "auto" or Tesseract pack code
     bool section_title = false;     // legacy compat mirror of heading1/2/3 semantic roles
     std::string semantic_role =
-        "body";  // "body"|"heading1"|"heading2"|"heading3"|"subtitle"|"cite"|"epigraph"|"poem"
+        "body";  // "body"|"heading1"|"heading2"|"heading3"|"subtitle"|"cite"|"epigraph"|"poem"|"note"
     bool role_user_edited = false;    // prevents Auto-Analyze from overwriting user role edits
     bool apply_page_cleanup = false;  // image areas only
     std::optional<OcrAreaRecognition> recognition;

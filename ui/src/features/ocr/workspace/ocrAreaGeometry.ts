@@ -540,7 +540,7 @@ export function createArea(params: {
     (max, area) => (area.type !== 'ignored' && area.order > max ? area.order : max),
     0,
   );
-  const isTextual = type === 'text' || type === 'notes';
+  const isTextual = type === 'text';
   return {
     id,
     type,
@@ -548,6 +548,7 @@ export function createArea(params: {
     order: type === 'ignored' ? 0 : maxOrder + 1,
     language: isTextual ? params.language?.trim() || 'auto' : '',
     sectionTitle: false,
+    semanticRole: 'body',
     applyPageCleanup: false,
     recognition: null,
   };
@@ -569,20 +570,23 @@ export function changeAreaType(
   cover: OcrCoverTarget | null,
   pageId: string,
 ): { areas: OcrPageArea[]; cover: OcrCoverTarget | null } {
-  const isTextual = newType === 'text' || newType === 'notes';
+  const isTextual = newType === 'text';
   let found = false;
   let unignoredArea: OcrPageArea | null = null;
   const updated = areas.map((area) => {
     if (area.id !== areaId) return area;
     found = true;
     if (area.type === newType) return area;
+    const legacyNotes = (area.type as string) === 'notes';
     const nextArea: OcrPageArea = {
       ...area,
       type: newType,
       order: newType === 'ignored' ? 0 : area.order,
       semanticRole:
         newType === 'text'
-          ? (area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body'))
+          ? legacyNotes
+            ? 'note'
+            : (area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body'))
           : 'body',
       roleUserEdited: newType === 'text' ? Boolean(area.roleUserEdited) : false,
       sectionTitle: newType === 'text' ? area.sectionTitle : false,

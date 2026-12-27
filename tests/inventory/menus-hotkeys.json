@@ -208,7 +208,6 @@
           "items": [
             "ocr.toolSelect",
             "ocr.toolDrawText",
-            "ocr.toolDrawNotes",
             "ocr.toolDrawImage",
             "ocr.toolDrawIgnored",
             "---",

@@ -69,8 +69,14 @@ double clamp_d(double v, double lo, double hi) {
 void normalize_template(OcrAreaTemplate& tpl) {
     tpl.name = trim_copy(tpl.name);
     for (auto& a : tpl.areas) {
-        if (a.type != "text" && a.type != "notes" && a.type != "image" && a.type != "ignored") {
+        if (a.type == "notes") {
             a.type = "text";
+            a.semantic_role = "note";
+        } else if (a.type != "text" && a.type != "image" && a.type != "ignored") {
+            a.type = "text";
+        }
+        if (a.type != "text" || a.semantic_role != "note") {
+            a.semantic_role.clear();
         }
         a.rect.x = clamp_d(a.rect.x, 0.0, 0.995);
         a.rect.y = clamp_d(a.rect.y, 0.0, 0.995);
@@ -127,9 +133,12 @@ bool persist_unlocked(const std::filesystem::path& file_path,
 json to_json(const OcrAreaTemplate& tpl) {
     json areas = json::array();
     for (const auto& a : tpl.areas) {
-        areas.push_back(
-            json{{"type", a.type},
-                 {"rect", {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}}});
+        json entry{{"type", a.type},
+                   {"rect", {{"x", a.rect.x}, {"y", a.rect.y}, {"w", a.rect.w}, {"h", a.rect.h}}}};
+        if (a.type == "text" && a.semantic_role == "note") {
+            entry["semanticRole"] = "note";
+        }
+        areas.push_back(std::move(entry));
     }
     return json{{"id", tpl.id},
                 {"name", tpl.name},
@@ -152,6 +161,9 @@ OcrAreaTemplate template_from_json(const json& j) {
             }
             OcrTemplateArea a;
             a.type = item.value("type", std::string("text"));
+            if (item.contains("semanticRole") && item["semanticRole"].is_string()) {
+                a.semantic_role = item["semanticRole"].get<std::string>();
+            }
             if (item.contains("rect") && item["rect"].is_object()) {
                 const auto& r = item["rect"];
                 a.rect.x = r.value("x", 0.0);

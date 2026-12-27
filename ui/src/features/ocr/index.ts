@@ -418,12 +418,6 @@ export function registerOcrFeature(
       'tip.ocrEditor.toolDrawText',
     ),
     toolCommand(
-      'ocr.toolDrawNotes',
-      'drawNotes',
-      'menu.ocr.toolDrawNotes',
-      'tip.ocrEditor.toolDrawNotes',
-    ),
-    toolCommand(
       'ocr.toolDrawImage',
       'drawImage',
       'menu.ocr.toolDrawImage',
@@ -469,7 +463,7 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: (ctx) => {
         const area = selectedOcrArea(ctx.store.getState().ocrState);
-        return inOcrMode(ctx) && (area?.type === 'text' || area?.type === 'notes');
+        return inOcrMode(ctx) && area?.type === 'text';
       },
       run: async (ctx) => {
         const ocr = ctx.store.getState().ocrState;
@@ -486,11 +480,7 @@ export function registerOcrFeature(
       visible: inOcrMode,
       enabled: (ctx) => {
         const area = selectedOcrArea(ctx.store.getState().ocrState);
-        return (
-          inOcrMode(ctx) &&
-          (area?.type === 'text' || area?.type === 'notes') &&
-          area.recognition !== null
-        );
+        return inOcrMode(ctx) && area?.type === 'text' && area.recognition !== null;
       },
       run: async (ctx) => {
         const ocr = ctx.store.getState().ocrState;
@@ -509,11 +499,7 @@ export function registerOcrFeature(
         const ocr = ctx.store.getState().ocrState;
         const page = activeOcrPage(ocr);
         const area = selectedOcrArea(ocr);
-        return (
-          inOcrMode(ctx) &&
-          Boolean(page?.hasEmbeddedText) &&
-          (area?.type === 'text' || area?.type === 'notes')
-        );
+        return inOcrMode(ctx) && Boolean(page?.hasEmbeddedText) && area?.type === 'text';
       },
       run: async (ctx) => {
         const ocr = ctx.store.getState().ocrState;

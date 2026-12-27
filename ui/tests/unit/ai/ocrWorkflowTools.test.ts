@@ -82,7 +82,8 @@ function makeProject(): OcrProjectDocument {
         },
         {
           id: 'a2',
-          type: 'notes',
+          type: 'text',
+          semanticRole: 'note',
           rect: { x: 0.1, y: 0.5, w: 0.8, h: 0.2 },
           order: 2,
           language: 'fra',

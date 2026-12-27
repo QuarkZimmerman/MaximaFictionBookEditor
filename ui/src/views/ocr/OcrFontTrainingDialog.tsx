@@ -507,11 +507,7 @@ export function OcrFontTrainingDialog({
 
   const initialTargetArea = useMemo(() => {
     if (!initialAreaId || !initialSourcePage) return null;
-    return (
-      initialSourcePage.areas.find(
-        (a) => a.id === initialAreaId && (a.type === 'text' || a.type === 'notes'),
-      ) ?? null
-    );
+    return initialSourcePage.areas.find((a) => a.id === initialAreaId && a.type === 'text') ?? null;
   }, [initialAreaId, initialSourcePage]);
 
   // When launched from an approved AI proposal (`autoStartRun`), lines are already curated on
@@ -798,7 +794,7 @@ export function OcrFontTrainingDialog({
   const sourceTextAreas = useMemo(
     () =>
       (selectedSourcePage?.areas ?? [])
-        .filter((a) => a.type === 'text' || a.type === 'notes')
+        .filter((a) => a.type === 'text')
         .sort((a, b) => a.order - b.order),
     [selectedSourcePage],
   );

@@ -748,10 +748,7 @@ export function countAreasUsingProjectFont(project: OcrProjectDocument, fontId: 
   let count = 0;
   for (const page of project.pages) {
     for (const area of page.areas) {
-      if (
-        (area.type === 'text' || area.type === 'notes') &&
-        parseLanguageTokens(area.language).includes(target)
-      ) {
+      if (area.type === 'text' && parseLanguageTokens(area.language).includes(target)) {
         count += 1;
       }
     }
@@ -972,7 +969,7 @@ export function inferDefaultTrainingBaseLanguage(params: {
     const counts = new Map<string, number>();
     for (const page of pages) {
       for (const area of page.areas) {
-        if (area.type !== 'text' && area.type !== 'notes') continue;
+        if (area.type !== 'text') continue;
         const code = langForArea(area);
         if (!code) continue;
         counts.set(code, (counts.get(code) ?? 0) + 1);

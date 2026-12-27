@@ -299,7 +299,6 @@ export const MAIN_MENU: readonly MenuSpec[] = [
         items: [
           cmd('ocr.toolSelect'),
           cmd('ocr.toolDrawText'),
-          cmd('ocr.toolDrawNotes'),
           cmd('ocr.toolDrawImage'),
           cmd('ocr.toolDrawIgnored'),
           sep,

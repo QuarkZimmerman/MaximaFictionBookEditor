@@ -4330,6 +4330,7 @@ function registerOcrAreaTools(server: McpServer, ctx: ToolContext): void {
               'cite',
               'epigraph',
               'poem',
+              'note',
             ]),
             inlineStyleCount: z.number(),
             recognized: z.boolean(),

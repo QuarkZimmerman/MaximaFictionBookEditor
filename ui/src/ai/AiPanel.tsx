@@ -563,7 +563,7 @@ export function AiPanel() {
         const pIdx = pages.findIndex((p) => p.id === ref.pageId);
         if (pIdx < 0) return null;
         const area = pages[pIdx]!.areas.find((a) => a.id === ref.areaId);
-        if (!area || (area.type !== 'text' && area.type !== 'notes')) return null;
+        if (!area || area.type !== 'text') return null;
         return {
           ref,
           pageNumber: pIdx + 1,
@@ -577,7 +577,7 @@ export function AiPanel() {
 
   const hasRecognizedOcrTextArea =
     (activeOcrArea !== null &&
-      (activeOcrArea.type === 'text' || activeOcrArea.type === 'notes') &&
+      activeOcrArea.type === 'text' &&
       activeOcrArea.recognition !== null) ||
     resolvedOcrRefs.some((r) => r.recognized);
 
@@ -585,9 +585,7 @@ export function AiPanel() {
     if (!activePage || activePage.ignored) return false;
     const fullCoverId = fullCoverPageIdOf(ocrState?.project);
     if (fullCoverId && activePage.id === fullCoverId) return false;
-    return activePage.areas.some(
-      (a) => (a.type === 'text' || a.type === 'notes') && a.recognition !== null,
-    );
+    return activePage.areas.some((a) => a.type === 'text' && a.recognition !== null);
   }, [activePage, ocrState?.project]);
 
   const areaPickerItems = useMemo<PopupMenuItem[]>(() => {
@@ -608,7 +606,7 @@ export function AiPanel() {
     for (const { page: p, pageNumber } of orderedPages) {
       if (p.ignored || (fullCoverId && p.id === fullCoverId)) continue;
       const textual = p.areas
-        .filter((a) => (a.type === 'text' || a.type === 'notes') && a.recognition !== null)
+        .filter((a) => a.type === 'text' && a.recognition !== null)
         .sort((a, b) => a.order - b.order);
       for (const a of textual) {
         const key = `${p.id}\u0000${a.id}`;
@@ -1004,8 +1002,7 @@ export function AiPanel() {
                     </button>
                   </span>
                 ))
-              ) : activeOcrArea &&
-                (activeOcrArea.type === 'text' || activeOcrArea.type === 'notes') ? (
+              ) : activeOcrArea && activeOcrArea.type === 'text' ? (
                 <span
                   className="mfbe-ai-ocr-chip mfbe-ai-ocr-chip-passive"
                   data-testid="ai-ocr-active-target"

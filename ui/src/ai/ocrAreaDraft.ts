@@ -347,8 +347,13 @@ export function remapInlineStylesForPlainEdit(
 }
 
 function areaSemanticRoleOf(area: OcrPageArea): OcrAreaSemanticRole {
+  if ((area.type as string) === 'notes') return 'note';
   if (area.type !== 'text') return 'body';
   return area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body');
+}
+
+function isTextualArea(area: Pick<OcrPageArea, 'type'> | null | undefined): boolean {
+  return area?.type === 'text' || (area?.type as string | undefined) === 'notes';
 }
 
 function summarizeAreaMetadata(
@@ -390,11 +395,11 @@ export function ocrWorkingContextFromState(
   const pageNumber = pageIdx >= 0 ? pageIdx + 1 : totalPages > 0 ? 1 : 0;
   const area = selectedOcrArea(ocrState);
   let activeArea: OcrActiveAreaSummary | null = null;
-  if (area && (area.type === 'text' || area.type === 'notes')) {
+  if (isTextualArea(area) && area) {
     const recognition = area.recognition;
     activeArea = {
       id: area.id,
-      type: area.type,
+      type: area.type === 'text' ? 'text' : 'notes',
       language: area.language,
       sectionTitle: area.sectionTitle,
       semanticRole: areaSemanticRoleOf(area),
@@ -411,7 +416,7 @@ export function ocrWorkingContextFromState(
     const idx = pages.findIndex((p) => p.id === ref.pageId);
     if (idx < 0) continue;
     const found = pages[idx]!.areas.find((a) => a.id === ref.areaId);
-    if (!found || (found.type !== 'text' && found.type !== 'notes')) continue;
+    if (!isTextualArea(found) || !found) continue;
     referencedAreas.push(summarizeAreaMetadata(found, idx + 1, found.recognition));
   }
   return {
@@ -497,13 +502,13 @@ export class OcrAreaTextDraft {
   }
 
   activeAreaSummary(): OcrActiveAreaSummary | null {
-    if (!this.area || (this.area.type !== 'text' && this.area.type !== 'notes')) {
+    if (!isTextualArea(this.area) || !this.area) {
       return null;
     }
     const recognition = this.currentRecognition;
     return {
       id: this.area.id,
-      type: this.area.type,
+      type: this.area.type === 'text' ? 'text' : 'notes',
       language: this.area.language,
       sectionTitle: this.area.sectionTitle,
       semanticRole: areaSemanticRoleOf(this.area),
@@ -523,7 +528,7 @@ export class OcrAreaTextDraft {
       const idx = pages.findIndex((p) => p.id === ref.pageId);
       if (idx < 0) continue;
       const area = pages[idx]!.areas.find((a) => a.id === ref.areaId);
-      if (!area || (area.type !== 'text' && area.type !== 'notes')) continue;
+      if (!isTextualArea(area) || !area) continue;
       out.push(summarizeAreaMetadata(area, idx + 1, this.recognitionOf(ref.pageId, ref.areaId)));
     }
     return out;
@@ -566,7 +571,7 @@ export class OcrAreaTextDraft {
     const hasExplicitArea = Boolean(target?.areaId && target.areaId.trim().length > 0);
 
     if (!hasExplicitPage && !hasExplicitArea) {
-      if (!this.page || !this.area || (this.area.type !== 'text' && this.area.type !== 'notes')) {
+      if (!this.page || !this.area || !isTextualArea(this.area)) {
         return {
           ok: false,
           error: {
@@ -613,7 +618,7 @@ export class OcrAreaTextDraft {
     if (wantedAreaId) {
       if (page) {
         const found = page.areas.find((a) => a.id === wantedAreaId) ?? null;
-        if (!found || (found.type !== 'text' && found.type !== 'notes')) {
+        if (!found || !isTextualArea(found)) {
           return {
             ok: false,
             error: {
@@ -645,7 +650,7 @@ export class OcrAreaTextDraft {
       for (const entry of candidates) {
         const found = entry.page.areas.find((a) => a.id === wantedAreaId);
         if (!found) continue;
-        if (found.type !== 'text' && found.type !== 'notes') {
+        if (!isTextualArea(found)) {
           return {
             ok: false,
             error: {
@@ -686,9 +691,7 @@ export class OcrAreaTextDraft {
           },
         };
       }
-      const textual = page.areas
-        .filter((a) => a.type === 'text' || a.type === 'notes')
-        .sort((a, b) => a.order - b.order);
+      const textual = page.areas.filter((a) => isTextualArea(a)).sort((a, b) => a.order - b.order);
       if (textual.length === 1) {
         return { ok: true, value: { page, pageNumber, area: textual[0]! } };
       }
@@ -742,7 +745,7 @@ export class OcrAreaTextDraft {
       page.ignored || fullCover
         ? []
         : page.areas
-            .filter((a) => a.type === 'text' || a.type === 'notes')
+            .filter((a) => isTextualArea(a))
             .sort((a, b) => a.order - b.order)
             .map((a) => summarizeAreaMetadata(a, pageNumber, this.recognitionOf(page.id, a.id)));
     return {

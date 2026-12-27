@@ -853,6 +853,10 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                             OcrPageArea area;
                             area.id = get_attr_str(an, "id");
                             area.type = get_attr_str(an, "type", "text");
+                            const bool legacy_notes_type = (area.type == "notes");
+                            if (legacy_notes_type) {
+                                area.type = "text";
+                            }
                             area.order = get_attr_int(an, "order", 0);
                             area.rect.x = get_attr_double(an, "x", 0.0);
                             area.rect.y = get_attr_double(an, "y", 0.0);
@@ -860,8 +864,12 @@ XmlParseResult parse_project_xml(std::string_view xml_bytes) {
                             area.rect.h = get_attr_double(an, "h", 0.0);
                             area.language = get_attr_str(an, "language", "auto");
                             area.section_title = get_attr_bool(an, "section-title", false);
-                            if (auto role_attr = get_attr(an, "semantic-role");
-                                role_attr.has_value() && !role_attr->empty()) {
+                            if (legacy_notes_type) {
+                                area.semantic_role = "note";
+                                area.section_title = false;
+                                area.role_user_edited = true;
+                            } else if (auto role_attr = get_attr(an, "semantic-role");
+                                       role_attr.has_value() && !role_attr->empty()) {
                                 area.semantic_role =
                                     is_valid_semantic_role(*role_attr) ? *role_attr : "body";
                                 area.role_user_edited =

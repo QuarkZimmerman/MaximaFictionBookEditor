@@ -27,7 +27,20 @@ import type {
 import { showOcrScopeDialog } from './ocrDialogLaunchers';
 import './ocrWorkspace.css';
 
-const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignored'];
+const TEMPLATE_TYPE_OPTIONS: readonly ('text' | 'text:note' | 'image' | 'ignored')[] = [
+  'text',
+  'text:note',
+  'image',
+  'ignored',
+];
+
+function templateAreaOptionValue(
+  area: OcrTemplateArea,
+): 'text' | 'text:note' | 'image' | 'ignored' {
+  if (area.type === 'text' && area.semanticRole === 'note') return 'text:note';
+  if ((area.type as string) === 'notes') return 'text:note';
+  return area.type;
+}
 
 export interface OcrTemplatesDialogProps {
   rpc: RpcClient;
@@ -61,10 +74,16 @@ function roundPct(normalized: number): number {
 }
 
 function cloneTemplateAreas(areas: readonly OcrTemplateArea[]): OcrTemplateArea[] {
-  return areas.map((a) => ({
-    type: a.type,
-    rect: { ...a.rect },
-  }));
+  return areas.map((a) => {
+    const legacyNotes = (a.type as string) === 'notes';
+    const type: OcrPageAreaType = legacyNotes ? 'text' : a.type;
+    const isNote = type === 'text' && (legacyNotes || a.semanticRole === 'note');
+    return {
+      type,
+      ...(isNote ? { semanticRole: 'note' as const } : {}),
+      rect: { ...a.rect },
+    };
+  });
 }
 
 export function OcrTemplatesDialog({
@@ -200,6 +219,9 @@ export function OcrTemplatesDialog({
     setErrorText(null);
     const normalizedAreas: OcrTemplateArea[] = draftAreas.map((area) => ({
       type: area.type,
+      ...(area.type === 'text' && area.semanticRole === 'note'
+        ? { semanticRole: 'note' as const }
+        : {}),
       rect: clampRect(area.rect),
     }));
     const payload: OcrAreaTemplate = {
@@ -456,6 +478,9 @@ export function OcrTemplatesDialog({
                       <div
                         key={idx}
                         className={`mfbe-ocr-template-preview-box mfbe-ocr-area-${area.type}`}
+                        data-semantic-role={
+                          area.type === 'text' && area.semanticRole === 'note' ? 'note' : undefined
+                        }
                         style={{
                           left: `${area.rect.x * 100}%`,
                           top: `${area.rect.y * 100}%`,
@@ -523,18 +548,26 @@ export function OcrTemplatesDialog({
                         <td>
                           <select
                             className="mfbe-ocr-tb-select"
-                            value={area.type}
+                            value={templateAreaOptionValue(area)}
                             data-testid={`ocr-tpl-area-type-${idx}`}
                             {...tip(t('tip.ocrEditor.templateField'))}
-                            onChange={(event) =>
-                              updateDraftArea(idx, {
-                                type: event.target.value as OcrPageAreaType,
-                              })
-                            }
+                            onChange={(event) => {
+                              const v = event.target.value;
+                              if (v === 'text:note') {
+                                updateDraftArea(idx, { type: 'text', semanticRole: 'note' });
+                              } else {
+                                updateDraftArea(idx, {
+                                  type: v as OcrPageAreaType,
+                                  semanticRole: undefined,
+                                });
+                              }
+                            }}
                           >
-                            {AREA_TYPES.map((typeOption) => (
-                              <option key={typeOption} value={typeOption}>
-                                {t(`ocrEditor.area.types.${typeOption}`)}
+                            {TEMPLATE_TYPE_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt === 'text:note'
+                                  ? `${t('ocrEditor.area.types.text')} — ${t('ocrEditor.area.roles.note')}`
+                                  : t(`ocrEditor.area.types.${opt}`)}
                               </option>
                             ))}
                           </select>

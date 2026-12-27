@@ -550,15 +550,10 @@
       "tooltip": "Draw Image Area",
       "description": "Draw Image mode: drag a rectangle on the page to crop an illustration into the generated FB2 book."
     },
-    "ocr.toolDrawNotes": {
-      "label": "Draw &Notes Area",
-      "tooltip": "Draw Notes Area",
-      "description": "Draw Notes mode: drag a rectangle on the page to mark footnotes or endnotes for FB2 notes sections."
-    },
     "ocr.toolDrawText": {
       "label": "Draw &Text Area",
       "tooltip": "Draw Text Area",
-      "description": "Draw Text mode: drag a rectangle on the page to mark body text for OCR recognition into FB2 paragraphs."
+      "description": "Draw Text mode: drag a rectangle on the page to mark text (body, titles, notes, etc.) for OCR recognition."
     },
     "ocr.toolSelect": {
       "label": "&Select Area",
@@ -1567,15 +1562,10 @@
       "tooltip": "Область изображения",
       "description": "Режим «Изображение»: протяните прямоугольник на странице, чтобы вырезать иллюстрацию в итоговую книгу FB2."
     },
-    "ocr.toolDrawNotes": {
-      "label": "Область &примечаний",
-      "tooltip": "Область примечаний",
-      "description": "Режим «Примечания»: протяните прямоугольник на странице, чтобы отметить сноски для раздела примечаний FB2."
-    },
     "ocr.toolDrawText": {
       "label": "Область &текста",
       "tooltip": "Область текста",
-      "description": "Режим «Текст»: протяните прямоугольник на странице, чтобы отметить основной текст для распознавания в абзацы FB2."
+      "description": "Режим «Текст»: протяните прямоугольник на странице, чтобы отметить текст (основной, заголовки, примечания и др.) для распознавания."
     },
     "ocr.toolSelect": {
       "label": "&Выбор области",
@@ -2584,15 +2574,10 @@
       "tooltip": "Область зображення",
       "description": "Режим «Зображення»: протягніть прямокутник на сторінці, щоб вирізати ілюстрацію до підсумкової книги FB2."
     },
-    "ocr.toolDrawNotes": {
-      "label": "Область &приміток",
-      "tooltip": "Область приміток",
-      "description": "Режим «Примітки»: протягніть прямокутник на сторінці, щоб позначити виноски для розділу приміток FB2."
-    },
     "ocr.toolDrawText": {
       "label": "Область &тексту",
       "tooltip": "Область тексту",
-      "description": "Режим «Текст»: протягніть прямокутник на сторінці, щоб позначити основний текст для розпізнавання в абзаци FB2."
+      "description": "Режим «Текст»: протягніть прямокутник на сторінці, щоб позначити текст (основний, заголовки, примітки тощо) для розпізнавання."
     },
     "ocr.toolSelect": {
       "label": "&Вибір області",

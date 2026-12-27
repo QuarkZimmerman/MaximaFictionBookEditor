@@ -432,7 +432,7 @@ describe('T046 — OcrTemplatesDialog geometry-only editor', () => {
       updatedAt: '2026-12-20T00:00:00Z',
       areas: [
         { type: 'text', rect: { x: 0.05, y: 0.1, w: 0.4, h: 0.8 } },
-        { type: 'notes', rect: { x: 0.55, y: 0.1, w: 0.4, h: 0.8 } },
+        { type: 'text', semanticRole: 'note', rect: { x: 0.55, y: 0.1, w: 0.4, h: 0.8 } },
       ],
     };
 
@@ -470,9 +470,16 @@ describe('T046 — OcrTemplatesDialog geometry-only editor', () => {
     await user.click(screen.getByTestId('ocr-tpl-save-changes'));
 
     await waitFor(() => expect(savedTemplate).not.toBeNull());
-    expect(savedTemplate!.areas.map((a) => a.type)).toEqual(['notes', 'text']);
+    expect(
+      savedTemplate!.areas.map((a) => ({ type: a.type, semanticRole: a.semanticRole })),
+    ).toEqual([
+      { type: 'text', semanticRole: 'note' },
+      { type: 'text', semanticRole: undefined },
+    ]);
     for (const area of savedTemplate!.areas) {
-      expect(Object.keys(area).sort()).toEqual(['rect', 'type']);
+      expect('language' in area).toBe(false);
+      expect('sectionTitle' in area).toBe(false);
+      expect('applyPageCleanup' in area).toBe(false);
     }
   });
 });
