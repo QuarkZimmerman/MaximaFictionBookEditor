@@ -10,11 +10,13 @@
  * `contracts/rpc-api.md` §3.3 so the core session never observes stale areas or transforms.
  */
 
+import i18n from 'i18next';
 import { getAiFeature } from '@/ai';
 import type { CommandContext } from '@/app/commands';
 import { startModalJob } from '@/app/modalJob';
 import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
 import { getOcrFilesFeature, ocrRenderUrl, type StartOcrFromPdfParams } from '@/features/ocr';
+import { ocrLanguageDisplayName } from '@/features/ocr/ocrLanguageDisplay';
 import {
   activeOcrPage,
   createOcrUiState,
@@ -4757,22 +4759,43 @@ export function resetAutoAnalyzeSessionPrefs(): void {
   lastAutoAnalyzePrefs = { kind: 'all', markHeadersFooters: true };
 }
 
-export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void> {
+export async function runAnalyzeLayoutCommand(
+  ctx: CommandContext,
+  options: { defaultKind?: OcrPageScopeKind } = {},
+): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
+  if (getInstalledOcrPacks(ctx.store).length === 0 && ctx.rpc) {
+    try {
+      await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+    } catch {
+      // Keep working when catalog RPC is unavailable (e.g. disconnected or minimal unit mocks).
+    }
+  }
+  const latestOcr = ctx.store.getState().ocrState;
+  if (!latestOcr) return;
+  const requestedKind = options.defaultKind ?? lastAutoAnalyzePrefs.kind;
   const stickyKind: OcrPageScopeKind =
-    lastAutoAnalyzePrefs.kind === 'selected' && ocr.selectedPageIds.length <= 1
-      ? 'all'
-      : lastAutoAnalyzePrefs.kind;
-  const defaultDetectTitles =
-    lastAutoAnalyzePrefs.detectTitles ??
-    ctx.store.getState().settings?.ocr?.autoDetectTitles ??
-    true;
+    requestedKind === 'selected' && latestOcr.selectedPageIds.length <= 1 ? 'all' : requestedKind;
+  const currentSettings = ctx.store.getState().settings;
+  const ocrSettings = currentSettings?.ocr;
+  const defaultDetectTitles = ocrSettings?.autoDetectTitles ?? true;
+  const defaultDetectInlineStyles = ocrSettings?.autoDetectInlineStyles ?? true;
+  const defaultDetectScripts = ocrSettings?.autoDetectScripts ?? true;
+  const currentEnabledLangs = ocrSettings?.enabledLanguages ?? ['eng', 'rus'];
+  const installedPacks = getInstalledOcrPacks(ctx.store);
+  const languageOptions = installedPacks.map((pack) => ({
+    code: pack.code,
+    label: `${ocrLanguageDisplayName(ctx.t, i18n, pack.code, pack.fb2Lang)} (${pack.code})`,
+  }));
+  const installedCodes = new Set(installedPacks.map((p) => p.code));
+  const initialSelectedLangs = currentEnabledLangs.filter((code) => installedCodes.has(code));
+
   const choice = await showOcrScopeDialog(ctx.dialogs, {
     caption: ctx.t('ocrEditor.toolbar.analyze'),
-    totalPages: ocr.project.pages.length,
-    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
-    selectedPageCount: ocr.selectedPageIds.length,
+    totalPages: latestOcr.project.pages.length,
+    activePageNumber: activePageNumberOf(latestOcr.project, latestOcr.activePageId),
+    selectedPageCount: latestOcr.selectedPageIds.length,
     defaultKind: stickyKind,
     defaultFromPage: lastAutoAnalyzePrefs.fromPage,
     defaultToPage: lastAutoAnalyzePrefs.toPage,
@@ -4790,10 +4813,79 @@ export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void
         testId: 'ocr-scope-detect-titles',
         tipText: ctx.t('tip.ocrEditor.detectTitles'),
       },
+      {
+        id: 'detectInlineStyles',
+        label: ctx.t('ocr.settings.autoDetectInlineStyles'),
+        defaultChecked: defaultDetectInlineStyles,
+        testId: 'ocr-scope-detect-inline-styles',
+        tipText: ctx.t('tip.settings.ocr.autoDetectInlineStyles'),
+      },
+      {
+        id: 'detectScripts',
+        label: ctx.t('ocr.settings.autoDetectScripts'),
+        defaultChecked: defaultDetectScripts,
+        testId: 'ocr-scope-detect-scripts',
+        tipText: ctx.t('tip.settings.ocr.autoDetectScripts'),
+      },
     ],
+    ...(languageOptions.length > 0
+      ? {
+          languageChecklist: {
+            label: ctx.t('ocr.settings.languagesLabel'),
+            options: languageOptions,
+            selectedCodes: initialSelectedLangs,
+            emptyErrorText: ctx.t('ocr.settings.noEnabledInstalled'),
+            tipText: ctx.t('tip.settings.ocr.language'),
+          },
+        }
+      : {}),
   });
   if (!choice) return;
   const detectTitles = Boolean(choice.checkboxes.detectTitles);
+  const detectInlineStyles = Boolean(choice.checkboxes.detectInlineStyles);
+  const detectScripts = Boolean(choice.checkboxes.detectScripts);
+  const nextSelectedLangs = choice.selectedLanguages;
+
+  const ocrPatch: Partial<NonNullable<NonNullable<typeof currentSettings>['ocr']>> = {};
+  if (detectTitles !== defaultDetectTitles) ocrPatch.autoDetectTitles = detectTitles;
+  if (detectInlineStyles !== defaultDetectInlineStyles) {
+    ocrPatch.autoDetectInlineStyles = detectInlineStyles;
+  }
+  if (detectScripts !== defaultDetectScripts) ocrPatch.autoDetectScripts = detectScripts;
+  if (nextSelectedLangs && nextSelectedLangs.length > 0) {
+    const prevSet = new Set(initialSelectedLangs);
+    const langsChanged =
+      nextSelectedLangs.length !== prevSet.size || nextSelectedLangs.some((c) => !prevSet.has(c));
+    if (langsChanged) {
+      ocrPatch.enabledLanguages = nextSelectedLangs;
+    }
+  }
+  if (Object.keys(ocrPatch).length > 0) {
+    const nextOcr = {
+      folder: ocrSettings?.folder ?? '',
+      autoDetect: ocrSettings?.autoDetect ?? true,
+      enabledLanguages: currentEnabledLangs,
+      ...ocrSettings,
+      ...ocrPatch,
+    };
+    if (currentSettings) {
+      actions.setSettings(ctx.store, {
+        ...currentSettings,
+        ocr: nextOcr,
+      });
+    }
+    if (ctx.rpc) {
+      try {
+        const saved = await ctx.rpc.call('settings.set', { patch: { ocr: nextOcr } });
+        if (saved?.settings) {
+          actions.setSettings(ctx.store, saved.settings);
+        }
+      } catch {
+        // Keep the in-memory settings applied even if settings.set is mocked/unavailable.
+      }
+    }
+  }
+
   lastAutoAnalyzePrefs = {
     kind: choice.scope.kind,
     fromPage: 'fromPage' in choice.scope ? choice.scope.fromPage : undefined,
@@ -4802,13 +4894,13 @@ export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void
     detectTitles,
   };
   const resolved = resolvePageScope(
-    ocr.project.pages,
+    latestOcr.project.pages,
     choice.scope,
-    ocr.activePageId,
-    ocr.selectedPageIds,
+    latestOcr.activePageId,
+    latestOcr.selectedPageIds,
     {
       skipIgnored: true,
-      skipFullCoverPageId: fullCoverPageIdOf(ocr.project),
+      skipFullCoverPageId: fullCoverPageIdOf(latestOcr.project),
     },
   );
   await analyzePagesWithConflictCheck(

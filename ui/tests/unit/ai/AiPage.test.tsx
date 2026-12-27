@@ -964,6 +964,61 @@ describe('AiPage - the custom option: Test connection and Fetch models on the dr
     expect(options[0]!.textContent).toBe('standin-chat');
   });
 
+  it('clears fetched models on API key or address change and clears an unsupported selected model after Fetch models (RC-2)', async () => {
+    let current = customSettings({ model: 'old-removed-model' });
+    const { user, ctx, rpc } = await setup({
+      settings: current,
+      responses: { 'ai.models': MODELS },
+    });
+    // Wire live draft updates so input edits re-render AiPage just like SettingsDialog.
+    cleanup();
+    const onChange = vi.fn();
+    const rendered = render(<AiPage draft={current} onChange={onChange} ctx={ctx} />);
+    await screen.findByTestId('settings-page-ai');
+    onChange.mockImplementation((patch: Partial<NonNullable<Settings['ai']>>) => {
+      current = { ...current, ai: { ...current.ai!, ...patch } };
+      rendered.rerender(<AiPage draft={current} onChange={onChange} ctx={ctx} />);
+    });
+
+    // 1. Fetch models when selected model ('old-removed-model') is NOT in returned list -> model cleared!
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() =>
+      expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']),
+    );
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('');
+    expect(screen.getByTestId('settings-ai-test')).toBeDisabled();
+
+    // Pick a supported model from the refreshed list.
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    await user.click(
+      screen.getByTestId('settings-ai-model-listbox').querySelectorAll('[role="option"]')[0]!,
+    );
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('standin-chat');
+
+    // 2. Changing API key clears the model dropdown list & session cache immediately.
+    const keyInput = screen.getByTestId('settings-ai-key');
+    await user.type(keyInput, '9');
+    expect(suggestionValues()).toEqual([]);
+    expect(ctx.store.getState().ai.customModels).toBeNull();
+
+    // 3. Re-fetch under new key with a different list lacking 'standin-chat' -> clears selected model.
+    rpc.responses['ai.models'] = {
+      ok: true,
+      status: 200,
+      models: [{ id: 'new-plan-model', contextLength: 64000, supportsTools: true }],
+      elapsedMs: 1,
+    };
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() => expect(suggestionValues()).toEqual(['new-plan-model']));
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('');
+
+    // 4. Changing Address also clears the fetched model list & session cache immediately.
+    const addrInput = screen.getByTestId('settings-ai-address');
+    await user.type(addrInput, '/alt');
+    expect(suggestionValues()).toEqual([]);
+    expect(ctx.store.getState().ai.customModels).toBeNull();
+  });
+
   it('shows the notice before Fetch models and Test on a hosted draft, re-asks on 1200 noAgreement, never for a local draft', async () => {
     const requireAgreement = vi.fn<RequireAgreementFn>(() => Promise.resolve(true));
     let tests = 0;

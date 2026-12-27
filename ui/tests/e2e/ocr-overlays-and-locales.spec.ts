@@ -199,6 +199,51 @@ test.describe('OCR canvas overlays & localized control widths (Feature 029 US1)'
       'data-overlays-hidden',
       'false',
     );
+
+    // Area borders expand outward in UI CSS (content-box + padding) so they never cover edge glyphs.
+    const areaBoxStyle = await page.getByTestId(`ocr-area-${middleAreaId}`).evaluate((el) => {
+      const cs = (
+        globalThis as unknown as {
+          getComputedStyle(n: unknown): { boxSizing: string; paddingTop: string };
+        }
+      ).getComputedStyle(el);
+      return { boxSizing: cs.boxSizing, paddingTop: parseFloat(cs.paddingTop) };
+    });
+    expect(areaBoxStyle.boxSizing).toBe('content-box');
+    expect(areaBoxStyle.paddingTop).toBeGreaterThanOrEqual(2);
+
+    // Recognize middle area and confirm any uncertain/misspelled marks keep readable (non-transparent) text color.
+    await page.getByTestId(`ocr-verify-recognize-${middleAreaId}`).click();
+    await expect
+      .poll(
+        async () =>
+          (await page.getByTestId(`ocr-verify-textarea-${middleAreaId}`).innerText()).trim().length,
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+    // Append a guaranteed misspelled token so `.mfbe-ocr-spell-error` is rendered too.
+    const verifyEditor = page.getByTestId(`ocr-verify-textarea-${middleAreaId}`);
+    await verifyEditor.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' qzxwertybadword');
+    await expect(verifyEditor.locator('.mfbe-ocr-spell-error').first()).toBeVisible({
+      timeout: 10_000,
+    });
+    const markColors = await verifyEditor
+      .locator('.mfbe-ocr-uncertain-mark, .mfbe-ocr-spell-error')
+      .evaluateAll((els) =>
+        els.map(
+          (el) =>
+            (
+              globalThis as unknown as { getComputedStyle(n: unknown): { color: string } }
+            ).getComputedStyle(el).color,
+        ),
+      );
+    expect(markColors.length).toBeGreaterThan(0);
+    for (const c of markColors) {
+      expect(c).not.toBe('rgba(0, 0, 0, 0)');
+      expect(c).not.toBe('transparent');
+    }
   });
 
   for (const lang of ['en', 'ru', 'uk'] as const) {

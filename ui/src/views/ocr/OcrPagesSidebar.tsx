@@ -26,7 +26,6 @@ import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { isPageFullCover } from '@/features/ocr/workspace/ocrAreaGeometry';
 import { computeRelativeMoveSlot } from '@/features/ocr/workspace/ocrPageSpine';
 import {
-  analyzePagesWithConflictCheck,
   autoDeskewPages,
   clearAreasForPageIds,
   copyPageToClipboard,
@@ -42,6 +41,7 @@ import {
   replacePageImage,
   resetPagesTransforms,
   rotatePages,
+  runAnalyzeLayoutCommand,
   selectPage,
   setPageAsCover,
   splitPage,
@@ -246,6 +246,17 @@ export function OcrPagesSidebar() {
     [runLocked, services.store],
   );
 
+  const handleRowDoubleClick = useCallback(
+    (pageId: string) => {
+      if (runLocked) return;
+      selectPage(services.store, pageId);
+      if (services.store.getState().activeView !== 'page') {
+        void services.commands.execute('view.page', ctx);
+      }
+    },
+    [ctx, runLocked, services.commands, services.store],
+  );
+
   const menuPage = contextMenu ? (pages.find((p) => p.id === contextMenu.pageId) ?? null) : null;
   const menuItems = useMemo<PopupMenuItem[]>(() => {
     if (!menuPage || !ocrState) return [];
@@ -406,7 +417,14 @@ export function OcrPagesSidebar() {
         id: 'analyzePage',
         label: t('ocrEditor.pages.context.analyzePage'),
         enabled: !runLocked && analyzablePages.length > 0,
-        run: () => void analyzePagesWithConflictCheck(ctx, analyzablePages, true),
+        run: () => {
+          if (targetIds.length === 1 && ocrState.activePageId !== menuPage.id) {
+            selectPage(services.store, menuPage.id);
+          }
+          void runAnalyzeLayoutCommand(ctx, {
+            defaultKind: targetIds.length > 1 ? 'selected' : 'current',
+          });
+        },
       },
       {
         id: 'recognizePage',
@@ -466,7 +484,7 @@ export function OcrPagesSidebar() {
       },
     );
     return items;
-  }, [cover, ctx, menuPage, ocrState, pages, runLocked, selectedSet, t]);
+  }, [cover, ctx, menuPage, ocrState, pages, runLocked, selectedSet, services.store, t]);
 
   if (!ocrState) {
     return <div className="mfbe-ocr-sidebar" data-testid="ocr-pages-sidebar" />;
@@ -558,6 +576,7 @@ export function OcrPagesSidebar() {
                     data-ignored={page.ignored ? 'true' : 'false'}
                     data-cover={isCover ? 'true' : 'false'}
                     onClick={(event) => handleRowClick(event, page.id)}
+                    onDoubleClick={() => handleRowDoubleClick(page.id)}
                     onDragStart={(event) => handleDragStart(event, page.id)}
                     onDragOver={(event) => handleDragOverRow(event, index)}
                     onDrop={(event) => handleDropRow(event, index)}

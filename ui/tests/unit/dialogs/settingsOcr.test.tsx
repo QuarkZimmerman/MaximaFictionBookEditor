@@ -134,9 +134,13 @@ describe('Settings -> OCR page and validation (T040)', () => {
     const user = userEvent.setup();
     render(<Host />);
 
-    // Default folder selected, path input disabled
+    // Default folder selected: path input is read-only (selectable/copyable) showing default folder
     expect(screen.getByTestId('settings-ocr-folder-default')).toBeChecked();
-    expect(screen.getByTestId('settings-ocr-folder-path')).toBeDisabled();
+    const folderInput = screen.getByTestId('settings-ocr-folder-path');
+    expect(folderInput).not.toBeDisabled();
+    expect(folderInput).toHaveAttribute('readonly');
+    expect(folderInput).toHaveValue(report.activeFolder);
+    expect(screen.getByTestId('settings-ocr-folder-browse')).toBeDisabled();
 
     // Auto-detect checked by default
     expect(screen.getByTestId('settings-ocr-auto-detect')).toBeChecked();

@@ -713,6 +713,7 @@ export interface OcrCatalogReport {
   knownPacks?: KnownLanguagePack[];
   osdAvailable: boolean;
   osdLayer: 'settings' | 'user' | 'portable' | 'bundled' | null;
+  defaultFolder?: string;
   activeFolder: string;
   customFolder: string;
   customFolderIssue: 'missing' | 'unreadable' | null;

@@ -93,6 +93,8 @@ export function OcrPage({
 
   const [custom, setCustom] = useState(folder !== '');
   const useDefault = !custom && folder === '';
+  const defaultFolderPath =
+    report?.defaultFolder || (!report?.customFolder ? report?.activeFolder : '') || '';
 
   const reportFolderError = async (error: unknown) => {
     if (error instanceof RpcError) {
@@ -204,11 +206,15 @@ export function OcrPage({
             id="settings-ocr-folder-path"
             className="mfbe-inputdialog-input"
             type="text"
-            value={folder}
-            disabled={useDefault}
+            value={useDefault ? defaultFolderPath : folder}
+            readOnly={useDefault}
             spellCheck={false}
-            aria-label={t('ocr.settings.folderCustom')}
-            onChange={(event) => onChange({ folder: event.target.value })}
+            aria-label={
+              useDefault ? t('ocr.settings.folderDefault') : t('ocr.settings.folderCustom')
+            }
+            onChange={(event) => {
+              if (!useDefault) onChange({ folder: event.target.value });
+            }}
             data-testid="settings-ocr-folder-path"
             {...tip(t('tip.settings.ocr.folderPath'))}
           />

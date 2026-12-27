@@ -506,15 +506,26 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         if (closedRef.current) return;
         if (!result.ok) {
           setModels({ kind: 'failed', text: modelsFailureText(result, t) });
+          actions.updateAi(store, { customModels: null, contextLengthHint: null });
           return;
         }
         setModels({ kind: 'ready', suggestions: modelSuggestions(result.models) });
         // In memory for the session (review C13): the list for the assistant's target and
         // the chosen model's context length as the size rule's hint.
-        actions.updateAi(store, { customModels: { address, models: result.models } });
-        const chosenModel = result.models.find((model) => model.id === triple.model);
-        if (chosenModel?.contextLength !== undefined && chosenModel.contextLength > 0) {
-          actions.updateAi(store, { contextLengthHint: chosenModel.contextLength });
+        if (result.models.length > 0) {
+          actions.updateAi(store, { customModels: { address, models: result.models } });
+          const currentModel = triple.model.trim();
+          const chosenModel = result.models.find((model) => model.id === currentModel);
+          if (currentModel !== '' && !chosenModel) {
+            // The previously selected model is not offered by this endpoint/key — clear it so
+            // behavior matches a fresh first-time fetch and avoids testing an unsupported model.
+            change({ custom: { ...ai.custom, model: '' } });
+            actions.updateAi(store, { contextLengthHint: null });
+          } else if (chosenModel?.contextLength !== undefined && chosenModel.contextLength > 0) {
+            actions.updateAi(store, { contextLengthHint: chosenModel.contextLength });
+          }
+        } else {
+          actions.updateAi(store, { customModels: null, contextLengthHint: null });
         }
         return;
       } catch (error) {
@@ -533,6 +544,21 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         setModels({ kind: 'failed', text: rpcFailureText(error) });
         return;
       }
+    }
+  };
+
+  /**
+   * Clears the fetched model suggestions and session cache whenever the endpoint address or API
+   * key changes, since different endpoints or keys can have different permissions/model lists.
+   */
+  const clearFetchedModels = () => {
+    setModels({ kind: 'idle' });
+    setCustomFailure(null);
+    if (
+      store.getState().ai.customModels !== null ||
+      store.getState().ai.contextLengthHint !== null
+    ) {
+      actions.updateAi(store, { customModels: null, contextLengthHint: null });
     }
   };
 
@@ -834,9 +860,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                     mode === 'custom' &&
                     (addressProblem === 'empty' || addressProblem === 'invalid')
                   }
-                  onChange={(event) =>
-                    ai && change({ custom: { ...ai.custom, address: event.target.value.trim() } })
-                  }
+                  onChange={(event) => {
+                    if (!ai) return;
+                    clearFetchedModels();
+                    change({ custom: { ...ai.custom, address: event.target.value.trim() } });
+                  }}
                   data-testid="settings-ai-address"
                 />
                 <button
@@ -858,8 +886,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                     items={ADDRESS_PRESETS.map((preset): PopupMenuItem => ({
                       id: preset.address,
                       label: `${preset.name} - ${preset.address}`,
-                      run: () =>
-                        ai && change({ custom: { ...ai.custom, address: preset.address } }),
+                      run: () => {
+                        if (!ai) return;
+                        clearFetchedModels();
+                        change({ custom: { ...ai.custom, address: preset.address } });
+                      },
                     }))}
                     position={presetsAt}
                     onClose={() => setPresetsAt(null)}
@@ -893,9 +924,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                 spellCheck={false}
                 autoComplete="off"
                 placeholder={t('dialog.settings.ai.custom.keyPlaceholder')}
-                onChange={(event) =>
-                  ai && change({ custom: { ...ai.custom, key: event.target.value.trim() } })
-                }
+                onChange={(event) => {
+                  if (!ai) return;
+                  clearFetchedModels();
+                  change({ custom: { ...ai.custom, key: event.target.value.trim() } });
+                }}
                 data-testid="settings-ai-key"
               />
               <button

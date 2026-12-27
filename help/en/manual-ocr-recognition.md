@@ -25,7 +25,7 @@ Recognition tools in `OCR -> Recognition` and `OCR` detect page layouts automati
 
 ## Options {#options}
 
-- **Auto-Analyze Layout...**: Detects areas automatically with options to `Mark detected running headers and footers as Ignored`, `Auto-detect titles and subtitles`, and conflict handling (`Skip` or `Replace`).
+- **Auto-Analyze Layout...**: Opens the layout options dialog (from the toolbar, menu, or `Pages` context menu) with scope, `Mark detected running headers and footers as Ignored`, `Auto-detect titles and subtitles`, italic/bold and superscript/subscript defaults, enabled OCR languages, and conflict handling (`Skip` or `Replace`).
 - **Recognize Area / Re-recognize Area**: Runs OCR on the selected `Text` or `Notes` area using its assigned language or trained font, automatically detecting list bullets (`•`), Bold/Italic, and Superscript/Subscript when enabled in `Settings -> OCR`.
 - **Extract Embedded Text**: Reads native PDF text inside the selected area when the source PDF has an embedded text layer.
 - **Recognize Pages...**: Batch-recognizes a page scope, respecting `Project OCR Languages`, per-area overrides, and the `Overwrite` safety flag.

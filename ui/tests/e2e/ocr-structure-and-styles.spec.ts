@@ -199,6 +199,11 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       await page.getByTestId('menu-tools-settings').click();
       await expect(page.getByTestId('dialog-settings')).toBeVisible({ timeout: 15_000 });
       await page.getByTestId('settings-tab-ocr').click();
+      // Default OCR folder displays the resolved path in a read-only selectable input.
+      const defaultFolderInput = page.getByTestId('settings-ocr-folder-path');
+      await expect(defaultFolderInput).toBeEnabled();
+      await expect(defaultFolderInput).toHaveAttribute('readonly', '');
+      await expect(defaultFolderInput).not.toHaveValue('');
       const titlesCb = page.getByTestId('settings-ocr-auto-detect-titles');
       const inlineCb = page.getByTestId('settings-ocr-auto-detect-inline-styles');
       const scriptsCb = page.getByTestId('settings-ocr-auto-detect-scripts');
@@ -246,12 +251,36 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
       );
       await page.keyboard.press('Escape');
 
-      // Verify Auto-Analyze Scope Dialog exposes the `Auto-detect titles and subtitles` checkbox.
+      // Verify Auto-Analyze Scope Dialog exposes headers/footers, titles/subtitles, italic/bold,
+      // sup/sub, and enabled OCR languages from both the toolbar AND Pages sidebar context menu.
       await page.getByTestId('ocr-tb-analyze').click();
       await expect(page.getByTestId('ocr-scope-dialog')).toBeVisible();
+      await expect(page.getByTestId('ocr-scope-mark-headers-footers')).toBeChecked();
       await expect(page.getByTestId('ocr-scope-detect-titles')).toBeChecked();
+      await expect(page.getByTestId('ocr-scope-detect-inline-styles')).toBeChecked();
+      await expect(page.getByTestId('ocr-scope-detect-scripts')).toBeChecked();
+      await expect(page.getByTestId('ocr-scope-languages')).toBeVisible();
       await page.getByTestId('ocr-scope-cancel').click();
       await expect(page.getByTestId('ocr-scope-dialog')).toBeHidden();
+
+      // Right-clicking a page in Pages sidebar -> Auto-Analyze Layout also opens the choices dialog.
+      const firstPageItem = page.locator('[data-testid^="ocr-page-item-"]').first();
+      await firstPageItem.click({ button: 'right' });
+      await page.getByTestId('ocr-page-context-menu-analyzePage').click();
+      await expect(page.getByTestId('ocr-scope-dialog')).toBeVisible();
+      await expect(page.getByTestId('ocr-scope-current')).toBeChecked();
+      await expect(page.getByTestId('ocr-scope-detect-inline-styles')).toBeChecked();
+      await expect(page.getByTestId('ocr-scope-languages')).toBeVisible();
+      await page.getByTestId('ocr-scope-cancel').click();
+      await expect(page.getByTestId('ocr-scope-dialog')).toBeHidden();
+
+      // Switch to Description view (closing Page view), then double-click the page in Pages sidebar
+      // to confirm it reopens Page view on that page.
+      await page.getByTestId('view-description').click();
+      await expect(page.getByTestId('panel-page')).toHaveCount(0);
+      await firstPageItem.dblclick();
+      await expect(page.getByTestId('panel-page')).toBeVisible();
+      await waitForPageImageLoaded(page);
 
       // 3. Draw areas covering all 8 semantic roles + 1 Notes area (`h1Id` spans the real heading text
       //    so Font Training extracts a live line crop from it).

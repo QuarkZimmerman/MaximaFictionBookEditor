@@ -318,6 +318,8 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(page.getByTestId('ocr-tb-clear')).toBeEnabled();
       await expect(page.getByTestId('ocr-tb-recognize')).toBeEnabled();
       await page.getByTestId('ocr-tb-semantic-role').selectOption('heading1');
+      // Move pointer away from the expanded area border so :hover does not hide the badge strip.
+      await page.mouse.move(5, 5);
       await expect(page.getByTestId(`ocr-area-role-${titleAreaId}`)).toBeVisible();
       await expect(page.getByTestId(`ocr-area-role-${titleAreaId}`)).toHaveAttribute(
         'data-role',
