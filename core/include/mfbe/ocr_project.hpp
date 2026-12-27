@@ -389,4 +389,9 @@ struct OcrFb2AssemblyResult {
 
 OcrFb2AssemblyResult assemble_fb2_from_ocr_project(const OcrFb2AssemblyInput& input);
 
+// Orders normalized page rectangles into natural reading order using horizontal band partitioning
+// and left-to-right column grouping (XY-cut). Guarantees any rectangle strictly above another
+// always precedes it, even when vertically tight or right-aligned.
+std::vector<std::size_t> order_rects_reading_order(const std::vector<NormalizedRect>& rects);
+
 }  // namespace mfbe::ocr_project

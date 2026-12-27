@@ -306,6 +306,7 @@
       "title": "Recognized Text",
       "emptyNoAreas": "Draw or analyze Text or Notes areas on this page to recognize and edit text.",
       "unrecognizedHint": "Not recognized yet.",
+      "emptyRecognizedHint": "No text detected. Type text here or change the area type (e.g. to Image).",
       "recognizeNow": "Recognize",
       "recognizeAll": "Recognize All",
       "nextUncertain": "Next Uncertain",

@@ -673,3 +673,82 @@ TEST_CASE("OCR typography extracts Poppler embedded bold, italic, sup, and sub w
     CHECK(has_style_on_substring(emb_text, emb_styles, "9", "sup"));
     CHECK(has_style_on_substring(emb_text, emb_styles, "2", "sub"));
 }
+
+TEST_CASE(
+    "OCR reading-order band sort places tight right-aligned headers above body and preserves "
+    "columns",
+    "[ocr][typography][029]") {
+    using mfbe::ocr_project::NormalizedRect;
+    using mfbe::ocr_project::order_rects_reading_order;
+
+    // 1. Tightly spaced right-aligned date strictly above a full-width body paragraph (gap 0.008 <
+    //    the old buggy 0.025 threshold): date MUST come before body!
+    const std::vector<NormalizedRect> tight_date_page = {
+        {0.10, 0.226, 0.80, 0.450},  // 0: full-width body paragraph below
+        {0.62, 0.200, 0.28, 0.018},  // 1: right-aligned date strictly above (bottom 0.218)
+        {0.10, 0.060, 0.80, 0.110},  // 2: previous paragraph above date (bottom 0.170)
+    };
+    CHECK(order_rects_reading_order(tight_date_page) == std::vector<std::size_t>{2, 1, 0});
+
+    // 2. Full-width header + two-column body + full-width footer.
+    const std::vector<NormalizedRect> two_col_page = {
+        {0.53, 0.18, 0.39, 0.55},  // 0: right column
+        {0.08, 0.82, 0.84, 0.06},  // 1: footer
+        {0.08, 0.48, 0.39, 0.25},  // 2: left column bottom paragraph
+        {0.08, 0.05, 0.84, 0.08},  // 3: header
+        {0.08, 0.18, 0.39, 0.24},  // 4: left column top paragraph
+    };
+    CHECK(order_rects_reading_order(two_col_page) == std::vector<std::size_t>{3, 4, 2, 0, 1});
+
+    // 3. Live `analyze-layout` via mfbe-pdf-reader on a synthetic scan with a tight right-aligned
+    //    date line strictly above a left-aligned body paragraph.
+    REQUIRE_FALSE(pdf_import::find_reader().empty());
+    test::TempDir work;
+    {
+        SyntheticScanCanvas page(1200, 1800, 300);
+        // Top paragraph
+        page.draw_text(100, 260, 32, SyntheticScanCanvas::FaceKind::regular,
+                       "Previous paragraph closes clearly before the letter date.");
+        page.draw_text(100, 306, 32, SyntheticScanCanvas::FaceKind::regular,
+                       "Second closing line completes the opening section cleanly.");
+        // Right-aligned date line strictly above the letter body (~32px gap < 2% of 1800px height)
+        page.draw_text(740, 410, 30, SyntheticScanCanvas::FaceKind::regular, "Berlin, 24 Oct 1862");
+        // Full-width letter body directly below date
+        page.draw_text(100, 468, 32, SyntheticScanCanvas::FaceKind::regular,
+                       "Regarding the question raised earlier in the council session,");
+        page.draw_text(100, 514, 32, SyntheticScanCanvas::FaceKind::regular,
+                       "it is essential to keep the public discussion calm and orderly.");
+        page.draw_text(100, 560, 32, SyntheticScanCanvas::FaceKind::regular,
+                       "Every member should review the published draft carefully.");
+        page.write_png(work.path() / "pages" / "tight_date_order.png");
+    }
+
+    OcrInteractiveWorker worker(fs::path{}, work.path(), bundled_fonts_dir(),
+                                make_ocr_opts({"eng"}));
+    REQUIRE(worker.start().opened);
+
+    const json layout = worker.request({
+        {"op", "analyze-layout"},
+        {"imageEntry", "pages/tight_date_order.png"},
+        {"dpi", 300},
+        {"markHeadersFootersIgnored", false},
+        {"detectTitles", false},
+    });
+    REQUIRE(layout.value("ok", false));
+    REQUIRE(layout.contains("areas"));
+    const auto& areas = layout["areas"];
+    REQUIRE(areas.size() >= 2);
+    // For every pair of returned areas where one is strictly above the other, the higher area must
+    // precede the lower one in layout order.
+    for (std::size_t i = 0; i < areas.size(); ++i) {
+        const double yi = areas[i]["rect"]["y"].get<double>();
+        const double hi = areas[i]["rect"]["h"].get<double>();
+        for (std::size_t j = i + 1; j < areas.size(); ++j) {
+            const double yj = areas[j]["rect"]["y"].get<double>();
+            const double hj = areas[j]["rect"]["h"].get<double>();
+            INFO("Area " << i << " y=" << yi << " bottom=" << (yi + hi) << " vs Area " << j
+                         << " y=" << yj << " bottom=" << (yj + hj));
+            CHECK_FALSE(yj + hj <= yi - 0.002);
+        }
+    }
+}

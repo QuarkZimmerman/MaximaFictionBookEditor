@@ -1606,4 +1606,99 @@ void normalize_project(OcrProjectDocument& doc) {
     }
 }
 
+namespace {
+
+void order_rect_subset_xy(const std::vector<NormalizedRect>& rects,
+                          std::vector<std::size_t> indices, std::vector<std::size_t>& out) {
+    if (indices.size() <= 1) {
+        if (!indices.empty()) {
+            out.push_back(indices.front());
+        }
+        return;
+    }
+
+    constexpr double kOverlapTol = 0.002;
+    auto by_y_then_x = [&](std::size_t a, std::size_t b) {
+        if (rects[a].y != rects[b].y) {
+            return rects[a].y < rects[b].y;
+        }
+        if (rects[a].x != rects[b].x) {
+            return rects[a].x < rects[b].x;
+        }
+        return a < b;
+    };
+    auto by_x_then_y = [&](std::size_t a, std::size_t b) {
+        if (rects[a].x != rects[b].x) {
+            return rects[a].x < rects[b].x;
+        }
+        if (rects[a].y != rects[b].y) {
+            return rects[a].y < rects[b].y;
+        }
+        return a < b;
+    };
+
+    // 1. Partition into vertically disjoint horizontal bands so an area strictly above another
+    //    always sorts first regardless of horizontal alignment or tight line spacing.
+    std::sort(indices.begin(), indices.end(), by_y_then_x);
+    std::vector<std::vector<std::size_t>> bands;
+    double band_max_bottom = 0.0;
+    for (std::size_t idx : indices) {
+        const auto& r = rects[idx];
+        const double bottom = r.y + r.h;
+        if (bands.empty() || r.y >= band_max_bottom - kOverlapTol) {
+            bands.push_back({idx});
+            band_max_bottom = bottom;
+        } else {
+            bands.back().push_back(idx);
+            band_max_bottom = std::max(band_max_bottom, bottom);
+        }
+    }
+
+    for (auto& band : bands) {
+        if (band.size() == 1) {
+            out.push_back(band.front());
+            continue;
+        }
+
+        // 2. Within a band of vertically overlapping boxes, partition into horizontally disjoint
+        //    columns (left-to-right) and recurse within each multi-area column.
+        std::sort(band.begin(), band.end(), by_x_then_y);
+        std::vector<std::vector<std::size_t>> columns;
+        double col_max_right = 0.0;
+        for (std::size_t idx : band) {
+            const auto& r = rects[idx];
+            const double right = r.x + r.w;
+            if (columns.empty() || r.x >= col_max_right - kOverlapTol) {
+                columns.push_back({idx});
+                col_max_right = right;
+            } else {
+                columns.back().push_back(idx);
+                col_max_right = std::max(col_max_right, right);
+            }
+        }
+
+        if (columns.size() > 1) {
+            for (auto& col : columns) {
+                order_rect_subset_xy(rects, std::move(col), out);
+            }
+        } else {
+            std::sort(band.begin(), band.end(), by_y_then_x);
+            out.insert(out.end(), band.begin(), band.end());
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<std::size_t> order_rects_reading_order(const std::vector<NormalizedRect>& rects) {
+    std::vector<std::size_t> indices(rects.size());
+    for (std::size_t i = 0; i < rects.size(); ++i) {
+        indices[i] = i;
+    }
+    std::vector<std::size_t> ordered;
+    ordered.reserve(rects.size());
+    order_rect_subset_xy(rects, std::move(indices), ordered);
+    return ordered;
+}
+
 }  // namespace mfbe::ocr_project

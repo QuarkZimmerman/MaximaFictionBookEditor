@@ -36,6 +36,7 @@ Layout areas tell Manual OCR what each region of a scan represents, in what orde
 
 ## Tips {#tips}
 
-- Areas are numbered `#1`, `#2`, etc. in reading order—verify numbering on multi-column pages before generating FB2.
+- Areas are numbered `#1`, `#2`, etc. in reading order—verify numbering on multi-column pages before generating FB2. Changing an `Ignored` area back to `Text`, `Notes`, or `Image` places it at its natural vertical reading-order slot.
+- Content areas (`Text`, `Notes`, `Image`) stop flush against each other so they cannot overlap when drawn, moved, or resized; `Ignored` areas can still overlap content areas to mask stamps or artifacts.
 - Drawing on a full-page `Cover` prompts before unsetting full-page Cover status so you never lose cover assignment by accident.
 - Every area creation, move, property change, and clear action supports `Edit -> Undo`.

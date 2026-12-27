@@ -5,7 +5,15 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -657,13 +665,18 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       });
       await core.openApp(page);
 
-      // Load `heading-ru-roman-i.png` (2 lines: Cyrillic heading + Latin Roman numeral I).
+      // Load `heading-ru-roman-i.png` on two pages (2 lines each: Cyrillic heading + Latin Roman
+      // numeral I) so Area #1 (both lines) and Area #2 (top heading only) stay non-overlapping.
+      const page2Copy = path.join(tmp, 'heading-ru-roman-i-page2.png');
+      copyFileSync(ocrPdf('heading-ru-roman-i.png'), page2Copy);
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-newMenu').hover();
       await page.getByTestId('menu-file-newMenu-newOcrProject').click();
       const addDialog = page.getByTestId('ocr-add-pages-dialog');
       await expect(addDialog).toBeVisible({ timeout: 20_000 });
-      await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('heading-ru-roman-i.png')] });
+      await core.enqueueDialog('dialog.openFile', {
+        paths: [ocrPdf('heading-ru-roman-i.png'), page2Copy],
+      });
       await page.getByTestId('ocr-add-pages-choose-files').click();
       await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
       await page.getByTestId('ocr-add-pages-confirm').click();
@@ -671,17 +684,15 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
       await waitForPageImageLoaded(page);
 
-      // Draw Area #1 (both lines) and set explicit `rus`, then draw Area #2 (top heading only).
+      // Draw Area #1 (both lines) on Page 1 and set explicit `rus`.
       await drawTextArea(page, 0.02, 0.02, 0.98, 0.98);
       await page.getByTestId('ocr-tb-tool-select').click();
       await page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first().click();
       await page.getByTestId('ocr-tb-area-lang').selectOption('rus');
 
-      await drawTextArea(page, 0.04, 0.04, 0.96, 0.45);
-
-      // Select Area #1 and open per-area Train Font… from its Verification Pane card.
+      // Open per-area Train Font… on Area #1 from its Verification Pane card.
       const trainButtons = page.locator('[data-testid^="ocr-verify-train-"]');
-      await expect(trainButtons).toHaveCount(2, { timeout: 15_000 });
+      await expect(trainButtons).toHaveCount(1, { timeout: 15_000 });
       await trainButtons.first().click();
 
       const dlg = page.getByTestId('ocr-font-training-dialog');
@@ -742,9 +753,13 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-trained-fonts-close').click();
       await expect(mgr).toBeHidden({ timeout: 10_000 });
 
-      // Open Train Font… on Area #2 (only the top heading line) -> strict area-focus isolation:
-      // Area #1's lines (2 lines including "I") MUST NOT leak into Area #2's dialog!
-      await trainButtons.nth(1).click();
+      // Switch to Page 2, draw Area #2 (only the top heading line), and open Train Font… ->
+      // strict area-focus isolation: Area #1's lines (2 lines including "I") MUST NOT leak!
+      await page.getByTestId('ocr-tb-next-page').click();
+      await waitForPageImageLoaded(page);
+      await drawTextArea(page, 0.04, 0.04, 0.96, 0.45);
+      await expect(trainButtons).toHaveCount(1, { timeout: 15_000 });
+      await trainButtons.first().click();
       await expect(dlg).toBeVisible({ timeout: 15_000 });
       await expect(lineInputs).toHaveCount(1, { timeout: 20_000 });
       await expect(lineInputs.first()).not.toHaveText('I');

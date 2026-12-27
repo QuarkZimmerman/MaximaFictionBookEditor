@@ -213,6 +213,9 @@ export const OcrVerificationRichEditor = forwardRef<
   const viewRef = useRef<EditorView | null>(null);
   const disabledRef = useRef(disabled);
   const modeRef = useRef(mode);
+  const placeholderRef = useRef(placeholder);
+  const ariaLabelRef = useRef(ariaLabel);
+  const tooltipRef = useRef(tooltip);
   const onChangeRef = useRef(onChange);
   const onFocusRef = useRef(onFocus);
   const onEnterConfirmRef = useRef(onEnterConfirm);
@@ -227,6 +230,9 @@ export const OcrVerificationRichEditor = forwardRef<
 
   disabledRef.current = disabled;
   modeRef.current = mode;
+  placeholderRef.current = placeholder;
+  ariaLabelRef.current = ariaLabel;
+  tooltipRef.current = tooltip;
   onChangeRef.current = onChange;
   onFocusRef.current = onFocus;
   onEnterConfirmRef.current = onEnterConfirm;
@@ -381,10 +387,10 @@ export const OcrVerificationRichEditor = forwardRef<
           'aria-multiline': modeRef.current === 'area' ? 'true' : 'false',
           spellcheck: 'false',
           'data-testid': testId,
-          'data-placeholder': placeholder,
+          'data-placeholder': placeholderRef.current,
         };
-        if (ariaLabel) attrs['aria-label'] = ariaLabel;
-        if (tooltip) attrs.title = tooltip;
+        if (ariaLabelRef.current) attrs['aria-label'] = ariaLabelRef.current;
+        if (tooltipRef.current) attrs.title = tooltipRef.current;
         return attrs;
       },
       dispatchTransaction(tr: Transaction) {
@@ -517,7 +523,20 @@ export const OcrVerificationRichEditor = forwardRef<
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    // ProseMirror does not re-evaluate `attributes()` unless an update triggers `updateRoot`,
+    // so sync live DOM attributes here while `attributes()` reads from refs on subsequent updates.
     view.setProps({ editable: () => !disabled });
+    view.dom.setAttribute('data-placeholder', placeholder);
+    if (ariaLabel) {
+      view.dom.setAttribute('aria-label', ariaLabel);
+    } else {
+      view.dom.removeAttribute('aria-label');
+    }
+    if (tooltip) {
+      view.dom.setAttribute('title', tooltip);
+    } else {
+      view.dom.removeAttribute('title');
+    }
   }, [disabled, placeholder, ariaLabel, tooltip]);
 
   // Refresh uncertain & spellcheck decorations whenever highlights change.

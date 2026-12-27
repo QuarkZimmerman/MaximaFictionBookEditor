@@ -827,9 +827,11 @@ function VerificationCard({
           styles={styles}
           disabled={runLocked}
           placeholder={
-            area.recognition
-              ? t('ocrEditor.verification.textPlaceholder')
-              : t('ocrEditor.verification.unrecognizedHint')
+            !area.recognition
+              ? t('ocrEditor.verification.unrecognizedHint')
+              : !area.recognition.userEdited && area.recognition.text.trim().length === 0
+                ? t('ocrEditor.verification.emptyRecognizedHint')
+                : t('ocrEditor.verification.textPlaceholder')
           }
           testId={`ocr-verify-textarea-${area.id}`}
           toolbarTestIdPrefix={`ocr-verify-style-${area.id}`}

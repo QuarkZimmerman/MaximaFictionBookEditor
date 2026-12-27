@@ -865,14 +865,22 @@ std::vector<InteractiveLayoutArea> InteractiveOcrEngine::analyze_layout(
 
     layout_api.Clear();
 
-    // Sort top-to-bottom, left-to-right for natural initial reading order.
-    std::stable_sort(areas.begin(), areas.end(),
-                     [](const InteractiveLayoutArea& a, const InteractiveLayoutArea& b) {
-                         if (std::fabs(a.rect.y - b.rect.y) > 0.025) {
-                             return a.rect.y < b.rect.y;
-                         }
-                         return a.rect.x < b.rect.x;
-                     });
+    // Order areas top-to-bottom by disjoint horizontal bands and left-to-right within columns so
+    // tightly spaced right-aligned lines strictly above a paragraph never sort after it.
+    if (areas.size() > 1) {
+        std::vector<ocr_project::NormalizedRect> rects;
+        rects.reserve(areas.size());
+        for (const auto& a : areas) {
+            rects.push_back(a.rect);
+        }
+        const std::vector<std::size_t> perm = ocr_project::order_rects_reading_order(rects);
+        std::vector<InteractiveLayoutArea> sorted;
+        sorted.reserve(areas.size());
+        for (std::size_t idx : perm) {
+            sorted.push_back(std::move(areas[idx]));
+        }
+        areas = std::move(sorted);
+    }
 
     if (detect_titles && !areas.empty()) {
         std::vector<LayoutAreaMetrics> metrics;

@@ -241,6 +241,90 @@ describe('OcrVerificationRichEditor (T039, T046)', () => {
     await user.keyboard('{Control>}I{/Control}');
     expect(emitted.at(-1)?.styles).toContainEqual({ start: 0, end: 5, style: 'italic' });
   });
+
+  it('reactively updates data-placeholder on prop changes and distinguishes empty OCR results in Verification Pane', async () => {
+    const { rerender } = render(
+      <OcrVerificationRichEditor
+        mode="area"
+        text=""
+        styles={[]}
+        placeholder="Not recognized yet."
+        testId="reactive-placeholder-rich"
+        toolbarTestIdPrefix="reactive-placeholder-btn"
+        onChange={() => {}}
+      />,
+    );
+    const rich = screen.getByTestId('reactive-placeholder-rich');
+    expect(rich).toHaveAttribute('data-placeholder', 'Not recognized yet.');
+
+    rerender(
+      <OcrVerificationRichEditor
+        mode="area"
+        text=""
+        styles={[]}
+        placeholder="No text detected."
+        testId="reactive-placeholder-rich"
+        toolbarTestIdPrefix="reactive-placeholder-btn"
+        onChange={() => {}}
+      />,
+    );
+    expect(rich).toHaveAttribute('data-placeholder', 'No text detected.');
+
+    // End-to-end Verification Pane transition: unrecognized -> empty OCR result -> user-cleared.
+    const store = createAppStore();
+    const doc = fakeDocument();
+    const project = makeProject();
+    project.pages[0]!.areas[0]!.recognition = null;
+    const { client: rpc } = fakeRpc({
+      'ocrProject.syncState': { ok: true },
+      'ocr.report': () => makeCatalog(),
+      'spell.dictionaries': () => [],
+    });
+    const services = createAppServices({ store, rpc });
+    applyOcrCatalogReport(store, makeCatalog());
+    store.setState({
+      document: doc,
+      settings: defaultSettings(),
+      editorMode: 'ocr',
+      ocrState: createOcrUiState({
+        sessionId: 'sess-empty-rec',
+        docId: doc.docId,
+        project,
+        fb2TreeWasVisible: true,
+      }),
+    });
+
+    render(
+      <AppProvider services={services}>
+        <OcrVerificationPane />
+      </AppProvider>,
+    );
+
+    const cardEditor = screen.getByTestId('ocr-verify-textarea-a1');
+    expect(cardEditor).toHaveAttribute('data-placeholder', 'Not recognized yet.');
+
+    // OCR ran on the area (e.g. decorative stars) and returned empty text.
+    const withEmptyOcr = structuredClone(project);
+    withEmptyOcr.pages[0]!.areas[0]!.recognition = {
+      text: '',
+      styles: [],
+      source: 'ocr',
+      detectedLang: '',
+      userEdited: false,
+      stale: false,
+      uncertainWords: [],
+    };
+    act(() => {
+      store.setState((prev) => ({
+        ...prev,
+        ocrState: prev.ocrState ? { ...prev.ocrState, project: withEmptyOcr } : prev.ocrState,
+      }));
+    });
+    expect(cardEditor).toHaveAttribute(
+      'data-placeholder',
+      'No text detected. Type text here or change the area type (e.g. to Image).',
+    );
+  });
 });
 
 describe('OcrVerificationPane roles, style-only userEdited + Undo/Redo, and AI parity (T040, T041, T043)', () => {

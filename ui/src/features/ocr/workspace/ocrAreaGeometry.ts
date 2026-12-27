@@ -26,6 +26,8 @@ export const MAX_SPLIT_RATIO = 0.85;
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 const EPS = 1e-9;
+const OVERLAP_EPS = 1e-6;
+const SPATIAL_TOL = 0.003;
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -125,6 +127,312 @@ export function resizeRect(
     },
     minSize,
   );
+}
+
+/** True when two normalized rectangles share strictly positive area (flush edges are allowed). */
+export function rectsOverlap(a: NormalizedRect, b: NormalizedRect, eps = OVERLAP_EPS): boolean {
+  const ax1 = a.x + a.w;
+  const ay1 = a.y + a.h;
+  const bx1 = b.x + b.w;
+  const by1 = b.y + b.h;
+  return a.x < bx1 - eps && ax1 > b.x + eps && a.y < by1 - eps && ay1 > b.y + eps;
+}
+
+/** True when `(px, py)` lies strictly inside `rect` (points on outer edges are allowed). */
+export function pointInsideRect(
+  px: number,
+  py: number,
+  rect: NormalizedRect,
+  eps = OVERLAP_EPS,
+): boolean {
+  return (
+    px > rect.x + eps &&
+    px < rect.x + rect.w - eps &&
+    py > rect.y + eps &&
+    py < rect.y + rect.h - eps
+  );
+}
+
+/**
+ * Builds a drawn rectangle anchored at `(x1, y1)` toward `(x2, y2)` while clamping edges flush
+ * against `obstacles` so content areas cannot be drawn overlapping each other.
+ */
+export function clampDrawRectAgainstObstacles(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  obstacles: readonly NormalizedRect[],
+  minSize = MIN_AREA_SIZE,
+): NormalizedRect | null {
+  const sx = clamp(x1, 0, 1);
+  const sy = clamp(y1, 0, 1);
+  const ex = clamp(x2, 0, 1);
+  const ey = clamp(y2, 0, 1);
+  if (obstacles.some((obs) => pointInsideRect(sx, sy, obs))) {
+    return null;
+  }
+  const goingRight = ex >= sx;
+  const goingDown = ey >= sy;
+  let left = Math.min(sx, ex);
+  let right = Math.max(sx, ex);
+  let top = Math.min(sy, ey);
+  let bottom = Math.max(sy, ey);
+
+  for (let pass = 0; pass <= obstacles.length + 1; pass += 1) {
+    if (right - left < minSize || bottom - top < minSize) return null;
+    const cand: NormalizedRect = { x: left, y: top, w: right - left, h: bottom - top };
+    const hits = obstacles.filter((obs) => rectsOverlap(cand, obs));
+    if (hits.length === 0) {
+      return clampRect(cand, minSize);
+    }
+
+    // Resolve obstacles where the anchor already falls within the obstacle's horizontal or
+    // vertical span first, since only the perpendicular axis can separate them.
+    let clamped = false;
+    for (const obs of hits) {
+      if (sx > obs.x + OVERLAP_EPS && sx < obs.x + obs.w - OVERLAP_EPS) {
+        if (goingDown) {
+          bottom = Math.min(bottom, obs.y);
+        } else {
+          top = Math.max(top, obs.y + obs.h);
+        }
+        clamped = true;
+      } else if (sy > obs.y + OVERLAP_EPS && sy < obs.y + obs.h - OVERLAP_EPS) {
+        if (goingRight) {
+          right = Math.min(right, obs.x);
+        } else {
+          left = Math.max(left, obs.x + obs.w);
+        }
+        clamped = true;
+      }
+    }
+    if (clamped) continue;
+
+    // Diagonal obstacle: pull back the axis with the smaller penetration into the obstacle so
+    // dragging along a neighbor slides cleanly against its edge.
+    const obs = hits[0]!;
+    const xPull = goingRight ? right - obs.x : obs.x + obs.w - left;
+    const yPull = goingDown ? bottom - obs.y : obs.y + obs.h - top;
+    const nextW = goingRight ? obs.x - left : right - (obs.x + obs.w);
+    const nextH = goingDown ? obs.y - top : bottom - (obs.y + obs.h);
+    const xValid = nextW >= minSize;
+    const yValid = nextH >= minSize;
+    if ((xValid && !yValid) || (xValid === yValid && xPull <= yPull)) {
+      if (goingRight) {
+        right = Math.min(right, obs.x);
+      } else {
+        left = Math.max(left, obs.x + obs.w);
+      }
+    } else {
+      if (goingDown) {
+        bottom = Math.min(bottom, obs.y);
+      } else {
+        top = Math.max(top, obs.y + obs.h);
+      }
+    }
+  }
+
+  return null;
+}
+
+function slideRectX(
+  from: NormalizedRect,
+  desiredX: number,
+  obstacles: readonly NormalizedRect[],
+): NormalizedRect {
+  let x = clamp(desiredX, 0, Math.max(0, 1 - from.w));
+  if (x > from.x) {
+    for (const obs of obstacles) {
+      if (from.y < obs.y + obs.h - OVERLAP_EPS && from.y + from.h > obs.y + OVERLAP_EPS) {
+        if (obs.x >= from.x + from.w - OVERLAP_EPS) {
+          x = Math.min(x, obs.x - from.w);
+        }
+      }
+    }
+  } else if (x < from.x) {
+    for (const obs of obstacles) {
+      if (from.y < obs.y + obs.h - OVERLAP_EPS && from.y + from.h > obs.y + OVERLAP_EPS) {
+        if (obs.x + obs.w <= from.x + OVERLAP_EPS) {
+          x = Math.max(x, obs.x + obs.w);
+        }
+      }
+    }
+  }
+  return { ...from, x: clamp(x, 0, Math.max(0, 1 - from.w)) };
+}
+
+function slideRectY(
+  from: NormalizedRect,
+  desiredY: number,
+  obstacles: readonly NormalizedRect[],
+): NormalizedRect {
+  let y = clamp(desiredY, 0, Math.max(0, 1 - from.h));
+  if (y > from.y) {
+    for (const obs of obstacles) {
+      if (from.x < obs.x + obs.w - OVERLAP_EPS && from.x + from.w > obs.x + OVERLAP_EPS) {
+        if (obs.y >= from.y + from.h - OVERLAP_EPS) {
+          y = Math.min(y, obs.y - from.h);
+        }
+      }
+    }
+  } else if (y < from.y) {
+    for (const obs of obstacles) {
+      if (from.x < obs.x + obs.w - OVERLAP_EPS && from.x + from.w > obs.x + OVERLAP_EPS) {
+        if (obs.y + obs.h <= from.y + OVERLAP_EPS) {
+          y = Math.max(y, obs.y + obs.h);
+        }
+      }
+    }
+  }
+  return { ...from, y: clamp(y, 0, Math.max(0, 1 - from.h)) };
+}
+
+/**
+ * Slides a moved area from `prevRect` toward `targetRect` without overlapping `obstacles`.
+ * If `targetRect` itself is completely clear of `obstacles`, jumps directly there; otherwise
+ * slides along whichever axis sequence stops flush closest to the pointer.
+ */
+export function clampMoveRectAgainstObstacles(
+  prevRect: NormalizedRect,
+  targetRect: NormalizedRect,
+  obstacles: readonly NormalizedRect[],
+): NormalizedRect {
+  if (obstacles.length === 0 || !obstacles.some((obs) => rectsOverlap(targetRect, obs))) {
+    return targetRect;
+  }
+  const afterX = slideRectX(prevRect, targetRect.x, obstacles);
+  const candXY = slideRectY(afterX, targetRect.y, obstacles);
+  const afterY = slideRectY(prevRect, targetRect.y, obstacles);
+  const candYX = slideRectX(afterY, targetRect.x, obstacles);
+  const candidates = [candXY, candYX, afterX, afterY].filter(
+    (cand) => !obstacles.some((obs) => rectsOverlap(cand, obs)),
+  );
+  if (candidates.length === 0) return prevRect;
+  let best = candidates[0]!;
+  let bestDist = (best.x - targetRect.x) ** 2 + (best.y - targetRect.y) ** 2;
+  for (let i = 1; i < candidates.length; i += 1) {
+    const c = candidates[i]!;
+    const d = (c.x - targetRect.x) ** 2 + (c.y - targetRect.y) ** 2;
+    if (d < bestDist) {
+      best = c;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resizes `origRect` via `handle` by `(dx, dy)` while stopping expanding edges flush against
+ * `obstacles` (caller excludes obstacles already overlapping `origRect` so legacy overlaps never
+ * trap the user).
+ */
+export function clampResizeRectAgainstObstacles(
+  origRect: NormalizedRect,
+  handle: ResizeHandle,
+  dx: number,
+  dy: number,
+  obstacles: readonly NormalizedRect[],
+  minSize = MIN_AREA_SIZE,
+): NormalizedRect {
+  const base = clampRect(origRect, minSize);
+  const raw = resizeRect(base, handle, dx, dy, minSize);
+  if (obstacles.length === 0) return raw;
+
+  const origLeft = base.x;
+  const origRight = base.x + base.w;
+  const origTop = base.y;
+  const origBottom = base.y + base.h;
+  let left = raw.x;
+  let right = raw.x + raw.w;
+  let top = raw.y;
+  let bottom = raw.y + raw.h;
+  const canClampW = handle.includes('w') && left < origLeft - OVERLAP_EPS;
+  const canClampE = handle.includes('e') && right > origRight + OVERLAP_EPS;
+  const canClampN = handle.includes('n') && top < origTop - OVERLAP_EPS;
+  const canClampS = handle.includes('s') && bottom > origBottom + OVERLAP_EPS;
+
+  for (let pass = 0; pass <= obstacles.length + 1; pass += 1) {
+    const cand: NormalizedRect = { x: left, y: top, w: right - left, h: bottom - top };
+    const hits = obstacles.filter((obs) => rectsOverlap(cand, obs));
+    if (hits.length === 0) {
+      if (right - left >= minSize && bottom - top >= minSize) {
+        return clampRect(cand, minSize);
+      }
+      return base;
+    }
+
+    let clamped = false;
+    for (const obs of hits) {
+      const overlapsOrigX =
+        origLeft < obs.x + obs.w - OVERLAP_EPS && origRight > obs.x + OVERLAP_EPS;
+      const overlapsOrigY =
+        origTop < obs.y + obs.h - OVERLAP_EPS && origBottom > obs.y + OVERLAP_EPS;
+      if (overlapsOrigX) {
+        if (canClampS && obs.y >= origBottom - OVERLAP_EPS) {
+          bottom = Math.min(bottom, obs.y);
+          clamped = true;
+        } else if (canClampN && obs.y + obs.h <= origTop + OVERLAP_EPS) {
+          top = Math.max(top, obs.y + obs.h);
+          clamped = true;
+        }
+      } else if (overlapsOrigY) {
+        if (canClampE && obs.x >= origRight - OVERLAP_EPS) {
+          right = Math.min(right, obs.x);
+          clamped = true;
+        } else if (canClampW && obs.x + obs.w <= origLeft + OVERLAP_EPS) {
+          left = Math.max(left, obs.x + obs.w);
+          clamped = true;
+        }
+      }
+    }
+    if (clamped) continue;
+
+    const obs = hits[0]!;
+    const xPull =
+      canClampE && obs.x >= origRight - OVERLAP_EPS
+        ? right - obs.x
+        : canClampW && obs.x + obs.w <= origLeft + OVERLAP_EPS
+          ? obs.x + obs.w - left
+          : Number.POSITIVE_INFINITY;
+    const yPull =
+      canClampS && obs.y >= origBottom - OVERLAP_EPS
+        ? bottom - obs.y
+        : canClampN && obs.y + obs.h <= origTop + OVERLAP_EPS
+          ? obs.y + obs.h - top
+          : Number.POSITIVE_INFINITY;
+
+    if (Number.isFinite(xPull) && xPull <= yPull) {
+      if (canClampE) {
+        right = Math.min(right, obs.x);
+      } else {
+        left = Math.max(left, obs.x + obs.w);
+      }
+    } else if (Number.isFinite(yPull)) {
+      if (canClampS) {
+        bottom = Math.min(bottom, obs.y);
+      } else {
+        top = Math.max(top, obs.y + obs.h);
+      }
+    } else {
+      return base;
+    }
+  }
+
+  return base;
+}
+
+function isRectBeforeInReadingOrder(a: NormalizedRect, b: NormalizedRect): boolean {
+  const aBottom = a.y + a.h;
+  const bBottom = b.y + b.h;
+  if (aBottom <= b.y + SPATIAL_TOL) return true;
+  if (bBottom <= a.y + SPATIAL_TOL) return false;
+  const aRight = a.x + a.w;
+  const bRight = b.x + b.w;
+  if (aRight <= b.x + SPATIAL_TOL) return true;
+  if (bRight <= a.x + SPATIAL_TOL) return false;
+  if (Math.abs(a.y - b.y) > SPATIAL_TOL) return a.y < b.y;
+  return a.x < b.x;
 }
 
 /**
@@ -263,11 +571,12 @@ export function changeAreaType(
 ): { areas: OcrPageArea[]; cover: OcrCoverTarget | null } {
   const isTextual = newType === 'text' || newType === 'notes';
   let found = false;
+  let unignoredArea: OcrPageArea | null = null;
   const updated = areas.map((area) => {
     if (area.id !== areaId) return area;
     found = true;
     if (area.type === newType) return area;
-    return {
+    const nextArea: OcrPageArea = {
       ...area,
       type: newType,
       order: newType === 'ignored' ? 0 : area.order,
@@ -281,6 +590,10 @@ export function changeAreaType(
       language: isTextual ? area.language || 'auto' : '',
       recognition: isTextual ? area.recognition : null,
     };
+    if (area.type === 'ignored' && newType !== 'ignored') {
+      unignoredArea = nextArea;
+    }
+    return nextArea;
   });
   if (!found) return { areas: [...areas], cover };
   const nextCover =
@@ -291,6 +604,29 @@ export function changeAreaType(
     newType !== 'image'
       ? null
       : cover;
+  // When un-ignoring an area (e.g. a top-of-page heading auto-flagged as a running header),
+  // place it at its spatial reading-order slot rather than appending it after areas below it.
+  if (unignoredArea) {
+    const restored: OcrPageArea = unignoredArea;
+    const others = reindexReadingOrder(updated.filter((a) => a.id !== areaId));
+    const existingNonIgnored = others.filter((a) => a.type !== 'ignored');
+    const existingIgnored = others.filter((a) => a.type === 'ignored');
+    let insertIdx = existingNonIgnored.findIndex((other) =>
+      isRectBeforeInReadingOrder(restored.rect, other.rect),
+    );
+    if (insertIdx < 0) insertIdx = existingNonIgnored.length;
+    const mergedNonIgnored = existingNonIgnored.slice();
+    mergedNonIgnored.splice(insertIdx, 0, restored);
+    return {
+      areas: [
+        ...mergedNonIgnored.map((area, idx) =>
+          area.order === idx + 1 ? area : { ...area, order: idx + 1 },
+        ),
+        ...existingIgnored,
+      ],
+      cover: nextCover,
+    };
+  }
   return {
     areas: reindexReadingOrder(updated),
     cover: nextCover,

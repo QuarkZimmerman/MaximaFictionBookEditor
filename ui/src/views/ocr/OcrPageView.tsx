@@ -31,11 +31,14 @@ import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
   areasAtPoint,
+  clampDrawRectAgainstObstacles,
+  clampMoveRectAgainstObstacles,
+  clampResizeRectAgainstObstacles,
   hitTestAreas,
   isPageFullCover,
   moveRect,
-  rectFromPoints,
-  resizeRect,
+  pointInsideRect,
+  rectsOverlap,
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
@@ -194,6 +197,7 @@ type DragInteraction =
       startX: number;
       startY: number;
       current: NormalizedRect | null;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'move';
@@ -207,6 +211,7 @@ type DragInteraction =
       wasAlreadySelected: boolean;
       clickPoint: { x: number; y: number };
       preview: NormalizedRect;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'resize';
@@ -216,6 +221,7 @@ type DragInteraction =
       startX: number;
       startY: number;
       preview: NormalizedRect;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'pan';
@@ -474,6 +480,15 @@ export function OcrPageView() {
       }
 
       if (drawType) {
+        // Content areas (Text/Notes/Image) cannot overlap each other; Ignored areas may overlap
+        // content areas so masking stamps or artifacts inside a text block continues to work.
+        const obstacles =
+          drawType === 'ignored'
+            ? []
+            : page.areas.filter((a) => a.type !== 'ignored').map((a) => a.rect);
+        if (obstacles.some((obs) => pointInsideRect(pt.x, pt.y, obs))) {
+          return;
+        }
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         setDrag({
@@ -482,6 +497,7 @@ export function OcrPageView() {
           startX: pt.x,
           startY: pt.y,
           current: null,
+          obstacles,
         });
         return;
       }
@@ -496,6 +512,19 @@ export function OcrPageView() {
           if (!alreadyHit) {
             selectArea(services.store, target.id);
           }
+          // Exclude obstacles already overlapping `target.rect` so legacy overlapping projects
+          // or un-ignored masks can always be dragged out without getting trapped.
+          const obstacles =
+            target.type === 'ignored'
+              ? []
+              : page.areas
+                  .filter(
+                    (a) =>
+                      a.id !== target.id &&
+                      a.type !== 'ignored' &&
+                      !rectsOverlap(target.rect, a.rect),
+                  )
+                  .map((a) => a.rect);
           event.currentTarget.setPointerCapture(event.pointerId);
           setDrag({
             kind: 'move',
@@ -509,6 +538,7 @@ export function OcrPageView() {
             wasAlreadySelected: Boolean(alreadyHit),
             clickPoint: pt,
             preview: target.rect,
+            obstacles,
           });
           return;
         }
@@ -544,6 +574,14 @@ export function OcrPageView() {
       event.preventDefault();
       event.stopPropagation();
       const pt = toNormalized(event.clientX, event.clientY);
+      const obstacles =
+        area.type === 'ignored'
+          ? []
+          : page.areas
+              .filter(
+                (a) => a.id !== area.id && a.type !== 'ignored' && !rectsOverlap(area.rect, a.rect),
+              )
+              .map((a) => a.rect);
       canvasRef.current?.setPointerCapture(event.pointerId);
       setDrag({
         kind: 'resize',
@@ -553,6 +591,7 @@ export function OcrPageView() {
         startX: pt.x,
         startY: pt.y,
         preview: area.rect,
+        obstacles,
       });
     },
     [page, runLocked, toNormalized],
@@ -576,7 +615,13 @@ export function OcrPageView() {
         return;
       }
       if (drag.kind === 'draw') {
-        const nextRect = rectFromPoints(drag.startX, drag.startY, pt.x, pt.y);
+        const nextRect = clampDrawRectAgainstObstacles(
+          drag.startX,
+          drag.startY,
+          pt.x,
+          pt.y,
+          drag.obstacles,
+        );
         setDrag({ ...drag, current: nextRect });
       } else if (drag.kind === 'move') {
         const dist = Math.hypot(
@@ -587,11 +632,23 @@ export function OcrPageView() {
         if (!moved) return;
         const dx = pt.x - drag.startX;
         const dy = pt.y - drag.startY;
-        setDrag({ ...drag, moved: true, preview: moveRect(drag.origRect, dx, dy) });
+        const nextPreview = clampMoveRectAgainstObstacles(
+          drag.preview,
+          moveRect(drag.origRect, dx, dy),
+          drag.obstacles,
+        );
+        setDrag({ ...drag, moved: true, preview: nextPreview });
       } else if (drag.kind === 'resize') {
         const dx = pt.x - drag.startX;
         const dy = pt.y - drag.startY;
-        setDrag({ ...drag, preview: resizeRect(drag.origRect, drag.handle, dx, dy) });
+        const nextPreview = clampResizeRectAgainstObstacles(
+          drag.origRect,
+          drag.handle,
+          dx,
+          dy,
+          drag.obstacles,
+        );
+        setDrag({ ...drag, preview: nextPreview });
       }
     },
     [drag, setCutRatioForOrientation, toNormalized],
