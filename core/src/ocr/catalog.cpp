@@ -249,11 +249,15 @@ CatalogReport build_catalog(const resources::ResourceLayers& layers,
 
     const auto all_layers = layers.layers(resources::Kind::ocr);
 
+    // Always report the resolved default user/portable OCR folder alongside the active folder so
+    // Settings -> OCR can display the default location in a read-only selectable input.
+    report.default_folder = layers.user_folder(resources::Kind::ocr, false);
+
     // Determine effective folder for "Open OCR folder": custom folder when set, else user/portable.
     if (!custom_folder_utf8.empty()) {
         report.active_folder = platform::path_from_utf8(custom_folder_utf8);
     } else {
-        report.active_folder = layers.user_folder(resources::Kind::ocr, false);
+        report.active_folder = report.default_folder;
     }
 
     // First discover which codes exist in the bundled layer so overridesBundled and bundled are
@@ -452,6 +456,7 @@ nlohmann::json to_json(const CatalogReport& report) {
         {"osdAvailable", report.osd_available},
         {"osdLayer", report.osd_layer ? nlohmann::json(resources::to_string(*report.osd_layer))
                                       : nlohmann::json(nullptr)},
+        {"defaultFolder", platform::utf8_from_path(report.default_folder)},
         {"activeFolder", platform::utf8_from_path(report.active_folder)},
         {"customFolder", report.custom_folder},
         {"customFolderIssue", report.custom_folder_issue

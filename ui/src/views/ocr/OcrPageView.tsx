@@ -31,11 +31,14 @@ import { ocrRenderUrl } from '@/features/ocr/ocrPreviewUrls';
 import { activeOcrPage, selectedOcrArea, type OcrTool } from '@/features/ocr/ocrSessionModel';
 import {
   areasAtPoint,
+  clampDrawRectAgainstObstacles,
+  clampMoveRectAgainstObstacles,
+  clampResizeRectAgainstObstacles,
   hitTestAreas,
   isPageFullCover,
   moveRect,
-  rectFromPoints,
-  resizeRect,
+  pointInsideRect,
+  rectsOverlap,
   type ResizeHandle,
 } from '@/features/ocr/workspace/ocrAreaGeometry';
 import {
@@ -53,9 +56,11 @@ import {
   copyAreaImageToClipboard,
   copyPageToClipboard,
   cropPagesAtCut,
+  effectiveAreaSemanticRole,
   extractEmbeddedText,
   extractPageToPng,
   markPageAsImage,
+  OCR_SEMANTIC_ROLES,
   openFontTrainingCommand,
   recognizeArea,
   removeArea,
@@ -66,13 +71,14 @@ import {
   setActiveTool,
   setAreaAsCover,
   setAreaLanguage,
+  setAreaSemanticRole,
   setAreaType,
   setPageAsCover,
   setZoom,
   splitPage,
   stepPage,
   toggleAreaApplyCleanup,
-  toggleAreaSectionTitle,
+  toggleHideAreaOverlays,
   toggleIgnorePages,
   unsetCover,
   updateAreaRect,
@@ -80,7 +86,12 @@ import {
   zoomBy,
 } from '@/features/ocr/workspace/ocrWorkspaceCommands';
 import { isRunLocked, useAppState } from '@/model/store';
-import type { NormalizedRect, OcrPageArea, OcrPageAreaType } from '@/rpc/types';
+import type {
+  NormalizedRect,
+  OcrAreaSemanticRole,
+  OcrPageArea,
+  OcrPageAreaType,
+} from '@/rpc/types';
 
 import { OcrEmptyProjectState } from './OcrEmptyProjectState';
 import {
@@ -102,7 +113,7 @@ const DEFAULT_PAGE_WIDTH = 640;
 const DEFAULT_PAGE_HEIGHT = 900;
 const DRAG_THRESHOLD_PX = 3;
 const RESIZE_HANDLES: readonly ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'notes', 'image', 'ignored'];
+const AREA_TYPES: readonly OcrPageAreaType[] = ['text', 'image', 'ignored'];
 
 interface ModeToolDef {
   tool: OcrTool;
@@ -125,13 +136,6 @@ const AREA_MODE_TOOLS: readonly ModeToolDef[] = [
     labelKey: 'ocrEditor.toolbar.text',
     tipKey: 'tip.ocrEditor.toolDrawText',
     swatch: 'text',
-  },
-  {
-    tool: 'drawNotes',
-    testId: 'ocr-tb-tool-notes',
-    labelKey: 'ocrEditor.toolbar.notes',
-    tipKey: 'tip.ocrEditor.toolDrawNotes',
-    swatch: 'notes',
   },
   {
     tool: 'drawImage',
@@ -168,8 +172,6 @@ function drawToolAreaType(tool: OcrTool): OcrPageAreaType | null {
   switch (tool) {
     case 'drawText':
       return 'text';
-    case 'drawNotes':
-      return 'notes';
     case 'drawImage':
       return 'image';
     case 'drawIgnored':
@@ -186,6 +188,7 @@ type DragInteraction =
       startX: number;
       startY: number;
       current: NormalizedRect | null;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'move';
@@ -199,6 +202,7 @@ type DragInteraction =
       wasAlreadySelected: boolean;
       clickPoint: { x: number; y: number };
       preview: NormalizedRect;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'resize';
@@ -208,6 +212,7 @@ type DragInteraction =
       startX: number;
       startY: number;
       preview: NormalizedRect;
+      obstacles: NormalizedRect[];
     }
   | {
       kind: 'pan';
@@ -466,6 +471,15 @@ export function OcrPageView() {
       }
 
       if (drawType) {
+        // Content areas (Text/Notes/Image) cannot overlap each other; Ignored areas may overlap
+        // content areas so masking stamps or artifacts inside a text block continues to work.
+        const obstacles =
+          drawType === 'ignored'
+            ? []
+            : page.areas.filter((a) => a.type !== 'ignored').map((a) => a.rect);
+        if (obstacles.some((obs) => pointInsideRect(pt.x, pt.y, obs))) {
+          return;
+        }
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         setDrag({
@@ -474,6 +488,7 @@ export function OcrPageView() {
           startX: pt.x,
           startY: pt.y,
           current: null,
+          obstacles,
         });
         return;
       }
@@ -485,9 +500,22 @@ export function OcrPageView() {
           const alreadyHit =
             selectedAreaId !== null ? hits.find((a) => a.id === selectedAreaId) : undefined;
           const target = alreadyHit ?? hits[0]!;
-          if (!alreadyHit) {
-            selectArea(services.store, target.id);
-          }
+          // Always pass `reveal: true` from canvas clicks so Recognized Text scrolls the card into
+          // view even when re-clicking an already-selected area after scrolling the text pane away.
+          selectArea(services.store, target.id, { reveal: true });
+          // Exclude obstacles already overlapping `target.rect` so legacy overlapping projects
+          // or un-ignored masks can always be dragged out without getting trapped.
+          const obstacles =
+            target.type === 'ignored'
+              ? []
+              : page.areas
+                  .filter(
+                    (a) =>
+                      a.id !== target.id &&
+                      a.type !== 'ignored' &&
+                      !rectsOverlap(target.rect, a.rect),
+                  )
+                  .map((a) => a.rect);
           event.currentTarget.setPointerCapture(event.pointerId);
           setDrag({
             kind: 'move',
@@ -501,6 +529,7 @@ export function OcrPageView() {
             wasAlreadySelected: Boolean(alreadyHit),
             clickPoint: pt,
             preview: target.rect,
+            obstacles,
           });
           return;
         }
@@ -536,6 +565,14 @@ export function OcrPageView() {
       event.preventDefault();
       event.stopPropagation();
       const pt = toNormalized(event.clientX, event.clientY);
+      const obstacles =
+        area.type === 'ignored'
+          ? []
+          : page.areas
+              .filter(
+                (a) => a.id !== area.id && a.type !== 'ignored' && !rectsOverlap(area.rect, a.rect),
+              )
+              .map((a) => a.rect);
       canvasRef.current?.setPointerCapture(event.pointerId);
       setDrag({
         kind: 'resize',
@@ -545,6 +582,7 @@ export function OcrPageView() {
         startX: pt.x,
         startY: pt.y,
         preview: area.rect,
+        obstacles,
       });
     },
     [page, runLocked, toNormalized],
@@ -568,7 +606,13 @@ export function OcrPageView() {
         return;
       }
       if (drag.kind === 'draw') {
-        const nextRect = rectFromPoints(drag.startX, drag.startY, pt.x, pt.y);
+        const nextRect = clampDrawRectAgainstObstacles(
+          drag.startX,
+          drag.startY,
+          pt.x,
+          pt.y,
+          drag.obstacles,
+        );
         setDrag({ ...drag, current: nextRect });
       } else if (drag.kind === 'move') {
         const dist = Math.hypot(
@@ -579,11 +623,23 @@ export function OcrPageView() {
         if (!moved) return;
         const dx = pt.x - drag.startX;
         const dy = pt.y - drag.startY;
-        setDrag({ ...drag, moved: true, preview: moveRect(drag.origRect, dx, dy) });
+        const nextPreview = clampMoveRectAgainstObstacles(
+          drag.preview,
+          moveRect(drag.origRect, dx, dy),
+          drag.obstacles,
+        );
+        setDrag({ ...drag, moved: true, preview: nextPreview });
       } else if (drag.kind === 'resize') {
         const dx = pt.x - drag.startX;
         const dy = pt.y - drag.startY;
-        setDrag({ ...drag, preview: resizeRect(drag.origRect, drag.handle, dx, dy) });
+        const nextPreview = clampResizeRectAgainstObstacles(
+          drag.origRect,
+          drag.handle,
+          dx,
+          dy,
+          drag.obstacles,
+        );
+        setDrag({ ...drag, preview: nextPreview });
       }
     },
     [drag, setCutRatioForOrientation, toNormalized],
@@ -615,7 +671,7 @@ export function OcrPageView() {
             current.areaId,
           );
           if (next && next.id !== current.areaId) {
-            selectArea(services.store, next.id);
+            selectArea(services.store, next.id, { reveal: true });
           }
         }
       } else if (current.kind === 'resize') {
@@ -662,6 +718,11 @@ export function OcrPageView() {
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedAreaId) {
         event.preventDefault();
         removeArea(ctx, page.id, selectedAreaId);
+        return;
+      }
+      if (event.code === 'KeyH' || event.key.toLowerCase() === 'h') {
+        event.preventDefault();
+        toggleHideAreaOverlays(services.store);
       }
     };
     window.addEventListener('keydown', onWindowKeyDown);
@@ -674,7 +735,7 @@ export function OcrPageView() {
       event.stopPropagation();
       if (runLocked) return;
       setCanvasContextMenu(null);
-      selectArea(services.store, area.id);
+      selectArea(services.store, area.id, { reveal: true });
       setContextMenu({
         areaId: area.id,
         x: Math.round(event.clientX),
@@ -707,7 +768,7 @@ export function OcrPageView() {
   const contextMenuItems = useMemo<PopupMenuItem[]>(() => {
     if (!menuArea || !page) return [];
     const items: PopupMenuItem[] = [];
-    const isTextual = menuArea.type === 'text' || menuArea.type === 'notes';
+    const isTextual = menuArea.type === 'text';
 
     if (isTextual) {
       items.push(
@@ -824,12 +885,19 @@ export function OcrPageView() {
     });
 
     if (menuArea.type === 'text') {
+      const currentRole = effectiveAreaSemanticRole(menuArea);
       items.push({
-        id: 'sectionTitle',
-        label: t('ocrEditor.area.context.toggleSectionTitle'),
-        checked: menuArea.sectionTitle,
+        id: 'semanticRole',
+        label: t('ocrEditor.area.context.roleSubmenu'),
         enabled: !runLocked,
-        run: () => toggleAreaSectionTitle(ctx, page.id, menuArea.id),
+        run: () => undefined,
+        items: OCR_SEMANTIC_ROLES.map((role) => ({
+          id: `role-${role}`,
+          label: t(`ocrEditor.area.roles.${role}`),
+          checked: currentRole === role,
+          enabled: !runLocked,
+          run: () => setAreaSemanticRole(ctx, page.id, menuArea.id, role),
+        })),
       });
     }
 
@@ -1110,8 +1178,13 @@ export function OcrPageView() {
   const isLegacyPageCover = cover?.kind === 'page' && cover.pageId === page.id;
   const isDrawing = drawToolAreaType(activeTool) !== null;
   const hasPageAreas = page.areas.length > 0;
+  const hideAreaOverlays = Boolean(ocrState.hideAreaOverlays);
 
-  const selectedIsTextual = selectedArea?.type === 'text' || selectedArea?.type === 'notes';
+  const selectedIsTextual = selectedArea?.type === 'text';
+  const selectedVisualKind =
+    selectedArea?.type === 'text' && effectiveAreaSemanticRole(selectedArea) === 'note'
+      ? 'notes'
+      : selectedArea?.type;
   const selectedIsImage = selectedArea?.type === 'image';
   const selectedIsAreaCover = Boolean(
     selectedIsImage &&
@@ -1247,6 +1320,22 @@ export function OcrPageView() {
                   {t('ocrEditor.toolbar.actualSize')}
                 </button>
               </div>
+
+              <button
+                type="button"
+                className={`mfbe-ocr-tb-btn mfbe-ocr-tb-btn-compact${hideAreaOverlays ? ' mfbe-ocr-tb-btn-active' : ''}`}
+                aria-pressed={hideAreaOverlays}
+                data-testid="ocr-tb-toggle-overlays"
+                disabled={runLocked}
+                {...tip(t('tip.ocrEditor.toggleAreaOverlays'))}
+                onClick={() => toggleHideAreaOverlays(services.store)}
+              >
+                {t(
+                  hideAreaOverlays
+                    ? 'ocrEditor.toolbar.showOverlays'
+                    : 'ocrEditor.toolbar.hideOverlays',
+                )}
+              </button>
             </div>
           </div>
 
@@ -1468,19 +1557,22 @@ export function OcrPageView() {
             </div>
           ) : selectedArea ? (
             <div
-              className={`mfbe-ocr-inspector-bar mfbe-ocr-inspector-${selectedArea.type}`}
+              className={`mfbe-ocr-inspector-bar mfbe-ocr-inspector-${selectedVisualKind}`}
               role="toolbar"
               aria-label={t('ocrEditor.toolbar.inspectorAria')}
               data-testid="ocr-tb-area-inspector"
             >
               <span
-                className={`mfbe-ocr-inspector-chip mfbe-ocr-inspector-chip-${selectedArea.type}`}
+                className={`mfbe-ocr-inspector-chip mfbe-ocr-inspector-chip-${selectedVisualKind}`}
               >
                 {selectedArea.type === 'ignored'
                   ? t('ocrEditor.area.types.ignored')
                   : t('ocrEditor.toolbar.areaBadgeOrder', {
                       order: selectedArea.order,
-                      type: t(`ocrEditor.area.types.${selectedArea.type}`),
+                      type:
+                        selectedVisualKind === 'notes'
+                          ? t('ocrEditor.area.roles.note')
+                          : t(`ocrEditor.area.types.${selectedArea.type}`),
                     })}
               </span>
 
@@ -1502,7 +1594,6 @@ export function OcrPageView() {
                   }
                 >
                   <option value="text">{t('ocrEditor.area.types.text')}</option>
-                  <option value="notes">{t('ocrEditor.area.types.notes')}</option>
                   <option value="image">{t('ocrEditor.area.types.image')}</option>
                   <option value="ignored">{t('ocrEditor.area.types.ignored')}</option>
                 </select>
@@ -1605,17 +1696,31 @@ export function OcrPageView() {
               ) : null}
 
               {selectedArea.type === 'text' ? (
-                <button
-                  type="button"
-                  className={`mfbe-ocr-tb-btn${selectedArea.sectionTitle ? ' mfbe-ocr-tb-btn-active' : ''}`}
-                  aria-pressed={selectedArea.sectionTitle}
-                  data-testid="ocr-tb-section-title"
-                  disabled={runLocked}
-                  {...tip(t('tip.ocrEditor.sectionTitle'))}
-                  onClick={() => toggleAreaSectionTitle(ctx, page.id, selectedArea.id)}
-                >
-                  {t('ocrEditor.toolbar.sectionTitle')}
-                </button>
+                <label className="mfbe-ocr-tb-field" {...tip(t('tip.ocrEditor.semanticRole'))}>
+                  <span>{t('ocrEditor.toolbar.roleLabel')}</span>
+                  <select
+                    className="mfbe-ocr-tb-select"
+                    data-testid="ocr-tb-semantic-role"
+                    disabled={runLocked}
+                    value={effectiveAreaSemanticRole(selectedArea)}
+                    aria-label={t('ocrEditor.toolbar.roleLabel')}
+                    {...tip(t('tip.ocrEditor.semanticRole'))}
+                    onChange={(event) =>
+                      setAreaSemanticRole(
+                        ctx,
+                        page.id,
+                        selectedArea.id,
+                        event.target.value as OcrAreaSemanticRole,
+                      )
+                    }
+                  >
+                    {OCR_SEMANTIC_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {t(`ocrEditor.area.roles.${role}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               ) : null}
 
               {selectedArea.type !== 'ignored' ? (
@@ -1836,7 +1941,11 @@ export function OcrPageView() {
                 </div>
               ) : null}
 
-              <div className="mfbe-ocr-area-layer" data-testid="ocr-area-layer">
+              <div
+                className={`mfbe-ocr-area-layer${hideAreaOverlays ? ' mfbe-ocr-canvas-hide-overlays' : ''}`}
+                data-testid="ocr-area-layer"
+                data-overlays-hidden={hideAreaOverlays ? 'true' : 'false'}
+              >
                 {page.areas.map((area) => {
                   const isSelected = area.id === selectedAreaId;
                   const isAreaCover =
@@ -1845,7 +1954,7 @@ export function OcrPageView() {
                     (drag?.kind === 'move' || drag?.kind === 'resize') && drag.areaId === area.id
                       ? drag.preview
                       : area.rect;
-                  const isTextual = area.type === 'text' || area.type === 'notes';
+                  const isTextual = area.type === 'text';
                   const langIssue = isTextual ? resolveSpecLangIssue(area.language) : null;
                   const langIssueKind: 'missing' | 'disabled' | null = langIssue?.kind ?? null;
                   const langBadgeInfo = isTextual
@@ -1857,6 +1966,14 @@ export function OcrPageView() {
                         false,
                       )
                     : null;
+                  const effectiveRole = effectiveAreaSemanticRole(area);
+                  const nearTopEdge = activeRect.y < 0.035;
+                  const spansPageHeight = nearTopEdge && activeRect.y + activeRect.h > 0.965;
+                  const badgesPosClass = spansPageHeight
+                    ? ' mfbe-ocr-area-badges-corner'
+                    : nearTopEdge
+                      ? ' mfbe-ocr-area-badges-below'
+                      : '';
 
                   return (
                     <div
@@ -1878,12 +1995,16 @@ export function OcrPageView() {
                       data-area-id={area.id}
                       data-area-type={area.type}
                       data-area-order={area.order}
+                      data-semantic-role={effectiveRole}
                       data-selected={isSelected ? 'true' : 'false'}
                       data-cover={isAreaCover ? 'true' : 'false'}
                       data-stale={area.recognition?.stale ? 'true' : 'false'}
                       onContextMenu={(event) => handleAreaContextMenu(event, area)}
                     >
-                      <div className="mfbe-ocr-area-badges">
+                      <div
+                        className={`mfbe-ocr-area-badges${badgesPosClass}`}
+                        data-testid={`ocr-area-badges-${area.id}`}
+                      >
                         {area.type !== 'ignored' ? (
                           <span
                             className="mfbe-ocr-badge mfbe-ocr-badge-order"
@@ -1891,20 +2012,15 @@ export function OcrPageView() {
                           >
                             {area.order}
                           </span>
-                        ) : null}
-                        <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
-                          {t(`ocrEditor.area.types.${area.type}`)}
-                        </span>
-                        {langBadgeInfo ? (
+                        ) : !isSelected ? (
                           <span
-                            className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
-                            data-testid={`ocr-area-lang-${area.id}`}
-                            data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
+                            className="mfbe-ocr-badge mfbe-ocr-badge-ignored"
+                            data-testid={`ocr-area-order-${area.id}`}
                           >
-                            {langBadgeInfo.label}
+                            ×
                           </span>
                         ) : null}
-                        {langIssueKind ? (
+                        {!isSelected && langIssueKind ? (
                           <span
                             className="mfbe-ocr-badge mfbe-ocr-badge-warn"
                             data-testid="ocr-area-lang-warning"
@@ -1924,37 +2040,74 @@ export function OcrPageView() {
                             )}
                           </span>
                         ) : null}
-                        {area.type === 'text' && area.sectionTitle ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
-                            data-testid={`ocr-area-section-title-${area.id}`}
-                          >
-                            {t('ocrEditor.area.sectionTitleBadge')}
-                          </span>
-                        ) : null}
-                        {isAreaCover ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-cover"
-                            data-testid={`ocr-area-cover-badge-${area.id}`}
-                          >
-                            {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
-                          </span>
-                        ) : null}
-                        {area.recognition?.stale ? (
-                          <span
-                            className="mfbe-ocr-badge mfbe-ocr-badge-stale"
-                            data-testid={`ocr-area-stale-${area.id}`}
-                          >
-                            {t('ocrEditor.area.staleBadge')}
-                          </span>
-                        ) : area.recognition?.userEdited ? (
-                          <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
-                            {t('ocrEditor.area.editedBadge')}
-                          </span>
-                        ) : area.recognition ? (
-                          <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
-                            {t('ocrEditor.pages.recognizedBadge')}
-                          </span>
+                        {isSelected ? (
+                          <>
+                            <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
+                              {t(`ocrEditor.area.types.${area.type}`)}
+                            </span>
+                            {langBadgeInfo ? (
+                              <span
+                                className={`mfbe-ocr-badge${langIssueKind ? ' mfbe-ocr-badge-warn' : langBadgeInfo.isProjectFont ? ' mfbe-ocr-badge-project-font' : ''}`}
+                                data-testid={`ocr-area-lang-${area.id}`}
+                                data-project-font={langBadgeInfo.isProjectFont ? 'true' : undefined}
+                              >
+                                {langBadgeInfo.label}
+                              </span>
+                            ) : null}
+                            {langIssueKind ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-warn"
+                                data-testid="ocr-area-lang-warning"
+                                data-area-id={area.id}
+                                data-issue={langIssueKind}
+                                title={t(
+                                  langIssueKind === 'missing'
+                                    ? 'tip.ocrTraining.areaLangMissingWarning'
+                                    : 'tip.ocrTraining.areaLangDisabledWarning',
+                                  { code: langIssue?.code ?? area.language },
+                                )}
+                              >
+                                {t(
+                                  langIssueKind === 'missing'
+                                    ? 'ocrTraining.area.warningMissing'
+                                    : 'ocrTraining.area.warningDisabled',
+                                )}
+                              </span>
+                            ) : null}
+                            {area.type === 'text' && effectiveRole !== 'body' ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-section-title"
+                                data-testid={`ocr-area-role-${area.id}`}
+                                data-role={effectiveRole}
+                              >
+                                {t(`ocrEditor.area.roles.${effectiveRole}`)}
+                              </span>
+                            ) : null}
+                            {isAreaCover ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-cover"
+                                data-testid={`ocr-area-cover-badge-${area.id}`}
+                              >
+                                {`\u2605 ${t('ocrEditor.area.coverBadge')}`}
+                              </span>
+                            ) : null}
+                            {area.recognition?.stale ? (
+                              <span
+                                className="mfbe-ocr-badge mfbe-ocr-badge-stale"
+                                data-testid={`ocr-area-stale-${area.id}`}
+                              >
+                                {t('ocrEditor.area.staleBadge')}
+                              </span>
+                            ) : area.recognition?.userEdited ? (
+                              <span className="mfbe-ocr-badge mfbe-ocr-badge-edited">
+                                {t('ocrEditor.area.editedBadge')}
+                              </span>
+                            ) : area.recognition ? (
+                              <span className="mfbe-ocr-badge mfbe-ocr-badge-ocr">
+                                {t('ocrEditor.pages.recognizedBadge')}
+                              </span>
+                            ) : null}
+                          </>
                         ) : null}
                       </div>
 

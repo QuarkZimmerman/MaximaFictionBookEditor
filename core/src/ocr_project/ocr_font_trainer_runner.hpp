@@ -77,6 +77,7 @@ struct FontTrainingRunResult {
     double trained_cer = 0.0;
     bool degraded = false;
     std::vector<FontTrainingEvalSample> eval_samples;
+    std::optional<OcrFontStyleCalibration> style_calibration;
     std::string error_code;
     std::string error_message;
 };

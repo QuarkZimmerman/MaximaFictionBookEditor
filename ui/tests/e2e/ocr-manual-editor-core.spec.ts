@@ -317,13 +317,24 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(page.getByTestId('ocr-tb-tool-select')).toBeEnabled();
       await expect(page.getByTestId('ocr-tb-clear')).toBeEnabled();
       await expect(page.getByTestId('ocr-tb-recognize')).toBeEnabled();
-      await page.getByTestId('ocr-tb-section-title').click();
-      await expect(page.getByTestId(`ocr-area-section-title-${titleAreaId}`)).toBeVisible();
+      await page.getByTestId('ocr-tb-semantic-role').selectOption('heading1');
+      // Move pointer away from the expanded area border so :hover does not hide the badge strip.
+      await page.mouse.move(5, 5);
+      await expect(page.getByTestId(`ocr-area-role-${titleAreaId}`)).toBeVisible();
+      await expect(page.getByTestId(`ocr-area-role-${titleAreaId}`)).toHaveAttribute(
+        'data-role',
+        'heading1',
+      );
       await page.getByTestId('ocr-tb-area-lang').selectOption('eng');
       await expect(page.getByTestId(`ocr-area-lang-${titleAreaId}`)).toContainText('eng');
 
       const bodyAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.26, 0.94, 0.62);
-      const notesAreaId = await drawArea(page, 'ocr-tb-tool-notes', 0.06, 0.64, 0.6, 0.8);
+      const notesAreaId = await drawArea(page, 'ocr-tb-tool-text', 0.06, 0.64, 0.6, 0.8);
+      await page.getByTestId(`ocr-verify-role-${notesAreaId}`).selectOption('note');
+      await expect(page.getByTestId(`ocr-area-${notesAreaId}`)).toHaveAttribute(
+        'data-semantic-role',
+        'note',
+      );
       const imageAreaId = await drawArea(page, 'ocr-tb-tool-image', 0.64, 0.64, 0.94, 0.86);
       const ignoredAreaId = await drawArea(page, 'ocr-tb-tool-ignored', 0.06, 0.88, 0.94, 0.96);
 
@@ -351,7 +362,7 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       const titleTextarea = page.getByTestId(`ocr-verify-textarea-${titleAreaId}`);
       await expect(titleTextarea).toBeVisible({ timeout: 20_000 });
       await expect
-        .poll(async () => (await titleTextarea.inputValue()).trim().length, { timeout: 30_000 })
+        .poll(async () => (await titleTextarea.innerText()).trim().length, { timeout: 30_000 })
         .toBeGreaterThan(0);
 
       // Proofread the recognized text in the Verification Pane -> becomes userEdited.
@@ -367,15 +378,15 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
 
       const bodyTextarea = page.getByTestId(`ocr-verify-textarea-${bodyAreaId}`);
       await expect
-        .poll(async () => (await bodyTextarea.inputValue()).trim().length, { timeout: 45_000 })
+        .poll(async () => (await bodyTextarea.innerText()).trim().length, { timeout: 45_000 })
         .toBeGreaterThan(0);
       await expect(page.getByTestId('modal-job')).toHaveCount(0, { timeout: 45_000 });
-      await expect(titleTextarea).toHaveValue('Chapter One: The Lantern');
+      await expect(titleTextarea).toHaveText('Chapter One: The Lantern');
 
       // Also put clean note text so we can verify `<body name="notes">` in generated FB2.
       const notesTextarea = page.getByTestId(`ocr-verify-textarea-${notesAreaId}`);
       await notesTextarea.fill('Footnote verified in Manual OCR mode.');
-      await expect(notesTextarea).toHaveValue('Footnote verified in Manual OCR mode.');
+      await expect(notesTextarea).toHaveText('Footnote verified in Manual OCR mode.');
       await expect(page.getByTestId(`ocr-verify-edited-${notesAreaId}`)).toBeVisible();
 
       // Save self-contained `.fb2ocr` project -> Save button disables once clean.
@@ -415,8 +426,14 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
       await expect(page.getByTestId('ocr-tb-fit-width')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('ocr-tb-save')).toBeDisabled();
       await expect(page.getByTestId(`ocr-area-${titleAreaId}`)).toBeVisible();
+      await expect(page.getByTestId(`ocr-area-${imageAreaId}`)).toHaveAttribute(
+        'data-cover',
+        'true',
+      );
+      await page.getByTestId(`ocr-area-${imageAreaId}`).click({ force: true });
+      await page.mouse.move(5, 5);
       await expect(page.getByTestId(`ocr-area-cover-badge-${imageAreaId}`)).toBeVisible();
-      await expect(page.getByTestId(`ocr-verify-textarea-${titleAreaId}`)).toHaveValue(
+      await expect(page.getByTestId(`ocr-verify-textarea-${titleAreaId}`)).toHaveText(
         'Chapter One: The Lantern',
       );
 
@@ -522,15 +539,15 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     // Switching back to Recognized before copying must still leave Recognized empty (read-only preview!).
     await page.getByTestId(`ocr-verify-tab-recognized-${areaId}`).click();
     const textarea = page.getByTestId(`ocr-verify-textarea-${areaId}`);
-    await expect(textarea).toHaveValue('');
+    await expect(textarea).toHaveText('');
 
-    // Clicking Copy Embedded Text copies the embedded text into the editable Recognized textarea.
+    // Clicking Copy Embedded Text copies the embedded text into the editable Recognized editor.
     const extractBtn = page.getByTestId(`ocr-verify-extract-${areaId}`);
     await expect(extractBtn).toBeEnabled({ timeout: 10_000 });
     await extractBtn.click();
 
     await expect
-      .poll(async () => (await textarea.inputValue()).trim().length, { timeout: 15_000 })
+      .poll(async () => (await textarea.innerText()).trim().length, { timeout: 15_000 })
       .toBeGreaterThan(10);
   });
 
@@ -588,6 +605,10 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     await expect(page.getByTestId('ocr-cover-clear-confirm')).toHaveCount(0);
     await expect(areaBoxes).toHaveCount(1);
     await expect(areaBoxes.first()).toHaveAttribute('data-area-type', 'image');
+    await expect(areaBoxes.first()).toHaveAttribute('data-cover', 'true');
+    await page.getByTestId('ocr-tb-tool-select').click();
+    await areaBoxes.first().click({ force: true });
+    await page.mouse.move(5, 5);
     await expect(page.locator('[data-testid^="ocr-area-cover-badge-"]').first()).toBeVisible();
     await expect(page.getByTestId('ocr-tb-mark-page-image')).toHaveCount(0);
     await expect(page.getByTestId('ocr-tb-area-cleanup')).toHaveCount(0);
@@ -603,32 +624,22 @@ test.describe('Feature 025 (US1–US5): Manual OCR Editor core lifecycle', () =>
     const p2Ta1 = page.getByTestId(`ocr-verify-textarea-${p2Area1}`);
     const p2Ta2 = page.getByTestId(`ocr-verify-textarea-${p2Area2}`);
     await expect
-      .poll(async () => (await p2Ta1.inputValue()).trim().length, { timeout: 30_000 })
+      .poll(async () => (await p2Ta1.innerText()).trim().length, { timeout: 30_000 })
       .toBeGreaterThan(0);
     await expect
-      .poll(async () => (await p2Ta2.inputValue()).trim().length, { timeout: 30_000 })
+      .poll(async () => (await p2Ta2.innerText()).trim().length, { timeout: 30_000 })
       .toBeGreaterThan(0);
     // Once all areas on page 2 are recognized, Recognize All becomes disabled cleanly.
     await expect(recognizeAllBtn).toBeDisabled();
 
     // 6. Hunspell spellcheck underlines an unknown word in Recognized Text and supports right-click Ignore all.
     await p2Ta1.fill('Hello zzzmisspelledword');
-    const spellMark = page
-      .getByTestId(`ocr-verify-backdrop-${p2Area1}`)
-      .locator('[data-spell-error="true"]');
+    const spellMark = p2Ta1.locator('[data-spell-error="true"]');
     await expect(spellMark).toHaveCount(1, { timeout: 10_000 });
     await expect(spellMark).toHaveAttribute('data-spell-word', 'zzzmisspelledword');
 
-    // Place caret inside the misspelled word and right-click to open the spelling context menu.
-    await p2Ta1.evaluate((el) => {
-      const ta = el as unknown as {
-        focus: () => void;
-        setSelectionRange: (start: number, end: number) => void;
-      };
-      ta.focus();
-      ta.setSelectionRange(10, 10);
-    });
-    await p2Ta1.click({ button: 'right' });
+    // Right-click directly on the underlined misspelled word to open the spelling context menu.
+    await spellMark.click({ button: 'right' });
     await expect(page.getByTestId('ocr-verify-context-menu')).toBeVisible();
     await expect(page.getByTestId('ocr-verify-context-menu-spelling-ignore-all')).toBeVisible();
     await expect(page.getByTestId('ocr-verify-context-menu-spelling-add')).toBeVisible();

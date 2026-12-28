@@ -28,6 +28,7 @@ keywords:
 - **Данные пользователя**: `custom.dic`, `blank.fb2`, `genres/`, `scripts/`, `dictionaries/`, `ai-services.json` — `%APPDATA%\Maxima Fiction Book Editor\` (Windows), `~/.local/share/maxfbeditor/` (Linux), та же папка на macOS.
 - **Логи ошибок**: `logs/mfbe-errors.log` (`5 x 1 МБ`) — `%LOCALAPPDATA%\Maxima Fiction Book Editor\` (Windows), `~/.local/state/maxfbeditor/` (Linux), `~/Library/Logs/Maxima Fiction Book Editor/` (macOS).
 - **Послойный поиск**: Папка из `Настроек`, затем профиль пользователя, портативная `user`, затем встроенные ресурсы.
+- **Обновление Linux AppImage**: Для записываемого `.AppImage` кнопка **Обновить сейчас** загружает файл по HTTPS, сверяет SHA-256 по `SHA256SUMS`, атомарно заменяет `.AppImage` (сохраняя имя файла и папку `.home`) и перезапускает редактор; в каталоге только для чтения предлагается страница релиза.
 
 ## Советы {#tips}
 

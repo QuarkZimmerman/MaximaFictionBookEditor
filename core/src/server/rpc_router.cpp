@@ -132,6 +132,18 @@ const char* error_name(int code) {
             return "ocrTrainingFailed";
         case codes::kOcrRuleInvalid:
             return "ocrRuleInvalid";
+        case codes::kUpdateNotSupported:
+            return "update.notSupported";
+        case codes::kUpdateInvalidUrl:
+            return "update.invalidUrl";
+        case codes::kUpdateDownloadFailed:
+            return "update.downloadFailed";
+        case codes::kUpdateChecksumMissing:
+            return "update.checksumMissing";
+        case codes::kUpdateChecksumMismatch:
+            return "update.checksumMismatch";
+        case codes::kUpdateReplaceFailed:
+            return "update.replaceFailed";
         default:
             return "";
     }

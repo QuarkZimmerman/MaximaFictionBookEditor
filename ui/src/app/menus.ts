@@ -299,7 +299,6 @@ export const MAIN_MENU: readonly MenuSpec[] = [
         items: [
           cmd('ocr.toolSelect'),
           cmd('ocr.toolDrawText'),
-          cmd('ocr.toolDrawNotes'),
           cmd('ocr.toolDrawImage'),
           cmd('ocr.toolDrawIgnored'),
           sep,
@@ -369,6 +368,7 @@ export const MAIN_MENU: readonly MenuSpec[] = [
       sep,
       cmd('ocr.nextUncertainWord'),
       cmd('ocr.toggleVerificationPane'),
+      cmd('ocr.toggleAreaOverlays'),
       sep,
       cmd('ocr.generateFb2'),
     ],

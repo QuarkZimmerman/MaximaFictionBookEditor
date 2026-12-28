@@ -17,6 +17,9 @@ import {
 } from '@/features/ocr/ocrSessionModel';
 import type {
   OcrAreaRecognition,
+  OcrAreaSemanticRole,
+  OcrInlineStyleKind,
+  OcrInlineStyleSpan,
   OcrLogicalPage,
   OcrPageArea,
   OcrProjectDocument,
@@ -34,6 +37,8 @@ export interface OcrActiveAreaSummary {
   type: 'text' | 'notes';
   language: string;
   sectionTitle: boolean;
+  semanticRole: OcrAreaSemanticRole;
+  inlineStyleCount: number;
   userEdited: boolean;
   stale: boolean;
   charCount: number;
@@ -47,6 +52,8 @@ export interface OcrPageAreaMetadataSummary {
   type: 'text' | 'notes';
   language: string;
   sectionTitle: boolean;
+  semanticRole: OcrAreaSemanticRole;
+  inlineStyleCount: number;
   recognized: boolean;
   userEdited: boolean;
   stale: boolean;
@@ -188,6 +195,167 @@ export function reconcileUncertainWords(
   return kept;
 }
 
+const INLINE_STYLE_ORDER: Record<OcrInlineStyleKind, number> = {
+  bold: 0,
+  italic: 1,
+  sup: 2,
+  sub: 3,
+};
+
+function snapSurrogateStart(text: string, idx: number): number {
+  if (idx <= 0) return 0;
+  if (idx >= text.length) return text.length;
+  const code = text.charCodeAt(idx);
+  const prev = text.charCodeAt(idx - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+    return idx - 1;
+  }
+  return idx;
+}
+
+function snapSurrogateEnd(text: string, idx: number): number {
+  if (idx <= 0) return 0;
+  if (idx >= text.length) return text.length;
+  const code = text.charCodeAt(idx);
+  const prev = text.charCodeAt(idx - 1);
+  if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+    return idx + 1;
+  }
+  return idx;
+}
+
+/**
+ * Remaps inline style spans across an AI plain-text edit using a common-prefix / common-suffix
+ * diff so untouched styled phrases retain their marks, snapping to UTF-16 surrogate-pair
+ * boundaries and enforcing `sup`/`sub` mutual exclusion. Kept self-contained in the `ai-assistant`
+ * chunk to preserve strict chunk isolation from `ocr-editor`.
+ */
+export function remapInlineStylesForPlainEdit(
+  oldText: string,
+  newText: string,
+  spans: readonly OcrInlineStyleSpan[] | undefined,
+): OcrInlineStyleSpan[] {
+  if (!spans || spans.length === 0 || newText.length === 0) return [];
+
+  let rawMapped: OcrInlineStyleSpan[];
+  if (oldText === newText) {
+    rawMapped = spans.map((s) => ({ ...s }));
+  } else {
+    const minLen = Math.min(oldText.length, newText.length);
+    let prefixLen = 0;
+    while (prefixLen < minLen && oldText.charCodeAt(prefixLen) === newText.charCodeAt(prefixLen)) {
+      prefixLen += 1;
+    }
+    // Never split a UTF-16 surrogate pair across the prefix boundary.
+    if (
+      prefixLen > 0 &&
+      oldText.charCodeAt(prefixLen - 1) >= 0xd800 &&
+      oldText.charCodeAt(prefixLen - 1) <= 0xdbff
+    ) {
+      prefixLen -= 1;
+    }
+    let suffixLen = 0;
+    const maxSuffix = minLen - prefixLen;
+    while (
+      suffixLen < maxSuffix &&
+      oldText.charCodeAt(oldText.length - 1 - suffixLen) ===
+        newText.charCodeAt(newText.length - 1 - suffixLen)
+    ) {
+      suffixLen += 1;
+    }
+    // Never split a UTF-16 surrogate pair across the suffix boundary.
+    if (
+      suffixLen > 0 &&
+      oldText.charCodeAt(oldText.length - suffixLen) >= 0xdc00 &&
+      oldText.charCodeAt(oldText.length - suffixLen) <= 0xdfff
+    ) {
+      suffixLen -= 1;
+    }
+
+    const editStart = prefixLen;
+    const editEnd = oldText.length - suffixLen;
+    const insertedLen = newText.length - prefixLen - suffixLen;
+    const delta = newText.length - oldText.length;
+
+    rawMapped = [];
+    for (const sp of spans) {
+      let s = sp.start;
+      let e = sp.end;
+      if (e <= editStart) {
+        // Strictly before edit.
+      } else if (s >= editEnd) {
+        s += delta;
+        e += delta;
+      } else if (s < editStart && e > editEnd) {
+        e += delta;
+      } else if (editStart <= s && editEnd >= e) {
+        continue;
+      } else if (s < editStart) {
+        e = editStart;
+      } else {
+        s = editStart + Math.max(0, insertedLen);
+        e += delta;
+      }
+      rawMapped.push({ start: s, end: e, style: sp.style });
+    }
+  }
+
+  // Clamp to surrogate boundaries and enforce sup/sub mutual exclusion (later span wins).
+  let cleaned: OcrInlineStyleSpan[] = [];
+  for (const raw of rawMapped) {
+    const start = snapSurrogateStart(newText, Math.max(0, Math.min(newText.length, raw.start)));
+    const end = snapSurrogateEnd(newText, Math.max(0, Math.min(newText.length, raw.end)));
+    if (end <= start) continue;
+    if (raw.style === 'sup' || raw.style === 'sub') {
+      const opposite: OcrInlineStyleKind = raw.style === 'sup' ? 'sub' : 'sup';
+      const next: OcrInlineStyleSpan[] = [];
+      for (const prev of cleaned) {
+        if (prev.style !== opposite || prev.end <= start || prev.start >= end) {
+          next.push(prev);
+        } else {
+          if (prev.start < start) next.push({ start: prev.start, end: start, style: prev.style });
+          if (prev.end > end) next.push({ start: end, end: prev.end, style: prev.style });
+        }
+      }
+      cleaned = next;
+    }
+    cleaned.push({ start, end, style: raw.style });
+  }
+
+  // Merge overlapping/adjacent same-style spans and sort canonically.
+  const merged: OcrInlineStyleSpan[] = [];
+  for (const kind of ['bold', 'italic', 'sup', 'sub'] as const) {
+    const group = cleaned
+      .filter((s) => s.style === kind)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    for (const sp of group) {
+      const prev = merged.at(-1);
+      if (prev && prev.style === kind && sp.start <= prev.end) {
+        prev.end = Math.max(prev.end, sp.end);
+      } else {
+        merged.push({ ...sp });
+      }
+    }
+  }
+  merged.sort(
+    (a, b) =>
+      a.start - b.start ||
+      a.end - b.end ||
+      INLINE_STYLE_ORDER[a.style] - INLINE_STYLE_ORDER[b.style],
+  );
+  return merged;
+}
+
+function areaSemanticRoleOf(area: OcrPageArea): OcrAreaSemanticRole {
+  if ((area.type as string) === 'notes') return 'note';
+  if (area.type !== 'text') return 'body';
+  return area.semanticRole ?? (area.sectionTitle ? 'heading1' : 'body');
+}
+
+function isTextualArea(area: Pick<OcrPageArea, 'type'> | null | undefined): boolean {
+  return area?.type === 'text' || (area?.type as string | undefined) === 'notes';
+}
+
 function summarizeAreaMetadata(
   area: OcrPageArea,
   pageNumber: number,
@@ -200,6 +368,8 @@ function summarizeAreaMetadata(
     type: area.type as 'text' | 'notes',
     language: area.language,
     sectionTitle: area.sectionTitle,
+    semanticRole: areaSemanticRoleOf(area),
+    inlineStyleCount: recognition?.styles?.length ?? 0,
     recognized: recognition !== null,
     userEdited: recognition?.userEdited ?? false,
     stale: recognition?.stale ?? false,
@@ -225,13 +395,15 @@ export function ocrWorkingContextFromState(
   const pageNumber = pageIdx >= 0 ? pageIdx + 1 : totalPages > 0 ? 1 : 0;
   const area = selectedOcrArea(ocrState);
   let activeArea: OcrActiveAreaSummary | null = null;
-  if (area && (area.type === 'text' || area.type === 'notes')) {
+  if (isTextualArea(area) && area) {
     const recognition = area.recognition;
     activeArea = {
       id: area.id,
-      type: area.type,
+      type: area.type === 'text' ? 'text' : 'notes',
       language: area.language,
       sectionTitle: area.sectionTitle,
+      semanticRole: areaSemanticRoleOf(area),
+      inlineStyleCount: recognition?.styles?.length ?? 0,
       userEdited: recognition?.userEdited ?? false,
       stale: recognition?.stale ?? false,
       charCount: recognition?.text.length ?? 0,
@@ -244,7 +416,7 @@ export function ocrWorkingContextFromState(
     const idx = pages.findIndex((p) => p.id === ref.pageId);
     if (idx < 0) continue;
     const found = pages[idx]!.areas.find((a) => a.id === ref.areaId);
-    if (!found || (found.type !== 'text' && found.type !== 'notes')) continue;
+    if (!isTextualArea(found) || !found) continue;
     referencedAreas.push(summarizeAreaMetadata(found, idx + 1, found.recognition));
   }
   return {
@@ -330,15 +502,17 @@ export class OcrAreaTextDraft {
   }
 
   activeAreaSummary(): OcrActiveAreaSummary | null {
-    if (!this.area || (this.area.type !== 'text' && this.area.type !== 'notes')) {
+    if (!isTextualArea(this.area) || !this.area) {
       return null;
     }
     const recognition = this.currentRecognition;
     return {
       id: this.area.id,
-      type: this.area.type,
+      type: this.area.type === 'text' ? 'text' : 'notes',
       language: this.area.language,
       sectionTitle: this.area.sectionTitle,
+      semanticRole: areaSemanticRoleOf(this.area),
+      inlineStyleCount: recognition?.styles?.length ?? 0,
       userEdited: recognition?.userEdited ?? false,
       stale: recognition?.stale ?? false,
       charCount: recognition?.text.length ?? 0,
@@ -354,7 +528,7 @@ export class OcrAreaTextDraft {
       const idx = pages.findIndex((p) => p.id === ref.pageId);
       if (idx < 0) continue;
       const area = pages[idx]!.areas.find((a) => a.id === ref.areaId);
-      if (!area || (area.type !== 'text' && area.type !== 'notes')) continue;
+      if (!isTextualArea(area) || !area) continue;
       out.push(summarizeAreaMetadata(area, idx + 1, this.recognitionOf(ref.pageId, ref.areaId)));
     }
     return out;
@@ -397,7 +571,7 @@ export class OcrAreaTextDraft {
     const hasExplicitArea = Boolean(target?.areaId && target.areaId.trim().length > 0);
 
     if (!hasExplicitPage && !hasExplicitArea) {
-      if (!this.page || !this.area || (this.area.type !== 'text' && this.area.type !== 'notes')) {
+      if (!this.page || !this.area || !isTextualArea(this.area)) {
         return {
           ok: false,
           error: {
@@ -444,7 +618,7 @@ export class OcrAreaTextDraft {
     if (wantedAreaId) {
       if (page) {
         const found = page.areas.find((a) => a.id === wantedAreaId) ?? null;
-        if (!found || (found.type !== 'text' && found.type !== 'notes')) {
+        if (!found || !isTextualArea(found)) {
           return {
             ok: false,
             error: {
@@ -476,7 +650,7 @@ export class OcrAreaTextDraft {
       for (const entry of candidates) {
         const found = entry.page.areas.find((a) => a.id === wantedAreaId);
         if (!found) continue;
-        if (found.type !== 'text' && found.type !== 'notes') {
+        if (!isTextualArea(found)) {
           return {
             ok: false,
             error: {
@@ -517,9 +691,7 @@ export class OcrAreaTextDraft {
           },
         };
       }
-      const textual = page.areas
-        .filter((a) => a.type === 'text' || a.type === 'notes')
-        .sort((a, b) => a.order - b.order);
+      const textual = page.areas.filter((a) => isTextualArea(a)).sort((a, b) => a.order - b.order);
       if (textual.length === 1) {
         return { ok: true, value: { page, pageNumber, area: textual[0]! } };
       }
@@ -573,7 +745,7 @@ export class OcrAreaTextDraft {
       page.ignored || fullCover
         ? []
         : page.areas
-            .filter((a) => a.type === 'text' || a.type === 'notes')
+            .filter((a) => isTextualArea(a))
             .sort((a, b) => a.order - b.order)
             .map((a) => summarizeAreaMetadata(a, pageNumber, this.recognitionOf(page.id, a.id)));
     return {
@@ -652,8 +824,12 @@ export class OcrAreaTextDraft {
     }
     const base = this.recognitionOf(page.id, area.id);
     const nextUncertain = base ? reconcileUncertainWords(base.text, text, base.uncertainWords) : [];
+    const nextStyles = base?.styles
+      ? remapInlineStylesForPlainEdit(base.text, text, base.styles)
+      : undefined;
     const nextRec: OcrAreaRecognition = {
       text,
+      ...(nextStyles !== undefined ? { styles: nextStyles } : {}),
       source: base?.source ?? 'manual',
       detectedLang: base?.detectedLang ?? (area.language === 'auto' ? '' : area.language),
       userEdited: true,

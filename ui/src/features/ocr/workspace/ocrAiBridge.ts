@@ -49,6 +49,7 @@ import {
   clearAreasForPageIds,
   createProjectTrainedFont,
   deleteProjectTrainedFont,
+  effectiveAreaSemanticRole,
   extractEmbeddedText,
   flushSyncState,
   generateFb2FromOcrProject,
@@ -64,11 +65,13 @@ import {
   rotatePages,
   saveProjectAccuracyConfig,
   setAreaLanguage,
+  setAreaSemanticRole,
   setAreaType,
   setPageAsCover,
   setProjectDefaultTrainedFont,
   setProjectTrainedFontBaseLanguage,
-  toggleAreaSectionTitle,
+  isHeadingSemanticRole,
+  isValidSemanticRole,
   toggleIgnorePages,
   unsetCover,
   updateProjectFontSamples,
@@ -308,7 +311,7 @@ function checkLanguagePacksForScope(
     if (!pageIds.includes(page.id)) continue;
     for (const area of page.areas) {
       if (areaId && area.id !== areaId) continue;
-      if (area.type !== 'text' && area.type !== 'notes') continue;
+      if (area.type !== 'text') continue;
       collectSpec(area.language);
     }
   }
@@ -349,12 +352,13 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         if (page.ignored) continue;
         for (const area of page.areas) {
           areaCounts.total += 1;
-          if (area.type === 'text') areaCounts.text += 1;
-          else if (area.type === 'notes') areaCounts.notes += 1;
-          else if (area.type === 'image') areaCounts.image += 1;
+          if (area.type === 'text') {
+            if (effectiveAreaSemanticRole(area) === 'note') areaCounts.notes += 1;
+            else areaCounts.text += 1;
+          } else if (area.type === 'image') areaCounts.image += 1;
           else areaCounts.ignored += 1;
 
-          if (area.type === 'text' || area.type === 'notes') {
+          if (area.type === 'text') {
             if (!area.recognition) areaCounts.unrecognized += 1;
             else {
               if (area.recognition.stale) areaCounts.stale += 1;
@@ -427,7 +431,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         let staleCount = 0;
         let uncertainWordCount = 0;
         for (const area of page.areas) {
-          if (area.type === 'text' || area.type === 'notes') {
+          if (area.type === 'text') {
             if (!area.recognition) unrecognizedCount += 1;
             else {
               if (area.recognition.stale) staleCount += 1;
@@ -500,7 +504,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         if (allowedPages && !allowedPages.has(pageNumber)) return;
         if (page.ignored) return;
         for (const area of page.areas) {
-          if ((area.type !== 'text' && area.type !== 'notes') || !area.recognition) continue;
+          if (area.type !== 'text' || !area.recognition) continue;
           const text = area.recognition.text ?? '';
           for (const uw of area.recognition.uncertainWords ?? []) {
             if (uw.conf > maxConfidence) continue;
@@ -719,6 +723,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       newOrder,
       language,
       sectionTitle,
+      semanticRole,
       templateName,
     }) {
       const ocr = requireOcrState(runtime);
@@ -807,6 +812,12 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         case 'set_type':
           if (!areaType)
             throw makeToolError(runtime, 'invalidArguments', 'areaType is required for set_type.');
+          if (areaType === 'notes') {
+            // Compatibility shorthand: legacy "notes" maps to a Text area with semantic role "note".
+            setAreaType(ctx, page.id, area.id, 'text');
+            setAreaSemanticRole(ctx, page.id, area.id, 'note');
+            return { ok: true, action, pageNumber, areaId, areaType: 'text', semanticRole: 'note' };
+          }
           setAreaType(ctx, page.id, area.id, areaType);
           return { ok: true, action, pageNumber, areaId, areaType };
         case 'reorder': {
@@ -900,10 +911,45 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
         }
         case 'set_section_title': {
           const desired = sectionTitle ?? !area.sectionTitle;
-          if (Boolean(area.sectionTitle) !== desired) {
-            toggleAreaSectionTitle(ctx, page.id, area.id);
+          const targetRole = desired ? 'heading1' : 'body';
+          setAreaSemanticRole(ctx, page.id, area.id, targetRole);
+          return {
+            ok: true,
+            action,
+            pageNumber,
+            areaId,
+            sectionTitle: desired,
+            semanticRole: targetRole,
+          };
+        }
+        case 'set_semantic_role': {
+          if (!isValidSemanticRole(semanticRole)) {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              'semanticRole is required when action is "set_semantic_role".',
+              {
+                expected:
+                  'body | heading1 | heading2 | heading3 | subtitle | cite | epigraph | poem | note',
+              },
+            );
           }
-          return { ok: true, action, pageNumber, areaId, sectionTitle: desired };
+          if (area.type !== 'text') {
+            throw makeToolError(
+              runtime,
+              'invalidArguments',
+              `Semantic roles can only be assigned to Text areas (area "${areaId}" is "${area.type}").`,
+            );
+          }
+          setAreaSemanticRole(ctx, page.id, area.id, semanticRole);
+          return {
+            ok: true,
+            action,
+            pageNumber,
+            areaId,
+            semanticRole,
+            sectionTitle: isHeadingSemanticRole(semanticRole),
+          };
         }
         case 'delete_area':
           removeArea(ctx, page.id, area.id);
@@ -1066,7 +1112,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       for (const page of afterProject.pages) {
         if (!scopeSet.has(page.id) || page.ignored) continue;
         for (const area of page.areas) {
-          if (area.type !== 'text' && area.type !== 'notes') continue;
+          if (area.type !== 'text') continue;
           if (!area.recognition) remainingUnrecognized += 1;
           else uncertainWordCount += area.recognition.uncertainWords?.length ?? 0;
         }
@@ -1192,7 +1238,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
               if (page.ignored) continue;
               for (const area of page.areas) {
                 if (
-                  (area.type !== 'text' && area.type !== 'notes') ||
+                  area.type !== 'text' ||
                   !area.recognition?.userEdited ||
                   !area.recognition.text
                 ) {
@@ -1360,13 +1406,17 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       };
     },
 
-    async proposeGenerateFb2({ rejoinHyphens, mergeParagraphs }) {
+    async proposeGenerateFb2({ rejoinHyphens, mergeParagraphs, linkSuperscriptNotes }) {
       const ocr = requireOcrState(runtime);
       const summary = summarizeOcrProjectForGenerate(ocr.project);
       const rejoin =
         rejoinHyphens ?? ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
       const merge =
         mergeParagraphs ?? ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+      const linkSup =
+        linkSuperscriptNotes ??
+        ctx.store.getState().settings?.ocrEditor?.linkSuperscriptNotes ??
+        true;
 
       const warnings: string[] = [];
       if (!summary.hasAnyContent) {
@@ -1386,7 +1436,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
       for (const page of ocr.project.pages) {
         if (page.ignored) continue;
         for (const area of page.areas) {
-          if ((area.type === 'text' || area.type === 'notes') && area.recognition) {
+          if (area.type === 'text' && area.recognition) {
             if (area.recognition.stale) staleAreas += 1;
             totalUncertainWords += area.recognition.uncertainWords?.length ?? 0;
           }
@@ -1412,7 +1462,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
           { labelKey: 'aiContext.proposal.labels.pages', value: String(summary.includedPages) },
           {
             labelKey: 'aiContext.proposal.labels.options',
-            value: `rejoinHyphens=${rejoin}, mergeParagraphs=${merge}`,
+            value: `rejoinHyphens=${rejoin}, mergeParagraphs=${merge}, linkSuperscriptNotes=${linkSup}`,
           },
         ],
         warnings,
@@ -1428,16 +1478,19 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             generateFb2FromOcrProject(ctx, {
               rejoinHyphens: rejoin,
               mergeParagraphs: merge,
+              linkSuperscriptNotes: linkSup,
             }),
           )
         : generateFb2FromOcrProject(ctx, {
             rejoinHyphens: rejoin,
             mergeParagraphs: merge,
+            linkSuperscriptNotes: linkSup,
           }));
       return {
         approved: true,
         generated: result !== null,
         ...(result ? { summary: result } : {}),
+        ...(result?.warnings?.length ? { warnings: result.warnings } : {}),
       };
     },
   };
@@ -1619,7 +1672,7 @@ export function createOcrAiBridges(runtime: AiBridgeRuntime): {
             resolvedTargets.push({ pageId: page.id, areaId: t.areaId });
           } else {
             for (const a of page.areas) {
-              if (a.type === 'text' || a.type === 'notes') {
+              if (a.type === 'text') {
                 resolvedTargets.push({ pageId: page.id, areaId: a.id });
               }
             }

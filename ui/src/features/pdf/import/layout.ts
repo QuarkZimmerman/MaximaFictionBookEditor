@@ -449,14 +449,20 @@ function runsOfLine(
       top: word.box[1],
       left: word.box[0],
       right: word.box[0] + word.box[2],
-      ...(font?.bold ? { bold: true } : {}),
-      ...(font?.italic ? { italic: true } : {}),
+      ...(font?.bold || word.bold ? { bold: true } : {}),
+      ...(font?.italic || word.italic ? { italic: true } : {}),
       ...(font?.mono ? { mono: true } : {}),
       ...(word.lang ? { lang: word.lang } : {}),
     };
-    // A smaller word raised or lowered against the line's baseline: a superscript or a subscript (D11).
-    if (small && shift > word.s * 0.25) run.sup = true;
-    if (small && shift < -word.s * 0.15) run.sub = true;
+    // Honor explicit OCR script flags when present (feature 029, T034); otherwise fall back to
+    // the vector-PDF baseline shift heuristic (D11).
+    if (word.sup !== undefined || word.sub !== undefined) {
+      if (word.sup) run.sup = true;
+      else if (word.sub) run.sub = true;
+    } else {
+      if (small && shift > word.s * 0.25) run.sup = true;
+      if (small && shift < -word.s * 0.15) run.sub = true;
+    }
     runs.push(run);
     void bodySize;
   });
@@ -758,10 +764,37 @@ export function layoutParts(
         const text = para.text.trim();
         if (!text) continue;
         const lang = para.lang || ocrBlock.lang || undefined;
+        const nonEmptyWords = (para.words ?? []).filter((w) => w.t.trim().length > 0);
+        let runs: Run[];
+        if (nonEmptyWords.length > 0) {
+          const leadingBullet =
+            text.startsWith('• ') && !nonEmptyWords[0]!.t.startsWith('•') ? '• ' : '';
+          const first = nonEmptyWords[0]!;
+          const firstHasStyle = Boolean(first.bold || first.italic || first.sup || first.sub);
+          runs = [];
+          if (leadingBullet && firstHasStyle) {
+            runs.push({ text: leadingBullet, page: figure.page });
+          }
+          nonEmptyWords.forEach((word, index) => {
+            const prefix =
+              index === 0 ? (leadingBullet && !firstHasStyle ? leadingBullet : '') : ' ';
+            const run: Run = {
+              text: prefix + word.t,
+              page: figure.page,
+              ...(word.bold ? { bold: true } : {}),
+              ...(word.italic ? { italic: true } : {}),
+              ...(word.sup ? { sup: true } : word.sub ? { sub: true } : {}),
+              ...(word.lang ? { lang: word.lang } : {}),
+            };
+            runs.push(run);
+          });
+        } else {
+          runs = [{ text, page: figure.page, ...(lang ? { lang } : {}) }];
+        }
         toInsert.push({
           kind: 'p',
           page: figure.page,
-          runs: [{ text, page: figure.page, ...(lang ? { lang } : {}) }],
+          runs,
           ...(lang ? { lang } : {}),
           style: 'ocr-image',
         });

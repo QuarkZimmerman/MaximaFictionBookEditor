@@ -39,6 +39,19 @@ export interface OcrScopeRadioGroupSpec {
   options: readonly OcrScopeRadioOption[];
 }
 
+export interface OcrScopeLanguageOption {
+  code: string;
+  label: string;
+}
+
+export interface OcrScopeLanguageChecklistSpec {
+  label: string;
+  options: readonly OcrScopeLanguageOption[];
+  selectedCodes: readonly string[];
+  emptyErrorText: string;
+  tipText?: string;
+}
+
 export interface OcrScopeDialogOptions {
   caption?: string;
   confirmLabel?: string;
@@ -51,6 +64,7 @@ export interface OcrScopeDialogOptions {
   defaultToPage?: number;
   checkboxes?: readonly OcrScopeCheckboxSpec[];
   radioGroup?: OcrScopeRadioGroupSpec;
+  languageChecklist?: OcrScopeLanguageChecklistSpec;
   testId?: string;
 }
 
@@ -58,6 +72,7 @@ export interface OcrScopeDialogResult {
   scope: OcrPageScope;
   checkboxes: Record<string, boolean>;
   radioValue: string | null;
+  selectedLanguages?: string[];
 }
 
 export interface OcrScopeDialogProps extends OcrScopeDialogOptions {
@@ -75,6 +90,7 @@ export function OcrScopeDialog({
   defaultToPage,
   checkboxes = [],
   radioGroup,
+  languageChecklist,
   testId = 'ocr-scope-dialog',
   onResolve,
 }: OcrScopeDialogProps) {
@@ -105,8 +121,13 @@ export function OcrScopeDialog({
     return init;
   });
   const [radioValue, setRadioValue] = useState<string | null>(radioGroup?.defaultValue ?? null);
+  const [selectedLangs, setSelectedLangs] = useState<string[]>(() =>
+    languageChecklist ? [...languageChecklist.selectedCodes] : [],
+  );
 
   const needsRange = kind === 'range' || kind === 'odd' || kind === 'even';
+  const hasLanguageChecklist = Boolean(languageChecklist && languageChecklist.options.length > 0);
+  const languagesValid = !hasLanguageChecklist || selectedLangs.length > 0;
 
   const parsedRange = useMemo(() => {
     const from = Number.parseInt(fromText.trim(), 10);
@@ -122,7 +143,7 @@ export function OcrScopeDialog({
     return { from, to, valid };
   }, [fromText, safeTotal, toText]);
 
-  const canApply = totalPages > 0 && (!needsRange || parsedRange.valid);
+  const canApply = totalPages > 0 && (!needsRange || parsedRange.valid) && languagesValid;
 
   const handleConfirm = () => {
     if (!canApply) return;
@@ -133,6 +154,7 @@ export function OcrScopeDialog({
       scope,
       checkboxes: { ...checkedMap },
       radioValue,
+      ...(hasLanguageChecklist ? { selectedLanguages: selectedLangs } : {}),
     });
   };
 
@@ -325,6 +347,48 @@ export function OcrScopeDialog({
               <span>{cb.label}</span>
             </label>
           ))}
+        </div>
+      ) : null}
+
+      {hasLanguageChecklist && languageChecklist ? (
+        <div
+          className="mfbe-ocr-dialog-section mfbe-ocr-dialog-divider"
+          data-testid="ocr-scope-languages"
+        >
+          <div className="mfbe-ocr-section-label">{languageChecklist.label}</div>
+          <div className="mfbe-ocr-scope-langs-grid">
+            {languageChecklist.options.map((opt) => {
+              const checked = selectedLangs.includes(opt.code);
+              return (
+                <label
+                  key={opt.code}
+                  className="mfbe-ocr-checkbox-row"
+                  {...tip(languageChecklist.tipText ?? t('tip.settings.ocr.language'))}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    data-testid={`ocr-scope-lang-${opt.code}`}
+                    {...tip(languageChecklist.tipText ?? t('tip.settings.ocr.language'))}
+                    onChange={(event) => {
+                      const nextChecked = event.target.checked;
+                      setSelectedLangs((prev) =>
+                        nextChecked
+                          ? [...prev.filter((c) => c !== opt.code), opt.code]
+                          : prev.filter((c) => c !== opt.code),
+                      );
+                    }}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              );
+            })}
+          </div>
+          {!languagesValid ? (
+            <div className="mfbe-ocr-scope-langs-error" data-testid="ocr-scope-languages-error">
+              {languageChecklist.emptyErrorText}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </Dialog>

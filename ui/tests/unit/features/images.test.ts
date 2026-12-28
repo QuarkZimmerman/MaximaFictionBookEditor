@@ -448,6 +448,76 @@ describe('paste and drag-and-drop (T093)', () => {
     }
   });
 
+  it('ignores non-image OS file drops (e.g. .fb2 / .fb2ocr) on dragover and drop so the shell file-drop handler receives them (feature 029, T026)', async () => {
+    const { store, view } = await harness();
+    const { calls, fetchImpl } = okFetch();
+    const original = globalThis.fetch;
+    globalThis.fetch = fetchImpl;
+    const off = installImageDragDrop(store);
+    try {
+      const fb2 = new File(['<FictionBook/>'], 'novel.fb2', { type: '' });
+      const data = {
+        files: [fb2],
+        items: [{ kind: 'file', type: '' }],
+        types: ['Files'],
+        dropEffect: 'none',
+        getData: () => '',
+      } as unknown as DataTransfer;
+
+      const over = new Event('dragover', { bubbles: true, cancelable: true });
+      Object.defineProperty(over, 'dataTransfer', { value: data });
+      view.dom.querySelector('p')!.dispatchEvent(over);
+      expect(over.defaultPrevented).toBe(false);
+      expect(view.dom.classList.contains('mfbe-drop-target')).toBe(false);
+
+      const drop = syntheticEvent<DragEvent>('drop', view.dom.querySelector('p')!, {
+        dataTransfer: data,
+        clientX: 5,
+        clientY: 5,
+      });
+      expect(handleImageDrop(store, drop)).toBeNull();
+      expect(drop.defaultPrevented).toBe(false);
+      expect(view.dom.classList.contains('mfbe-drop-target')).toBe(false);
+      expect(calls).toHaveLength(0);
+
+      // Feature 029 (T060): Non-image OS file drags over non-Body views (e.g. Source CodeMirror)
+      // must stop propagation in capture phase without preventDefault so CodeMirror/ProseMirror
+      // never swallow the file drop as raw text while CEF still receives the native file drop.
+      const sourceHost = document.createElement('div');
+      document.body.appendChild(sourceHost);
+      const childDropSpy = vi.fn();
+      const childOverSpy = vi.fn();
+      const childEnterSpy = vi.fn();
+      sourceHost.addEventListener('dragenter', childEnterSpy);
+      sourceHost.addEventListener('dragover', childOverSpy);
+      sourceHost.addEventListener('drop', childDropSpy);
+      try {
+        const enterOutside = new Event('dragenter', { bubbles: true, cancelable: true });
+        Object.defineProperty(enterOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(enterOutside);
+        expect(enterOutside.defaultPrevented).toBe(false);
+        expect(childEnterSpy).not.toHaveBeenCalled();
+
+        const overOutside = new Event('dragover', { bubbles: true, cancelable: true });
+        Object.defineProperty(overOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(overOutside);
+        expect(overOutside.defaultPrevented).toBe(false);
+        expect(childOverSpy).not.toHaveBeenCalled();
+
+        const dropOutside = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(dropOutside, 'dataTransfer', { value: data });
+        sourceHost.dispatchEvent(dropOutside);
+        expect(dropOutside.defaultPrevented).toBe(false);
+        expect(childDropSpy).not.toHaveBeenCalled();
+      } finally {
+        sourceHost.remove();
+      }
+    } finally {
+      off();
+      globalThis.fetch = original;
+    }
+  });
+
   it('keeps the binary (and marks modified) when no image node fits at the caret', async () => {
     const { store, controller, view } = await harness();
     const { fetchImpl } = okFetch();

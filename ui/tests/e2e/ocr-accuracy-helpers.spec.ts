@@ -216,7 +216,7 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     await expect(ta1).toBeVisible({ timeout: 20_000 });
     await expect(ta2).toBeVisible({ timeout: 20_000 });
     await expect
-      .poll(async () => (await ta1.inputValue()).trim().length, { timeout: 20_000 })
+      .poll(async () => (await ta1.innerText()).trim().length, { timeout: 20_000 })
       .toBeGreaterThan(0);
     // Wait until Recognize All finishes area 2 as well so in-flight OCR cannot overwrite our manual edit.
     await expect(page.getByTestId(`ocr-verify-recognize-${area2}`)).toHaveText(/Re-recognize/i, {
@@ -227,13 +227,14 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     });
 
     // Manually edit area 2 so userEdited = true.
-    const rawArea1 = await ta1.inputValue();
-    const firstWord = rawArea1.trim().split(/\s+/)[0] ?? 'Test';
+    const rawArea1 = (await ta1.innerText()).trim();
+    const firstWord = rawArea1.split(/\s+/)[0] ?? 'Test';
     await ta2.fill(`KEEP_EDITED ${firstWord}`);
 
-    // Right-click near the top-left of area 1's Verification Pane textarea to add word & open
+    // Right-click near the top-left of area 1's Verification Pane editor to add word & open
     // pre-filled rule dialog.
     await ta1.scrollIntoViewIfNeeded();
+    await ta1.click({ position: { x: 10, y: 10 } });
     await ta1.click({ button: 'right', position: { x: 10, y: 10 } });
     await expect(page.getByTestId('ocr-verify-ctx-add-word')).toBeVisible({ timeout: 5_000 });
     await page.getByTestId('ocr-verify-ctx-add-word').click();
@@ -254,15 +255,15 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     await expect(accDlg).toBeHidden();
 
     // Unedited Area 1 was updated while manually edited Area 2 stayed intact!
-    await expect(ta1).toHaveValue(new RegExp('SUBST_OK'));
-    await expect(ta2).toHaveValue(`KEEP_EDITED ${firstWord}`);
+    await expect(ta1).toContainText('SUBST_OK');
+    await expect(ta2).toHaveText(`KEEP_EDITED ${firstWord}`);
 
-    // 5. Geometry-only Area Templates: assign non-Auto language + Section Title on Area 1, save
+    // 5. Geometry-only Area Templates: assign non-Auto language + Heading role on Area 1, save
     // as template, verify no Language/Title/Cleanup columns exist, apply (Replace), verify Auto!
     await page.getByTestId(`ocr-area-${area1}`).click();
     await page.getByTestId('ocr-tb-area-lang').selectOption('rus');
-    await page.getByTestId('ocr-tb-section-title').click();
-    await expect(page.getByTestId('ocr-tb-section-title')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('ocr-tb-semantic-role').selectOption('heading1');
+    await expect(page.getByTestId('ocr-tb-semantic-role')).toHaveValue('heading1');
 
     await page.getByTestId('ocr-tb-templates').click();
     const tplDlg = page.getByTestId('ocr-templates-dialog');
@@ -289,11 +290,11 @@ test.describe('Feature 027 US4 - Accuracy helpers, extended cleanup, and geometr
     await expect(scopeDlg).toBeHidden();
     await expect(tplDlg).toBeHidden();
 
-    // Applied text area defaults strictly to `Auto` with `sectionTitle === false`!
+    // Applied text area defaults strictly to `Auto` with `semanticRole === 'body'`!
     await page.getByTestId('ocr-tb-tool-select').click();
     const firstApplied = page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first();
     await firstApplied.click();
     await expect(page.getByTestId('ocr-tb-area-lang')).toHaveValue('auto');
-    await expect(page.getByTestId('ocr-tb-section-title')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('ocr-tb-semantic-role')).toHaveValue('body');
   });
 });

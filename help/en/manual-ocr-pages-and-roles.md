@@ -30,6 +30,7 @@ Manual OCR projects organize scans as an ordered sequence of lossless PNG pages.
 - **Set / Unset Cover**: Designates the entire page as the book's FB2 cover image; clears areas on that page because a full-page Cover cannot contain areas.
 - **Mark Entire Page as Image**: Replaces existing areas with one full-page `Image` area embedded into the FB2 body (and unsets full-page Cover if active).
 - **Ignore / Unignore Page**: Excludes blank pages, endpapers, or duplicates from batch recognition, templates, and FB2 generation without deleting them.
+- **Text Area Semantic Block Roles**: Each `Text` area on a page can carry a block role (`Body`, `Title (Level 1)`–`Title (Level 3)`, `Subtitle`, `Cite`, `Epigraph`, or `Poem`); `File -> Export` remains disabled in Manual OCR mode until you run `Generate FB2...`.
 
 ## Tips {#tips}
 

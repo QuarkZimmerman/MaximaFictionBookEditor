@@ -641,3 +641,143 @@
 [data-testid='settings-maxima-status'][data-status='failed'] {
   color: var(--mfbe-color-danger, #c42b1c);
 }
+
+/* Editable comboboxes in Settings -> View (Body & Source fonts) and Settings -> AI (Model)
+   (feature 029, US2 / FR-001..FR-004). Replaces Chromium native <datalist> which filters against
+   the currently selected text and appears stuck. */
+.mfbe-settings-combobox {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mfbe-settings-combobox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.mfbe-settings-combobox-clear,
+.mfbe-settings-combobox-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--mfbe-color-border-strong, #707070);
+  border-left: none;
+  background: var(--mfbe-color-button-bg, #e1e1e1);
+  color: var(--mfbe-color-fg, #1f1f1f);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mfbe-settings-combobox-clear {
+  width: 22px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.mfbe-settings-combobox-toggle {
+  width: 24px;
+}
+
+.mfbe-settings-combobox-clear:hover:not(:disabled),
+.mfbe-settings-combobox-toggle:hover:not(:disabled) {
+  background: var(--mfbe-color-button-hover, #d0d0d0);
+}
+
+.mfbe-settings-combobox-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mfbe-settings-combobox-arrow {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid currentColor;
+}
+
+.mfbe-settings-combobox.is-open .mfbe-settings-combobox-arrow {
+  border-top: none;
+  border-bottom: 5px solid currentColor;
+}
+
+.mfbe-settings-combobox-popup {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 230px;
+  overflow-y: auto;
+  margin-top: 2px;
+  padding: 2px 0;
+  border: 1px solid var(--mfbe-color-border-strong, #707070);
+  border-radius: 2px;
+  background: var(--mfbe-color-input-bg, #ffffff);
+  color: var(--mfbe-color-fg, #1f1f1f);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+.mfbe-settings-combobox-group {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+  border-top: 1px solid var(--mfbe-color-border, #e0e0e0);
+  user-select: none;
+}
+
+.mfbe-settings-combobox-popup > div:first-child > .mfbe-settings-combobox-group {
+  border-top: none;
+}
+
+.mfbe-settings-combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.mfbe-settings-combobox-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mfbe-settings-combobox-option-note {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+}
+
+.mfbe-settings-combobox-option.is-active .mfbe-settings-combobox-option-note {
+  color: inherit;
+  opacity: 0.9;
+}
+
+.mfbe-settings-combobox-option.is-selected {
+  font-weight: 600;
+}
+
+.mfbe-settings-combobox-option.is-active {
+  background: var(--mfbe-color-highlight-bg, #0078d4);
+  color: var(--mfbe-color-highlight-fg, #ffffff);
+}
+
+.mfbe-settings-combobox-empty {
+  padding: 6px 8px;
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+  font-style: italic;
+}

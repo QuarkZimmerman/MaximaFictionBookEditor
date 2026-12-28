@@ -83,6 +83,10 @@ std::vector<std::string> arguments(const ReaderOptions& o) {
         }
         args.push_back("--ocr-threads");
         args.push_back(std::to_string(std::clamp(o.ocr.threads, 1, 8)));
+        args.push_back("--ocr-detect-inline-styles");
+        args.push_back(o.ocr.detect_inline_styles ? "1" : "0");
+        args.push_back("--ocr-detect-scripts");
+        args.push_back(o.ocr.detect_scripts ? "1" : "0");
     }
     args.insert(args.end(), o.extra_args.begin(), o.extra_args.end());
     return args;

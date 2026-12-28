@@ -208,7 +208,6 @@
           "items": [
             "ocr.toolSelect",
             "ocr.toolDrawText",
-            "ocr.toolDrawNotes",
             "ocr.toolDrawImage",
             "ocr.toolDrawIgnored",
             "---",
@@ -275,6 +274,7 @@
         "---",
         "ocr.nextUncertainWord",
         "ocr.toggleVerificationPane",
+        "ocr.toggleAreaOverlays",
         "---",
         "ocr.generateFb2"
       ]

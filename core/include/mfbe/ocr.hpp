@@ -56,6 +56,7 @@ struct CatalogReport {
     bool osd_available = false;
     std::optional<resources::LayerName> osd_layer;
     std::filesystem::path osd_path;
+    std::filesystem::path default_folder;
     std::filesystem::path active_folder;
     std::string custom_folder;
     std::optional<std::string> custom_folder_issue;  // "missing" | "unreadable"

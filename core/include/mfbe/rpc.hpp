@@ -138,6 +138,13 @@ inline constexpr int kOcrFontNameConflict = 1139;
 inline constexpr int kOcrTrainingInvalid = 1140;
 inline constexpr int kOcrTrainingFailed = 1141;
 inline constexpr int kOcrRuleInvalid = 1142;
+// Feature 029 (app.updateAppImage, contracts/rpc-api-029.md §3): Linux AppImage self-update errors.
+inline constexpr int kUpdateNotSupported = 1143;
+inline constexpr int kUpdateInvalidUrl = 1144;
+inline constexpr int kUpdateDownloadFailed = 1145;
+inline constexpr int kUpdateChecksumMissing = 1146;
+inline constexpr int kUpdateChecksumMismatch = 1147;
+inline constexpr int kUpdateReplaceFailed = 1148;
 // Feature 005 (ai.*): the target cannot be resolved to a service the call may contact -
 // {reason: disabled | unknownService | emptyAddress | noModel | noAgreement, id?, service?}.
 inline constexpr int kAiNoService = 1200;

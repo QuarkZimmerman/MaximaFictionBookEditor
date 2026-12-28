@@ -89,6 +89,11 @@ export interface PdfWord {
   lang?: string;
   /** Feature 020: OCR recognition confidence (0..100). */
   conf?: number;
+  /** Feature 029: geometric inline typography flags emitted by automatic PDF OCR. */
+  bold?: boolean;
+  italic?: boolean;
+  sup?: boolean;
+  sub?: boolean;
 }
 
 export interface PdfFont {

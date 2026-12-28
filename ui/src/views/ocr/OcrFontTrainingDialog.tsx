@@ -68,6 +68,8 @@ import {
   RpcErrorCode,
   type JobProgress,
   type NormalizedRect,
+  type OcrFontStyleCalibration,
+  type OcrInlineStyleSpan,
   type OcrLanguagePack,
   type OcrProjectTrainedFont,
   type OcrTrainFontResult,
@@ -75,7 +77,12 @@ import {
   type OcrTrainingSampleLine,
   type OcrValidateTrainingResult,
 } from '@/rpc/types';
+import { normalizeInlineStyles, stylesEqual } from '@/features/ocr/workspace/ocrInlineStyles';
 
+import {
+  OcrVerificationRichEditor,
+  type OcrVerificationRichEditorHandle,
+} from './OcrVerificationRichEditor';
 import type {
   OcrLanguagePackDialogOptions,
   OcrLanguagePackDialogOutcome,
@@ -223,6 +230,18 @@ interface CropDraft {
   yPct: number;
   wPct: number;
   hPct: number;
+}
+
+const BULLET_GLYPHS = new Set(['•', '●', '◦', '▪', '■']);
+
+function extractBulletGlyphs(chars: readonly string[]): string[] {
+  const found: string[] = [];
+  for (const ch of chars) {
+    if (BULLET_GLYPHS.has(ch) && !found.includes(ch)) {
+      found.push(ch);
+    }
+  }
+  return found;
 }
 
 function errorDetail(error: unknown): string {
@@ -488,11 +507,7 @@ export function OcrFontTrainingDialog({
 
   const initialTargetArea = useMemo(() => {
     if (!initialAreaId || !initialSourcePage) return null;
-    return (
-      initialSourcePage.areas.find(
-        (a) => a.id === initialAreaId && (a.type === 'text' || a.type === 'notes'),
-      ) ?? null
-    );
+    return initialSourcePage.areas.find((a) => a.id === initialAreaId && a.type === 'text') ?? null;
   }, [initialAreaId, initialSourcePage]);
 
   // When launched from an approved AI proposal (`autoStartRun`), lines are already curated on
@@ -779,7 +794,7 @@ export function OcrFontTrainingDialog({
   const sourceTextAreas = useMemo(
     () =>
       (selectedSourcePage?.areas ?? [])
-        .filter((a) => a.type === 'text' || a.type === 'notes')
+        .filter((a) => a.type === 'text')
         .sort((a, b) => a.order - b.order),
     [selectedSourcePage],
   );
@@ -867,7 +882,7 @@ export function OcrFontTrainingDialog({
   const [setAsDefaultOnApply, setSetAsDefaultOnApply] = useState(false);
   const [combineWithAreaOnApply, setCombineWithAreaOnApply] = useState(false);
 
-  const lineInputRefs = useRef(new Map<string, HTMLInputElement>());
+  const lineInputRefs = useRef(new Map<string, OcrVerificationRichEditorHandle>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1160,10 +1175,9 @@ export function OcrFontTrainingDialog({
 
   const focusLineInput = useCallback((lineId: string) => {
     const focusNow = (): boolean => {
-      const el = lineInputRefs.current.get(lineId);
-      if (el && el.isConnected) {
-        el.focus();
-        el.select();
+      const handle = lineInputRefs.current.get(lineId);
+      if (handle) {
+        handle.focus();
         return true;
       }
       return false;
@@ -1436,6 +1450,7 @@ export function OcrFontTrainingDialog({
                 return (
                   line.id !== prev.id ||
                   line.text !== prev.text ||
+                  !stylesEqual(line.styles, prev.styles) ||
                   line.status !== prev.status ||
                   line.imageEntry !== prev.imageEntry ||
                   Boolean(line.manualCrop) !== Boolean(prev.manualCrop) ||
@@ -1957,28 +1972,71 @@ export function OcrFontTrainingDialog({
     }
   };
 
-  const handleLineTextChange = (lineId: string, rawValue: string) => {
+  const handleLineTextChange = (
+    lineId: string,
+    rawValue: string,
+    nextStyles?: readonly OcrInlineStyleSpan[],
+  ) => {
     const cleaned = rawValue.replace(/[\r\n]+/g, ' ');
+    const normalizedStyles =
+      nextStyles !== undefined ? normalizeInlineStyles(nextStyles, cleaned) : undefined;
     clearValidationAndErrors();
     updateWorkingSamples(
       (prev) =>
         prev.map((line) => {
           if (line.id !== lineId) return line;
           const nonEmpty = cleaned.trim().length > 0;
-          // Auto-confirm non-empty lines as soon as the user corrects them so Start Training
-          // enables immediately without requiring a redundant per-row Confirm click.
+          const resolvedStyles = normalizedStyles ?? line.styles ?? [];
+          const textOrStyleChanged =
+            cleaned !== line.text || !stylesEqual(resolvedStyles, line.styles);
+          // Auto-confirm non-empty lines as soon as the user corrects text or marks inline styles
+          // so Start Training enables immediately without requiring a redundant Confirm click.
           const nextStatus = !nonEmpty
             ? 'pending'
-            : line.status === 'pending' && cleaned !== line.text
+            : line.status === 'pending' && textOrStyleChanged
               ? 'confirmed'
               : line.status;
-          return { ...line, text: cleaned, status: nextStatus };
+          return {
+            ...line,
+            text: cleaned,
+            styles: resolvedStyles,
+            status: nextStatus,
+          };
         }),
       {
         label: t('ocrTraining.trainer.title'),
         coalesceKey: `ocr-training-line-${workingFontId}-${lineId}`,
       },
     );
+  };
+
+  const formatStyleCalibrationSummary = (
+    cal: OcrFontStyleCalibration | undefined,
+  ): string | null => {
+    if (!cal) return null;
+    const parts: string[] = [];
+    if (cal.italicSlantThresholdDeg !== undefined) {
+      parts.push(
+        t('ocrTraining.trainer.calibrationItalic', {
+          deg: cal.italicSlantThresholdDeg.toFixed(1),
+        }),
+      );
+    }
+    if (cal.boldStrokeRatio !== undefined) {
+      parts.push(
+        t('ocrTraining.trainer.calibrationBold', {
+          ratio: cal.boldStrokeRatio.toFixed(2),
+        }),
+      );
+    }
+    if (cal.supMaxHeightRatio !== undefined) {
+      parts.push(t('ocrTraining.trainer.calibrationSup'));
+    }
+    if (cal.subMaxHeightRatio !== undefined) {
+      parts.push(t('ocrTraining.trainer.calibrationSub'));
+    }
+    if (parts.length === 0) return null;
+    return t('ocrTraining.trainer.calibrationSummary', { details: parts.join(' · ') });
   };
 
   const handleConfirmAllPending = () => {
@@ -3752,7 +3810,7 @@ export function OcrFontTrainingDialog({
 
         {isMultiTarget && tgt.existingFont?.hasModel && tgt.existingFont.iteration > 0 ? (
           <select
-            className="mfbe-ocr-tb-select"
+            className="mfbe-ocr-training-select"
             value={tgt.effectiveStartFrom}
             disabled={busyAction !== null}
             data-testid={`ocr-training-target-start-from-${idx}`}
@@ -3782,7 +3840,7 @@ export function OcrFontTrainingDialog({
           <label className="mfbe-ocr-training-field">
             <span>{t('ocrTraining.trainer.forkLinesLabel')}</span>
             <select
-              className="mfbe-ocr-tb-select"
+              className="mfbe-ocr-training-select"
               value={forkFromFontId}
               disabled={busyAction !== null}
               data-testid="ocr-training-fork-select"
@@ -4001,6 +4059,15 @@ export function OcrFontTrainingDialog({
                   })}
                 </div>
 
+                {formatStyleCalibrationSummary(singleReviewItem.result.styleCalibration) ? (
+                  <div
+                    className="mfbe-ocr-add-notice"
+                    data-testid="ocr-training-review-calibration"
+                  >
+                    {formatStyleCalibrationSummary(singleReviewItem.result.styleCalibration)}
+                  </div>
+                ) : null}
+
                 {singleReviewItem.result.stoppedEarly ? (
                   <div
                     className="mfbe-ocr-add-notice"
@@ -4119,6 +4186,15 @@ export function OcrFontTrainingDialog({
                         eval: item.result.evalLines,
                       })}
                     </div>
+
+                    {formatStyleCalibrationSummary(item.result.styleCalibration) ? (
+                      <div
+                        className="mfbe-ocr-add-notice"
+                        data-testid={`ocr-training-review-calibration-${item.fontId}`}
+                      >
+                        {formatStyleCalibrationSummary(item.result.styleCalibration)}
+                      </div>
+                    ) : null}
 
                     {item.result.stoppedEarly ? (
                       <div
@@ -4267,7 +4343,7 @@ export function OcrFontTrainingDialog({
                   <label className="mfbe-ocr-training-field">
                     <span>{t('ocrTraining.trainer.pageLabel')}</span>
                     <select
-                      className="mfbe-ocr-tb-select"
+                      className="mfbe-ocr-training-select"
                       value={selectedSourcePage?.id ?? ''}
                       disabled={pages.length === 0 || busyAction !== null}
                       data-testid="ocr-training-source-page"
@@ -4284,7 +4360,7 @@ export function OcrFontTrainingDialog({
                   <label className="mfbe-ocr-training-field">
                     <span>{t('ocrTraining.trainer.areaLabel')}</span>
                     <select
-                      className="mfbe-ocr-tb-select"
+                      className="mfbe-ocr-training-select"
                       value={effectiveSourceAreaId}
                       disabled={sourceTextAreas.length === 0 || busyAction !== null}
                       data-testid="ocr-training-source-area"
@@ -4377,6 +4453,16 @@ export function OcrFontTrainingDialog({
                             chars: bannerUnsupportedChars.join(' '),
                           })}
                   </span>
+                  {extractBulletGlyphs(bannerUnsupportedChars).length > 0 ? (
+                    <div
+                      className="mfbe-ocr-training-bullet-hint"
+                      data-testid="ocr-training-bullet-hint"
+                    >
+                      {t('ocrTraining.trainer.unsupportedBulletHint', {
+                        chars: extractBulletGlyphs(bannerUnsupportedChars).join(' '),
+                      })}
+                    </div>
+                  ) : null}
                   <div className="mfbe-ocr-training-warning-actions">
                     {canAddSuggestedLang && bannerSuggestedLang ? (
                       <button
@@ -4625,32 +4711,24 @@ export function OcrFontTrainingDialog({
                           />
                         </div>
 
-                        <input
-                          ref={(el) => {
-                            if (el) lineInputRefs.current.set(line.id, el);
+                        <OcrVerificationRichEditor
+                          ref={(handle) => {
+                            if (handle) lineInputRefs.current.set(line.id, handle);
                             else lineInputRefs.current.delete(line.id);
                           }}
-                          type="text"
-                          className="mfbe-ocr-training-line-input"
-                          value={line.text}
+                          mode="training"
+                          text={line.text}
+                          styles={line.styles ?? []}
                           disabled={busyAction !== null}
                           placeholder={t('ocrTraining.trainer.lineInputPlaceholder')}
-                          data-testid={`ocr-training-line-input-${line.id}`}
-                          {...tip(t('tip.ocrTraining.lineTextInput'))}
-                          onChange={(event) => handleLineTextChange(line.id, event.target.value)}
-                          onKeyDown={(event) => {
-                            if (
-                              event.key === 'Enter' &&
-                              !event.shiftKey &&
-                              !event.ctrlKey &&
-                              !event.metaKey &&
-                              !event.altKey
-                            ) {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              handleConfirmLineAndAdvance(line.id, true);
-                            }
-                          }}
+                          testId={`ocr-training-line-input-${line.id}`}
+                          toolbarTestIdPrefix={`ocr-training-line-style-${line.id}`}
+                          ariaLabel={t('ocrTraining.trainer.lineInputPlaceholder')}
+                          tooltip={t('tip.ocrTraining.lineTextInput')}
+                          onChange={(nextText, nextStyles) =>
+                            handleLineTextChange(line.id, nextText, nextStyles)
+                          }
+                          onEnterConfirm={() => handleConfirmLineAndAdvance(line.id, true)}
                         />
 
                         {line.rawOcrText && line.rawOcrText !== line.text ? (
@@ -4684,6 +4762,11 @@ export function OcrFontTrainingDialog({
                                   : activeTargetBaseLanguages.join(' + '),
                                 chars: lineBadChars.join(' '),
                               })}
+                              {extractBulletGlyphs(lineBadChars).length > 0
+                                ? ` ${t('ocrTraining.trainer.unsupportedBulletHint', {
+                                    chars: extractBulletGlyphs(lineBadChars).join(' '),
+                                  })}`
+                                : ''}
                             </span>
                             <div className="mfbe-ocr-training-warning-actions">
                               {canAddLineSuggested && lineSuggested ? (
@@ -4841,7 +4924,7 @@ export function OcrFontTrainingDialog({
                 <label className="mfbe-ocr-training-field">
                   <span>{t('ocrTraining.trainer.presetLabel')}</span>
                   <select
-                    className="mfbe-ocr-tb-select"
+                    className="mfbe-ocr-training-select"
                     value={preset}
                     disabled={busyAction !== null}
                     data-testid="ocr-training-preset"

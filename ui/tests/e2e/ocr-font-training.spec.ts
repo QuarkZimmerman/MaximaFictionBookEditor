@@ -5,7 +5,15 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -227,41 +235,41 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
 
       // Opening a future unsupported v4 .fb2ocr archive fails with a localized version error
       // naming both the file version (4) and maximum supported version (3).
-      const v4Xml = Buffer.from(
+      const v5Xml = Buffer.from(
         '<?xml version="1.0" encoding="utf-8"?>\n' +
-          '<fb2ocr-project version="4" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="future.pdf">\n' +
+          '<fb2ocr-project version="5" xmlns="http://maxfbeditor.local/fb2ocr/1" source-name="future.pdf">\n' +
           '  <pages>\n' +
-          '    <page id="p_v4_1" image="pages/p_v4_1.png" width="1" height="1" dpi="300"/>\n' +
+          '    <page id="p_v5_1" image="pages/p_v5_1.png" width="1" height="1" dpi="300"/>\n' +
           '  </pages>\n' +
           '</fb2ocr-project>\n',
         'utf8',
       );
-      const v4Path = path.join(tmp, 'future-v4.fb2ocr');
+      const v5Path = path.join(tmp, 'future-v5.fb2ocr');
       writeFileSync(
-        v4Path,
+        v5Path,
         createMinimalStoreZip([
-          { name: 'project.xml', data: v4Xml },
-          { name: 'pages/p_v4_1.png', data: tinyPng },
+          { name: 'project.xml', data: v5Xml },
+          { name: 'pages/p_v5_1.png', data: tinyPng },
         ]),
       );
-      await core.enqueueDialog('dialog.openFile', { paths: [v4Path] });
+      await core.enqueueDialog('dialog.openFile', { paths: [v5Path] });
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-open').click();
-      const v4Discard = page
+      const v5Discard = page
         .getByRole('dialog')
         .filter({ hasText: /Save changes to|Unsaved OCR Project/i });
       if (
-        await v4Discard
+        await v5Discard
           .waitFor({ state: 'visible', timeout: 1200 })
           .then(() => true)
           .catch(() => false)
       ) {
-        await v4Discard.getByRole('button', { name: /No|Discard/i }).click();
+        await v5Discard.getByRole('button', { name: /No|Discard/i }).click();
       }
       const errDlg = page.getByTestId('ocr-open-failed');
       await expect(errDlg).toBeVisible({ timeout: 15_000 });
-      await expect(errDlg).toContainText('format version 4');
-      await expect(errDlg).toContainText('maximum supported version is 3');
+      await expect(errDlg).toContainText('format version 5');
+      await expect(errDlg).toContainText('maximum supported version is 4');
       await errDlg.getByRole('button', { name: 'OK' }).click();
       await expect(errDlg).toBeHidden();
     } finally {
@@ -300,7 +308,7 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       const verifyEditor = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
       await expect(verifyEditor).toBeVisible({ timeout: 20_000 });
       await expect
-        .poll(async () => (await verifyEditor.inputValue()).trim().length, { timeout: 20_000 })
+        .poll(async () => (await verifyEditor.innerText()).trim().length, { timeout: 20_000 })
         .toBeGreaterThan(0);
       await verifyEditor.fill('Preserved recognized paragraph');
 
@@ -363,7 +371,7 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(dlg).toBeHidden({ timeout: 10_000 });
 
       // Existing recognized text MUST stay untouched while area badge shows Auto (Book Serif).
-      await expect(verifyEditor).toHaveValue('Preserved recognized paragraph');
+      await expect(verifyEditor).toHaveText('Preserved recognized paragraph');
       await expect(page.locator('[data-project-font="true"]').first()).toContainText('Book Serif');
 
       // In-session Undo reverts the applied trained font (`restoreFontModel`), and Redo restores it.
@@ -489,7 +497,7 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-trained-fonts-close').click();
       await expect(mgr).toBeHidden();
       await expect(areaLang).toHaveValue('eng');
-      await expect(verifyEditor).toHaveValue('Preserved recognized paragraph');
+      await expect(verifyEditor).toHaveText('Preserved recognized paragraph');
 
       // Verify Settings > OCR shows `eng_book_serif` auto-enabled & trainable (`best`).
       await page.getByTestId('menu-tools').click();
@@ -515,7 +523,7 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       const book2Verify = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
       await expect(book2Verify).toBeVisible({ timeout: 25_000 });
       await expect
-        .poll(async () => (await book2Verify.inputValue()).trim().length, { timeout: 25_000 })
+        .poll(async () => (await book2Verify.innerText()).trim().length, { timeout: 25_000 })
         .toBeGreaterThan(0);
       await expect(page.getByTestId('ocr-language-pack-dialog')).toHaveCount(0);
       await expect(page.getByTestId('ocr-recognize-failed')).toHaveCount(0);
@@ -565,9 +573,9 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       const verifyEditor = page.locator('[data-testid^="ocr-verify-textarea-"]').first();
       await expect(verifyEditor).toBeVisible({ timeout: 20_000 });
       await expect
-        .poll(async () => (await verifyEditor.inputValue()).trim(), { timeout: 20_000 })
+        .poll(async () => (await verifyEditor.innerText()).trim(), { timeout: 20_000 })
         .toContain('ШЛЕЗВИГ');
-      expect(await verifyEditor.inputValue()).not.toMatch(/(^|\s)I(\s|$)/);
+      expect((await verifyEditor.innerText()).trim()).not.toMatch(/(^|\s)I(\s|$)/);
 
       // Step 2: Set Project Default OCR Languages to `rus + eng` from the toolbar button.
       await page.getByTestId('ocr-tb-project-languages').click();
@@ -594,7 +602,7 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       );
       await page.getByTestId('ocr-tb-area-recognize').click();
       await expect
-        .poll(async () => (await verifyEditor.inputValue()).trim(), { timeout: 20_000 })
+        .poll(async () => (await verifyEditor.innerText()).trim(), { timeout: 20_000 })
         .toMatch(/ШЛЕЗВИГ[\s\S]*(^|\s)I(\s|$)/);
 
       // Step 4: Choose "Multiple languages…" on the Verification Pane card dropdown, set explicit
@@ -657,13 +665,18 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       });
       await core.openApp(page);
 
-      // Load `heading-ru-roman-i.png` (2 lines: Cyrillic heading + Latin Roman numeral I).
+      // Load `heading-ru-roman-i.png` on two pages (2 lines each: Cyrillic heading + Latin Roman
+      // numeral I) so Area #1 (both lines) and Area #2 (top heading only) stay non-overlapping.
+      const page2Copy = path.join(tmp, 'heading-ru-roman-i-page2.png');
+      copyFileSync(ocrPdf('heading-ru-roman-i.png'), page2Copy);
       await page.getByTestId('menu-file').click();
       await page.getByTestId('menu-file-newMenu').hover();
       await page.getByTestId('menu-file-newMenu-newOcrProject').click();
       const addDialog = page.getByTestId('ocr-add-pages-dialog');
       await expect(addDialog).toBeVisible({ timeout: 20_000 });
-      await core.enqueueDialog('dialog.openFile', { paths: [ocrPdf('heading-ru-roman-i.png')] });
+      await core.enqueueDialog('dialog.openFile', {
+        paths: [ocrPdf('heading-ru-roman-i.png'), page2Copy],
+      });
       await page.getByTestId('ocr-add-pages-choose-files').click();
       await expect(page.getByTestId('ocr-add-pages-confirm')).toBeEnabled({ timeout: 15_000 });
       await page.getByTestId('ocr-add-pages-confirm').click();
@@ -671,17 +684,15 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await expect(page.getByTestId('ocr-page-canvas')).toBeVisible({ timeout: 20_000 });
       await waitForPageImageLoaded(page);
 
-      // Draw Area #1 (both lines) and set explicit `rus`, then draw Area #2 (top heading only).
+      // Draw Area #1 (both lines) on Page 1 and set explicit `rus`.
       await drawTextArea(page, 0.02, 0.02, 0.98, 0.98);
       await page.getByTestId('ocr-tb-tool-select').click();
       await page.locator('[data-testid^="ocr-area-"][data-area-type="text"]').first().click();
       await page.getByTestId('ocr-tb-area-lang').selectOption('rus');
 
-      await drawTextArea(page, 0.04, 0.04, 0.96, 0.45);
-
-      // Select Area #1 and open per-area Train Font… from its Verification Pane card.
+      // Open per-area Train Font… on Area #1 from its Verification Pane card.
       const trainButtons = page.locator('[data-testid^="ocr-verify-train-"]');
-      await expect(trainButtons).toHaveCount(2, { timeout: 15_000 });
+      await expect(trainButtons).toHaveCount(1, { timeout: 15_000 });
       await trainButtons.first().click();
 
       const dlg = page.getByTestId('ocr-font-training-dialog');
@@ -742,12 +753,16 @@ test.describe('Feature 027 US1 & US2 - Custom font training, v2/v3 lifecycle, an
       await page.getByTestId('ocr-trained-fonts-close').click();
       await expect(mgr).toBeHidden({ timeout: 10_000 });
 
-      // Open Train Font… on Area #2 (only the top heading line) -> strict area-focus isolation:
-      // Area #1's lines (2 lines including "I") MUST NOT leak into Area #2's dialog!
-      await trainButtons.nth(1).click();
+      // Switch to Page 2, draw Area #2 (only the top heading line), and open Train Font… ->
+      // strict area-focus isolation: Area #1's lines (2 lines including "I") MUST NOT leak!
+      await page.getByTestId('ocr-tb-next-page').click();
+      await waitForPageImageLoaded(page);
+      await drawTextArea(page, 0.04, 0.04, 0.96, 0.45);
+      await expect(trainButtons).toHaveCount(1, { timeout: 15_000 });
+      await trainButtons.first().click();
       await expect(dlg).toBeVisible({ timeout: 15_000 });
       await expect(lineInputs).toHaveCount(1, { timeout: 20_000 });
-      await expect(lineInputs.first()).not.toHaveValue('I');
+      await expect(lineInputs.first()).not.toHaveText('I');
       await page.getByTestId('ocr-training-close-btn').click();
       await expect(dlg).toBeHidden({ timeout: 10_000 });
     } finally {

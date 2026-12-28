@@ -12,14 +12,19 @@ import {
   MIN_AREA_SIZE,
   areasAtPoint,
   changeAreaType,
+  clampDrawRectAgainstObstacles,
+  clampMoveRectAgainstObstacles,
   clampRect,
+  clampResizeRectAgainstObstacles,
   createArea,
   cropAreas,
   deleteArea,
   hitTestAreas,
   moveAreaOrder,
   moveRect,
+  pointInsideRect,
   rectFromPoints,
+  rectsOverlap,
   reindexReadingOrder,
   resizeRect,
   rotateArea180,
@@ -165,6 +170,51 @@ describe('ocrAreaGeometry: clamping, drawing, moving, and resizing', () => {
     expect(se.w).toBeCloseTo(0.8, 6);
     expect(se.h).toBeCloseTo(0.8, 6);
   });
+
+  it('prevents overlapping content areas during draw, move, and resize while allowing flush edges', () => {
+    const neighbor = { x: 0.1, y: 0.5, w: 0.8, h: 0.3 };
+
+    // Starting a draw strictly inside a content area is rejected; starting on its edge is allowed.
+    expect(pointInsideRect(0.5, 0.6, neighbor)).toBe(true);
+    expect(pointInsideRect(0.5, 0.5, neighbor)).toBe(false);
+    expect(clampDrawRectAgainstObstacles(0.5, 0.6, 0.9, 0.9, [neighbor])).toBeNull();
+
+    // Drawing downward across neighbor stops flush at neighbor.y (0.5).
+    const drawn = clampDrawRectAgainstObstacles(0.2, 0.1, 0.7, 0.7, [neighbor]);
+    expect(drawn).not.toBeNull();
+    expect(drawn!.y + drawn!.h).toBeCloseTo(0.5, 6);
+    expect(rectsOverlap(drawn!, neighbor)).toBe(false);
+
+    // Drawing with empty obstacles (Ignored area) freely overlaps neighbor.
+    const ignoredMask = clampDrawRectAgainstObstacles(0.2, 0.55, 0.4, 0.65, []);
+    expect(ignoredMask).not.toBeNull();
+    expect(rectsOverlap(ignoredMask!, neighbor)).toBe(true);
+
+    // Resizing bottom edge of an area above neighbor stops flush at neighbor.y.
+    const upper = { x: 0.1, y: 0.1, w: 0.8, h: 0.3 };
+    const resizedS = clampResizeRectAgainstObstacles(upper, 's', 0, 0.25, [neighbor]);
+    expect(resizedS.y + resizedS.h).toBeCloseTo(0.5, 6);
+    expect(rectsOverlap(resizedS, neighbor)).toBe(false);
+
+    // Resizing corner handle stops flush against a diagonal obstacle without penetrating it.
+    const diagObs = { x: 0.5, y: 0.45, w: 0.3, h: 0.3 };
+    const small = { x: 0.1, y: 0.1, w: 0.3, h: 0.3 };
+    const resizedSe = clampResizeRectAgainstObstacles(small, 'se', 0.3, 0.1, [diagObs]);
+    expect(rectsOverlap(resizedSe, diagObs)).toBe(false);
+    expect(resizedSe.y + resizedSe.h).toBeCloseTo(0.45, 6);
+
+    // Moving upper downward stops flush on top of neighbor while still sliding horizontally.
+    const targetMove = moveRect(upper, 0.05, 0.2);
+    const clampedMove = clampMoveRectAgainstObstacles(upper, targetMove, [neighbor]);
+    expect(clampedMove.x).toBeCloseTo(0.15, 6);
+    expect(clampedMove.y + clampedMove.h).toBeCloseTo(0.5, 6);
+    expect(rectsOverlap(clampedMove, neighbor)).toBe(false);
+
+    // Moving a small box directly to open space past an obstacle lands cleanly without overlap.
+    const smallBox = { x: 0.1, y: 0.1, w: 0.15, h: 0.1 };
+    const clearTarget = { x: 0.1, y: 0.85, w: 0.15, h: 0.1 };
+    expect(clampMoveRectAgainstObstacles(smallBox, clearTarget, [neighbor])).toEqual(clearTarget);
+  });
 });
 
 describe('ocrAreaGeometry: hit testing and overlap selection cycling', () => {
@@ -192,7 +242,7 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
   it('maintains contiguous reading order 1..K for non-ignored areas and 0 for ignored', () => {
     const a1 = makeArea({ id: 'a_1', type: 'text', order: 5 });
     const a2 = makeArea({ id: 'a_2', type: 'ignored', order: 99 });
-    const a3 = makeArea({ id: 'a_3', type: 'notes', order: 2 });
+    const a3 = makeArea({ id: 'a_3', type: 'text', semanticRole: 'note', order: 2 });
     const a4 = makeArea({ id: 'a_4', type: 'image', order: 0 });
 
     const reindexed = reindexReadingOrder([a1, a2, a3, a4]);
@@ -244,17 +294,8 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
       applyPageCleanup: true,
     };
 
-    // Text -> Notes: clears sectionTitle, preserves language & recognition
-    const toNotes = changeAreaType([textArea, imgArea], 'a_1', 'notes', cover, 'lp_1');
-    const notesArea = toNotes.areas.find((a) => a.id === 'a_1')!;
-    expect(notesArea.type).toBe('notes');
-    expect(notesArea.sectionTitle).toBe(false);
-    expect(notesArea.language).toBe('rus');
-    expect(notesArea.recognition).toBe(rec);
-    expect(toNotes.cover).toEqual(cover);
-
-    // Notes -> Ignored: clears language & recognition, sets order = 0, collapses remaining order to 1
-    const toIgnored = changeAreaType(toNotes.areas, 'a_1', 'ignored', toNotes.cover, 'lp_1');
+    // Text -> Ignored: clears language & recognition, sets order = 0, collapses remaining order to 1
+    const toIgnored = changeAreaType([textArea, imgArea], 'a_1', 'ignored', cover, 'lp_1');
     const ignoredArea = toIgnored.areas.find((a) => a.id === 'a_1')!;
     expect(ignoredArea.order).toBe(0);
     expect(ignoredArea.language).toBe('');
@@ -284,6 +325,87 @@ describe('ocrAreaGeometry: reading order, type invariants, and cover cleanup', (
     expect(createdImg.order).toBe(2);
     expect(createdImg.language).toBe('');
     expect(createdImg.applyPageCleanup).toBe(false);
+  });
+
+  it('inserts un-ignored areas at their spatial reading-order slot rather than appending at the end', () => {
+    const header = makeArea({
+      id: 'header',
+      type: 'ignored',
+      rect: { x: 0.2, y: 0.04, w: 0.6, h: 0.03 },
+      order: 0,
+      language: '',
+    });
+    const body1 = makeArea({
+      id: 'body1',
+      type: 'text',
+      rect: { x: 0.1, y: 0.12, w: 0.8, h: 0.3 },
+      order: 1,
+    });
+    const middle = makeArea({
+      id: 'middle',
+      type: 'ignored',
+      rect: { x: 0.1, y: 0.46, w: 0.8, h: 0.08 },
+      order: 0,
+      language: '',
+    });
+    const body2 = makeArea({
+      id: 'body2',
+      type: 'text',
+      rect: { x: 0.1, y: 0.58, w: 0.8, h: 0.28 },
+      order: 2,
+    });
+    const footer = makeArea({
+      id: 'footer',
+      type: 'ignored',
+      rect: { x: 0.4, y: 0.92, w: 0.2, h: 0.03 },
+      order: 0,
+      language: '',
+    });
+
+    // Un-ignoring top-of-page header gives it #1 and shifts body1 -> #2, body2 -> #3.
+    const afterHeader = changeAreaType(
+      [body1, body2, header, middle, footer],
+      'header',
+      'text',
+      null,
+      'lp_1',
+    );
+    expect(
+      afterHeader.areas
+        .filter((a) => a.type !== 'ignored')
+        .map((a) => ({ id: a.id, order: a.order })),
+    ).toEqual([
+      { id: 'header', order: 1 },
+      { id: 'body1', order: 2 },
+      { id: 'body2', order: 3 },
+    ]);
+
+    // Un-ignoring middle inserts between body1 and body2.
+    const afterMiddle = changeAreaType(afterHeader.areas, 'middle', 'text', null, 'lp_1');
+    expect(
+      afterMiddle.areas
+        .filter((a) => a.type !== 'ignored')
+        .map((a) => ({ id: a.id, order: a.order })),
+    ).toEqual([
+      { id: 'header', order: 1 },
+      { id: 'body1', order: 2 },
+      { id: 'middle', order: 3 },
+      { id: 'body2', order: 4 },
+    ]);
+
+    // Un-ignoring bottom footer places it last (#5).
+    const afterFooter = changeAreaType(afterMiddle.areas, 'footer', 'text', null, 'lp_1');
+    expect(
+      afterFooter.areas
+        .filter((a) => a.type !== 'ignored')
+        .map((a) => ({ id: a.id, order: a.order })),
+    ).toEqual([
+      { id: 'header', order: 1 },
+      { id: 'body1', order: 2 },
+      { id: 'middle', order: 3 },
+      { id: 'body2', order: 4 },
+      { id: 'footer', order: 5 },
+    ]);
   });
 });
 

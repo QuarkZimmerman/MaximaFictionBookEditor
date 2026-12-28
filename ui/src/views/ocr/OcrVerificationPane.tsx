@@ -11,16 +11,7 @@
  * `OcrPageView`, and cross-area/cross-page **Next uncertain word** stepping.
  */
 
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { PopupMenu, type PopupMenuItem } from '@/app/PopupMenu';
@@ -44,8 +35,11 @@ import {
   applyEmbeddedTextToArea,
   countPendingRecognitionAreas,
   editAreaRecognitionText,
+  editAreaRecognitionWithStyles,
+  effectiveAreaSemanticRole,
   getLastUncertainFocus,
   jumpToNextUncertainWord,
+  OCR_SEMANTIC_ROLES,
   openFontTrainingCommand,
   openProjectAccuracyCommand,
   previewEmbeddedText,
@@ -53,6 +47,7 @@ import {
   recognizePendingOnPage,
   selectArea,
   selectAreaLanguageWithPrompt,
+  setAreaSemanticRole,
   subscribeUncertainFocus,
   toggleVerificationDock,
   useOcrCatalog,
@@ -64,74 +59,22 @@ import { actions, isRunLocked, useAppState } from '@/model/store';
 import type {
   KnownLanguagePack,
   OcrAreaRecognition,
+  OcrAreaSemanticRole,
   OcrLanguagePack,
   OcrLogicalPage,
   OcrPageArea,
   OcrProjectDocument,
   OcrProjectTrainedFont,
-  OcrUncertainWord,
 } from '@/rpc/types';
 
 import { OcrIconClose, OcrIconPanelBottom, OcrIconPanelRight } from './OcrToolbarIcons';
 import {
-  buildVerificationHighlights,
-  findMisspelledTokenAtPointer,
-  useOcrAreaSpellcheck,
-} from './ocrVerificationSpellcheck';
+  OcrVerificationRichEditor,
+  type OcrRichEditorContextMenuInfo,
+  type OcrVerificationRichEditorHandle,
+} from './OcrVerificationRichEditor';
+import { useOcrAreaSpellcheck } from './ocrVerificationSpellcheck';
 import './ocrWorkspace.css';
-
-function renderHighlightedText(
-  areaId: string,
-  text: string,
-  uncertainWords: readonly OcrUncertainWord[],
-  misspelledTokens: readonly WordToken[],
-): ReactNode {
-  if (!text) return '\u200B';
-  const segments = buildVerificationHighlights(text, uncertainWords, misspelledTokens);
-  const nodes: ReactNode[] = [];
-  let markIdx = 0;
-  let spellIdx = 0;
-
-  for (const seg of segments) {
-    const slice = text.slice(seg.start, seg.end);
-    if (!seg.uncertain && !seg.misspelled) {
-      nodes.push(<Fragment key={`t-${seg.start}`}>{slice}</Fragment>);
-      continue;
-    }
-    const classes: string[] = [];
-    if (seg.uncertain) classes.push('mfbe-ocr-uncertain-mark');
-    if (seg.misspelled) classes.push('mfbe-ocr-spell-error');
-
-    const uncertainTestId = seg.uncertain ? `ocr-uncertain-mark-${areaId}-${markIdx}` : undefined;
-    const spellTestId =
-      !seg.uncertain && seg.misspelled ? `ocr-spell-error-${areaId}-${spellIdx}` : undefined;
-    if (seg.uncertain) markIdx += 1;
-    if (seg.misspelled) spellIdx += 1;
-
-    nodes.push(
-      <mark
-        key={`h-${seg.start}-${seg.end}`}
-        className={classes.join(' ')}
-        data-testid={uncertainTestId ?? spellTestId}
-        data-start={seg.start}
-        data-end={seg.end}
-        data-conf={seg.uncertain?.conf}
-        data-spell-error={seg.misspelled ? 'true' : undefined}
-        data-spell-from={seg.misspelled?.from}
-        data-spell-to={seg.misspelled?.to}
-        data-spell-word={seg.misspelled?.check}
-      >
-        {slice}
-      </mark>,
-    );
-  }
-
-  // Trailing zero-width space keeps backdrop line height aligned when text ends with a newline.
-  if (text.endsWith('\n')) {
-    nodes.push(<Fragment key="eof">{'\u200B'}</Fragment>);
-  }
-  return nodes;
-}
 
 function embeddedCacheKeyFor(sessionId: string, page: OcrLogicalPage, area: OcrPageArea): string {
   const r = area.rect;
@@ -168,7 +111,6 @@ interface TextContextMenuState {
   token: WordToken | null;
   selectionStart: number;
   selectionEnd: number;
-  textarea: HTMLTextAreaElement;
 }
 
 interface VerificationLanguageOptions {
@@ -191,7 +133,7 @@ interface VerificationCardProps {
   runLocked: boolean;
   aiEnabled: boolean;
   registerCard: (areaId: string, el: HTMLDivElement | null) => void;
-  registerTextarea: (areaId: string, el: HTMLTextAreaElement | null) => void;
+  registerEditor: (areaId: string, handle: OcrVerificationRichEditorHandle | null) => void;
 }
 
 function VerificationCard({
@@ -205,20 +147,22 @@ function VerificationCard({
   runLocked,
   aiEnabled,
   registerCard,
-  registerTextarea,
+  registerEditor,
 }: VerificationCardProps) {
   const { t, i18n } = useTranslation();
   const services = useAppServices();
   const ctx = useCommandContext();
-  const backdropRef = useRef<HTMLDivElement>(null);
+  const editorHandleRef = useRef<OcrVerificationRichEditorHandle | null>(null);
 
   const pageId = page.id;
   const hasEmbeddedText = page.hasEmbeddedText;
   const text = area.recognition?.text ?? '';
+  const styles = useMemo(() => area.recognition?.styles ?? [], [area.recognition?.styles]);
   const uncertainWords = useMemo(
     () => area.recognition?.uncertainWords ?? [],
     [area.recognition?.uncertainWords],
   );
+  const effectiveRole = effectiveAreaSemanticRole(area);
   const langBadge = resolveAreaLanguageBadge(t, project, area.language, langIssue, true);
 
   const [viewMode, setViewMode] = useState<'recognized' | 'embedded'>('recognized');
@@ -273,57 +217,42 @@ function VerificationCard({
   );
   const spellLangsKey = spell.langs.join(',');
 
-  const highlighted = useMemo(
-    () => renderHighlightedText(area.id, text, uncertainWords, spell.misspelledTokens),
-    [area.id, spell.misspelledTokens, text, uncertainWords],
-  );
+  const [pendingCaret, setPendingCaret] = useState<{ offset: number; seq: number } | null>(null);
+
+  useEffect(() => {
+    if (!pendingCaret) return;
+    const raf = requestAnimationFrame(() => {
+      editorHandleRef.current?.focus();
+      editorHandleRef.current?.setSelectionOffsets(pendingCaret.offset, pendingCaret.offset);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [pendingCaret]);
 
   const replaceRange = useCallback(
-    (
-      textarea: HTMLTextAreaElement,
-      from: number,
-      to: number,
-      replacement: string,
-      label?: string,
-    ) => {
+    (from: number, to: number, replacement: string, label?: string) => {
       const next = text.slice(0, from) + replacement + text.slice(to);
       editAreaRecognitionText(ctx, pageId, area.id, next, {
         coalesce: false,
         ...(label ? { label } : {}),
       });
       const caret = from + replacement.length;
-      requestAnimationFrame(() => {
-        textarea.focus();
-        textarea.setSelectionRange(caret, caret);
-      });
+      setPendingCaret((prev) => ({ offset: caret, seq: (prev?.seq ?? 0) + 1 }));
     },
     [area.id, ctx, pageId, text],
   );
 
-  const handleTextareaContextMenu = useCallback(
-    (event: ReactMouseEvent<HTMLTextAreaElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
+  const handleRichContextMenu = useCallback(
+    (info: OcrRichEditorContextMenuInfo) => {
       if (runLocked) return;
       selectArea(services.store, area.id);
-      const ta = event.currentTarget;
-      const token = spell.enabled
-        ? findMisspelledTokenAtPointer(
-            event.clientX,
-            event.clientY,
-            ta,
-            backdropRef.current,
-            spell.misspelledTokens,
-          )
-        : null;
+      const token = spell.enabled ? info.misspelledToken : null;
 
       setContextMenu({
-        x: Math.round(event.clientX),
-        y: Math.round(event.clientY),
+        x: Math.round(info.clientX),
+        y: Math.round(info.clientY),
         token,
-        selectionStart: ta.selectionStart ?? 0,
-        selectionEnd: ta.selectionEnd ?? 0,
-        textarea: ta,
+        selectionStart: info.selectionStart,
+        selectionEnd: info.selectionEnd,
       });
 
       if (token && spell.feature) {
@@ -346,22 +275,13 @@ function VerificationCard({
         setMenuSuggestions(null);
       }
     },
-    [
-      area.id,
-      runLocked,
-      services.store,
-      spell.enabled,
-      spell.feature,
-      spell.langs,
-      spell.misspelledTokens,
-      spellLangsKey,
-    ],
+    [area.id, runLocked, services.store, spell.enabled, spell.feature, spell.langs, spellLangsKey],
   );
 
   const contextMenuItems = useMemo<PopupMenuItem[]>(() => {
     if (!contextMenu) return [];
     const items: PopupMenuItem[] = [];
-    const { token, selectionStart, selectionEnd, textarea } = contextMenu;
+    const { token, selectionStart, selectionEnd } = contextMenu;
     const hasSelection = selectionEnd > selectionStart;
 
     if (token && spell.feature) {
@@ -392,7 +312,7 @@ function VerificationCard({
             id: `spelling-${idx}`,
             label: suggestion,
             enabled: !runLocked,
-            run: () => replaceRange(textarea, token.from, token.to, suggestion, suggestion),
+            run: () => replaceRange(token.from, token.to, suggestion, suggestion),
           });
         });
       }
@@ -436,7 +356,7 @@ function VerificationCard({
           if (selected && navigator.clipboard?.writeText) {
             void navigator.clipboard.writeText(selected).catch(() => undefined);
           }
-          replaceRange(textarea, selectionStart, selectionEnd, '');
+          replaceRange(selectionStart, selectionEnd, '');
         },
       },
       {
@@ -459,7 +379,7 @@ function VerificationCard({
           void navigator.clipboard
             .readText()
             .then((clip) => {
-              if (clip) replaceRange(textarea, selectionStart, selectionEnd, clip);
+              if (clip) replaceRange(selectionStart, selectionEnd, clip);
             })
             .catch(() => undefined);
         },
@@ -612,6 +532,7 @@ function VerificationCard({
       className={`mfbe-ocr-verify-card${isSelected ? ' mfbe-ocr-verify-card-selected' : ''}`}
       data-testid={`ocr-verify-card-${area.id}`}
       data-area-id={area.id}
+      data-semantic-role={effectiveRole}
       data-selected={isSelected ? 'true' : 'false'}
       onMouseDown={() => selectArea(services.store, area.id)}
     >
@@ -621,10 +542,32 @@ function VerificationCard({
           <span className="mfbe-ocr-badge mfbe-ocr-badge-type">
             {t(`ocrEditor.area.types.${area.type}`)}
           </span>
-          {area.type === 'text' && area.sectionTitle ? (
-            <span className="mfbe-ocr-badge mfbe-ocr-badge-section-title">
-              {t('ocrEditor.area.sectionTitleBadge')}
-            </span>
+          {area.type === 'text' ? (
+            <select
+              className="mfbe-ocr-verify-role-select"
+              data-testid={`ocr-verify-role-${area.id}`}
+              aria-label={t('ocrEditor.toolbar.roleLabel')}
+              disabled={runLocked}
+              value={effectiveRole}
+              {...tip(t('tip.ocrEditor.semanticRole'))}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                selectArea(services.store, area.id);
+                setAreaSemanticRole(
+                  ctx,
+                  pageId,
+                  area.id,
+                  event.target.value as OcrAreaSemanticRole,
+                );
+              }}
+            >
+              {OCR_SEMANTIC_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {t(`ocrEditor.area.roles.${role}`)}
+                </option>
+              ))}
+            </select>
           ) : null}
           <select
             className={`mfbe-ocr-verify-lang-select${langIssue ? ' mfbe-ocr-verify-lang-select-warn' : langBadge.isProjectFont ? ' mfbe-ocr-verify-lang-select-project-font' : ''}`}
@@ -875,40 +818,37 @@ function VerificationCard({
           )}
         </div>
       ) : (
-        <div className="mfbe-ocr-verify-editor-wrap">
-          <div
-            ref={backdropRef}
-            className="mfbe-ocr-verify-backdrop"
-            aria-hidden="true"
-            data-testid={`ocr-verify-backdrop-${area.id}`}
-          >
-            {highlighted}
-          </div>
-          <textarea
-            ref={(el) => registerTextarea(area.id, el)}
-            className="mfbe-ocr-verify-textarea"
-            rows={Math.max(3, Math.min(10, text.split('\n').length + 1))}
-            disabled={runLocked}
-            spellCheck={false}
-            value={text}
-            placeholder={
-              area.recognition
-                ? t('ocrEditor.verification.textPlaceholder')
-                : t('ocrEditor.verification.unrecognizedHint')
-            }
-            data-testid={`ocr-verify-textarea-${area.id}`}
-            {...tip(t('tip.ocrEditor.verificationText'))}
-            onFocus={() => selectArea(services.store, area.id)}
-            onContextMenu={handleTextareaContextMenu}
-            onScroll={(event) => {
-              if (backdropRef.current) {
-                backdropRef.current.scrollTop = event.currentTarget.scrollTop;
-                backdropRef.current.scrollLeft = event.currentTarget.scrollLeft;
-              }
-            }}
-            onChange={(event) => editAreaRecognitionText(ctx, pageId, area.id, event.target.value)}
-          />
-        </div>
+        <OcrVerificationRichEditor
+          ref={(handle) => {
+            editorHandleRef.current = handle;
+            registerEditor(area.id, handle);
+          }}
+          mode="area"
+          text={text}
+          styles={styles}
+          disabled={runLocked}
+          placeholder={
+            !area.recognition
+              ? t('ocrEditor.verification.unrecognizedHint')
+              : !area.recognition.userEdited && area.recognition.text.trim().length === 0
+                ? t('ocrEditor.verification.emptyRecognizedHint')
+                : t('ocrEditor.verification.textPlaceholder')
+          }
+          testId={`ocr-verify-textarea-${area.id}`}
+          toolbarTestIdPrefix={`ocr-verify-style-${area.id}`}
+          ariaLabel={t('ocrEditor.verification.title')}
+          tooltip={t('tip.ocrEditor.verificationText')}
+          uncertainWords={uncertainWords}
+          misspelledTokens={spell.misspelledTokens}
+          areaIdForMarkers={area.id}
+          onFocus={() => selectArea(services.store, area.id)}
+          onContextMenuRequest={handleRichContextMenu}
+          onChange={(nextText, nextStyles, meta) =>
+            editAreaRecognitionWithStyles(ctx, pageId, area.id, nextText, nextStyles, {
+              coalesce: !meta.styleOnly,
+            })
+          }
+        />
       )}
 
       {contextMenu ? (
@@ -941,13 +881,16 @@ export function OcrVerificationPane() {
     loaded: catalogLoaded,
   } = useOcrCatalog(services.rpc, services.store);
 
+  const bodyRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
-  const textareaRefs = useRef(new Map<string, HTMLTextAreaElement>());
+  const editorRefs = useRef(new Map<string, OcrVerificationRichEditorHandle>());
   const handledFocusSeqRef = useRef(0);
+  const handledRevealSeqRef = useRef(0);
 
   const page = activeOcrPage(ocrState);
   const dock = ocrState?.verificationDock ?? 'hidden';
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
+  const selectedAreaRevealSeq = ocrState?.selectedAreaRevealSeq ?? 0;
   const fullCoverPageId = page && isPageFullCover(page, ocrState?.project.cover) ? page.id : null;
 
   const installedCodeSet = useMemo(
@@ -1011,9 +954,7 @@ export function OcrVerificationPane() {
 
   const textualAreas = useMemo(() => {
     if (!page) return [];
-    return page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
-      .sort((a, b) => a.order - b.order);
+    return page.areas.filter((a) => a.type === 'text').sort((a, b) => a.order - b.order);
   }, [page]);
 
   const pendingRecognitionCount = useMemo(
@@ -1027,14 +968,64 @@ export function OcrVerificationPane() {
   );
   const projectUncertainTotal = useMemo(() => countOcrUncertainWords(ocrState), [ocrState]);
 
-  // Sync selection from OcrPageView -> scroll corresponding card into view.
-  useEffect(() => {
-    if (!selectedAreaId) return;
-    const card = cardRefs.current.get(selectedAreaId);
-    if (card && typeof card.scrollIntoView === 'function') {
+  const scrollCardIntoView = useCallback((areaId: string) => {
+    const card = cardRefs.current.get(areaId);
+    if (!card) return;
+    const container = bodyRef.current;
+    if (container) {
+      const cRect = container.getBoundingClientRect();
+      const elRect = card.getBoundingClientRect();
+      if (cRect.height > 0 && elRect.height > 0) {
+        const pad = 8;
+        if (elRect.top >= cRect.top && elRect.bottom <= cRect.bottom) {
+          return;
+        }
+        if (elRect.height >= cRect.height - pad * 2 || elRect.top < cRect.top) {
+          container.scrollTop = Math.max(0, container.scrollTop + (elRect.top - cRect.top - pad));
+        } else if (elRect.bottom > cRect.bottom) {
+          container.scrollTop = Math.max(
+            0,
+            container.scrollTop + (elRect.bottom - cRect.bottom + pad),
+          );
+        }
+        return;
+      }
+    }
+    if (typeof card.scrollIntoView === 'function') {
       card.scrollIntoView({ block: 'nearest' });
     }
-  }, [selectedAreaId, page?.id]);
+  }, []);
+
+  const hasSelectedCard = useMemo(
+    () => Boolean(selectedAreaId && textualAreas.some((a) => a.id === selectedAreaId)),
+    [selectedAreaId, textualAreas],
+  );
+
+  // Scroll the selected card into view inside `.mfbe-ocr-verify-body` whenever selection changes
+  // from the page canvas (including re-clicking an already-selected area via `selectedAreaRevealSeq`,
+  // converting an Ignored/Image area to Text, or reopening the pane).
+  useEffect(() => {
+    if (!selectedAreaId || !hasSelectedCard || dock === 'hidden') return;
+    const isExplicitReveal = selectedAreaRevealSeq !== handledRevealSeqRef.current;
+    handledRevealSeqRef.current = selectedAreaRevealSeq;
+    // Skip scrolling when the user clicked directly inside the card (which leaves revealSeq
+    // unchanged and already has the card under their pointer).
+    const activeInsideCard =
+      typeof document !== 'undefined' &&
+      Boolean(cardRefs.current.get(selectedAreaId)?.contains(document.activeElement));
+    if (!isExplicitReveal && activeInsideCard) return;
+
+    scrollCardIntoView(selectedAreaId);
+    let rafId: number | null = null;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => scrollCardIntoView(selectedAreaId));
+    }
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [dock, hasSelectedCard, page?.id, scrollCardIntoView, selectedAreaId, selectedAreaRevealSeq]);
 
   // Apply Next Uncertain Word focus + text range selection whenever emitted.
   useEffect(() => {
@@ -1043,17 +1034,11 @@ export function OcrVerificationPane() {
       if (target.seq === handledFocusSeqRef.current) return;
       handledFocusSeqRef.current = target.seq;
       const run = () => {
-        const card = cardRefs.current.get(target.areaId);
-        if (card && typeof card.scrollIntoView === 'function') {
-          card.scrollIntoView({ block: 'nearest' });
-        }
-        const textarea = textareaRefs.current.get(target.areaId);
-        if (textarea) {
-          textarea.focus();
-          const len = textarea.value.length;
-          const start = Math.max(0, Math.min(len, target.start));
-          const end = Math.max(start, Math.min(len, target.end));
-          textarea.setSelectionRange(start, end);
+        scrollCardIntoView(target.areaId);
+        const editor = editorRefs.current.get(target.areaId);
+        if (editor) {
+          editor.focus();
+          editor.setSelectionOffsets(target.start, target.end);
         }
       };
       if (typeof requestAnimationFrame === 'function') {
@@ -1065,19 +1050,22 @@ export function OcrVerificationPane() {
 
     applyFocus(getLastUncertainFocus(services.store));
     return subscribeUncertainFocus(services.store, applyFocus);
-  }, [page, services.store]);
+  }, [page, scrollCardIntoView, services.store]);
 
-  if (!ocrState || !page || dock === 'hidden') return null;
-
-  const registerCard = (areaId: string, el: HTMLDivElement | null) => {
+  const registerCard = useCallback((areaId: string, el: HTMLDivElement | null) => {
     if (el) cardRefs.current.set(areaId, el);
     else cardRefs.current.delete(areaId);
-  };
+  }, []);
 
-  const registerTextarea = (areaId: string, el: HTMLTextAreaElement | null) => {
-    if (el) textareaRefs.current.set(areaId, el);
-    else textareaRefs.current.delete(areaId);
-  };
+  const registerEditor = useCallback(
+    (areaId: string, handle: OcrVerificationRichEditorHandle | null) => {
+      if (handle) editorRefs.current.set(areaId, handle);
+      else editorRefs.current.delete(areaId);
+    },
+    [],
+  );
+
+  if (!ocrState || !page || dock === 'hidden') return null;
 
   return (
     <aside
@@ -1170,7 +1158,7 @@ export function OcrVerificationPane() {
         </button>
       </div>
 
-      <div className="mfbe-ocr-verify-body" data-testid="ocr-verify-body">
+      <div ref={bodyRef} className="mfbe-ocr-verify-body" data-testid="ocr-verify-body">
         {textualAreas.length === 0 ? (
           <p className="mfbe-ocr-muted-hint" data-testid="ocr-verify-empty">
             {t('ocrEditor.verification.emptyNoAreas')}
@@ -1208,7 +1196,7 @@ export function OcrVerificationPane() {
                 runLocked={runLocked}
                 aiEnabled={aiEnabled}
                 registerCard={registerCard}
-                registerTextarea={registerTextarea}
+                registerEditor={registerEditor}
               />
             );
           })

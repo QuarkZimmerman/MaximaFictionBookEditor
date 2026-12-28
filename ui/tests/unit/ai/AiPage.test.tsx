@@ -706,11 +706,19 @@ const MODELS: AiModelsResult = {
   elapsedMs: 2,
 };
 
-const suggestionValues = () =>
-  Array.from(
-    screen.getByTestId('settings-ai-model-list').querySelectorAll('option'),
-    (option) => option.value,
+const suggestionValues = () => {
+  const toggle = screen.getByTestId('settings-ai-model-toggle');
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(toggle);
+  }
+  const listbox = screen.getByTestId('settings-ai-model-listbox');
+  const values = Array.from(
+    listbox.querySelectorAll('[role="option"]'),
+    (option) => option.getAttribute('data-option-value') ?? '',
   );
+  fireEvent.click(toggle);
+  return values;
+};
 
 describe('AiPage - the custom option: fields, masking and the live status', () => {
   it('jsdom keeps WebCrypto: crypto.subtle.digest answers 32 bytes (the probe of 2026-10-22)', async () => {
@@ -751,8 +759,8 @@ describe('AiPage - the custom option: fields, masking and the live status', () =
     expect(onChange).toHaveBeenLastCalledWith({
       custom: { ...settings.ai.custom, model: 'llama3.1:8b' },
     });
-    // The suggestions list exists (empty before Fetch models) and the field accepts any name.
-    expect(model).toHaveAttribute('list', 'settings-ai-model-list');
+    // The combobox popup opens unfiltered (empty before Fetch models) and accepts any custom name.
+    expect(model).toHaveAttribute('role', 'combobox');
     expect(suggestionValues()).toEqual([]);
     // No Fetch models under the free radio.
     expect(screen.getByTestId('settings-ai-fetch-models')).toBeInTheDocument();
@@ -889,10 +897,14 @@ describe('AiPage - the custom option: Test connection and Fetch models on the dr
     expect(rpc.calls.find((c) => c.method === 'ai.models')?.params).toEqual({
       target: { kind: 'custom', address: ADDRESS, key: 'sk-test-123', model: 'standin-chat' },
     });
-    const options = screen.getByTestId('settings-ai-model-list').querySelectorAll('option');
-    expect(options[0]!.label).toBe('');
-    expect(options[1]!.label).toBe('answers only');
-    expect(options[2]!.label).toBe('not a chat model?');
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    const options = screen
+      .getByTestId('settings-ai-model-listbox')
+      .querySelectorAll('[role="option"]');
+    expect(options[0]!.textContent).toBe('standin-chat');
+    expect(options[1]!.textContent).toContain('answers only');
+    expect(options[2]!.textContent).toContain('not a chat model?');
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
     expect(screen.getByTestId('settings-ai-models-note')).toHaveTextContent('3 models');
     // The answer is kept in memory for the session - never a setting (review C13): the
     // chosen model's context length as the hint, the list for the assistant's target.
@@ -925,6 +937,86 @@ describe('AiPage - the custom option: Test connection and Fetch models on the dr
       ),
     );
     expect(suggestionValues()).toEqual([]);
+  });
+
+  it('re-populates Custom Model EditableCombobox suggestions from session-cached store.ai.customModels on reopen (T065)', async () => {
+    const settings = customSettings();
+    const { user, ctx } = await setup({ settings, responses: { 'ai.models': MODELS } });
+
+    // Fetch models once to populate store.ai.customModels in memory.
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() =>
+      expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']),
+    );
+
+    // Simulate closing and reopening Settings -> AI with the same app store (fresh AiPage mount).
+    cleanup();
+    render(<AiPage draft={settings} onChange={vi.fn()} ctx={ctx} />);
+    await screen.findByTestId('settings-page-ai');
+    expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']);
+
+    // Opening the dropdown toggle displays the full cached list even though standin-chat is filled.
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    const options = screen
+      .getByTestId('settings-ai-model-listbox')
+      .querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(3);
+    expect(options[0]!.textContent).toBe('standin-chat');
+  });
+
+  it('clears fetched models on API key or address change and clears an unsupported selected model after Fetch models (RC-2)', async () => {
+    let current = customSettings({ model: 'old-removed-model' });
+    const { user, ctx, rpc } = await setup({
+      settings: current,
+      responses: { 'ai.models': MODELS },
+    });
+    // Wire live draft updates so input edits re-render AiPage just like SettingsDialog.
+    cleanup();
+    const onChange = vi.fn();
+    const rendered = render(<AiPage draft={current} onChange={onChange} ctx={ctx} />);
+    await screen.findByTestId('settings-page-ai');
+    onChange.mockImplementation((patch: Partial<NonNullable<Settings['ai']>>) => {
+      current = { ...current, ai: { ...current.ai!, ...patch } };
+      rendered.rerender(<AiPage draft={current} onChange={onChange} ctx={ctx} />);
+    });
+
+    // 1. Fetch models when selected model ('old-removed-model') is NOT in returned list -> model cleared!
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() =>
+      expect(suggestionValues()).toEqual(['standin-chat', 'standin-mini', 'standin-embed']),
+    );
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('');
+    expect(screen.getByTestId('settings-ai-test')).toBeDisabled();
+
+    // Pick a supported model from the refreshed list.
+    await user.click(screen.getByTestId('settings-ai-model-toggle'));
+    await user.click(
+      screen.getByTestId('settings-ai-model-listbox').querySelectorAll('[role="option"]')[0]!,
+    );
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('standin-chat');
+
+    // 2. Changing API key clears the model dropdown list & session cache immediately.
+    const keyInput = screen.getByTestId('settings-ai-key');
+    await user.type(keyInput, '9');
+    expect(suggestionValues()).toEqual([]);
+    expect(ctx.store.getState().ai.customModels).toBeNull();
+
+    // 3. Re-fetch under new key with a different list lacking 'standin-chat' -> clears selected model.
+    rpc.responses['ai.models'] = {
+      ok: true,
+      status: 200,
+      models: [{ id: 'new-plan-model', contextLength: 64000, supportsTools: true }],
+      elapsedMs: 1,
+    };
+    await user.click(screen.getByTestId('settings-ai-fetch-models'));
+    await waitFor(() => expect(suggestionValues()).toEqual(['new-plan-model']));
+    expect(screen.getByTestId('settings-ai-model')).toHaveValue('');
+
+    // 4. Changing Address also clears the fetched model list & session cache immediately.
+    const addrInput = screen.getByTestId('settings-ai-address');
+    await user.type(addrInput, '/alt');
+    expect(suggestionValues()).toEqual([]);
+    expect(ctx.store.getState().ai.customModels).toBeNull();
   });
 
   it('shows the notice before Fetch models and Test on a hosted draft, re-asks on 1200 noAgreement, never for a local draft', async () => {

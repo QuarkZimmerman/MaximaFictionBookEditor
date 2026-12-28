@@ -1105,6 +1105,28 @@
     "openFailed": "Не вдалося відкрити {{path}}.\n{{reason}}",
     "versionCheck": {
       "newVersion": "Нова версія Maxima Fiction Book Editor доступна для завантаження: {{version}}.\nВідкрити її сторінку?",
+      "newVersionAppImage": "Доступна нова версія Maxima Fiction Book Editor: {{version}}.\n\nЗавантажити та встановити оновлення AppImage зараз або відкрити сторінку релізу?",
+      "newVersionReadOnly": "Доступна нова версія Maxima Fiction Book Editor: {{version}}.\n\nЦей файл AppImage розташований у каталозі лише для читання й не може бути оновлений на місці. Відкрити сторінку релізу для ручного завантаження?",
+      "updateNow": "Оновити зараз",
+      "openReleasePage": "Відкрити сторінку релізу",
+      "later": "Пізніше",
+      "phase": {
+        "downloadingChecksums": "Завантаження контрольних сум оновлення…",
+        "downloadingAppImage": "Завантаження Maxima Fiction Book Editor {{version}}…",
+        "downloadingAppImageBytes": "Завантаження Maxima Fiction Book Editor {{version}} ({{done}} / {{total}})…",
+        "verifying": "Перевірка контрольної суми SHA-256…",
+        "replacing": "Встановлення оновлення AppImage…"
+      },
+      "updateFailed": "Не вдалося виконати автоматичне оновлення: {{reason}}\n\nВідкрити сторінку релізу, щоб завантажити версію {{version}} вручну?",
+      "errors": {
+        "notSupported": "Автоматичне оновлення AppImage недоступне для цієї інсталяції або розташування.",
+        "invalidUrl": "Адреса завантаження оновлення не використовує захищений протокол HTTPS.",
+        "downloadFailed": "Не вдалося завантажити файли оновлення з сервера.",
+        "checksumMissing": "У файлі SHA256SUMS релізу відсутня контрольна сума для цього AppImage.",
+        "checksumMismatch": "Завантажений файл не пройшов перевірку контрольної суми SHA-256. Наявний AppImage не було змінено.",
+        "replaceFailed": "Не вдалося замінити наявний файл AppImage на диску. Наявний AppImage не було змінено.",
+        "generic": "Під час оновлення сталася непередбачена помилка."
+      },
       "latest": "У вас встановлена остання версія Maxima Fiction Book Editor.",
       "cantConnect": "Не можу підключитися до сервера"
     },

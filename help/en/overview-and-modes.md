@@ -5,6 +5,7 @@ keywords:
   - overview
   - modes
   - open save
+  - drag and drop
   - validate
   - help about
   - check version
@@ -18,7 +19,7 @@ The `File` menu handles creating, opening, saving, and validating books across t
 
 ## How to use it {#how-to-use-it}
 
-1. Create a workspace with `File > New` (`FB2 Document`, `Package`, or `Manual OCR Project...`), or open an existing `.fb2`, `.fbd`, or `.zip` book via `File > Open...` (`Ctrl+O`) or `File > Recent Files`.
+1. Create a workspace with `File > New` (`FB2 Document`, `Package`, or `Manual OCR Project...`), or open an existing `.fb2`, `.fbd`, `.fb2ocr`, `.xml`, or `.zip` file via `File > Open...` (`Ctrl+O`), `File > Recent Files`, or by dragging and dropping the file onto the application window.
 2. Edit the book and run `File > Validate` (`F8`) to check XML structure, FB2 2.1 schema compliance, links, and binary objects.
 3. Save changes with `File > Save` (`F2`) or write a new copy with `File > Save As...` (`Shift+F2`), where you can choose encoding or pack the book into a `.zip` archive.
 4. Open offline documentation anytime with `Help > Help Contents...` (`F1`), check for updates via `Help > Check for new version...`, or inspect build info via `Help > About Maxima Fiction Book Editor...`.
@@ -33,6 +34,7 @@ The `File` menu handles creating, opening, saving, and validating books across t
 
 ## Tips {#tips}
 
+- **Drag and drop files**: Dropping `.fb2`, `.fbd`, `.fb2ocr`, `.xml`, or `.zip` files from your file manager onto the window opens them directly (prompting to save unsaved changes first); dropping image files onto the Body editor embeds images instead.
 - Saving over a file creates a `<name>.bak` backup copy beside it by default (adjustable in `Tools > Settings... > Other`).
 - Books opened from a ZIP archive always trigger **Save As** on save so other files inside the archive are never overwritten silently.
 - If a file has broken XML, the editor offers **Repair and open** (in memory, leaving disk untouched until you save) or **Open in Source view** for manual repair.

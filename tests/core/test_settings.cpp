@@ -127,7 +127,10 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
                            {"enabledLanguages", json::array({"eng", "rus"})},
                            {"importDpiMode", "current"},
                            {"importDpi", 300},
-                           {"defaultPageView", "fitPage"}});
+                           {"defaultPageView", "fitPage"},
+                           {"autoDetectTitles", true},
+                           {"autoDetectInlineStyles", true},
+                           {"autoDetectScripts", true}});
     // Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 configuration.
     CHECK(d["maximaLibrary"] == json{{"enabled", false},
                                      {"domain", "https://www.maxima-library.com"},
@@ -146,8 +149,9 @@ TEST_CASE("settings: defaults are exactly resource-formats.md section 6", "[sett
                             {"tocPlacement", "afterTitle"},
                             {"notesPlacement", "footnotes"},
                             {"zip", false}});
-    // Feature 025 (contracts/rpc-api.md): Manual OCR Editor Generate FB2 defaults.
-    CHECK(d["ocrEditor"] == json{{"rejoinHyphens", true}, {"mergeParagraphs", true}});
+    // Features 025 & 029 (contracts/rpc-api-029.md): Manual OCR Editor Generate FB2 defaults.
+    CHECK(d["ocrEditor"] ==
+          json{{"rejoinHyphens", true}, {"mergeParagraphs", true}, {"linkSuperscriptNotes", true}});
     CHECK(d.size() == 16);
 }
 

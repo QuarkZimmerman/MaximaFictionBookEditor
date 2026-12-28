@@ -104,7 +104,7 @@ TEST_CASE(".fb2ocr schema v2 XML serialization and hardened parsing round-trips 
           "[ocr][archive][025]") {
     const OcrProjectDocument orig = sample_project();
     const std::string xml = serialize_project_xml(orig);
-    CHECK(xml.find("version=\"3\"") != std::string::npos);
+    CHECK(xml.find("version=\"4\"") != std::string::npos);
     CHECK(xml.find("image=\"pages/11111111-1111-4111-8111-111111111111.png\"") !=
           std::string::npos);
     CHECK(xml.find("text=\"pages/22222222-2222-4222-8222-222222222222.text.json\"") !=
@@ -147,11 +147,11 @@ TEST_CASE(".fb2ocr XML rejects future versions, unsafe page paths, and XXE paylo
           "[ocr][archive][security][025]") {
     const std::string future_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        "<fb2ocr-project version=\"4\" xmlns=\"urn:mfbe:ocr-project:4\"/>";
+        "<fb2ocr-project version=\"5\" xmlns=\"urn:mfbe:ocr-project:5\"/>";
     const auto future = parse_project_xml(future_xml);
     CHECK_FALSE(future.ok);
     CHECK(future.unsupported_version);
-    CHECK(future.loaded_schema_version == 4);
+    CHECK(future.loaded_schema_version == 5);
 
     const std::string unsafe_entry_xml =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>"

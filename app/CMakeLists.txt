@@ -113,6 +113,8 @@ add_library(mfbe_shell_logic STATIC
   src/engine_commands.h
   src/file_dialog_request.cpp
   src/file_dialog_request.h
+  src/file_drop_uri.cpp
+  src/file_drop_uri.h
   src/keyboard_layout.cpp
   src/keyboard_layout.h
   src/permission_policy.cpp

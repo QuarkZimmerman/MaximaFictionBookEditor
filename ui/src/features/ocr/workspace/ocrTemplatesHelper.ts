@@ -186,10 +186,13 @@ export function applyTemplateToPages(
     if (fullCoverPageId && page.id === fullCoverPageId) return page;
 
     const instantiated: OcrPageArea[] = template.areas.map((tplArea) => {
-      const isTextual = tplArea.type === 'text' || tplArea.type === 'notes';
+      const legacyNotes = (tplArea.type as string) === 'notes';
+      const normalizedType = legacyNotes ? 'text' : tplArea.type;
+      const isTextual = normalizedType === 'text';
+      const isNote = isTextual && (legacyNotes || tplArea.semanticRole === 'note');
       return {
         id: nextId(),
-        type: tplArea.type,
+        type: normalizedType,
         rect: clampRect({
           x: tplArea.rect.x,
           y: tplArea.rect.y,
@@ -199,6 +202,8 @@ export function applyTemplateToPages(
         order: 0,
         language: isTextual ? 'auto' : '',
         sectionTitle: false,
+        semanticRole: isNote ? 'note' : 'body',
+        roleUserEdited: isNote,
         applyPageCleanup: false,
         recognition: null,
       };
@@ -242,10 +247,16 @@ export function captureTemplateFromPage(
   id: string,
 ): OcrAreaTemplate {
   const ordered = reindexReadingOrder(page.areas);
-  const areas: OcrTemplateArea[] = ordered.map((area) => ({
-    type: area.type,
-    rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
-  }));
+  const areas: OcrTemplateArea[] = ordered.map((area) => {
+    const legacyNotes = (area.type as string) === 'notes';
+    const normalizedType = legacyNotes ? 'text' : area.type;
+    const isNote = normalizedType === 'text' && (legacyNotes || area.semanticRole === 'note');
+    return {
+      type: normalizedType,
+      ...(isNote ? { semanticRole: 'note' as const } : {}),
+      rect: clampRect({ x: area.rect.x, y: area.rect.y, w: area.rect.w, h: area.rect.h }),
+    };
+  });
   return {
     id,
     name: name.trim(),
@@ -446,11 +457,12 @@ export function summarizeOcrProjectForGenerate(
     includedPages += 1;
     if (hasFullPageCover && cover?.pageId === page.id) continue;
     for (const area of page.areas) {
-      if (area.type === 'text') {
-        textAreas += 1;
-        if (area.recognition === null) unrecognizedAreas += 1;
-      } else if (area.type === 'notes') {
-        notesAreas += 1;
+      if (area.type === 'text' || (area.type as string) === 'notes') {
+        if ((area.type as string) === 'notes' || area.semanticRole === 'note') {
+          notesAreas += 1;
+        } else {
+          textAreas += 1;
+        }
         if (area.recognition === null) unrecognizedAreas += 1;
       } else if (area.type === 'image') {
         imageAreas += 1;

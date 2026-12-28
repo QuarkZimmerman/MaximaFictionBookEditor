@@ -28,6 +28,7 @@ Installed copies of Maxima Fiction Book Editor store configuration, user content
 - **User content**: `custom.dic`, `blank.fb2`, `genres/`, `scripts/`, `dictionaries/`, and `ai-services.json` live in `%APPDATA%\Maxima Fiction Book Editor\` (Windows), `~/.local/share/maxfbeditor/` (Linux), or `~/Library/Application Support/Maxima Fiction Book Editor/` (macOS).
 - **Error logs & cache**: Rotating `logs/mfbe-errors.log` (`5 x 1 MB`) lives in `%LOCALAPPDATA%\Maxima Fiction Book Editor\` (Windows), `~/.local/state/maxfbeditor/` (Linux), or `~/Library/Logs/Maxima Fiction Book Editor/` (macOS).
 - **Layered resource lookup**: User resources load additively in order — folder chosen in `Settings`, per-user data folder, portable `user` folder, then built-in resources.
+- **Linux AppImage self-update**: When running a writable `.AppImage`, **Update Now** downloads the matching-architecture release strictly over HTTPS, verifies its SHA-256 against `SHA256SUMS`, atomically replaces the exact `.AppImage` file (keeping your filename and `.home` portable folder intact), and relaunches reopening your saved book or OCR project. Read-only locations explain why in-place update is unavailable and offer **Open Release Page**.
 
 ## Tips {#tips}
 

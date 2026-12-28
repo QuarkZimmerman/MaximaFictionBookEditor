@@ -70,6 +70,7 @@ export interface OcrWorkflowCatalogueDeps {
       | 'reorder'
       | 'set_language'
       | 'set_section_title'
+      | 'set_semantic_role'
       | 'delete_area'
       | 'clear_areas'
       | 'apply_template';
@@ -80,6 +81,16 @@ export interface OcrWorkflowCatalogueDeps {
     newOrder?: number;
     language?: string;
     sectionTitle?: boolean;
+    semanticRole?:
+      | 'body'
+      | 'heading1'
+      | 'heading2'
+      | 'heading3'
+      | 'subtitle'
+      | 'cite'
+      | 'epigraph'
+      | 'poem'
+      | 'note';
     templateName?: string;
   }): Promise<Record<string, unknown>>;
   runOcrAction(args: {
@@ -126,6 +137,7 @@ export interface OcrWorkflowCatalogueDeps {
   proposeGenerateFb2(args: {
     rejoinHyphens?: boolean;
     mergeParagraphs?: boolean;
+    linkSuperscriptNotes?: boolean;
   }): Promise<Record<string, unknown>>;
 }
 
@@ -269,13 +281,14 @@ export function registerOcrWorkflowTools(
       {
         title: 'Manage Existing OCR Areas',
         description:
-          'Manages existing Manual OCR areas without numeric bounding-box geometry: set_type, reorder, set_language (auto, pack, multi-lang, or project:<fontId>), set_section_title, delete_area, clear_areas, or apply_template. Never overwrites existing recognized text when only changing language or template.',
+          'Manages existing Manual OCR areas without numeric bounding-box geometry: set_type (text, image, ignored), reorder, set_language (auto, pack, multi-lang, or project:<fontId>), set_semantic_role (body, heading1..heading3, subtitle, cite, epigraph, poem, note), set_section_title (compatibility shorthand), delete_area, clear_areas, or apply_template. Never overwrites existing recognized text when only changing language or template.',
         inputSchema: z.object({
           action: z.enum([
             'set_type',
             'reorder',
             'set_language',
             'set_section_title',
+            'set_semantic_role',
             'delete_area',
             'clear_areas',
             'apply_template',
@@ -287,6 +300,19 @@ export function registerOcrWorkflowTools(
           newOrder: z.coerce.number().int().min(1).optional(),
           language: z.string().min(1).max(128).optional(),
           sectionTitle: z.boolean().optional(),
+          semanticRole: z
+            .enum([
+              'body',
+              'heading1',
+              'heading2',
+              'heading3',
+              'subtitle',
+              'cite',
+              'epigraph',
+              'poem',
+              'note',
+            ])
+            .optional(),
           templateName: z.string().min(1).max(128).optional(),
         }),
         annotations: { destructiveHint: false },
@@ -401,6 +427,7 @@ export function registerOcrWorkflowTools(
         inputSchema: z.object({
           rejoinHyphens: z.boolean().optional(),
           mergeParagraphs: z.boolean().optional(),
+          linkSuperscriptNotes: z.boolean().optional(),
         }),
         annotations: { destructiveHint: false },
       },

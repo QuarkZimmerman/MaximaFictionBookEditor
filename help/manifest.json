@@ -537,11 +537,11 @@
       "coversCommands": [
         "ocr.toolSelect",
         "ocr.toolDrawText",
-        "ocr.toolDrawNotes",
         "ocr.toolDrawImage",
         "ocr.toolDrawIgnored",
         "ocr.toolCutVertical",
         "ocr.toolCutHorizontal",
+        "ocr.toggleAreaOverlays",
         "ocr.clearAreas"
       ],
       "coversSettings": []

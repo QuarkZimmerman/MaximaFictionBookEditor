@@ -31,5 +31,6 @@ Tesseract LSTM fine-tuning requires trainable high-accuracy base packs and train
 ## Tips {#tips}
 
 - Roman numerals (`I`, `II`, `V`, `X`) in Cyrillic chapter headings are Latin letters—either exclude them from `rus` training or pair `rus` with `eng` via `Multiple languages...`.
+- Bullet characters (`•`, `●`, `▪`) are absent from stock Tesseract language packs and cannot be trained into a font; remove `•` from training ground truth (or exclude the line) because Maxima detects and inserts list bullets automatically before Tesseract runs.
 - Always check `Settings -> OCR` to confirm the installed pack appears under `Trainable (tessdata_best)` rather than `Compact / legacy`.
 - If a training run increases `Validation CER`, click `Discard`, check line crops and Scan Cleanup, and remove misread ground-truth lines before retrying.

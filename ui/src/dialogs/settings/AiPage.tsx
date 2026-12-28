@@ -66,6 +66,7 @@ import {
 } from '@/rpc/types';
 
 import { FieldRow, GroupBox } from './controls';
+import { EditableCombobox } from './EditableCombobox';
 import {
   aiServiceChoice,
   customTripleOf,
@@ -118,8 +119,7 @@ type ModelsState =
   | { kind: 'ready'; suggestions: ModelSuggestion[] }
   | { kind: 'failed'; text: string };
 
-/** The id of the model field's `<datalist>` (the field's `list` attribute). */
-const MODEL_LIST_ID = 'settings-ai-model-list';
+// Custom AI model suggestions are shown in EditableCombobox (session-cached in store.ai.customModels).
 
 /** The lazy notice (the `ai-assistant` chunk), imported on the first due notice only. */
 async function requireAgreementLazily(
@@ -355,6 +355,14 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         known: services?.models,
       })
     : null;
+  const cachedModelSuggestions =
+    memory &&
+    ai &&
+    stripTrailingSlash(memory.address.trim()) === stripTrailingSlash(ai.custom.address.trim())
+      ? modelSuggestions(memory.models)
+      : [];
+  const effectiveModelSuggestions =
+    models.kind === 'ready' ? models.suggestions : cachedModelSuggestions;
   const coreTooOld = !ai || featureTooOld || list.kind === 'tooOld';
   const jobRunning = status.kind === 'running' || models.kind === 'running';
 
@@ -498,15 +506,26 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         if (closedRef.current) return;
         if (!result.ok) {
           setModels({ kind: 'failed', text: modelsFailureText(result, t) });
+          actions.updateAi(store, { customModels: null, contextLengthHint: null });
           return;
         }
         setModels({ kind: 'ready', suggestions: modelSuggestions(result.models) });
         // In memory for the session (review C13): the list for the assistant's target and
         // the chosen model's context length as the size rule's hint.
-        actions.updateAi(store, { customModels: { address, models: result.models } });
-        const chosenModel = result.models.find((model) => model.id === triple.model);
-        if (chosenModel?.contextLength !== undefined && chosenModel.contextLength > 0) {
-          actions.updateAi(store, { contextLengthHint: chosenModel.contextLength });
+        if (result.models.length > 0) {
+          actions.updateAi(store, { customModels: { address, models: result.models } });
+          const currentModel = triple.model.trim();
+          const chosenModel = result.models.find((model) => model.id === currentModel);
+          if (currentModel !== '' && !chosenModel) {
+            // The previously selected model is not offered by this endpoint/key — clear it so
+            // behavior matches a fresh first-time fetch and avoids testing an unsupported model.
+            change({ custom: { ...ai.custom, model: '' } });
+            actions.updateAi(store, { contextLengthHint: null });
+          } else if (chosenModel?.contextLength !== undefined && chosenModel.contextLength > 0) {
+            actions.updateAi(store, { contextLengthHint: chosenModel.contextLength });
+          }
+        } else {
+          actions.updateAi(store, { customModels: null, contextLengthHint: null });
         }
         return;
       } catch (error) {
@@ -525,6 +544,21 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
         setModels({ kind: 'failed', text: rpcFailureText(error) });
         return;
       }
+    }
+  };
+
+  /**
+   * Clears the fetched model suggestions and session cache whenever the endpoint address or API
+   * key changes, since different endpoints or keys can have different permissions/model lists.
+   */
+  const clearFetchedModels = () => {
+    setModels({ kind: 'idle' });
+    setCustomFailure(null);
+    if (
+      store.getState().ai.customModels !== null ||
+      store.getState().ai.contextLengthHint !== null
+    ) {
+      actions.updateAi(store, { customModels: null, contextLengthHint: null });
     }
   };
 
@@ -826,9 +860,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                     mode === 'custom' &&
                     (addressProblem === 'empty' || addressProblem === 'invalid')
                   }
-                  onChange={(event) =>
-                    ai && change({ custom: { ...ai.custom, address: event.target.value.trim() } })
-                  }
+                  onChange={(event) => {
+                    if (!ai) return;
+                    clearFetchedModels();
+                    change({ custom: { ...ai.custom, address: event.target.value.trim() } });
+                  }}
                   data-testid="settings-ai-address"
                 />
                 <button
@@ -850,8 +886,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                     items={ADDRESS_PRESETS.map((preset): PopupMenuItem => ({
                       id: preset.address,
                       label: `${preset.name} - ${preset.address}`,
-                      run: () =>
-                        ai && change({ custom: { ...ai.custom, address: preset.address } }),
+                      run: () => {
+                        if (!ai) return;
+                        clearFetchedModels();
+                        change({ custom: { ...ai.custom, address: preset.address } });
+                      },
                     }))}
                     position={presetsAt}
                     onClose={() => setPresetsAt(null)}
@@ -885,9 +924,11 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
                 spellCheck={false}
                 autoComplete="off"
                 placeholder={t('dialog.settings.ai.custom.keyPlaceholder')}
-                onChange={(event) =>
-                  ai && change({ custom: { ...ai.custom, key: event.target.value.trim() } })
-                }
+                onChange={(event) => {
+                  if (!ai) return;
+                  clearFetchedModels();
+                  change({ custom: { ...ai.custom, key: event.target.value.trim() } });
+                }}
                 data-testid="settings-ai-key"
               />
               <button
@@ -912,29 +953,25 @@ export function AiPage({ draft, onChange, ctx, registerCancel, requireAgreement 
               tooltip={t('tip.settings.ai.model')}
               htmlFor="settings-ai-model"
             >
-              <input
-                {...tip(t('tip.settings.ai.model'))}
+              <EditableCombobox
                 id="settings-ai-model"
-                className="mfbe-inputdialog-input"
-                type="text"
-                list={MODEL_LIST_ID}
                 value={triple.model}
                 disabled={mode !== 'custom'}
-                spellCheck={false}
-                autoComplete="off"
                 placeholder={t('dialog.settings.ai.custom.modelPlaceholder')}
-                onChange={(event) => changeModel(event.target.value)}
-                data-testid="settings-ai-model"
+                tooltip={t('tip.settings.ai.model')}
+                toggleTooltip={t('tip.settings.ai.modelDropdown')}
+                emptyLabel={t('dialog.settings.view.comboboxNoMatch')}
+                groups={[
+                  {
+                    options: effectiveModelSuggestions.map((suggestion) => ({
+                      value: suggestion.id,
+                      note: suggestionLabel(suggestion) || undefined,
+                    })),
+                  },
+                ]}
+                onChange={(next) => changeModel(next)}
+                testId="settings-ai-model"
               />
-              <datalist id={MODEL_LIST_ID} data-testid={MODEL_LIST_ID}>
-                {(models.kind === 'ready' ? models.suggestions : []).map((suggestion) => (
-                  <option
-                    key={suggestion.id}
-                    value={suggestion.id}
-                    label={suggestionLabel(suggestion)}
-                  />
-                ))}
-              </datalist>
               {mode === 'custom' && rpc && !coreTooOld ? (
                 <button
                   {...tip(t('tip.settings.ai.fetchModels'))}

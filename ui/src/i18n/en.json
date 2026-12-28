@@ -1077,6 +1077,28 @@
     "openFailed": "Cannot open {{path}}.\n{{reason}}",
     "versionCheck": {
       "newVersion": "A new version of Maxima Fiction Book Editor is available: {{version}}.\nOpen its page?",
+      "newVersionAppImage": "A new version of Maxima Fiction Book Editor is available: {{version}}.\n\nDownload and install the AppImage update now, or open the release page?",
+      "newVersionReadOnly": "A new version of Maxima Fiction Book Editor is available: {{version}}.\n\nThis AppImage is in a read-only location and cannot be updated in place. Open the release page to download it manually?",
+      "updateNow": "Update Now",
+      "openReleasePage": "Open Release Page",
+      "later": "Later",
+      "phase": {
+        "downloadingChecksums": "Downloading update checksums…",
+        "downloadingAppImage": "Downloading Maxima Fiction Book Editor {{version}}…",
+        "downloadingAppImageBytes": "Downloading Maxima Fiction Book Editor {{version}} ({{done}} / {{total}})…",
+        "verifying": "Verifying SHA-256 checksum…",
+        "replacing": "Installing AppImage update…"
+      },
+      "updateFailed": "Could not update automatically: {{reason}}\n\nOpen the release page to download version {{version}} manually?",
+      "errors": {
+        "notSupported": "Automatic AppImage update is not supported for this installation or location.",
+        "invalidUrl": "The update URL is not a secure HTTPS address.",
+        "downloadFailed": "Failed to download the update files from the server.",
+        "checksumMissing": "The release SHA256SUMS file does not contain a checksum for this AppImage.",
+        "checksumMismatch": "The downloaded file failed SHA-256 integrity verification. Your existing AppImage was not modified.",
+        "replaceFailed": "Could not replace the existing AppImage file on disk. Your existing AppImage was not modified.",
+        "generic": "An unexpected error occurred while updating."
+      },
       "latest": "You have the latest version of Maxima Fiction Book Editor.",
       "cantConnect": "Can't connect to server"
     },

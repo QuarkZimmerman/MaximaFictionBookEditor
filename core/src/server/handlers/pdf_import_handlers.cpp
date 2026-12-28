@@ -313,6 +313,15 @@ void register_pdf_import_handlers(rpc::RpcRouter& router, Services& services) {
                 ocr_opts.auto_detect = ocr.contains("autoDetect") && ocr["autoDetect"].is_boolean()
                                            ? ocr["autoDetect"].get<bool>()
                                            : services.settings.get_bool("ocr.autoDetect", true);
+                ocr_opts.detect_inline_styles =
+                    ocr.contains("autoDetectInlineStyles") &&
+                            ocr["autoDetectInlineStyles"].is_boolean()
+                        ? ocr["autoDetectInlineStyles"].get<bool>()
+                        : services.settings.get_bool("ocr.autoDetectInlineStyles", true);
+                ocr_opts.detect_scripts =
+                    ocr.contains("autoDetectScripts") && ocr["autoDetectScripts"].is_boolean()
+                        ? ocr["autoDetectScripts"].get<bool>()
+                        : services.settings.get_bool("ocr.autoDetectScripts", true);
                 ocr_opts.languages = std::move(active_langs);
                 ocr_opts.dirs = ocr::active_ocr_dirs(services.layers);
                 if (ocr.contains("maxThreads") && ocr["maxThreads"].is_number_integer()) {

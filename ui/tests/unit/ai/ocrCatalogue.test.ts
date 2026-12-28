@@ -123,7 +123,8 @@ function makeOcrProject(overrides: Partial<OcrProjectDocument> = {}): OcrProject
         },
         {
           id: 'area-notes',
-          type: 'notes',
+          type: 'text',
+          semanticRole: 'note',
           rect: { x: 0.1, y: 0.55, w: 0.8, h: 0.15 },
           order: 2,
           language: 'auto',
@@ -423,7 +424,7 @@ describe('Manual OCR mode AI catalogue (FR-009a, contracts/ai-catalogue.md)', ()
     expect(notesRes.result).toMatchObject({
       areaId: 'area-notes',
       pageNumber: 1,
-      type: 'notes',
+      type: 'text',
       text: '1. Footnot text.',
       uncertainWords: [{ start: 3, end: 10, word: 'Footnot', conf: 40 }],
     });
@@ -560,7 +561,7 @@ describe('Manual OCR mode AI catalogue (FR-009a, contracts/ai-catalogue.md)', ()
     expect(readNotes.result).toMatchObject({
       areaId: 'area-notes',
       pageNumber: 1,
-      type: 'notes',
+      type: 'text',
       text: '1. Footnot text.',
     });
 
@@ -826,6 +827,8 @@ describe('Manual OCR WorkingContext, systemPrompt & summaries privacy', () => {
       type: 'text',
       language: 'eng',
       sectionTitle: false,
+      semanticRole: 'body',
+      inlineStyleCount: 0,
       userEdited: false,
       stale: true,
       charCount: 39,

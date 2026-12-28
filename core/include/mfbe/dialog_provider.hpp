@@ -135,11 +135,23 @@ struct MessageResult {
     std::string button;
 };
 
+// Feature 029 (data-model.md §4.2): matching-architecture Linux AppImage asset on a release.
+struct ReleaseAppImageAsset {
+    std::string name;
+    std::string url;
+    std::uint64_t size = 0;
+    std::string arch;
+};
+
 // The latest published release of the editor (app.latestRelease, feature 002 decision D15).
 struct ReleaseInfo {
     std::string tag;      // e.g. "v0.0.2"
     std::string version;  // the tag without a leading "v"
     std::string url;      // the release's page, .../releases/tag/<tag>
+    // Feature 029: matching-architecture .AppImage asset & SHA256SUMS URL, parsed from the same
+    // single GitHub release response (omitted when absent or when no asset matches CPU arch).
+    std::optional<ReleaseAppImageAsset> appimage_asset;
+    std::optional<std::string> sha256_sums_url;
 };
 struct ReleaseResult {
     std::optional<ReleaseInfo> release;  // set on success
@@ -165,6 +177,8 @@ nlohmann::json to_json(const ReleaseResult& r);  // {tag, version, url} or {erro
 // release" object): the release, or the error "http" (a status other than 200) or "format"
 // (not JSON, no tag, a draft or a pre-release).
 ReleaseResult release_from_github(int http_status, std::string_view body);
+ReleaseResult release_from_github(int http_status, std::string_view body,
+                                  std::string_view target_arch);
 
 // Tolerant parsers (missing fields -> defaults); throw std::invalid_argument on wrong types.
 // The request parsers set documentDialog from `role: "document"` (feature 011, D32: Open and Save

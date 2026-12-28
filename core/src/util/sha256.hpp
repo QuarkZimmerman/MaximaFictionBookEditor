@@ -8,10 +8,31 @@
 // there) and the core must not depend on a TLS library for a 64-character digest.
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace mfbe::util {
+
+// Streaming FIPS 180-4 SHA-256 hasher for O(1)-RAM verification of large downloads (e.g. AppImage).
+class Sha256Hasher {
+public:
+    Sha256Hasher();
+
+    void reset();
+    void update(const void* data, std::size_t size);
+    void update(std::string_view bytes);
+    // Finalizes a copy of the running state so repeated calls are safe without mutating state.
+    std::string final_hex() const;
+
+private:
+    std::array<std::uint32_t, 8> state_{};
+    std::array<unsigned char, 64> buffer_{};
+    std::size_t buffered_ = 0;
+    std::uint64_t total_bytes_ = 0;
+};
 
 // SHA-256 of `bytes` as 64 lower-case hexadecimal digits.
 std::string sha256_hex(std::string_view bytes);

@@ -59,6 +59,15 @@ import { fakeDialogs, fakeDocument, fakeRpc, makeContext } from '../features/tes
 import { defaultSettings } from '../settings/fixtures';
 
 beforeAll(async () => {
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value: () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }),
+  });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  });
+  document.elementFromPoint = () => null;
   await initI18n({ language: 'en' });
   await changeLanguage('en');
 });
@@ -423,7 +432,7 @@ describe('T046 — OcrTemplatesDialog geometry-only editor', () => {
       updatedAt: '2026-12-20T00:00:00Z',
       areas: [
         { type: 'text', rect: { x: 0.05, y: 0.1, w: 0.4, h: 0.8 } },
-        { type: 'notes', rect: { x: 0.55, y: 0.1, w: 0.4, h: 0.8 } },
+        { type: 'text', semanticRole: 'note', rect: { x: 0.55, y: 0.1, w: 0.4, h: 0.8 } },
       ],
     };
 
@@ -461,9 +470,16 @@ describe('T046 — OcrTemplatesDialog geometry-only editor', () => {
     await user.click(screen.getByTestId('ocr-tpl-save-changes'));
 
     await waitFor(() => expect(savedTemplate).not.toBeNull());
-    expect(savedTemplate!.areas.map((a) => a.type)).toEqual(['notes', 'text']);
+    expect(
+      savedTemplate!.areas.map((a) => ({ type: a.type, semanticRole: a.semanticRole })),
+    ).toEqual([
+      { type: 'text', semanticRole: 'note' },
+      { type: 'text', semanticRole: undefined },
+    ]);
     for (const area of savedTemplate!.areas) {
-      expect(Object.keys(area).sort()).toEqual(['rect', 'type']);
+      expect('language' in area).toBe(false);
+      expect('sectionTitle' in area).toBe(false);
+      expect('applyPageCleanup' in area).toBe(false);
     }
   });
 });
@@ -794,11 +810,21 @@ describe('T044 & T045 — OcrAccuracyDialog (Global & Project modes) and Verific
       </AppProvider>,
     );
 
-    const textarea = screen.getByTestId('ocr-verify-textarea-a1') as HTMLTextAreaElement;
+    const editorEl = screen.getByTestId('ocr-verify-textarea-a1');
+    const selectRichRange = (start: number, end: number) => {
+      const p = editorEl.querySelector('p')!;
+      const textNode = p.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, end);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
 
     // 1. Select "Раскольников" and right-click -> Add to Book Word List
-    textarea.setSelectionRange(13, 25);
-    fireEvent.contextMenu(textarea, { clientX: 40, clientY: 40 });
+    selectRichRange(13, 25);
+    fireEvent.contextMenu(editorEl, { clientX: 40, clientY: 40 });
     const addWordItem = await screen.findByTestId('ocr-verify-ctx-add-word');
     await user.click(addWordItem);
 
@@ -815,8 +841,8 @@ describe('T044 & T045 — OcrAccuracyDialog (Global & Project modes) and Verific
     expect(services.store.getState().ocrState!.project.accuracy?.words).toEqual(['Раскольников']);
 
     // 2. Select "Глаеа" and right-click -> Add Substitution Rule… opens Project Accuracy dialog pre-filled!
-    textarea.setSelectionRange(0, 5);
-    fireEvent.contextMenu(textarea, { clientX: 40, clientY: 40 });
+    selectRichRange(0, 5);
+    fireEvent.contextMenu(editorEl, { clientX: 40, clientY: 40 });
     const addRuleItem = await screen.findByTestId('ocr-verify-ctx-add-rule');
     await user.click(addRuleItem);
 

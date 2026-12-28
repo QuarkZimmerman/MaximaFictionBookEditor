@@ -21,8 +21,8 @@ TEST_CASE("OcrTemplatesStore CRUD, case-insensitive uniqueness, and restart pers
 
     OcrAreaTemplate t1;
     t1.name = "  A5 Paperback Odd  ";
-    t1.areas.push_back(OcrTemplateArea{"ignored", {0.25, 0.02, 0.50, 0.05}});
-    t1.areas.push_back(OcrTemplateArea{"text", {0.10, 0.09, 0.80, 0.82}});
+    t1.areas.push_back(OcrTemplateArea{"ignored", {0.25, 0.02, 0.50, 0.05}, ""});
+    t1.areas.push_back(OcrTemplateArea{"text", {0.10, 0.09, 0.80, 0.82}, ""});
 
     std::vector<OcrAreaTemplate> all;
     std::string err;
@@ -43,11 +43,12 @@ TEST_CASE("OcrTemplatesStore CRUD, case-insensitive uniqueness, and restart pers
     empty_areas.name = "Empty";
     CHECK_FALSE(store.save(empty_areas, all, err));
 
-    // Update existing template in place by ID.
+    // Update existing template in place by ID (legacy "notes" migrates cleanly to text + note).
     t1.areas[1].type = "notes";
     REQUIRE(store.save(t1, all, err));
     REQUIRE(all.size() == 1);
-    CHECK(all[0].areas[1].type == "notes");
+    CHECK(all[0].areas[1].type == "text");
+    CHECK(all[0].areas[1].semantic_role == "note");
 
     // Rename works and persists across a fresh store instance (simulated restart).
     REQUIRE(store.rename(t1.id, "A5 Paperback Even", all, err));
@@ -59,7 +60,8 @@ TEST_CASE("OcrTemplatesStore CRUD, case-insensitive uniqueness, and restart pers
     CHECK(persisted[0].id == t1.id);
     CHECK(persisted[0].name == "A5 Paperback Even");
     REQUIRE(persisted[0].areas.size() == 2);
-    CHECK(persisted[0].areas[1].type == "notes");
+    CHECK(persisted[0].areas[1].type == "text");
+    CHECK(persisted[0].areas[1].semantic_role == "note");
 
     // Serialized JSON omits legacy language/sectionTitle/applyPageCleanup fields (FR-024).
     const auto j = to_json(persisted[0]);
@@ -122,7 +124,7 @@ TEST_CASE("OcrTemplatesStore handles corrupt JSON safely and isolates config fol
     OcrTemplatesStore portable(portable_dir.path());
     OcrAreaTemplate tpl;
     tpl.name = "Portable Only";
-    tpl.areas.push_back(OcrTemplateArea{"text", {0.1, 0.1, 0.8, 0.8}});
+    tpl.areas.push_back(OcrTemplateArea{"text", {0.1, 0.1, 0.8, 0.8}, ""});
     std::vector<OcrAreaTemplate> all;
     std::string err;
     REQUIRE(portable.save(tpl, all, err));

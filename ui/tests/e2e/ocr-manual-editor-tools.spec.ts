@@ -486,7 +486,6 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
         .toBeGreaterThan(0);
       await expect(page.getByTestId('ocr-tb-tool-select')).toBeEnabled();
       await expect(page.getByTestId('ocr-tb-tool-select')).toHaveAttribute('aria-checked', 'true');
-      await expect(page.locator('[data-testid^="ocr-area-section-title-"]')).toHaveCount(0);
       const analyzedCount = await page.locator('[data-testid^="ocr-area-"][data-area-id]').count();
 
       // 2. Re-running Auto-Analyze remembers the session-sticky 'current' choice and shows Conflict Dialog (Replace default).
@@ -553,9 +552,9 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await page.getByTestId(`ocr-verify-recognize-${textAreaId}`).click();
       const verifyTextarea = page.getByTestId(`ocr-verify-textarea-${textAreaId}`);
       await expect
-        .poll(async () => (await verifyTextarea.inputValue()).trim().length, { timeout: 30_000 })
+        .poll(async () => (await verifyTextarea.innerText()).trim().length, { timeout: 30_000 })
         .toBeGreaterThan(0);
-      const originalOcrText = await verifyTextarea.inputValue();
+      const originalOcrText = (await verifyTextarea.innerText()).trim();
 
       // 5. Open AI Assistant in `'ocr'` mode: verify no-area hint while Image area is selected,
       // then select the recognized Text area (hint clears), test reference chip + 8-tool proofreading + Description edit.
@@ -609,7 +608,7 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       await expect(page.getByTestId('ai-send')).toBeVisible();
 
       // Verify both area text and Description updated.
-      await expect(verifyTextarea).toHaveValue('AI Proofread OCR Paragraph.');
+      await expect(verifyTextarea).toHaveText('AI Proofread OCR Paragraph.');
       await expect(page.getByTestId(`ocr-verify-edited-${textAreaId}`)).toBeVisible();
 
       await page.getByTestId('view-description').click();
@@ -655,7 +654,7 @@ test.describe('Feature 025 (US6–US8, SC-002): Templates, preprocessing, Auto-A
       // One-step Undo reverts BOTH the AI area text edit and the Description title edit atomically!
       await page.getByTestId('menu-edit').click();
       await page.getByTestId('menu-edit-undo').click();
-      await expect(verifyTextarea).toHaveValue(originalOcrText);
+      await expect(verifyTextarea).toHaveText(originalOcrText);
       await page.getByTestId('view-description').click();
       await expect(page.getByTestId('description-book-title')).not.toHaveValue('AI Proofread Book');
       await page.getByTestId('view-page').click();

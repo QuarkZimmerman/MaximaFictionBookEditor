@@ -267,7 +267,8 @@ describe('Verification Pane Recognize All (pending & stale non-edited)', () => {
       },
       {
         id: 'a-stale',
-        type: 'notes',
+        type: 'text',
+        semanticRole: 'note',
         rect: { x: 0.1, y: 0.25, w: 0.8, h: 0.15 },
         order: 2,
         language: 'auto',

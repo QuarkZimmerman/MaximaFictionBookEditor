@@ -17,13 +17,7 @@ import type {
 } from '@/rpc/types';
 
 export type OcrTool =
-  | 'select'
-  | 'drawText'
-  | 'drawNotes'
-  | 'drawImage'
-  | 'drawIgnored'
-  | 'cutVertical'
-  | 'cutHorizontal';
+  'select' | 'drawText' | 'drawImage' | 'drawIgnored' | 'cutVertical' | 'cutHorizontal';
 
 export type OcrZoomMode = 'fitWidth' | 'fitPage' | 'custom';
 
@@ -46,10 +40,14 @@ export interface OcrEditorUiState {
   activePageId: string;
   selectedPageIds: string[];
   selectedAreaId: string | null;
+  /** Monotonic counter bumped on explicit canvas/layout reveals so Verification Pane scrolls even if already selected. */
+  selectedAreaRevealSeq?: number;
   activeTool: OcrTool;
   zoomMode: OcrZoomMode;
   zoomPercent: number;
   verificationDock: OcrVerificationDock;
+  /** Feature 029 (US1, data-model.md §6): hide canvas area badges & fills while keeping borders visible. */
+  hideAreaOverlays: boolean;
   renderRevisionByPage: Record<string, number>;
   /** Snapshot of FB2 `store.treeVisible` taken on entering Manual OCR mode, restored on exit. */
   fb2TreeWasVisible: boolean;
@@ -127,10 +125,12 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     activePageId: initialPageId,
     selectedPageIds: initialPageId ? [initialPageId] : [],
     selectedAreaId: null,
+    selectedAreaRevealSeq: 0,
     activeTool: defaultOcrToolForPage(initialPage),
     zoomMode,
     zoomPercent,
     verificationDock,
+    hideAreaOverlays: false,
     renderRevisionByPage,
     fb2TreeWasVisible: params.fb2TreeWasVisible,
     aiReferencedAreas: [],
@@ -188,7 +188,7 @@ export function pruneOcrAiAreaRefs(
     const page = project.pages.find((p) => p.id === ref.pageId);
     if (!page || page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
     const area = page.areas.find((a) => a.id === ref.areaId);
-    if (!area || (area.type !== 'text' && area.type !== 'notes')) continue;
+    if (!area || area.type !== 'text') continue;
     if (!kept.some((k) => k.pageId === ref.pageId && k.areaId === ref.areaId)) {
       kept.push(ref);
     }
@@ -220,7 +220,7 @@ export function hasRecognizableOcrAreas(state: OcrEditorUiState | null): boolean
     (page) =>
       !page.ignored &&
       page.id !== fullCoverPageId &&
-      page.areas.some((area) => area.type === 'text' || area.type === 'notes'),
+      page.areas.some((area) => area.type === 'text'),
   );
 }
 
@@ -231,7 +231,7 @@ export function countOcrUncertainWords(state: OcrEditorUiState | null): number {
   for (const page of state.project.pages) {
     if (page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) continue;
     for (const area of page.areas) {
-      if (area.type !== 'text' && area.type !== 'notes') continue;
+      if (area.type !== 'text') continue;
       const words = area.recognition?.uncertainWords;
       if (!words) continue;
       for (const word of words) {

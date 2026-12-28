@@ -10,11 +10,13 @@
  * `contracts/rpc-api.md` §3.3 so the core session never observes stale areas or transforms.
  */
 
+import i18n from 'i18next';
 import { getAiFeature } from '@/ai';
 import type { CommandContext } from '@/app/commands';
 import { startModalJob } from '@/app/modalJob';
 import { ocrProjectFileTypes } from '@/dialogs/fileTypes';
 import { getOcrFilesFeature, ocrRenderUrl, type StartOcrFromPdfParams } from '@/features/ocr';
+import { ocrLanguageDisplayName } from '@/features/ocr/ocrLanguageDisplay';
 import {
   activeOcrPage,
   createOcrUiState,
@@ -36,12 +38,15 @@ import {
   type Document,
   type NormalizedRect,
   type OcrAreaRecognition,
+  type OcrAreaSemanticRole,
   type OcrAreaTemplate,
   type OcrBatchInsertItem,
   type OcrCompanionFbdCandidate,
   type OcrCoverTarget,
   type OcrCropMargins,
+  type OcrFb2AssemblySummary,
   type OcrImportPdfMetadata,
+  type OcrInlineStyleSpan,
   type OcrLanguageIssue,
   type OcrLogicalPage,
   type OcrPageArea,
@@ -92,6 +97,11 @@ import type { OcrTrainedFontsWorkspaceActions } from '@/views/ocr/OcrTrainedFont
 import { resetSourceSession } from '@/views/source/sourceSession';
 
 import {
+  normalizeInlineStyles,
+  remapInlineStylesForTextChange,
+  stylesEqual,
+} from './ocrInlineStyles';
+import {
   applyOcrCatalogReport,
   ensureOcrCatalogLoaded,
   getInstalledOcrPacks,
@@ -136,6 +146,7 @@ import {
   parseLanguageTokens,
   parseProjectFontId,
   projectFontLanguageCode,
+  rectIoU,
   replaceProjectFontTokenInSpec,
   resolveProjectDefaultLanguageSpec,
   sanitizeTrainedPackCode,
@@ -1216,10 +1227,22 @@ export function stepPage(store: AppStore, delta: -1 | 1): void {
   if (nextPage) selectPage(store, nextPage.id);
 }
 
-export function selectArea(store: AppStore, areaId: string | null): void {
-  actions.updateOcrState(store, (prev) =>
-    prev.selectedAreaId === areaId ? prev : { ...prev, selectedAreaId: areaId },
-  );
+export function selectArea(
+  store: AppStore,
+  areaId: string | null,
+  opts?: { reveal?: boolean },
+): void {
+  const shouldReveal = Boolean(opts?.reveal) && areaId !== null;
+  actions.updateOcrState(store, (prev) => {
+    if (prev.selectedAreaId === areaId && !shouldReveal) {
+      return prev;
+    }
+    return {
+      ...prev,
+      selectedAreaId: areaId,
+      ...(shouldReveal ? { selectedAreaRevealSeq: (prev.selectedAreaRevealSeq ?? 0) + 1 } : {}),
+    };
+  });
 }
 
 export function setActiveTool(store: AppStore, activeTool: OcrTool): void {
@@ -1254,6 +1277,13 @@ export function toggleVerificationDock(store: AppStore, dock?: OcrVerificationDo
     return prev.verificationDock === nextDock ? prev : { ...prev, verificationDock: nextDock };
   });
   scheduleViewStateSave(store);
+}
+
+export function toggleHideAreaOverlays(store: AppStore, next?: boolean): void {
+  actions.updateOcrState(store, (prev) => {
+    const value = next ?? !prev.hideAreaOverlays;
+    return prev.hideAreaOverlays === value ? prev : { ...prev, hideAreaOverlays: value };
+  });
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1563,6 +1593,9 @@ export function setAreaType(
     },
   );
 
+  if (changed && newType === 'text' && ctx.store.getState().ocrState?.selectedAreaId === areaId) {
+    selectArea(ctx.store, areaId, { reveal: true });
+  }
   if (changed && wasCover) {
     void flushAndBumpPages(ctx, [pageId]).catch(() => undefined);
   }
@@ -1584,7 +1617,7 @@ export function setAreaLanguage(
       let changed = false;
       const areas = page.areas.map((area) => {
         if (area.id !== areaId) return area;
-        if (area.type !== 'text' && area.type !== 'notes') return area;
+        if (area.type !== 'text') return area;
         if (area.language === normalized) return area;
         changed = true;
         return markAreaRecognitionStale({ ...area, language: normalized });
@@ -1598,10 +1631,50 @@ export function setAreaLanguage(
   );
 }
 
-export function toggleAreaSectionTitle(
+export const OCR_SEMANTIC_ROLES: readonly OcrAreaSemanticRole[] = [
+  'body',
+  'heading1',
+  'heading2',
+  'heading3',
+  'subtitle',
+  'cite',
+  'epigraph',
+  'poem',
+  'note',
+] as const;
+
+export function isHeadingSemanticRole(role: OcrAreaSemanticRole | undefined | null): boolean {
+  return role === 'heading1' || role === 'heading2' || role === 'heading3';
+}
+
+export function isValidSemanticRole(value: unknown): value is OcrAreaSemanticRole {
+  return (
+    value === 'body' ||
+    value === 'heading1' ||
+    value === 'heading2' ||
+    value === 'heading3' ||
+    value === 'subtitle' ||
+    value === 'cite' ||
+    value === 'epigraph' ||
+    value === 'poem' ||
+    value === 'note'
+  );
+}
+
+export function effectiveAreaSemanticRole(
+  area: Pick<OcrPageArea, 'type' | 'semanticRole' | 'sectionTitle'>,
+): OcrAreaSemanticRole {
+  if ((area.type as string) === 'notes') return 'note';
+  if (area.type !== 'text') return 'body';
+  if (isValidSemanticRole(area.semanticRole)) return area.semanticRole;
+  return area.sectionTitle ? 'heading1' : 'body';
+}
+
+export function setAreaSemanticRole(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   pageId: string,
   areaId: string,
+  role: OcrAreaSemanticRole,
 ): void {
   commitProjectEdit(
     ctx,
@@ -1612,16 +1685,43 @@ export function toggleAreaSectionTitle(
       let changed = false;
       const areas = page.areas.map((area) => {
         if (area.id !== areaId || area.type !== 'text') return area;
+        const curRole = effectiveAreaSemanticRole(area);
+        const nextSectionTitle = isHeadingSemanticRole(role);
+        if (
+          curRole === role &&
+          area.roleUserEdited === true &&
+          area.sectionTitle === nextSectionTitle
+        ) {
+          return area;
+        }
         changed = true;
-        return { ...area, sectionTitle: !area.sectionTitle };
+        return {
+          ...area,
+          semanticRole: role,
+          roleUserEdited: true,
+          sectionTitle: nextSectionTitle,
+        };
       });
       if (!changed) return null;
       const pages = project.pages.slice();
       pages[idx] = { ...page, areas };
       return { ...project, pages };
     },
-    { label: ctx.t('ocrEditor.toolbar.sectionTitle') },
+    { label: ctx.t(`ocrEditor.area.roles.${role}`) },
   );
+}
+
+export function toggleAreaSectionTitle(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  areaId: string,
+): void {
+  const ocr = ctx.store.getState().ocrState;
+  const page = ocr?.project.pages.find((p) => p.id === pageId);
+  const area = page?.areas.find((a) => a.id === areaId);
+  if (!area || area.type !== 'text') return;
+  const currentlyHeading = isHeadingSemanticRole(effectiveAreaSemanticRole(area));
+  setAreaSemanticRole(ctx, pageId, areaId, currentlyHeading ? 'body' : 'heading1');
 }
 
 export async function toggleAreaApplyCleanup(
@@ -1688,14 +1788,16 @@ export function reorderArea(
   );
 }
 
-/** Updates a Text/Notes area's recognized plain text from the Verification Pane (T040/T041). */
-export function editAreaRecognitionText(
+/** Updates a Text/Notes area's recognized text and inline styles from the Verification Pane (T040). */
+export function editAreaRecognitionWithStyles(
   ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
   pageId: string,
   areaId: string,
   nextText: string,
+  nextStyles: readonly OcrInlineStyleSpan[],
   options?: { coalesce?: boolean; label?: string },
 ): void {
+  const normalizedStyles = normalizeInlineStyles(nextStyles, nextText);
   commitProjectEdit(
     ctx,
     (project) => {
@@ -1705,9 +1807,15 @@ export function editAreaRecognitionText(
       let changed = false;
       const areas = page.areas.map((area) => {
         if (area.id !== areaId) return area;
-        if (area.type !== 'text' && area.type !== 'notes') return area;
+        if (area.type !== 'text') return area;
         const prevRec = area.recognition;
-        if (prevRec && prevRec.text === nextText && prevRec.userEdited && !prevRec.stale) {
+        if (
+          prevRec &&
+          prevRec.text === nextText &&
+          stylesEqual(prevRec.styles, normalizedStyles) &&
+          prevRec.userEdited &&
+          !prevRec.stale
+        ) {
           return area;
         }
         changed = true;
@@ -1715,6 +1823,7 @@ export function editAreaRecognitionText(
           ? {
               ...prevRec,
               text: nextText,
+              styles: normalizedStyles,
               userEdited: true,
               stale: false,
               uncertainWords: adjustUncertainWordsAfterEdit(
@@ -1725,6 +1834,7 @@ export function editAreaRecognitionText(
             }
           : {
               text: nextText,
+              styles: normalizedStyles,
               source: 'manual',
               detectedLang: '',
               userEdited: true,
@@ -1743,6 +1853,24 @@ export function editAreaRecognitionText(
       ...(options?.coalesce === false ? {} : { coalesceKey: `text:${pageId}:${areaId}` }),
     },
   );
+}
+
+/** Updates a Text/Notes area's recognized plain text from the Verification Pane (remapping existing inline styles). */
+export function editAreaRecognitionText(
+  ctx: Pick<CommandContext, 'store' | 'undo' | 'rpc' | 't'>,
+  pageId: string,
+  areaId: string,
+  nextText: string,
+  options?: { coalesce?: boolean; label?: string },
+): void {
+  const ocr = ctx.store.getState().ocrState;
+  const prevRec = ocr?.project.pages
+    .find((p) => p.id === pageId)
+    ?.areas.find((a) => a.id === areaId)?.recognition;
+  const remapped = prevRec
+    ? remapInlineStylesForTextChange(prevRec.styles, prevRec.text, nextText)
+    : [];
+  editAreaRecognitionWithStyles(ctx, pageId, areaId, nextText, remapped, options);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3554,7 +3682,7 @@ export async function openAreaMultiLanguageDialog(
   if (!ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!area || area.type !== 'text') return false;
   await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
   const currentTokens = parseLanguageTokens(area.language);
   const initialSpec =
@@ -3671,7 +3799,7 @@ export async function recognizeArea(
   if (!rpc || !ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
 
   // Never silently overwrite manually edited text (FR-023, T041).
   if (area.recognition?.userEdited) {
@@ -3790,7 +3918,7 @@ export function countPendingRecognitionAreas(
   if (!page || page.ignored || (fullCoverPageId && page.id === fullCoverPageId)) return 0;
   let count = 0;
   for (const area of page.areas) {
-    if (area.type !== 'text' && area.type !== 'notes') continue;
+    if (area.type !== 'text') continue;
     if (area.recognition === null || (area.recognition.stale && !area.recognition.userEdited)) {
       count += 1;
     }
@@ -3824,7 +3952,7 @@ export async function recognizePages(
       continue;
     }
     const orderedTextual = page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
+      .filter((a) => a.type === 'text')
       .sort((a, b) => a.order - b.order);
     for (const area of orderedTextual) {
       if (!overwriteExisting) {
@@ -4054,7 +4182,7 @@ export async function applyEmbeddedTextToArea(
   if (!ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
   if (area.recognition?.userEdited) {
     if (!(await confirmOverwriteEditedText(ctx))) return false;
   }
@@ -4084,7 +4212,7 @@ export async function extractEmbeddedText(
   if (!rpc || !ocr) return false;
   const page = ocr.project.pages.find((p) => p.id === pageId);
   const area = page?.areas.find((a) => a.id === areaId);
-  if (!page || !area || (area.type !== 'text' && area.type !== 'notes')) return false;
+  if (!page || !area || area.type !== 'text') return false;
   if (!page.hasEmbeddedText) {
     actions.setStatusMessage(ctx.store, ctx.t('ocrEditor.errors.noEmbeddedText'));
     return false;
@@ -4155,9 +4283,7 @@ export function jumpToNextUncertainWord(ctx: Pick<CommandContext, 'store' | 't'>
   for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
     const page = pages[pIdx]!;
     if (page.ignored || (fullCoverId && page.id === fullCoverId)) continue;
-    const textual = page.areas
-      .filter((a) => a.type === 'text' || a.type === 'notes')
-      .sort((a, b) => a.order - b.order);
+    const textual = page.areas.filter((a) => a.type === 'text').sort((a, b) => a.order - b.order);
     for (const area of textual) {
       const words = area.recognition?.uncertainWords;
       if (!words || words.length === 0) continue;
@@ -4238,10 +4364,13 @@ export async function analyzePagesDirect(
   ctx: CommandContext,
   pageIds: readonly string[],
   markHeadersFootersIgnored: boolean,
+  detectTitles?: boolean,
 ): Promise<boolean> {
   const rpc = ctx.rpc;
   const ocr = ctx.store.getState().ocrState;
   if (!rpc || !ocr || pageIds.length === 0) return false;
+  const effectiveDetectTitles =
+    detectTitles ?? ctx.store.getState().settings?.ocr?.autoDetectTitles ?? true;
 
   await flushSyncState(ctx);
   let jobId: string | null = null;
@@ -4261,6 +4390,7 @@ export async function analyzePagesDirect(
         sessionId: ocr.sessionId,
         pageIds: [...pageIds],
         markHeadersFootersIgnored,
+        detectTitles: effectiveDetectTitles,
       },
       {
         onStart: (id) => {
@@ -4295,14 +4425,50 @@ export async function analyzePagesDirect(
           const detected = byPage.get(page.id);
           if (!detected) return page;
           modified = true;
-          // Strictly enforce FR-013a: Auto-Analyze NEVER auto-tags Section Title.
+          const prevEditedTextAreas = page.areas.filter(
+            (a) => a.type === 'text' && a.roleUserEdited,
+          );
+          const usedPrevEdited = new Set<string>();
           const sanitized: OcrPageArea[] = detected.map((area) => {
-            const isTextual = area.type === 'text' || area.type === 'notes';
+            const isTextual = area.type === 'text';
+            const clamped = clampRect(area.rect);
+            let role: OcrAreaSemanticRole = 'body';
+            let roleUserEdited = false;
+            if (area.type === 'text') {
+              if (area.roleUserEdited && isValidSemanticRole(area.semanticRole)) {
+                role = area.semanticRole;
+                roleUserEdited = true;
+              } else {
+                let bestPrev: OcrPageArea | null = null;
+                let bestIoU = 0.5;
+                for (const prev of prevEditedTextAreas) {
+                  if (usedPrevEdited.has(prev.id)) continue;
+                  const iou = rectIoU(prev.rect, clamped);
+                  if (iou >= bestIoU) {
+                    bestIoU = iou;
+                    bestPrev = prev;
+                  }
+                }
+                if (bestPrev) {
+                  usedPrevEdited.add(bestPrev.id);
+                  role = isValidSemanticRole(bestPrev.semanticRole)
+                    ? bestPrev.semanticRole
+                    : bestPrev.sectionTitle
+                      ? 'heading1'
+                      : 'body';
+                  roleUserEdited = true;
+                } else if (effectiveDetectTitles && isValidSemanticRole(area.semanticRole)) {
+                  role = area.semanticRole;
+                }
+              }
+            }
             return {
               ...area,
               id: nextId(),
-              rect: clampRect(area.rect),
-              sectionTitle: false,
+              rect: clamped,
+              semanticRole: role,
+              roleUserEdited,
+              sectionTitle: isHeadingSemanticRole(role),
               language: isTextual ? area.language.trim() || 'auto' : '',
               applyPageCleanup: area.type === 'image' ? Boolean(area.applyPageCleanup) : false,
               recognition: null,
@@ -4352,6 +4518,7 @@ export async function analyzePagesWithConflictCheck(
   ctx: CommandContext,
   targetPages: readonly OcrLogicalPage[],
   markHeadersFootersIgnored = true,
+  detectTitles?: boolean,
 ): Promise<boolean> {
   if (targetPages.length === 0) return false;
   let finalPages = [...targetPages];
@@ -4368,6 +4535,7 @@ export async function analyzePagesWithConflictCheck(
     ctx,
     finalPages.map((p) => p.id),
     markHeadersFootersIgnored,
+    detectTitles,
   );
 }
 
@@ -4596,6 +4764,7 @@ let lastAutoAnalyzePrefs: {
   fromPage?: number;
   toPage?: number;
   markHeadersFooters: boolean;
+  detectTitles?: boolean;
 } = {
   kind: 'all',
   markHeadersFooters: true,
@@ -4606,18 +4775,43 @@ export function resetAutoAnalyzeSessionPrefs(): void {
   lastAutoAnalyzePrefs = { kind: 'all', markHeadersFooters: true };
 }
 
-export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void> {
+export async function runAnalyzeLayoutCommand(
+  ctx: CommandContext,
+  options: { defaultKind?: OcrPageScopeKind } = {},
+): Promise<void> {
   const ocr = ctx.store.getState().ocrState;
   if (!ocr) return;
+  if (getInstalledOcrPacks(ctx.store).length === 0 && ctx.rpc) {
+    try {
+      await ensureOcrCatalogLoaded(ctx.rpc, ctx.store);
+    } catch {
+      // Keep working when catalog RPC is unavailable (e.g. disconnected or minimal unit mocks).
+    }
+  }
+  const latestOcr = ctx.store.getState().ocrState;
+  if (!latestOcr) return;
+  const requestedKind = options.defaultKind ?? lastAutoAnalyzePrefs.kind;
   const stickyKind: OcrPageScopeKind =
-    lastAutoAnalyzePrefs.kind === 'selected' && ocr.selectedPageIds.length <= 1
-      ? 'all'
-      : lastAutoAnalyzePrefs.kind;
+    requestedKind === 'selected' && latestOcr.selectedPageIds.length <= 1 ? 'all' : requestedKind;
+  const currentSettings = ctx.store.getState().settings;
+  const ocrSettings = currentSettings?.ocr;
+  const defaultDetectTitles = ocrSettings?.autoDetectTitles ?? true;
+  const defaultDetectInlineStyles = ocrSettings?.autoDetectInlineStyles ?? true;
+  const defaultDetectScripts = ocrSettings?.autoDetectScripts ?? true;
+  const currentEnabledLangs = ocrSettings?.enabledLanguages ?? ['eng', 'rus'];
+  const installedPacks = getInstalledOcrPacks(ctx.store);
+  const languageOptions = installedPacks.map((pack) => ({
+    code: pack.code,
+    label: `${ocrLanguageDisplayName(ctx.t, i18n, pack.code, pack.fb2Lang)} (${pack.code})`,
+  }));
+  const installedCodes = new Set(installedPacks.map((p) => p.code));
+  const initialSelectedLangs = currentEnabledLangs.filter((code) => installedCodes.has(code));
+
   const choice = await showOcrScopeDialog(ctx.dialogs, {
     caption: ctx.t('ocrEditor.toolbar.analyze'),
-    totalPages: ocr.project.pages.length,
-    activePageNumber: activePageNumberOf(ocr.project, ocr.activePageId),
-    selectedPageCount: ocr.selectedPageIds.length,
+    totalPages: latestOcr.project.pages.length,
+    activePageNumber: activePageNumberOf(latestOcr.project, latestOcr.activePageId),
+    selectedPageCount: latestOcr.selectedPageIds.length,
     defaultKind: stickyKind,
     defaultFromPage: lastAutoAnalyzePrefs.fromPage,
     defaultToPage: lastAutoAnalyzePrefs.toPage,
@@ -4628,26 +4822,109 @@ export async function runAnalyzeLayoutCommand(ctx: CommandContext): Promise<void
         defaultChecked: lastAutoAnalyzePrefs.markHeadersFooters,
         testId: 'ocr-scope-mark-headers-footers',
       },
+      {
+        id: 'detectTitles',
+        label: ctx.t('ocrEditor.scopeDialog.detectTitles'),
+        defaultChecked: defaultDetectTitles,
+        testId: 'ocr-scope-detect-titles',
+        tipText: ctx.t('tip.ocrEditor.detectTitles'),
+      },
+      {
+        id: 'detectInlineStyles',
+        label: ctx.t('ocr.settings.autoDetectInlineStyles'),
+        defaultChecked: defaultDetectInlineStyles,
+        testId: 'ocr-scope-detect-inline-styles',
+        tipText: ctx.t('tip.settings.ocr.autoDetectInlineStyles'),
+      },
+      {
+        id: 'detectScripts',
+        label: ctx.t('ocr.settings.autoDetectScripts'),
+        defaultChecked: defaultDetectScripts,
+        testId: 'ocr-scope-detect-scripts',
+        tipText: ctx.t('tip.settings.ocr.autoDetectScripts'),
+      },
     ],
+    ...(languageOptions.length > 0
+      ? {
+          languageChecklist: {
+            label: ctx.t('ocr.settings.languagesLabel'),
+            options: languageOptions,
+            selectedCodes: initialSelectedLangs,
+            emptyErrorText: ctx.t('ocr.settings.noEnabledInstalled'),
+            tipText: ctx.t('tip.settings.ocr.language'),
+          },
+        }
+      : {}),
   });
   if (!choice) return;
+  const detectTitles = Boolean(choice.checkboxes.detectTitles);
+  const detectInlineStyles = Boolean(choice.checkboxes.detectInlineStyles);
+  const detectScripts = Boolean(choice.checkboxes.detectScripts);
+  const nextSelectedLangs = choice.selectedLanguages;
+
+  const ocrPatch: Partial<NonNullable<NonNullable<typeof currentSettings>['ocr']>> = {};
+  if (detectTitles !== defaultDetectTitles) ocrPatch.autoDetectTitles = detectTitles;
+  if (detectInlineStyles !== defaultDetectInlineStyles) {
+    ocrPatch.autoDetectInlineStyles = detectInlineStyles;
+  }
+  if (detectScripts !== defaultDetectScripts) ocrPatch.autoDetectScripts = detectScripts;
+  if (nextSelectedLangs && nextSelectedLangs.length > 0) {
+    const prevSet = new Set(initialSelectedLangs);
+    const langsChanged =
+      nextSelectedLangs.length !== prevSet.size || nextSelectedLangs.some((c) => !prevSet.has(c));
+    if (langsChanged) {
+      ocrPatch.enabledLanguages = nextSelectedLangs;
+    }
+  }
+  if (Object.keys(ocrPatch).length > 0) {
+    const nextOcr = {
+      folder: ocrSettings?.folder ?? '',
+      autoDetect: ocrSettings?.autoDetect ?? true,
+      enabledLanguages: currentEnabledLangs,
+      ...ocrSettings,
+      ...ocrPatch,
+    };
+    if (currentSettings) {
+      actions.setSettings(ctx.store, {
+        ...currentSettings,
+        ocr: nextOcr,
+      });
+    }
+    if (ctx.rpc) {
+      try {
+        const saved = await ctx.rpc.call('settings.set', { patch: { ocr: nextOcr } });
+        if (saved?.settings) {
+          actions.setSettings(ctx.store, saved.settings);
+        }
+      } catch {
+        // Keep the in-memory settings applied even if settings.set is mocked/unavailable.
+      }
+    }
+  }
+
   lastAutoAnalyzePrefs = {
     kind: choice.scope.kind,
     fromPage: 'fromPage' in choice.scope ? choice.scope.fromPage : undefined,
     toPage: 'toPage' in choice.scope ? choice.scope.toPage : undefined,
     markHeadersFooters: Boolean(choice.checkboxes.markHeadersFooters),
+    detectTitles,
   };
   const resolved = resolvePageScope(
-    ocr.project.pages,
+    latestOcr.project.pages,
     choice.scope,
-    ocr.activePageId,
-    ocr.selectedPageIds,
+    latestOcr.activePageId,
+    latestOcr.selectedPageIds,
     {
       skipIgnored: true,
-      skipFullCoverPageId: fullCoverPageIdOf(ocr.project),
+      skipFullCoverPageId: fullCoverPageIdOf(latestOcr.project),
     },
   );
-  await analyzePagesWithConflictCheck(ctx, resolved, Boolean(choice.checkboxes.markHeadersFooters));
+  await analyzePagesWithConflictCheck(
+    ctx,
+    resolved,
+    Boolean(choice.checkboxes.markHeadersFooters),
+    detectTitles,
+  );
 }
 
 export async function runRecognizeScopeCommand(ctx: CommandContext): Promise<void> {
@@ -5052,15 +5329,18 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
   // Step 4: Generate FB2 summary & options dialog
   const defaultRejoin = ctx.store.getState().settings?.ocrEditor?.rejoinHyphens ?? true;
   const defaultMerge = ctx.store.getState().settings?.ocrEditor?.mergeParagraphs ?? true;
+  const defaultLinkSup = ctx.store.getState().settings?.ocrEditor?.linkSuperscriptNotes ?? true;
   const dialogChoice = await showOcrGenerateFb2Dialog(ctx.dialogs, currentOcr.project, {
     rejoinHyphens: defaultRejoin,
     mergeParagraphs: defaultMerge,
+    linkSuperscriptNotes: defaultLinkSup,
   });
   if (!dialogChoice) return;
 
   if (
     dialogChoice.rejoinHyphens !== defaultRejoin ||
-    dialogChoice.mergeParagraphs !== defaultMerge
+    dialogChoice.mergeParagraphs !== defaultMerge ||
+    dialogChoice.linkSuperscriptNotes !== defaultLinkSup
   ) {
     await rpc
       .call('settings.set', {
@@ -5068,6 +5348,7 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
           ocrEditor: {
             rejoinHyphens: dialogChoice.rejoinHyphens,
             mergeParagraphs: dialogChoice.mergeParagraphs,
+            linkSuperscriptNotes: dialogChoice.linkSuperscriptNotes,
           },
         },
       })
@@ -5093,6 +5374,7 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
         sessionId: latestOcr.sessionId,
         rejoinHyphens: dialogChoice.rejoinHyphens,
         mergeParagraphs: dialogChoice.mergeParagraphs,
+        linkSuperscriptNotes: dialogChoice.linkSuperscriptNotes,
       },
       {
         onStart: (id) => {
@@ -5120,16 +5402,26 @@ export async function runGenerateFb2Command(ctx: CommandContext): Promise<void> 
       actions.setModified(ctx.store, true);
     }
 
+    const warnings = (result.summary.warnings ?? []).filter((w) => w.trim().length > 0);
+    const doneSummary = ctx.t('ocrEditor.generateDialog.doneSummary', {
+      pages: result.summary.pagesProcessed,
+      reused: result.summary.areasReused,
+      recognized: result.summary.areasRecognizedOnFly,
+      images: result.summary.imagesCropped,
+      notes: result.summary.notesCount,
+    });
     actions.setStatusMessage(
       ctx.store,
-      ctx.t('ocrEditor.generateDialog.doneSummary', {
-        pages: result.summary.pagesProcessed,
-        reused: result.summary.areasReused,
-        recognized: result.summary.areasRecognizedOnFly,
-        images: result.summary.imagesCropped,
-        notes: result.summary.notesCount,
-      }),
+      warnings.length > 0 ? `${doneSummary} ${warnings.join(' ')}` : doneSummary,
     );
+    if (warnings.length > 0) {
+      await ctx.dialogs.showMessage({
+        text: warnings.join('\n'),
+        caption: ctx.t('ocrEditor.generateDialog.caption'),
+        icon: 'warning',
+        testId: 'ocr-generate-warnings',
+      });
+    }
   } catch (error) {
     modal.end();
     if (cancelled || (error instanceof RpcError && error.code === RpcErrorCode.cancelled)) {
@@ -5290,6 +5582,11 @@ export function applyAreaTextSubstitutions(
             recognition: {
               ...area.recognition,
               text: nextText,
+              styles: remapInlineStylesForTextChange(
+                area.recognition.styles,
+                area.recognition.text,
+                nextText,
+              ),
             },
           };
         });
@@ -5656,7 +5953,7 @@ export async function applyTrainedFontBatch(
       const nextPages = latestProject.pages.map((page) => {
         if (page.id !== pageId) return page;
         const nextAreas = page.areas.map((area) => {
-          if (area.id !== areaId || (area.type !== 'text' && area.type !== 'notes')) return area;
+          if (area.id !== areaId || area.type !== 'text') return area;
           if (area.language === normalized) return area;
           areaChanged = true;
           return { ...area, language: normalized };
@@ -5872,14 +6169,8 @@ export function createOcrTrainedFontsWorkspaceActions(
 /** Assembles the active Manual OCR project into an FB2 book and switches into FB2 mode. */
 export async function generateFb2FromOcrProject(
   ctx: CommandContext,
-  options: { rejoinHyphens: boolean; mergeParagraphs: boolean },
-): Promise<{
-  pagesProcessed: number;
-  areasReused: number;
-  areasRecognizedOnFly: number;
-  imagesCropped: number;
-  notesCount: number;
-} | null> {
+  options: { rejoinHyphens: boolean; mergeParagraphs: boolean; linkSuperscriptNotes?: boolean },
+): Promise<OcrFb2AssemblySummary | null> {
   const rpc = ctx.rpc;
   if (!rpc) return null;
   await flushSyncState(ctx);
@@ -5894,12 +6185,17 @@ export async function generateFb2FromOcrProject(
   });
 
   try {
+    const linkSuperscriptNotes =
+      options.linkSuperscriptNotes ??
+      ctx.store.getState().settings?.ocrEditor?.linkSuperscriptNotes ??
+      true;
     const result = await rpc.runJob(
       'ocrProject.generateFb2',
       {
         sessionId: latestOcr.sessionId,
         rejoinHyphens: options.rejoinHyphens,
         mergeParagraphs: options.mergeParagraphs,
+        linkSuperscriptNotes,
       },
       {
         onStart: (id) => {
@@ -5926,15 +6222,17 @@ export async function generateFb2FromOcrProject(
       actions.setModified(ctx.store, true);
     }
 
+    const warnings = (result.summary.warnings ?? []).filter((w) => w.trim().length > 0);
+    const doneSummary = ctx.t('ocrEditor.generateDialog.doneSummary', {
+      pages: result.summary.pagesProcessed,
+      reused: result.summary.areasReused,
+      recognized: result.summary.areasRecognizedOnFly,
+      images: result.summary.imagesCropped,
+      notes: result.summary.notesCount,
+    });
     actions.setStatusMessage(
       ctx.store,
-      ctx.t('ocrEditor.generateDialog.doneSummary', {
-        pages: result.summary.pagesProcessed,
-        reused: result.summary.areasReused,
-        recognized: result.summary.areasRecognizedOnFly,
-        images: result.summary.imagesCropped,
-        notes: result.summary.notesCount,
-      }),
+      warnings.length > 0 ? `${doneSummary} ${warnings.join(' ')}` : doneSummary,
     );
     return result.summary;
   } catch (error) {
@@ -5974,9 +6272,7 @@ export async function openFontTrainingCommand(
   const initialPageId = options.initialPageId ?? activePage?.id;
   const initialAreaId =
     options.initialAreaId ??
-    (selectedArea && (selectedArea.type === 'text' || selectedArea.type === 'notes')
-      ? selectedArea.id
-      : undefined);
+    (selectedArea && selectedArea.type === 'text' ? selectedArea.id : undefined);
 
   await showOcrFontTrainingDialog(ctx.dialogs, {
     ctx,

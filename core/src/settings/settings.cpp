@@ -174,9 +174,14 @@ const std::vector<Field>& schema() {
         enumeration("ocr.importDpiMode", {"current", "fixed"}),
         integer("ocr.importDpi", 100, 600),
         enumeration("ocr.defaultPageView", {"fitPage", "fitWidth", "actualSize"}),
-        // Feature 025 (data-model.md §2.2): Manual OCR Generate FB2 cross-page assembly defaults.
+        // Feature 029 (data-model.md §1): OCR typography & title auto-detection toggles.
+        field("ocr.autoDetectTitles", Kind::boolean),
+        field("ocr.autoDetectInlineStyles", Kind::boolean),
+        field("ocr.autoDetectScripts", Kind::boolean),
+        // Feature 025/029 (data-model.md §1): Manual OCR Generate FB2 assembly defaults.
         field("ocrEditor.rejoinHyphens", Kind::boolean),
         field("ocrEditor.mergeParagraphs", Kind::boolean),
+        field("ocrEditor.linkSuperscriptNotes", Kind::boolean),
         // Feature 021 (data-model.md §1): Maxima Library Lookup Service v2 integration
         // (non-secret).
         field("maximaLibrary.enabled", Kind::boolean),
@@ -800,8 +805,12 @@ json defaults() {
           {"enabledLanguages", json::array({"eng", "rus"})},
           {"importDpiMode", "current"},
           {"importDpi", 300},
-          {"defaultPageView", "fitPage"}}},
-        {"ocrEditor", {{"rejoinHyphens", true}, {"mergeParagraphs", true}}},
+          {"defaultPageView", "fitPage"},
+          {"autoDetectTitles", true},
+          {"autoDetectInlineStyles", true},
+          {"autoDetectScripts", true}}},
+        {"ocrEditor",
+         {{"rejoinHyphens", true}, {"mergeParagraphs", true}, {"linkSuperscriptNotes", true}}},
         {"maximaLibrary",
          {{"enabled", false},
           {"domain", std::string(lookup::kDefaultMaximaLibraryDomain)},

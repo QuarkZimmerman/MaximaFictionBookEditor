@@ -34,6 +34,7 @@ struct InteractiveProjectFontSpec {
     std::string id;
     std::string path;
     std::string base_lang;
+    std::optional<ocr_project::OcrFontStyleCalibration> style_calibration;
 };
 
 struct InteractiveRecognizeOptions {
@@ -47,6 +48,9 @@ struct InteractiveRecognizeOptions {
     std::string user_words_file;
     bool ignore_detected_script_mismatch = false;
     std::vector<std::string> enabled_languages;
+    bool detect_inline_styles = true;
+    bool detect_scripts = true;
+    std::optional<ocr_project::OcrFontStyleCalibration> style_calibration;
 };
 
 struct InteractiveRecognizeResult {
@@ -57,6 +61,7 @@ struct InteractiveRecognizeResult {
     std::string used_base_lang;
     double mean_conf = 0.0;
     std::vector<ocr_project::OcrUncertainWord> uncertain_words;
+    std::vector<ocr_project::OcrInlineStyleSpan> styles;
     std::optional<InteractiveLanguageIssue> language_issue;
     std::string error_code;
     std::string error_message;
@@ -67,11 +72,13 @@ struct InteractiveEmbeddedResult {
     bool available = false;
     std::string text;
     std::string detected_lang;
+    std::vector<ocr_project::OcrInlineStyleSpan> styles;
 };
 
 struct InteractiveLayoutArea {
     std::string type;  // "text" | "image" | "ignored"
     ocr_project::NormalizedRect rect{};
+    std::string semantic_role = "body";
 };
 
 struct InteractiveExtractedLine {
@@ -100,10 +107,11 @@ public:
     // Detects upright clockwise rotation delta (0/90/180/270) via Tesseract OSD.
     bool detect_orientation(Pix* gray_pix, int& delta_cw_out, double& confidence_out);
 
-    // Offline page layout segmentation (`InitForAnalysePage` + `AnalyseLayout`). Never emits
-    // sectionTitle = true.
+    // Offline page layout segmentation (`InitForAnalysePage` + `AnalyseLayout`), plus optional
+    // conservative Title/Subtitle role classification (Feature 029).
     std::vector<InteractiveLayoutArea> analyze_layout(Pix* rgb_or_gray_pix,
-                                                      bool mark_headers_footers_ignored);
+                                                      bool mark_headers_footers_ignored,
+                                                      bool detect_titles = true);
 
     // Runs visual OCR on a normalized `rect` of an already-transformed (and cleaned) 8-bit gray
     // page Pix, masking overlapping `ignored_masks` with solid white before recognition.

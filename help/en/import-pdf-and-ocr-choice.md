@@ -28,6 +28,7 @@ keywords:
 - **Enabled OCR languages & Auto-detect**: Check the languages to recognize in **Settings -> OCR**. With **Automatically detect language** on, OCR detects orientation and language among checked packs; turning it off passes all checked packs directly to Tesseract.
 - **OCR language files folder**: Use the default folder or pick a custom folder. Click **Open OCR folder** to drop extra `.traineddata` files downloaded via the `tessdata_best` link (user packs override bundled packs of the same name), then click **Refresh**.
 - **Manual OCR import & view**: Sets page import resolution to **Current** (native scan DPI, 300 DPI for vector pages) or **Fixed DPI** (`100`-`600`), and picks the default page view (**Fit Page**, **Fit Width**, or **100%**).
+- **Structure & formatting detection (`Settings -> OCR`)**: Independently toggle **Auto-detect titles and subtitles**, **Auto-detect italic and bold formatting**, and **Auto-detect superscript and subscript** (all enabled by default); list bullet markers (`•`) are detected automatically before Tesseract runs.
 
 ## Tips {#tips}
 
