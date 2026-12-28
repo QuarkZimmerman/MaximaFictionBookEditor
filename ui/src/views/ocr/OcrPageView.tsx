@@ -500,9 +500,9 @@ export function OcrPageView() {
           const alreadyHit =
             selectedAreaId !== null ? hits.find((a) => a.id === selectedAreaId) : undefined;
           const target = alreadyHit ?? hits[0]!;
-          if (!alreadyHit) {
-            selectArea(services.store, target.id);
-          }
+          // Always pass `reveal: true` from canvas clicks so Recognized Text scrolls the card into
+          // view even when re-clicking an already-selected area after scrolling the text pane away.
+          selectArea(services.store, target.id, { reveal: true });
           // Exclude obstacles already overlapping `target.rect` so legacy overlapping projects
           // or un-ignored masks can always be dragged out without getting trapped.
           const obstacles =
@@ -671,7 +671,7 @@ export function OcrPageView() {
             current.areaId,
           );
           if (next && next.id !== current.areaId) {
-            selectArea(services.store, next.id);
+            selectArea(services.store, next.id, { reveal: true });
           }
         }
       } else if (current.kind === 'resize') {
@@ -735,7 +735,7 @@ export function OcrPageView() {
       event.stopPropagation();
       if (runLocked) return;
       setCanvasContextMenu(null);
-      selectArea(services.store, area.id);
+      selectArea(services.store, area.id, { reveal: true });
       setContextMenu({
         areaId: area.id,
         x: Math.round(event.clientX),

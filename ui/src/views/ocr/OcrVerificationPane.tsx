@@ -881,13 +881,16 @@ export function OcrVerificationPane() {
     loaded: catalogLoaded,
   } = useOcrCatalog(services.rpc, services.store);
 
+  const bodyRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const editorRefs = useRef(new Map<string, OcrVerificationRichEditorHandle>());
   const handledFocusSeqRef = useRef(0);
+  const handledRevealSeqRef = useRef(0);
 
   const page = activeOcrPage(ocrState);
   const dock = ocrState?.verificationDock ?? 'hidden';
   const selectedAreaId = ocrState?.selectedAreaId ?? null;
+  const selectedAreaRevealSeq = ocrState?.selectedAreaRevealSeq ?? 0;
   const fullCoverPageId = page && isPageFullCover(page, ocrState?.project.cover) ? page.id : null;
 
   const installedCodeSet = useMemo(
@@ -965,14 +968,64 @@ export function OcrVerificationPane() {
   );
   const projectUncertainTotal = useMemo(() => countOcrUncertainWords(ocrState), [ocrState]);
 
-  // Sync selection from OcrPageView -> scroll corresponding card into view.
-  useEffect(() => {
-    if (!selectedAreaId) return;
-    const card = cardRefs.current.get(selectedAreaId);
-    if (card && typeof card.scrollIntoView === 'function') {
+  const scrollCardIntoView = useCallback((areaId: string) => {
+    const card = cardRefs.current.get(areaId);
+    if (!card) return;
+    const container = bodyRef.current;
+    if (container) {
+      const cRect = container.getBoundingClientRect();
+      const elRect = card.getBoundingClientRect();
+      if (cRect.height > 0 && elRect.height > 0) {
+        const pad = 8;
+        if (elRect.top >= cRect.top && elRect.bottom <= cRect.bottom) {
+          return;
+        }
+        if (elRect.height >= cRect.height - pad * 2 || elRect.top < cRect.top) {
+          container.scrollTop = Math.max(0, container.scrollTop + (elRect.top - cRect.top - pad));
+        } else if (elRect.bottom > cRect.bottom) {
+          container.scrollTop = Math.max(
+            0,
+            container.scrollTop + (elRect.bottom - cRect.bottom + pad),
+          );
+        }
+        return;
+      }
+    }
+    if (typeof card.scrollIntoView === 'function') {
       card.scrollIntoView({ block: 'nearest' });
     }
-  }, [selectedAreaId, page?.id]);
+  }, []);
+
+  const hasSelectedCard = useMemo(
+    () => Boolean(selectedAreaId && textualAreas.some((a) => a.id === selectedAreaId)),
+    [selectedAreaId, textualAreas],
+  );
+
+  // Scroll the selected card into view inside `.mfbe-ocr-verify-body` whenever selection changes
+  // from the page canvas (including re-clicking an already-selected area via `selectedAreaRevealSeq`,
+  // converting an Ignored/Image area to Text, or reopening the pane).
+  useEffect(() => {
+    if (!selectedAreaId || !hasSelectedCard || dock === 'hidden') return;
+    const isExplicitReveal = selectedAreaRevealSeq !== handledRevealSeqRef.current;
+    handledRevealSeqRef.current = selectedAreaRevealSeq;
+    // Skip scrolling when the user clicked directly inside the card (which leaves revealSeq
+    // unchanged and already has the card under their pointer).
+    const activeInsideCard =
+      typeof document !== 'undefined' &&
+      Boolean(cardRefs.current.get(selectedAreaId)?.contains(document.activeElement));
+    if (!isExplicitReveal && activeInsideCard) return;
+
+    scrollCardIntoView(selectedAreaId);
+    let rafId: number | null = null;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => scrollCardIntoView(selectedAreaId));
+    }
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [dock, hasSelectedCard, page?.id, scrollCardIntoView, selectedAreaId, selectedAreaRevealSeq]);
 
   // Apply Next Uncertain Word focus + text range selection whenever emitted.
   useEffect(() => {
@@ -981,10 +1034,7 @@ export function OcrVerificationPane() {
       if (target.seq === handledFocusSeqRef.current) return;
       handledFocusSeqRef.current = target.seq;
       const run = () => {
-        const card = cardRefs.current.get(target.areaId);
-        if (card && typeof card.scrollIntoView === 'function') {
-          card.scrollIntoView({ block: 'nearest' });
-        }
+        scrollCardIntoView(target.areaId);
         const editor = editorRefs.current.get(target.areaId);
         if (editor) {
           editor.focus();
@@ -1000,19 +1050,22 @@ export function OcrVerificationPane() {
 
     applyFocus(getLastUncertainFocus(services.store));
     return subscribeUncertainFocus(services.store, applyFocus);
-  }, [page, services.store]);
+  }, [page, scrollCardIntoView, services.store]);
 
-  if (!ocrState || !page || dock === 'hidden') return null;
-
-  const registerCard = (areaId: string, el: HTMLDivElement | null) => {
+  const registerCard = useCallback((areaId: string, el: HTMLDivElement | null) => {
     if (el) cardRefs.current.set(areaId, el);
     else cardRefs.current.delete(areaId);
-  };
+  }, []);
 
-  const registerEditor = (areaId: string, handle: OcrVerificationRichEditorHandle | null) => {
-    if (handle) editorRefs.current.set(areaId, handle);
-    else editorRefs.current.delete(areaId);
-  };
+  const registerEditor = useCallback(
+    (areaId: string, handle: OcrVerificationRichEditorHandle | null) => {
+      if (handle) editorRefs.current.set(areaId, handle);
+      else editorRefs.current.delete(areaId);
+    },
+    [],
+  );
+
+  if (!ocrState || !page || dock === 'hidden') return null;
 
   return (
     <aside
@@ -1105,7 +1158,7 @@ export function OcrVerificationPane() {
         </button>
       </div>
 
-      <div className="mfbe-ocr-verify-body" data-testid="ocr-verify-body">
+      <div ref={bodyRef} className="mfbe-ocr-verify-body" data-testid="ocr-verify-body">
         {textualAreas.length === 0 ? (
           <p className="mfbe-ocr-muted-hint" data-testid="ocr-verify-empty">
             {t('ocrEditor.verification.emptyNoAreas')}

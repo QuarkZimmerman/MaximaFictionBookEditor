@@ -1227,10 +1227,22 @@ export function stepPage(store: AppStore, delta: -1 | 1): void {
   if (nextPage) selectPage(store, nextPage.id);
 }
 
-export function selectArea(store: AppStore, areaId: string | null): void {
-  actions.updateOcrState(store, (prev) =>
-    prev.selectedAreaId === areaId ? prev : { ...prev, selectedAreaId: areaId },
-  );
+export function selectArea(
+  store: AppStore,
+  areaId: string | null,
+  opts?: { reveal?: boolean },
+): void {
+  const shouldReveal = Boolean(opts?.reveal) && areaId !== null;
+  actions.updateOcrState(store, (prev) => {
+    if (prev.selectedAreaId === areaId && !shouldReveal) {
+      return prev;
+    }
+    return {
+      ...prev,
+      selectedAreaId: areaId,
+      ...(shouldReveal ? { selectedAreaRevealSeq: (prev.selectedAreaRevealSeq ?? 0) + 1 } : {}),
+    };
+  });
 }
 
 export function setActiveTool(store: AppStore, activeTool: OcrTool): void {
@@ -1581,6 +1593,9 @@ export function setAreaType(
     },
   );
 
+  if (changed && newType === 'text' && ctx.store.getState().ocrState?.selectedAreaId === areaId) {
+    selectArea(ctx.store, areaId, { reveal: true });
+  }
   if (changed && wasCover) {
     void flushAndBumpPages(ctx, [pageId]).catch(() => undefined);
   }

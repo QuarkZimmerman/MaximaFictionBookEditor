@@ -319,6 +319,59 @@ test.describe('Feature 029 US5 — OCR Structure, Inline Styles, Font Training &
         'note',
       );
 
+      // Clicking an area on the page canvas scrolls its card into view inside Recognized Text
+      // (both when selecting a different off-screen area and when re-clicking an already-selected
+      // area after scrolling Recognized Text away).
+      const verifyBody = page.getByTestId('ocr-verify-body');
+      const hasOverflow = await verifyBody.evaluate((el) => el.scrollHeight > el.clientHeight);
+      expect(hasOverflow).toBe(true);
+      await verifyBody.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await page.getByTestId(`ocr-area-${notesId}`).click({ force: true });
+      await expect
+        .poll(async () =>
+          verifyBody.evaluate((body, areaId) => {
+            const card = body.querySelector(`[data-testid="ocr-verify-card-${areaId}"]`);
+            if (!card) return false;
+            const b = body.getBoundingClientRect();
+            const c = card.getBoundingClientRect();
+            return body.scrollTop > 0 && c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
+          }, notesId),
+        )
+        .toBe(true);
+
+      // Scroll away while notesId is STILL selected, click notesId on canvas again -> scrolls back!
+      await verifyBody.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await page.getByTestId(`ocr-area-${notesId}`).click({ force: true });
+      await expect
+        .poll(async () =>
+          verifyBody.evaluate((body, areaId) => {
+            const card = body.querySelector(`[data-testid="ocr-verify-card-${areaId}"]`);
+            if (!card) return false;
+            const b = body.getBoundingClientRect();
+            const c = card.getBoundingClientRect();
+            return body.scrollTop > 0 && c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
+          }, notesId),
+        )
+        .toBe(true);
+
+      // Clicking the top area (#1) scrolls Recognized Text back up to reveal card #1.
+      await page.getByTestId(`ocr-area-${h1Id}`).click({ force: true });
+      await expect
+        .poll(async () =>
+          verifyBody.evaluate((body, areaId) => {
+            const card = body.querySelector(`[data-testid="ocr-verify-card-${areaId}"]`);
+            if (!card) return false;
+            const b = body.getBoundingClientRect();
+            const c = card.getBoundingClientRect();
+            return c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
+          }, h1Id),
+        )
+        .toBe(true);
+
       // Populate text for each area.
       await page.getByTestId(`ocr-verify-textarea-${h1Id}`).fill('Chapter One');
       await page.getByTestId(`ocr-verify-textarea-${epiId}`).fill('Motto line.');

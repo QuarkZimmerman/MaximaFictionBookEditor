@@ -40,6 +40,8 @@ export interface OcrEditorUiState {
   activePageId: string;
   selectedPageIds: string[];
   selectedAreaId: string | null;
+  /** Monotonic counter bumped on explicit canvas/layout reveals so Verification Pane scrolls even if already selected. */
+  selectedAreaRevealSeq?: number;
   activeTool: OcrTool;
   zoomMode: OcrZoomMode;
   zoomPercent: number;
@@ -123,6 +125,7 @@ export function createOcrUiState(params: CreateOcrUiStateParams): OcrEditorUiSta
     activePageId: initialPageId,
     selectedPageIds: initialPageId ? [initialPageId] : [],
     selectedAreaId: null,
+    selectedAreaRevealSeq: 0,
     activeTool: defaultOcrToolForPage(initialPage),
     zoomMode,
     zoomPercent,
