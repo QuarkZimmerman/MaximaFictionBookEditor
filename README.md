@@ -39,10 +39,11 @@ optional AI assistant.
 - **Offline OCR & Manual OCR Editor**: automatic offline OCR for scanned and mixed PDFs
   (with 10 bundled European language packs and custom OCR folders), plus an interactive
   **Manual OCR Editor** mode for scanned PDFs, image folders, and ZIP archives (`.fb2ocr`
-  projects) featuring layout areas (Text, Notes, Image, Ignored), scan cleanup and page tools,
-  reusable Area Templates, a Verification Pane with spellcheck, multi-iteration custom font
-  training (exportable and reusable across books), and Global / Per-Project word lists and
-  substitution rules.
+  projects) featuring layout areas (Text with semantic block roles including Title, Subtitle,
+  Cite, Epigraph, Poem, and Note; Image; Ignored), automatic bullet and Bold/Italic/Superscript/
+  Subscript detection, scan cleanup and page tools, reusable Area Templates, a rich Verification
+  Pane with spellcheck, multi-iteration custom font training (with style calibration, exportable
+  and reusable across books), and Global / Per-Project word lists and substitution rules.
 - **Batch Converter**: unattended multi-core folder conversion (*Tools > Batch Converter…*)
   between FB2 / FB2.ZIP and EPUB, MOBI / KF8, PDF, DOCX / ODT / DOC / RTF, Markdown, and TXT
   with custom filename patterns and conversion reports.
