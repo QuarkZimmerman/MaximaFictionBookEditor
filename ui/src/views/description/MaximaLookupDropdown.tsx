@@ -90,10 +90,13 @@ export function MaximaLookupDropdown<T>({
   const listRef = useRef<HTMLUListElement | null>(null);
   // Skip auto-scrolling when activeIndex changed from pointer hover so the list never jumps under the cursor.
   const pointerHighlightRef = useRef(false);
+  // Track last real pointer coordinates so scroll or layout shifts under a stationary cursor cannot steal highlight.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!open) {
       pointerHighlightRef.current = false;
+      lastPointerRef.current = null;
       return;
     }
     if (loading || items.length === 0) return;
@@ -114,6 +117,20 @@ export function MaximaLookupDropdown<T>({
   const keepFocus = (event: React.MouseEvent) => {
     // Prevent input blur before clicks on tabs, items, pagination, or external links register.
     event.preventDefault();
+  };
+
+  const handlePointerOption = (idx: number, event: React.MouseEvent) => {
+    const hasCoords = event.clientX !== 0 || event.clientY !== 0;
+    if (hasCoords) {
+      const prev = lastPointerRef.current;
+      if (prev && prev.x === event.clientX && prev.y === event.clientY) {
+        return;
+      }
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    }
+    if (idx === activeIndex) return;
+    pointerHighlightRef.current = true;
+    onHighlightIndex(idx);
   };
 
   const renderedRows: ReactNode[] = [];
@@ -159,11 +176,8 @@ export function MaximaLookupDropdown<T>({
         data-dimmed={item.dimmed ? 'true' : 'false'}
         data-item-index={idx}
         data-highlight={item.highlight ?? 'none'}
-        onMouseEnter={() => {
-          if (idx === activeIndex) return;
-          pointerHighlightRef.current = true;
-          onHighlightIndex(idx);
-        }}
+        onMouseEnter={(event) => handlePointerOption(idx, event)}
+        onMouseMove={(event) => handlePointerOption(idx, event)}
         onClick={() => onPick(item)}
       >
         <div className="mfbe-ml-item-main">

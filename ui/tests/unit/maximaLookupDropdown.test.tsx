@@ -1152,10 +1152,20 @@ describe('Description view Maxima Library lookup (T022, T027, T042)', () => {
 
     // Mouse hover highlights independently without calling scrollIntoView.
     scrollSpy.mockClear();
-    fireEvent.mouseEnter(repeatedIllusRow);
+    fireEvent.mouseEnter(repeatedIllusRow, { clientX: 240, clientY: 180 });
     expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'true');
     expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'false');
     expect(scrollSpy).not.toHaveBeenCalled();
+
+    // Stationary cursor mouseenter fired by scroll or layout shift must NOT steal keyboard highlight.
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'true');
+    fireEvent.mouseEnter(primaryRow, { clientX: 240, clientY: 180 });
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'true');
+    expect(primaryRow).toHaveAttribute('aria-selected', 'false');
+    // Genuine pointer movement to new coordinates highlights the hovered row immediately.
+    fireEvent.mouseMove(repeatedIllusRow, { clientX: 245, clientY: 182 });
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'true');
 
     // Escape closes dropdown cleanly without modifying fields; focus reopens it.
     fireEvent.keyDown(lastInput, { key: 'Escape' });

@@ -896,6 +896,7 @@ test.describe('Maxima Library Lookup Service v2 integration (feature 021)', () =
 
       // Press Enter to pick the second repeated appearance (editor #604) -> populates all 3 name parts, binds mlauthorid,
       // and single-step Undo/Redo reverts/restores BOTH the picked name fields AND the mlauthorid badge together (US2/AC3).
+      await expect(dimmedEditor604).toHaveAttribute('aria-selected', 'true');
       await authorLast.press('Enter');
       await expect(page.getByTestId('description-author-0-lookup-dropdown')).toHaveCount(0);
       await expect(page.getByTestId('description-author-0-last')).toHaveValue('Группиров');
