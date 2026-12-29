@@ -21,6 +21,7 @@ import type {
   MaximaPublisherSeriesItem,
 } from '@/rpc/types';
 import { DescriptionView } from '@/views/description/DescriptionView';
+import { MaximaLookupDropdown } from '@/views/description/MaximaLookupDropdown';
 import { emptyTitleInfo } from '@/views/description/model';
 
 import { fakeDocument, fakeRpc } from './features/testUtils';
@@ -1487,5 +1488,668 @@ describe('Description view Maxima Library lookup (T022, T027, T042)', () => {
       fireEvent.click(screen.getByTestId('description-author-0-lookup-item-901'));
     });
     expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#901');
+  });
+});
+
+describe('Person short description display in Maxima Library autocomplete (feature 031)', () => {
+  it('US1: renders dimmed inline (short description) across all 8 Title info roles, picks cleanly on click/Enter with Undo/Redo, keeps confirmed row and FB2 clean, handles empty/non-string, Site link, divider/role-switch, ambiguous blur, and non-person/Document/Source silence', async () => {
+    vi.useFakeTimers();
+
+    const makeAllRoleItems = (primaryRole: string): MaximaPersonItem[] => {
+      const items: MaximaPersonItem[] = [
+        {
+          id: 801,
+          lastName: 'Тезкин',
+          firstName: 'Иван',
+          middleName: '',
+          fullName: 'Тезкин Иван',
+          url: 'https://www.maxima-library.com/a/801',
+          shortDescription: '  писатель-фантаст  ',
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 802,
+          lastName: 'Тезкин',
+          firstName: 'Иван',
+          middleName: '',
+          fullName: 'Тезкин Иван',
+          url: 'https://www.maxima-library.com/a/802',
+          shortDescription: 'историк',
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 803,
+          lastName: 'Тезкин',
+          firstName: 'Пустой',
+          middleName: '',
+          fullName: 'Тезкин Пустой',
+          url: 'https://www.maxima-library.com/a/803',
+          shortDescription: '',
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 813,
+          lastName: 'Тезкин',
+          firstName: 'Пробел',
+          middleName: '',
+          fullName: 'Тезкин Пробел',
+          url: 'https://www.maxima-library.com/a/813',
+          shortDescription: '   ',
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 814,
+          lastName: 'Тезкин',
+          firstName: 'БезОписания',
+          middleName: '',
+          fullName: 'Тезкин БезОписания',
+          url: 'https://www.maxima-library.com/a/814',
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 815,
+          lastName: 'Тезкин',
+          firstName: 'НеСтрока',
+          middleName: '',
+          fullName: 'Тезкин НеСтрока',
+          url: 'https://www.maxima-library.com/a/815',
+          shortDescription: 42 as unknown as string,
+          matchedRole: primaryRole,
+          isPrimaryRole: true,
+        },
+        {
+          id: 804,
+          lastName: 'Тезкин',
+          firstName: 'Двухрольный',
+          middleName: 'Иванович',
+          fullName: 'Тезкин Двухрольный Иванович',
+          url: 'https://www.maxima-library.com/a/804',
+          shortDescription: 'художник (США)',
+          matchedRole: primaryRole === 'illustrator' ? 'author' : 'illustrator',
+          isPrimaryRole: false,
+        },
+        {
+          id: 804,
+          lastName: 'Тезкин',
+          firstName: 'Двухрольный',
+          middleName: 'Иванович',
+          fullName: 'Тезкин Двухрольный Иванович',
+          url: 'https://www.maxima-library.com/a/804',
+          shortDescription: 'художник (США)',
+          matchedRole: primaryRole === 'editor' ? 'translator' : 'editor',
+          isPrimaryRole: false,
+        },
+      ];
+      return items;
+    };
+
+    const doc = fakeDocument();
+    doc.description.srcTitleInfo = emptyTitleInfo();
+    doc.description.srcTitleInfo.authors = [
+      { lastName: 'Original', firstName: 'Author', middleName: '', homePages: [], emails: [] },
+    ];
+    doc.description.documentInfo.authors = [
+      { lastName: 'Doc', firstName: 'Maker', middleName: '', homePages: [], emails: [] },
+    ];
+
+    const { store, services, searchCalls, existsCalls, openedUrls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (params) => {
+        if (params.kind === 'person') {
+          if (params.firstName === 'Описамир') {
+            return {
+              ok: true,
+              page: 0,
+              hasMore: false,
+              items: [
+                {
+                  id: 812,
+                  lastName: '',
+                  firstName: 'Описамир',
+                  middleName: '',
+                  fullName: 'Описамир',
+                  url: 'https://www.maxima-library.com/a/812',
+                  shortDescription: 'первый-по-имени',
+                  matchedRole: 'author',
+                  isPrimaryRole: true,
+                },
+              ],
+            };
+          }
+          return {
+            ok: true,
+            page: params.page,
+            hasMore: false,
+            items: makeAllRoleItems(params.role),
+          };
+        }
+        if (params.kind === 'authorSeries') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 301,
+                name: 'Тестовая серия',
+                authors: false,
+                makers: false,
+                url: 'https://www.maxima-library.com/s/301',
+              },
+            ],
+          };
+        }
+        if (params.kind === 'publisher') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 401,
+                name: 'Издат',
+                bookCount: 10,
+                url: 'https://www.maxima-library.com/p/401',
+              },
+            ],
+          };
+        }
+        return {
+          ok: true,
+          page: 0,
+          hasMore: false,
+          items: [
+            {
+              id: 501,
+              name: 'Серия издательства',
+              publishers: [],
+              text: '',
+              linked: false,
+              nameMatch: false,
+              url: 'https://www.maxima-library.com/ps/501',
+            },
+          ],
+        };
+      },
+      onExists: (params) => {
+        if (
+          params.kind === 'person' &&
+          params.lastName === 'Тезкин' &&
+          params.firstName === 'Иван'
+        ) {
+          return { ok: true, kind: 'person', matchedIds: [801, 802] };
+        }
+        return { ok: true, kind: 'person', matchedIds: [] };
+      },
+    });
+
+    // 1. Authors: homonyms, inline slot order (title -> short-desc -> id), empty/whitespace/omitted/non-string omission,
+    // repeated multi-secondary appearances, Site link click without dismissal, divider click no-op.
+    const authorLast = screen.getByTestId('description-author-0-last');
+    fireEvent.change(authorLast, { target: { value: 'Тезкин' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    const row801 = screen.getByTestId('description-author-0-lookup-item-801');
+    const shortDesc801 = within(row801).getByTestId(
+      'description-author-0-lookup-item-short-desc-801',
+    );
+    expect(shortDesc801).toHaveTextContent('(писатель-фантаст)');
+    expect(shortDesc801.textContent).toBe(' (писатель-фантаст)');
+    const mainChildren = Array.from(row801.querySelector('.mfbe-ml-item-main')!.children).map(
+      (el) => el.className,
+    );
+    expect(mainChildren).toEqual([
+      'mfbe-ml-item-title',
+      'mfbe-ml-item-short-desc',
+      'mfbe-ml-item-id',
+    ]);
+
+    const row802 = screen.getByTestId('description-author-0-lookup-item-802');
+    expect(
+      within(row802).getByTestId('description-author-0-lookup-item-short-desc-802').textContent,
+    ).toBe(' (историк)');
+
+    // Empty, whitespace-only, omitted, and non-string shortDescription render ZERO short-desc spans or '()'.
+    for (const id of [803, 813, 814, 815]) {
+      const row = screen.getByTestId(`description-author-0-lookup-item-${id}`);
+      expect(row.querySelector('.mfbe-ml-item-short-desc')).toBeNull();
+      expect(row.textContent).not.toContain('()');
+    }
+
+    // Both repeated dimmed secondary appearances of #804 render '(художник (США))'.
+    const repeated804 = screen.getAllByTestId('description-author-0-lookup-item-804');
+    expect(repeated804).toHaveLength(2);
+    for (const rep of repeated804) {
+      expect(rep).toHaveAttribute('data-dimmed', 'true');
+      expect(
+        within(rep).getByTestId('description-author-0-lookup-item-short-desc-804').textContent,
+      ).toBe(' (художник (США))');
+    }
+
+    // Divider click is a no-op keeping the dropdown open; Site link opens external URL without picking/dismissing.
+    fireEvent.click(screen.getByTestId('description-author-0-lookup-divider-illustrator'));
+    expect(screen.getByTestId('description-author-0-lookup-dropdown')).toBeInTheDocument();
+    fireEvent.click(within(row801).getByTestId('description-author-0-lookup-item-link-801'));
+    expect(openedUrls).toEqual(['https://www.maxima-library.com/a/801']);
+    expect(screen.getByTestId('description-author-0-lookup-dropdown')).toBeInTheDocument();
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+
+    // Direct click on dimmed '(писатель-фантаст)' picks #801 cleanly; confirmed row & FB2 custom-info stay clean;
+    // single-step Undo/Redo reverts and restores both name inputs and identity badge.
+    await act(async () => {
+      fireEvent.click(shortDesc801);
+    });
+    expect(screen.queryByTestId('description-author-0-lookup-dropdown')).toBeNull();
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Тезкин');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Иван');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('');
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#801');
+    const authorRowEl = screen.getByTestId('description-author-0');
+    expect(authorRowEl.querySelector('.mfbe-ml-item-short-desc')).toBeNull();
+    expect(authorRowEl.textContent).not.toContain('писатель-фантаст');
+    const customInfos = store.getState().document!.description.customInfo;
+    expect(JSON.stringify(customInfos)).not.toContain('писатель-фантаст');
+    expect(customInfos).toContainEqual({ infoType: 'mlauthorid', text: '801 Тезкин Иван' });
+
+    act(() => {
+      expect(services.undo.undo()).toBe(true);
+    });
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Ivan');
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+    act(() => {
+      expect(services.undo.redo()).toBe(true);
+    });
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Иван');
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#801');
+
+    // Keyboard ArrowDown + Enter picks #802 ('историк') cleanly, also leaving confirmed row & FB2 clean.
+    fireEvent.click(authorLast);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(authorLast, { key: 'ArrowDown' });
+    await act(async () => {
+      fireEvent.keyDown(authorLast, { key: 'Enter' });
+    });
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#802');
+    expect(screen.getByTestId('description-author-0').textContent).not.toContain('историк');
+
+    // Ambiguous exact-name homonym blur ('Тезкин Иван' -> matchedIds: [801, 802]) does NOT auto-confirm.
+    fireEvent.change(authorLast, { target: { value: 'Тезкин ' } });
+    fireEvent.change(authorLast, { target: { value: 'Тезкин' } });
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+    await act(async () => {
+      fireEvent.blur(authorLast);
+      await Promise.resolve();
+    });
+    expect(existsCalls.some((c) => c.kind === 'person' && c.lastName === 'Тезкин')).toBe(true);
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+
+    // First-name-only search ('Описамир') displays '(первый-по-имени)'.
+    fireEvent.change(authorLast, { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('description-author-0-first'), {
+      target: { value: 'Описамир' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-812').textContent).toBe(
+      ' (первый-по-имени)',
+    );
+    fireEvent.click(screen.getByTestId('description-author-0-lookup-close'));
+
+    // 2. Remaining 7 Title info roles (Translator + 6 Other persons roles) + role-switch cancellation.
+    fireEvent.click(screen.getByTestId('description-translator-add'));
+    fireEvent.change(screen.getByTestId('description-translator-0-last'), {
+      target: { value: 'Тезкин' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen.getByTestId('description-translator-0-lookup-item-short-desc-801').textContent,
+    ).toBe(' (писатель-фантаст)');
+    fireEvent.click(screen.getByTestId('description-translator-0-lookup-close'));
+
+    fireEvent.click(screen.getByTestId('description-role-add'));
+    const roleSelect = screen.getByTestId('description-role-0-role');
+    const roleLast = screen.getByTestId('description-role-0-last') as HTMLInputElement;
+    for (const uiRole of [
+      'illustrator',
+      'editor',
+      'compiler',
+      'designer',
+      'commentator',
+      'aboutTheAuthor',
+    ]) {
+      fireEvent.change(roleSelect, { target: { value: uiRole } });
+      if (roleLast.value === 'Тезкин') {
+        await act(async () => {
+          fireEvent.click(roleLast);
+        });
+      } else {
+        fireEvent.change(roleLast, { target: { value: 'Тезкин' } });
+        await act(async () => {
+          vi.advanceTimersByTime(1000);
+        });
+      }
+      expect(screen.getByTestId('description-role-0-lookup-item-short-desc-801').textContent).toBe(
+        ' (писатель-фантаст)',
+      );
+    }
+    // Switching role while dropdown with short descriptions is open cancels and closes the dropdown.
+    fireEvent.change(roleSelect, { target: { value: 'illustrator' } });
+    expect(screen.queryByTestId('description-role-0-lookup-dropdown')).toBeNull();
+
+    // 3. Non-person dropdowns (Author Series, Publisher, Publisher Series) omit .mfbe-ml-item-short-desc.
+    fireEvent.click(screen.getByTestId('description-sequence-add'));
+    fireEvent.change(screen.getByTestId('description-sequence-0-name'), {
+      target: { value: 'Тест' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen
+        .getByTestId('description-sequence-0-lookup-dropdown')
+        .querySelectorAll('.mfbe-ml-item-short-desc'),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('description-sequence-0-lookup-close'));
+
+    fireEvent.change(screen.getByTestId('description-publish-publisher'), {
+      target: { value: 'Издат' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen
+        .getByTestId('description-publish-publisher-lookup-dropdown')
+        .querySelectorAll('.mfbe-ml-item-short-desc'),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('description-publish-publisher-lookup-close'));
+
+    fireEvent.click(screen.getByTestId('description-publish-sequence-add'));
+    fireEvent.change(screen.getByTestId('description-publish-sequence-0-name'), {
+      target: { value: 'Серия' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen
+        .getByTestId('description-publish-sequence-0-lookup-dropdown')
+        .querySelectorAll('.mfbe-ml-item-short-desc'),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('description-publish-sequence-0-lookup-close'));
+
+    // 4. Document info & Source title info stay completely silent (zero lookup requests or dropdowns).
+    const beforeDocCount = searchCalls.length;
+    fireEvent.change(screen.getByTestId('description-doc-author-0-last'), {
+      target: { value: 'Тезкин' },
+    });
+    fireEvent.change(screen.getByTestId('description-sti-author-0-last'), {
+      target: { value: 'Тезкин' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(searchCalls.length).toBe(beforeDocCount);
+    expect(screen.queryByTestId('description-doc-author-0-lookup-dropdown')).toBeNull();
+    expect(screen.queryByTestId('description-sti-author-0-lookup-dropdown')).toBeNull();
+
+    // 5. Direct MaximaLookupDropdown defensive trim: whitespace-only shortDescription renders zero '()'.
+    render(
+      <MaximaLookupDropdown
+        testIdPrefix="direct-test"
+        open={true}
+        loading={false}
+        items={[
+          {
+            id: 999,
+            title: 'Прямой Тест',
+            shortDescription: '   ',
+            url: '',
+            data: null,
+          },
+          {
+            id: 1000,
+            title: 'Прямой С Описанием',
+            shortDescription: '  trimmed note  ',
+            url: '',
+            data: null,
+          },
+        ]}
+        activeIndex={0}
+        page={0}
+        hasMore={false}
+        rpc={null}
+        onHighlightIndex={() => {}}
+        onPick={() => {}}
+        onPrevPage={() => {}}
+        onNextPage={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const direct999 = screen.getByTestId('direct-test-item-999');
+    expect(direct999.querySelector('.mfbe-ml-item-short-desc')).toBeNull();
+    expect(direct999.textContent).not.toContain('()');
+    expect(screen.getByTestId('direct-test-item-short-desc-1000').textContent).toBe(
+      ' (trimmed note)',
+    );
+  });
+
+  it('US2: escapes XSS payloads, preserves internal parentheses & 80+ char descriptions, paginates Next/Previous with short descriptions, skips dividers with keyboard, and degrades cleanly on legacy servers omitting shortDescription', async () => {
+    vi.useFakeTimers();
+    const xssPayload = '<script>alert("xss")</script> & "quotes"';
+    const longDesc =
+      'российский писатель-фантаст и историк науки (Санкт-Петербург, 1948–2020, классик, 95+ символов)';
+    const pagedAll: MaximaPersonItem[] = Array.from({ length: 35 }, (_, idx) => {
+      const n = idx + 1;
+      const num = String(n).padStart(2, '0');
+      return {
+        id: 830 + n,
+        lastName: 'Листанов',
+        firstName: `Персона${num}`,
+        middleName: '',
+        fullName: `Листанов Персона${num}`,
+        url: `https://www.maxima-library.com/a/${830 + n}`,
+        ...(n % 2 === 1 ? { shortDescription: `описание #${num}` } : {}),
+        matchedRole: n <= 2 ? 'author' : 'illustrator',
+        isPrimaryRole: n <= 2,
+      };
+    });
+
+    await mountDescription({
+      enabled: true,
+      onSearch: (params) => {
+        if (params.kind !== 'person') return { ok: true, page: 0, hasMore: false, items: [] };
+        if (params.lastName === 'Безопасность') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 811,
+                lastName: 'Безопасность',
+                firstName: 'Тест',
+                middleName: '',
+                fullName: 'Безопасность Тест',
+                url: 'https://www.maxima-library.com/a/811',
+                shortDescription: xssPayload,
+                matchedRole: 'author',
+                isPrimaryRole: true,
+              },
+              {
+                id: 810,
+                lastName: 'Безопасность',
+                firstName: 'Длинный',
+                middleName: '',
+                fullName: 'Безопасность Длинный',
+                url: 'https://www.maxima-library.com/a/810',
+                shortDescription: longDesc,
+                matchedRole: 'illustrator',
+                isPrimaryRole: false,
+              },
+            ],
+          };
+        }
+        if (params.lastName === 'Листанов') {
+          const start = params.page * 30;
+          const slice = pagedAll.slice(start, start + 30);
+          return {
+            ok: true,
+            page: params.page,
+            hasMore: start + 30 < pagedAll.length,
+            items: slice,
+          };
+        }
+        if (params.lastName === 'СтарыйГрупп') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 902,
+                lastName: 'СтарыйГрупп',
+                firstName: 'Автор',
+                middleName: '',
+                fullName: 'СтарыйГрупп Автор',
+                url: 'https://www.maxima-library.com/a/902',
+                matchedRole: 'author',
+                isPrimaryRole: true,
+              },
+            ],
+          };
+        }
+        // Legacy flat v2 server omitting matchedRole, isPrimaryRole, and shortDescription.
+        return {
+          ok: true,
+          page: 0,
+          hasMore: false,
+          items: [
+            {
+              id: 903,
+              lastName: 'СтарыйПлоский',
+              firstName: 'Автор',
+              middleName: '',
+              fullName: 'СтарыйПлоский Автор',
+              url: 'https://www.maxima-library.com/a/903',
+            },
+          ],
+        };
+      },
+    });
+
+    const authorLast = screen.getByTestId('description-author-0-last');
+
+    // 1. XSS escaping, internal parentheses, 80+ char description, and keyboard divider skip.
+    fireEvent.change(authorLast, { target: { value: 'Безопасность' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const list = screen.getByTestId('description-author-0-lookup-list');
+    expect(list.querySelectorAll('script')).toHaveLength(0);
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-811').textContent).toBe(
+      ` (${xssPayload})`,
+    );
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-810').textContent).toBe(
+      ` (${longDesc})`,
+    );
+    // ArrowDown skips the Illustrators divider directly from index 0 (#811) to index 1 (#810), ArrowUp returns to #811, Escape closes.
+    expect(screen.getByTestId('description-author-0-lookup-item-811')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(authorLast, { key: 'ArrowDown' });
+    expect(screen.getByTestId('description-author-0-lookup-item-810')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(authorLast, { key: 'ArrowUp' });
+    expect(screen.getByTestId('description-author-0-lookup-item-811')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(authorLast, { key: 'Escape' });
+    expect(screen.queryByTestId('description-author-0-lookup-dropdown')).toBeNull();
+
+    // 2. Multi-page Next -> Previous pagination preserves 30 rows/page & short descriptions on both pages.
+    fireEvent.change(authorLast, { target: { value: 'Листанов' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const page0List = screen.getByTestId('description-author-0-lookup-list');
+    expect(page0List.querySelectorAll('[role="option"]')).toHaveLength(30);
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-831').textContent).toBe(
+      ' (описание #01)',
+    );
+    expect(
+      screen
+        .getByTestId('description-author-0-lookup-item-832')
+        .querySelector('.mfbe-ml-item-short-desc'),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    const page1List = screen.getByTestId('description-author-0-lookup-list');
+    expect(page1List.children[0]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-divider-illustrator',
+    );
+    expect(page1List.querySelectorAll('[role="option"]')).toHaveLength(5);
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-861').textContent).toBe(
+      ' (описание #31)',
+    );
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-865').textContent).toBe(
+      ' (описание #35)',
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-prev'));
+    });
+    expect(
+      screen.getByTestId('description-author-0-lookup-list').querySelectorAll('[role="option"]'),
+    ).toHaveLength(30);
+    expect(screen.getByTestId('description-author-0-lookup-item-short-desc-831').textContent).toBe(
+      ' (описание #01)',
+    );
+
+    // 3. Legacy v2 server omitting shortDescription (grouped mode & flat mode).
+    fireEvent.change(authorLast, { target: { value: 'СтарыйГрупп' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen
+        .getByTestId('description-author-0-lookup-dropdown')
+        .querySelectorAll('.mfbe-ml-item-short-desc'),
+    ).toHaveLength(0);
+    expect(screen.getByTestId('description-author-0-lookup-item-902').textContent).not.toContain(
+      '()',
+    );
+
+    fireEvent.change(authorLast, { target: { value: 'СтарыйПлоский' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen
+        .getByTestId('description-author-0-lookup-dropdown')
+        .querySelectorAll('.mfbe-ml-item-short-desc'),
+    ).toHaveLength(0);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-item-903'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#903');
   });
 });

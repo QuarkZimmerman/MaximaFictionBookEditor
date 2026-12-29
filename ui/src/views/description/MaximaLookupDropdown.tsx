@@ -26,6 +26,8 @@ export type MaximaLookupRowHighlight = 'none' | 'authors' | 'makers' | 'linked' 
 export interface MaximaLookupDropdownItem<T = unknown> {
   id: number;
   title: string;
+  /** Optional plain-text catalog disambiguation note rendered dimmed in brackets after title (feature 031). */
+  shortDescription?: string;
   subtitle?: string;
   meta?: string;
   url: string;
@@ -143,6 +145,8 @@ export function MaximaLookupDropdown<T>({
     const markClass =
       item.highlight && item.highlight !== 'none' ? ` is-mark-${item.highlight}` : '';
     const secondaryClass = item.dimmed ? ' is-secondary-role' : '';
+    const trimmedShortDesc =
+      typeof item.shortDescription === 'string' ? item.shortDescription.trim() : '';
     renderedRows.push(
       <li
         {...tip(t('tip.settings.maximaLookup.pickItem'))}
@@ -164,6 +168,14 @@ export function MaximaLookupDropdown<T>({
       >
         <div className="mfbe-ml-item-main">
           <span className="mfbe-ml-item-title">{item.title}</span>
+          {trimmedShortDesc.length > 0 && (
+            <span
+              className="mfbe-ml-item-short-desc"
+              data-testid={`${testIdPrefix}-item-short-desc-${item.id}`}
+            >
+              {` (${trimmedShortDesc})`}
+            </span>
+          )}
           <span className="mfbe-ml-item-id">[{item.id}]</span>
           {item.meta && <span className="mfbe-ml-item-meta">{item.meta}</span>}
           {item.subtitle && <div className="mfbe-ml-item-subtitle">{item.subtitle}</div>}

@@ -139,9 +139,12 @@ export function useMaximaPersonLookup({
       rawItems.map((item) => {
         const isSecondary = item.isPrimaryRole === false;
         const matchedRole = typeof item.matchedRole === 'string' ? item.matchedRole.trim() : '';
+        const shortDescription =
+          typeof item.shortDescription === 'string' ? item.shortDescription.trim() : '';
         return {
           id: item.id,
           title: formatPersonTitle(item),
+          ...(shortDescription.length > 0 ? { shortDescription } : {}),
           url: item.url ?? '',
           ...(isSecondary ? { dimmed: true } : {}),
           ...(isSecondary && matchedRole.length > 0

@@ -1,4 +1,4 @@
-/* Maxima Library Lookup Service v2 autocomplete, role dividers, badges, and status banner (features 021, 030). */
+/* Maxima Library Lookup Service v2 autocomplete, role dividers, short descriptions, badges, and banner (features 021, 030, 031). */
 
 .mfbe-ml-anchor {
   position: relative;
@@ -221,10 +221,17 @@
 .mfbe-ml-item-main {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .mfbe-ml-item-title {
   font-weight: 500;
+}
+
+.mfbe-ml-item-short-desc {
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .mfbe-ml-item-id {
@@ -327,4 +334,11 @@
 
 [data-theme='dark'] .mfbe-ml-item.is-mark-nameMatch {
   background: rgba(255, 193, 7, 0.18);
+}
+
+/* Keep dimmed short descriptions above WCAG AA contrast over Dark hover/active tint while softer than --mfbe-color-fg. */
+[data-theme='dark'] .mfbe-ml-item:hover .mfbe-ml-item-short-desc,
+[data-theme='dark'] .mfbe-ml-item.is-active .mfbe-ml-item-short-desc,
+[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-item-short-desc {
+  color: #b8c4ce;
 }

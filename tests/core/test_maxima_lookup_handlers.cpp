@@ -160,23 +160,24 @@ TEST_CASE("maximaLookup RPC enforces test gate, encrypted persistence, paging, a
         const json sent_body = json::parse(mock_site.requests().front().body);
         CHECK(sent_body["recordsPerSearch"] == 3);
 
-        // 7b. Feature 030: app.info reports apiMinor >= 27, groupByRole forwards to Lookup v2,
-        // preserves matchedRole/isPrimaryRole (including repeated multi-secondary IDs and 'none'),
-        // slices strictly by person entries, handles legacy flat responses, and rejects non-bools.
+        // 7b. Features 030 & 031: app.info reports apiMinor >= 28, groupByRole forwards to Lookup
+        // v2, preserves matchedRole/isPrimaryRole and optional shortDescription (including repeated
+        // multi-secondary IDs and 'none'), slices strictly by person entries, handles flat and
+        // legacy responses, and rejects non-bools.
         const json app_info = ws.call("app.info", json::object());
         REQUIRE(app_info.contains("result"));
         CHECK(app_info["result"]["apiMinor"] == version::kApiMinor);
-        CHECK(version::kApiMinor >= 27);
+        CHECK(version::kApiMinor >= 28);
 
         mock_site.clear_requests();
         mock_site.enqueue(test::ScriptedResponse::json(
             200,
-            R"({"id":"","code":"","err":"","returned":4,"items":[
-                {"id":601,"lastName":"Группиров","firstName":"Автор","middleName":"","fullName":"Группиров Автор","url":"http://127.0.0.1/a/601","matchedRole":"author","isPrimaryRole":true},
-                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","matchedRole":"illustrator","isPrimaryRole":false},
-                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","matchedRole":"editor","isPrimaryRole":false},
+            R"json({"id":"","code":"","err":"","returned":4,"items":[
+                {"id":601,"lastName":"Группиров","firstName":"Автор","middleName":"","fullName":"Группиров Автор","url":"http://127.0.0.1/a/601","shortDescription":"писатель-фантаст","matchedRole":"author","isPrimaryRole":true},
+                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","shortDescription":"художник (США)","matchedRole":"illustrator","isPrimaryRole":false},
+                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","shortDescription":"художник (США)","matchedRole":"editor","isPrimaryRole":false},
                 {"id":609,"lastName":"Группиров","firstName":"Безрольный","middleName":"","fullName":"Группиров Безрольный","url":"http://127.0.0.1/a/609","matchedRole":"none","isPrimaryRole":false}
-            ]})"));
+            ]})json"));
         const json grouped_sr = ws.call("maximaLookup.search",
                                         json{{"kind", "person"},
                                              {"role", "author"},
@@ -191,18 +192,44 @@ TEST_CASE("maximaLookup RPC enforces test gate, encrypted persistence, paging, a
         REQUIRE(grouped_sr["result"]["items"].size() == 3);
         CHECK(grouped_sr["result"]["items"][0]["matchedRole"] == "author");
         CHECK(grouped_sr["result"]["items"][0]["isPrimaryRole"] == true);
+        CHECK(grouped_sr["result"]["items"][0]["shortDescription"] == "писатель-фантаст");
         CHECK(grouped_sr["result"]["items"][1]["id"] == 604);
         CHECK(grouped_sr["result"]["items"][1]["matchedRole"] == "illustrator");
         CHECK(grouped_sr["result"]["items"][1]["isPrimaryRole"] == false);
+        CHECK(grouped_sr["result"]["items"][1]["shortDescription"] == "художник (США)");
         CHECK(grouped_sr["result"]["items"][2]["id"] == 604);
         CHECK(grouped_sr["result"]["items"][2]["matchedRole"] == "editor");
         CHECK(grouped_sr["result"]["items"][2]["isPrimaryRole"] == false);
+        CHECK(grouped_sr["result"]["items"][2]["shortDescription"] == "художник (США)");
         REQUIRE(mock_site.request_count() == 1);
         const json grouped_body = json::parse(mock_site.requests().front().body);
         CHECK(grouped_body["groupByRole"] == true);
         CHECK(grouped_body["recordsPerSearch"] == 4);
 
-        // Legacy v2 server omitting matchedRole/isPrimaryRole passes through cleanly.
+        // Flat search (groupByRole omitted) also passes shortDescription through when present
+        // and omits it when absent from the Lookup v2 answer (feature 031).
+        mock_site.clear_requests();
+        mock_site.enqueue(test::ScriptedResponse::json(
+            200,
+            R"({"id":"","code":"","err":"","returned":2,"items":[
+                {"id":801,"lastName":"Тезкин","firstName":"Иван","middleName":"","fullName":"Тезкин Иван","url":"http://127.0.0.1/a/801","shortDescription":"писатель-фантаст"},
+                {"id":803,"lastName":"Тезкин","firstName":"Пётр","middleName":"","fullName":"Тезкин Пётр","url":"http://127.0.0.1/a/803"}
+            ]})"));
+        const json flat_short_desc_sr = ws.call("maximaLookup.search",
+                                                json{{"kind", "person"},
+                                                     {"role", "author"},
+                                                     {"lastName", "Тез"},
+                                                     {"firstName", ""},
+                                                     {"page", 0},
+                                                     {"pageSize", 30}});
+        REQUIRE(flat_short_desc_sr.contains("result"));
+        REQUIRE(flat_short_desc_sr["result"]["ok"] == true);
+        CHECK(flat_short_desc_sr["result"]["hasMore"] == false);
+        REQUIRE(flat_short_desc_sr["result"]["items"].size() == 2);
+        CHECK(flat_short_desc_sr["result"]["items"][0]["shortDescription"] == "писатель-фантаст");
+        CHECK_FALSE(flat_short_desc_sr["result"]["items"][1].contains("shortDescription"));
+
+        // Legacy v2 server omitting matchedRole/isPrimaryRole/shortDescription passes cleanly.
         mock_site.clear_requests();
         mock_site.enqueue(test::ScriptedResponse::json(
             200,
@@ -223,6 +250,7 @@ TEST_CASE("maximaLookup RPC enforces test gate, encrypted persistence, paging, a
         REQUIRE(legacy_sr["result"]["items"].size() == 1);
         CHECK_FALSE(legacy_sr["result"]["items"][0].contains("matchedRole"));
         CHECK_FALSE(legacy_sr["result"]["items"][0].contains("isPrimaryRole"));
+        CHECK_FALSE(legacy_sr["result"]["items"][0].contains("shortDescription"));
 
         // Non-boolean groupByRole rejected locally without hitting upstream server.
         mock_site.clear_requests();

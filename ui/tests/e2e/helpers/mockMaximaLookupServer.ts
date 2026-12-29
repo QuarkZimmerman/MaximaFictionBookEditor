@@ -56,6 +56,7 @@ interface MockPerson {
   firstName: string;
   middleName: string;
   roles: MockPersonRole[];
+  shortDescription?: string;
 }
 
 interface MockAuthorSeries {
@@ -203,6 +204,98 @@ function createCatalog() {
       middleName: '',
       roles: ['illustrator'],
     },
+    // Feature 031 short-description fixtures: exact homonyms, empty description, multi-secondary,
+    // all 8 roles, 80-char multilingual with internal parentheses, XSS payload, first-name-only.
+    {
+      id: 801,
+      lastName: 'Тезкин',
+      firstName: 'Иван',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'писатель-фантаст',
+    },
+    {
+      id: 802,
+      lastName: 'Тезкин',
+      firstName: 'Иван',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'историк',
+    },
+    { id: 803, lastName: 'Тезкин', firstName: 'Пётр', middleName: '', roles: ['author'] },
+    {
+      id: 804,
+      lastName: 'Тезкин',
+      firstName: 'Двухрольный',
+      middleName: 'Иванович',
+      roles: ['illustrator', 'editor'],
+      shortDescription: 'художник (США)',
+    },
+    {
+      id: 805,
+      lastName: 'Тезкин',
+      firstName: 'Переводчик',
+      middleName: '',
+      roles: ['translator'],
+      shortDescription: 'переводчик с английского',
+    },
+    {
+      id: 806,
+      lastName: 'Тезкин',
+      firstName: 'Составитель',
+      middleName: '',
+      roles: ['compiler'],
+      shortDescription: 'составитель антологий',
+    },
+    {
+      id: 807,
+      lastName: 'Тезкин',
+      firstName: 'Оформитель',
+      middleName: '',
+      roles: ['designer'],
+      shortDescription: 'дизайнер обложек',
+    },
+    {
+      id: 808,
+      lastName: 'Тезкин',
+      firstName: 'Комментатор',
+      middleName: '',
+      roles: ['commentator'],
+      shortDescription: 'литературовед',
+    },
+    {
+      id: 809,
+      lastName: 'Тезкин',
+      firstName: 'Биограф',
+      middleName: '',
+      roles: ['abouttheauthor'],
+      shortDescription: 'биограф XX века',
+    },
+    {
+      id: 810,
+      lastName: 'Тезкин',
+      firstName: 'Длинноописов',
+      middleName: '',
+      roles: ['author'],
+      shortDescription:
+        'российский писатель-фантаст и историк науки (Санкт-Петербург, 1948–2020, мастер)',
+    },
+    {
+      id: 811,
+      lastName: 'Тезкин',
+      firstName: 'Безопасов',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: '<script>alert("xss")</script> & "quotes"',
+    },
+    {
+      id: 812,
+      lastName: '',
+      firstName: 'Описамир',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'первый-по-имени',
+    },
   ];
   for (let i = 1; i <= 35; i += 1) {
     const num = String(i).padStart(2, '0');
@@ -224,6 +317,18 @@ function createCatalog() {
       firstName: `Человек${num}`,
       middleName: '',
       roles: i <= 2 ? ['author'] : ['illustrator'],
+    });
+  }
+  // Feature 031 multi-page short-description fixture: 2 authors + 33 illustrators spanning 2 pages.
+  for (let i = 1; i <= 35; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 830 + i,
+      lastName: 'Листанов',
+      firstName: `Персона${num}`,
+      middleName: '',
+      roles: i <= 2 ? ['author'] : ['illustrator'],
+      ...(i % 2 === 1 ? { shortDescription: `описание #${num}` } : {}),
     });
   }
 
@@ -288,6 +393,7 @@ export class MockMaximaLookupServer {
   private retryAfterSeconds = 5;
   private delayMs = 0;
   private legacyFlatPersonSearch = false;
+  private omitPersonShortDescription = false;
   private readonly requests_: RecordedMaximaLookupRequest[] = [];
   private readonly catalog = createCatalog();
 
@@ -318,6 +424,11 @@ export class MockMaximaLookupServer {
   /** Simulates an older Lookup v2 server that ignores groupByRole and omits matchedRole/isPrimaryRole. */
   setLegacyFlatPersonSearch(enabled: boolean): void {
     this.legacyFlatPersonSearch = enabled;
+  }
+
+  /** Simulates an older Lookup v2 server that omits shortDescription on person search items. */
+  setOmitPersonShortDescription(enabled: boolean): void {
+    this.omitPersonShortDescription = enabled;
   }
 
   resetRequests(): void {
@@ -524,14 +635,21 @@ export class MockMaximaLookupServer {
           })
           .sort(comparePersons);
 
-        const toBaseRecord = (p: MockPerson) => ({
-          id: p.id,
-          lastName: p.lastName,
-          firstName: p.firstName,
-          middleName: p.middleName,
-          fullName: buildPersonFullName(p),
-          url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
-        });
+        const toBaseRecord = (p: MockPerson) => {
+          const shortDesc =
+            !this.omitPersonShortDescription && typeof p.shortDescription === 'string'
+              ? p.shortDescription.trim()
+              : '';
+          return {
+            id: p.id,
+            lastName: p.lastName,
+            firstName: p.firstName,
+            middleName: p.middleName,
+            fullName: buildPersonFullName(p),
+            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+            ...(shortDesc.length > 0 ? { shortDescription: shortDesc } : {}),
+          };
+        };
 
         let matched: Array<Record<string, unknown>>;
         if (!groupByRole) {
