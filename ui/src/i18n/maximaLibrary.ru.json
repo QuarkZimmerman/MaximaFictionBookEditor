@@ -97,6 +97,17 @@
         "makers": "Серии участников",
         "byPublisher": "По издательству"
       },
+      "personRoles": {
+        "author": "Авторы",
+        "translator": "Переводчики",
+        "illustrator": "Иллюстраторы",
+        "editor": "Редакторы",
+        "compiler": "Составители",
+        "designer": "Оформители",
+        "commentator": "Комментаторы",
+        "abouttheauthor": "Написано об авторе",
+        "none": "Без роли"
+      },
       "subseriesIn": "(подсерия в «{{parent}}»)",
       "booksCount": "Книг: {{count}}",
       "linkedTo": "Издательства: {{names}}",

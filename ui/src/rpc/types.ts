@@ -316,7 +316,7 @@ export interface AppInfo {
   apiVersion: number;
   /**
    * Additive contract revision (feature 002: 1, feature 003: 2, feature 004: 3, feature 005:
-   * 4, ..., feature 029: 26); the UI accepts minor >= 1 and, with a core that answers no `serial`,
+   * 4, ..., feature 029: 26, feature 030: 27); the UI accepts minor >= 1 and, with a core that answers no `serial`,
    * switches views without mapping; the AI assistant requires >= 4 and registers nothing with an older core.
    */
   apiMinor: number;
@@ -3616,6 +3616,8 @@ export interface MaximaPersonNameFragment {
   middleName: string;
 }
 
+export type MaximaPersonMatchedRole = MaximaPersonRole | 'none';
+
 export type MaximaLookupSearchParams =
   | {
       kind: 'person';
@@ -3623,6 +3625,8 @@ export type MaximaLookupSearchParams =
       lastName: string;
       firstName: string;
       middleName?: string;
+      /** Requests Lookup Service v2 role-prioritized grouping (`apiMinor` 27). */
+      groupByRole?: boolean;
       page: number;
       pageSize?: number;
     }
@@ -3662,6 +3666,10 @@ export interface MaximaPersonItem {
   middleName: string;
   fullName: string;
   url: string;
+  /** Role section under which this person matched when `groupByRole: true` (`apiMinor` 27). */
+  matchedRole?: MaximaPersonMatchedRole | (string & {});
+  /** True when the entry matched the requested primary role; false for secondary/none sections. */
+  isPrimaryRole?: boolean;
 }
 
 export interface MaximaAuthorSeriesItem {

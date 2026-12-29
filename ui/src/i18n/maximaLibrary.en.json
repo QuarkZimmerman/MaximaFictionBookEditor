@@ -97,6 +97,17 @@
         "makers": "Makers' series",
         "byPublisher": "By publisher"
       },
+      "personRoles": {
+        "author": "Authors",
+        "translator": "Translators",
+        "illustrator": "Illustrators",
+        "editor": "Editors",
+        "compiler": "Compilers",
+        "designer": "Designers",
+        "commentator": "Commentators",
+        "abouttheauthor": "About the author",
+        "none": "No role yet"
+      },
       "subseriesIn": "(subseries in {{parent}})",
       "booksCount": "Books: {{count}}",
       "linkedTo": "Linked to: {{names}}",

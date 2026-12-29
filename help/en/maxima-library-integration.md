@@ -21,7 +21,7 @@ The integration is **disabled by default**. Offline editing and saving always co
 2. Tick **Enable Maxima Library integration** and keep the default HTTPS **Maxima Library domain** (`https://www.maxima-library.com`) or enter your server address.
 3. Click **Open Maxima Library token settings** to generate a personal read-only Lookup Access Token on the site, then paste it into **Access Token**.
 4. Click **Test integration** and wait for verification to succeed, then click **Apply** or **OK** to save.
-5. In `Description` view, type in author/role, series, or publisher fields to browse live suggestions, switch series filter tabs (`All`, `Authors' series`, `Makers' series`, `By publisher`), and select a matching record.
+5. In `Description` view, type in author/role, series, or publisher fields to browse live suggestions, switch series filter tabs (`All`, `Authors' series`, `Makers' series`, `By publisher`), and select a matching record. Person suggestions for **Authors**, **Translators**, and **Other persons** prioritize people who have previously appeared in the edited role first, followed by dimmed secondary role sections (with **Authors** first for non-Author roles) and **No role yet** for linkless records at the bottom.
 
 ## Options {#options}
 

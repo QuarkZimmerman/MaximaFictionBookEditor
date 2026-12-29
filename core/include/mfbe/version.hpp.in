@@ -29,6 +29,8 @@ inline constexpr int kApiVersion = 1;
 // feature 027 = 25 (OCR Font Training, Accuracy Helpers, and Language Pack Prompts:
 // specs/027-ocr-font-training/contracts/rpc-api.md),
 // feature 029 = 26 (Settings Comboboxes, Drag-and-Drop, AppImage Self-Update, OCR Structure & Styles:
-// specs/029-settings-dnd-updater-ocr/contracts/rpc-api-029.md).
-inline constexpr int kApiMinor = 26;
+// specs/029-settings-dnd-updater-ocr/contracts/rpc-api-029.md),
+// feature 030 = 27 (Role-Grouped Person Autocomplete for Maxima Library Lookup v2:
+// specs/030-person-role-autocomplete/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 27;
 }  // namespace mfbe::version

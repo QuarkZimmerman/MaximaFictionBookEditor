@@ -57,11 +57,17 @@ async function mountDescription(options: {
 
   const searchCalls: MaximaLookupSearchParams[] = [];
   const existsCalls: MaximaLookupExistsParams[] = [];
+  const openedUrls: string[] = [];
   const rpc = fakeRpc({
     'doc.position': {},
     'binary.list': [],
     'resources.genres': { entries: [], groups: [] },
     'resources.languages': { groups: [] },
+    'app.openUrl': (raw: unknown) => {
+      const p = raw as { url?: string };
+      if (p?.url) openedUrls.push(p.url);
+      return {};
+    },
     'maximaLookup.search': (raw: unknown) => {
       const p = raw as MaximaLookupSearchParams;
       searchCalls.push(p);
@@ -107,7 +113,7 @@ async function mountDescription(options: {
     await Promise.resolve();
   });
 
-  return { store, rpc, searchCalls, existsCalls, view };
+  return { store, services, rpc, searchCalls, existsCalls, openedUrls, view };
 }
 
 describe('Description view Maxima Library lookup (T022, T027, T042)', () => {
@@ -715,5 +721,771 @@ describe('Description view Maxima Library lookup (T022, T027, T042)', () => {
     });
     expect(searchCalls).toHaveLength(2);
     expect(screen.queryByTestId('description-maxima-banner')).toBeNull();
+  });
+
+  it('sends groupByRole: true across all 8 Title info roles, renders primary-first normal rows and dimmed secondary dividers in order, handles zero-primary starts, and discards stale replies on role switch (feature 030 US1)', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.authors = [
+      { lastName: '', firstName: '', middleName: '', homePages: [], emails: [] },
+    ];
+    doc.description.titleInfo.translators = [
+      { lastName: '', firstName: '', middleName: '', homePages: [], emails: [] },
+    ];
+
+    let holdNext = false;
+    let releaseHeld!: (res: MaximaLookupSearchResult) => void;
+
+    const { searchCalls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind !== 'person') return { ok: true, page: 0, hasMore: false, items: [] };
+        if (holdNext) {
+          holdNext = false;
+          return new Promise<MaximaLookupSearchResult>((resolve) => {
+            releaseHeld = resolve;
+          });
+        }
+        if (p.lastName === 'ТолькоВтор') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 611,
+                lastName: 'ТолькоВтор',
+                firstName: 'Иван',
+                middleName: '',
+                fullName: 'ТолькоВтор Иван',
+                url: 'https://maxima-library.com/p/611',
+                matchedRole: 'illustrator',
+                isPrimaryRole: false,
+              },
+            ],
+          };
+        }
+        if (p.role === 'author') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            items: [
+              {
+                id: 601,
+                lastName: 'Группиров',
+                firstName: 'Автор',
+                middleName: '',
+                fullName: 'Группиров Автор',
+                url: 'https://maxima-library.com/p/601',
+                matchedRole: 'author',
+                isPrimaryRole: true,
+              },
+              {
+                id: 602,
+                lastName: 'Группиров',
+                firstName: 'Универсал',
+                middleName: '',
+                fullName: 'Группиров Универсал',
+                url: 'https://maxima-library.com/p/602',
+                matchedRole: 'author',
+                isPrimaryRole: true,
+              },
+              {
+                id: 604,
+                lastName: 'Группиров',
+                firstName: 'Двухрольный',
+                middleName: 'Борисович',
+                fullName: 'Группиров Двухрольный Борисович',
+                url: 'https://maxima-library.com/p/604',
+                matchedRole: 'illustrator',
+                isPrimaryRole: false,
+              },
+              {
+                id: 604,
+                lastName: 'Группиров',
+                firstName: 'Двухрольный',
+                middleName: 'Борисович',
+                fullName: 'Группиров Двухрольный Борисович',
+                url: 'https://maxima-library.com/p/604',
+                matchedRole: 'editor',
+                isPrimaryRole: false,
+              },
+              {
+                id: 609,
+                lastName: 'Группиров',
+                firstName: 'Безрольный',
+                middleName: '',
+                fullName: 'Группиров Безрольный',
+                url: 'https://maxima-library.com/p/609',
+                matchedRole: 'none',
+                isPrimaryRole: false,
+              },
+            ],
+          };
+        }
+        return {
+          ok: true,
+          page: 0,
+          hasMore: false,
+          items: [
+            {
+              id: 700,
+              lastName: 'Группиров',
+              firstName: p.role,
+              middleName: '',
+              fullName: `Группиров ${p.role}`,
+              url: 'https://maxima-library.com/p/700',
+              matchedRole: p.role,
+              isPrimaryRole: true,
+            },
+            {
+              id: 601,
+              lastName: 'Группиров',
+              firstName: 'Автор',
+              middleName: '',
+              fullName: 'Группиров Автор',
+              url: 'https://maxima-library.com/p/601',
+              matchedRole: 'author',
+              isPrimaryRole: false,
+            },
+          ],
+        };
+      },
+    });
+
+    vi.useFakeTimers();
+
+    // 1. Author search sends groupByRole: true, renders primary rows without header, then dimmed dividers + rows.
+    const authorLast = screen.getByTestId('description-author-0-last');
+    fireEvent.change(authorLast, { target: { value: 'Групп' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(searchCalls[0]).toMatchObject({ kind: 'person', role: 'author', groupByRole: true });
+
+    const list = screen.getByTestId('description-author-0-lookup-list');
+    const children = Array.from(list.children);
+    expect(children.map((el) => el.getAttribute('data-testid'))).toEqual([
+      'description-author-0-lookup-item-601',
+      'description-author-0-lookup-item-602',
+      'description-author-0-lookup-divider-illustrator',
+      'description-author-0-lookup-item-604',
+      'description-author-0-lookup-divider-editor',
+      'description-author-0-lookup-item-604',
+      'description-author-0-lookup-divider-none',
+      'description-author-0-lookup-item-609',
+    ]);
+    // Primary rows normal, secondary rows dimmed; empty roles (e.g. translator, compiler) omitted.
+    expect(screen.getByTestId('description-author-0-lookup-item-601')).toHaveAttribute(
+      'data-dimmed',
+      'false',
+    );
+    expect(screen.queryByTestId('description-author-0-lookup-divider-author')).toBeNull();
+    expect(screen.queryByTestId('description-author-0-lookup-divider-translator')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-divider-illustrator')).toHaveTextContent(
+      'Illustrators',
+    );
+    expect(screen.getByTestId('description-author-0-lookup-divider-editor')).toHaveTextContent(
+      'Editors',
+    );
+    expect(screen.getByTestId('description-author-0-lookup-divider-none')).toHaveTextContent(
+      'No role yet',
+    );
+    // Dual-role primary+secondary person #602 appears once; multi-secondary #604 appears twice.
+    expect(screen.getAllByTestId('description-author-0-lookup-item-602')).toHaveLength(1);
+    expect(screen.getAllByTestId('description-author-0-lookup-item-604')).toHaveLength(2);
+
+    // 2. Zero primary matches: dropdown begins immediately with dimmed section divider at index 0.
+    fireEvent.change(authorLast, { target: { value: 'ТолькоВтор' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const zeroPrimaryChildren = Array.from(
+      screen.getByTestId('description-author-0-lookup-list').children,
+    );
+    expect(zeroPrimaryChildren[0]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-divider-illustrator',
+    );
+    expect(zeroPrimaryChildren[1]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-item-611',
+    );
+    expect(zeroPrimaryChildren[1]).toHaveAttribute('data-dimmed', 'true');
+
+    // 3. First-name-only search sends groupByRole: true identically.
+    fireEvent.change(authorLast, { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('description-author-0-first'), {
+      target: { value: 'Группомир' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(searchCalls[searchCalls.length - 1]).toMatchObject({
+      kind: 'person',
+      role: 'author',
+      lastName: '',
+      firstName: 'Группомир',
+      groupByRole: true,
+    });
+
+    // 4. Translator + all 6 Other persons roles send groupByRole: true and show Authors first among secondary sections.
+    fireEvent.change(screen.getByTestId('description-translator-0-last'), {
+      target: { value: 'Групп' },
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(searchCalls[searchCalls.length - 1]).toMatchObject({
+      kind: 'person',
+      role: 'translator',
+      groupByRole: true,
+    });
+    expect(screen.getByTestId('description-translator-0-lookup-divider-author')).toHaveTextContent(
+      'Authors',
+    );
+
+    fireEvent.click(screen.getByTestId('description-role-add'));
+    const roleSelect = screen.getByTestId('description-role-0-role');
+    const roleLast = screen.getByTestId('description-role-0-last');
+    const sixRoles: Array<[string, string]> = [
+      ['illustrator', 'illustrator'],
+      ['editor', 'editor'],
+      ['compiler', 'compiler'],
+      ['designer', 'designer'],
+      ['commentator', 'commentator'],
+      ['aboutTheAuthor', 'abouttheauthor'],
+    ];
+    for (const [uiRole, lookupRole] of sixRoles) {
+      fireEvent.change(roleSelect, { target: { value: uiRole } });
+      fireEvent.change(roleLast, { target: { value: `Гр_${lookupRole}` } });
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(searchCalls[searchCalls.length - 1]).toMatchObject({
+        kind: 'person',
+        role: lookupRole,
+        groupByRole: true,
+      });
+      expect(screen.getByTestId('description-role-0-lookup-divider-author')).toHaveTextContent(
+        'Authors',
+      );
+    }
+
+    // 5. Role switch mid-flight closes dropdown and discards stale reply for previous role.
+    fireEvent.change(roleSelect, { target: { value: 'illustrator' } });
+    holdNext = true;
+    fireEvent.change(roleLast, { target: { value: 'Группиров' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-role-0-lookup-dropdown')).toBeInTheDocument();
+
+    fireEvent.change(roleSelect, { target: { value: 'editor' } });
+    expect(screen.queryByTestId('description-role-0-lookup-dropdown')).toBeNull();
+
+    await act(async () => {
+      releaseHeld({
+        ok: true,
+        page: 0,
+        hasMore: false,
+        items: [
+          {
+            id: 999,
+            lastName: 'Устаревший',
+            firstName: 'Иллюстратор',
+            middleName: '',
+            fullName: 'Устаревший Иллюстратор',
+            url: 'https://maxima-library.com/p/999',
+            matchedRole: 'illustrator',
+            isPrimaryRole: true,
+          },
+        ],
+      });
+    });
+    expect(screen.queryByTestId('description-role-0-lookup-dropdown')).toBeNull();
+  });
+
+  it('skips dividers on keyboard navigation, ignores divider clicks, picks either repeated multi-secondary appearance with atomic Undo/Redo, opens external links on dimmed rows, and auto-confirms multi-secondary blur exists (feature 030 US2)', async () => {
+    const groupedItems: MaximaPersonItem[] = [
+      {
+        id: 601,
+        lastName: 'Группиров',
+        firstName: 'Автор',
+        middleName: '',
+        fullName: 'Группиров Автор',
+        url: 'https://maxima-library.com/p/601',
+        matchedRole: 'author',
+        isPrimaryRole: true,
+      },
+      {
+        id: 604,
+        lastName: 'Группиров',
+        firstName: 'Двухрольный',
+        middleName: 'Борисович',
+        fullName: 'Группиров Двухрольный Борисович',
+        url: 'https://maxima-library.com/p/604',
+        matchedRole: 'illustrator',
+        isPrimaryRole: false,
+      },
+      {
+        id: 604,
+        lastName: 'Группиров',
+        firstName: 'Двухрольный',
+        middleName: 'Борисович',
+        fullName: 'Группиров Двухрольный Борисович',
+        url: 'https://maxima-library.com/p/604',
+        matchedRole: 'editor',
+        isPrimaryRole: false,
+      },
+      {
+        id: 609,
+        lastName: 'Группиров',
+        firstName: 'Безрольный',
+        middleName: '',
+        fullName: 'Группиров Безрольный',
+        url: 'https://maxima-library.com/p/609',
+        matchedRole: 'none',
+        isPrimaryRole: false,
+      },
+    ];
+
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollSpy,
+    });
+
+    const doc = fakeDocument();
+    doc.description.titleInfo.authors = [
+      {
+        lastName: '',
+        firstName: 'СтароеИмя',
+        middleName: 'СтароеОтчество',
+        homePages: [],
+        emails: [],
+      },
+    ];
+
+    const { store, services, existsCalls, openedUrls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: () => ({ ok: true, page: 0, hasMore: false, items: groupedItems }),
+      onExists: (p) => {
+        if (
+          p.kind === 'person' &&
+          p.lastName === 'Группиров' &&
+          p.firstName === 'Двухрольный' &&
+          p.middleName === 'Борисович'
+        ) {
+          return { ok: true, kind: 'person', matchedIds: [604] };
+        }
+        return { ok: true, kind: 'person', matchedIds: [] };
+      },
+    });
+
+    vi.useFakeTimers();
+    const lastInput = screen.getByTestId('description-author-0-last');
+    fireEvent.change(lastInput, { target: { value: 'Групп' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    const list = screen.getByTestId('description-author-0-lookup-list');
+    const primaryRow = list.querySelector('[data-item-index="0"]') as HTMLElement;
+    const repeatedIllusRow = list.querySelector(
+      '[data-testid="description-author-0-lookup-item-604"][data-section-role="illustrator"]',
+    ) as HTMLElement;
+    const repeatedEditorRow = list.querySelector(
+      '[data-testid="description-author-0-lookup-item-604"][data-section-role="editor"]',
+    ) as HTMLElement;
+    const noneRow = list.querySelector(
+      '[data-testid="description-author-0-lookup-item-609"][data-section-role="none"]',
+    ) as HTMLElement;
+    const divider = screen.getByTestId('description-author-0-lookup-divider-illustrator');
+
+    expect(primaryRow).toHaveAttribute('aria-selected', 'true');
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'false');
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'false');
+
+    // Hovering the already-active row must NOT suppress the next keyboard scrollIntoView (T020 regression).
+    scrollSpy.mockClear();
+    fireEvent.mouseEnter(primaryRow);
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    // Clicking a divider does nothing and keeps dropdown open.
+    fireEvent.mouseDown(divider);
+    fireEvent.click(divider);
+    expect(screen.getByTestId('description-author-0-lookup-dropdown')).toBeInTheDocument();
+    expect(lastInput).toHaveValue('Групп');
+
+    // Clicking ExternalLink on a dimmed secondary entry opens URL without picking or closing dropdown.
+    const secondaryLink = within(repeatedIllusRow).getByTestId(
+      'description-author-0-lookup-item-link-604',
+    );
+    fireEvent.click(secondaryLink);
+    expect(openedUrls).toEqual(['https://maxima-library.com/p/604']);
+    expect(screen.getByTestId('description-author-0-lookup-dropdown')).toBeInTheDocument();
+    expect(lastInput).toHaveValue('Групп');
+
+    // Keyboard ArrowDown steps 0 -> 1 (illustrator #604) -> 2 (editor #604), skipping dividers and scrolling each step!
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'true');
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'false');
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'false');
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'true');
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+
+    // ArrowUp steps backward across dividers (2 -> 1 -> 0 -> wraps to 3 'none' #609).
+    fireEvent.keyDown(lastInput, { key: 'ArrowUp' });
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(lastInput, { key: 'ArrowUp' });
+    expect(primaryRow).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(lastInput, { key: 'ArrowUp' });
+    expect(noneRow).toHaveAttribute('aria-selected', 'true');
+    expect(scrollSpy).toHaveBeenCalledTimes(5);
+
+    // Mouse hover highlights independently without calling scrollIntoView.
+    scrollSpy.mockClear();
+    fireEvent.mouseEnter(repeatedIllusRow);
+    expect(repeatedIllusRow).toHaveAttribute('aria-selected', 'true');
+    expect(repeatedEditorRow).toHaveAttribute('aria-selected', 'false');
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    // Escape closes dropdown cleanly without modifying fields; focus reopens it.
+    fireEvent.keyDown(lastInput, { key: 'Escape' });
+    expect(screen.queryByTestId('description-author-0-lookup-dropdown')).toBeNull();
+    expect(lastInput).toHaveValue('Групп');
+
+    await act(async () => {
+      fireEvent.focus(lastInput);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-dropdown')).toBeInTheDocument();
+
+    // Pick a dimmed 'none' secondary entry (#609, empty middleName) and confirm existing middleName is cleared!
+    const reopenedList = screen.getByTestId('description-author-0-lookup-list');
+    fireEvent.click(
+      reopenedList.querySelector(
+        '[data-testid="description-author-0-lookup-item-609"][data-section-role="none"]',
+      ) as HTMLElement,
+    );
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Безрольный');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('');
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#609');
+
+    // Undo reverts #609 pick in one step (restoring СтароеОтчество and removing mlauthorid).
+    act(() => {
+      expect(services.undo.undo()).toBe(true);
+    });
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Групп');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('СтароеИмя');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('СтароеОтчество');
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+
+    // Reopen and pick the FIRST repeated appearance (illustrator #604).
+    await act(async () => {
+      fireEvent.focus(lastInput);
+    });
+    fireEvent.click(
+      screen
+        .getByTestId('description-author-0-lookup-list')
+        .querySelector(
+          '[data-testid="description-author-0-lookup-item-604"][data-section-role="illustrator"]',
+        ) as HTMLElement,
+    );
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#604');
+    expect(store.getState().document!.description.customInfo).toContainEqual({
+      infoType: 'mlauthorid',
+      text: '604 Группиров Двухрольный Борисович',
+    });
+
+    // Undo back to 'Групп', reopen, and pick the SECOND repeated appearance (editor #604) via keyboard Enter,
+    // verifying single-step Undo and Redo revert/restore all 3 name parts + mlauthorid together.
+    act(() => {
+      expect(services.undo.undo()).toBe(true);
+    });
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+
+    await act(async () => {
+      fireEvent.focus(lastInput);
+    });
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(lastInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(lastInput, { key: 'Enter' });
+
+    expect(screen.queryByTestId('description-author-0-lookup-dropdown')).toBeNull();
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Двухрольный');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('Борисович');
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#604');
+    expect(store.getState().document!.description.customInfo).toContainEqual({
+      infoType: 'mlauthorid',
+      text: '604 Группиров Двухрольный Борисович',
+    });
+
+    act(() => {
+      expect(services.undo.undo()).toBe(true);
+    });
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Групп');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('СтароеИмя');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('СтароеОтчество');
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+
+    act(() => {
+      expect(services.undo.redo()).toBe(true);
+    });
+    expect(screen.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+    expect(screen.getByTestId('description-author-0-first')).toHaveValue('Двухрольный');
+    expect(screen.getByTestId('description-author-0-middle')).toHaveValue('Борисович');
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#604');
+
+    // Blur exact-match validation after editing & restoring exact full name auto-confirms #604 with no groupByRole.
+    fireEvent.change(lastInput, { target: { value: 'Группиров_' } });
+    expect(screen.queryByTestId('description-author-0-lookup-confirmed')).toBeNull();
+    fireEvent.change(lastInput, { target: { value: 'Группиров' } });
+    await act(async () => {
+      fireEvent.blur(lastInput);
+    });
+    expect(existsCalls).toHaveLength(1);
+    expect(existsCalls[0]).toEqual({
+      kind: 'person',
+      role: 'author',
+      lastName: 'Группиров',
+      firstName: 'Двухрольный',
+      middleName: 'Борисович',
+    });
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#604');
+  });
+
+  it('paginates 30 person rows across section splits with continued top divider on page 2, localizes all 9 role labels across en/ru/uk with safe unknown fallback, and supports legacy flat v2 servers (feature 030 US3)', async () => {
+    const page0Items: MaximaPersonItem[] = [
+      {
+        id: 701,
+        lastName: 'Страничнов',
+        firstName: 'Человек01',
+        middleName: '',
+        fullName: 'Страничнов Человек01',
+        url: 'https://maxima-library.com/p/701',
+        matchedRole: 'author',
+        isPrimaryRole: true,
+      },
+      {
+        id: 702,
+        lastName: 'Страничнов',
+        firstName: 'Человек02',
+        middleName: '',
+        fullName: 'Страничнов Человек02',
+        url: 'https://maxima-library.com/p/702',
+        matchedRole: 'author',
+        isPrimaryRole: true,
+      },
+      ...Array.from({ length: 28 }, (_, i) => ({
+        id: 703 + i,
+        lastName: 'Страничнов',
+        firstName: `Человек${String(i + 3).padStart(2, '0')}`,
+        middleName: '',
+        fullName: `Страничнов Человек${String(i + 3).padStart(2, '0')}`,
+        url: `https://maxima-library.com/p/${703 + i}`,
+        matchedRole: 'illustrator' as const,
+        isPrimaryRole: false,
+      })),
+    ];
+    const page1Items: MaximaPersonItem[] = Array.from({ length: 5 }, (_, i) => ({
+      id: 731 + i,
+      lastName: 'Страничнов',
+      firstName: `Человек${String(i + 31).padStart(2, '0')}`,
+      middleName: '',
+      fullName: `Страничнов Человек${String(i + 31).padStart(2, '0')}`,
+      url: `https://maxima-library.com/p/${731 + i}`,
+      matchedRole: 'illustrator' as const,
+      isPrimaryRole: false,
+    }));
+
+    const allRoleItems: MaximaPersonItem[] = [
+      ...[
+        'author',
+        'translator',
+        'illustrator',
+        'editor',
+        'compiler',
+        'designer',
+        'commentator',
+        'abouttheauthor',
+        'none',
+        '  proofreader  ',
+      ].map((slug, idx) => ({
+        id: 800 + idx,
+        lastName: 'Роль',
+        firstName: slug.trim(),
+        middleName: '',
+        fullName: `Роль ${slug.trim()}`,
+        url: `https://maxima-library.com/p/${800 + idx}`,
+        matchedRole: slug,
+        isPrimaryRole: false,
+      })),
+      // Secondary item with empty/whitespace-only matchedRole stays dimmed without emitting an empty divider (T022).
+      {
+        id: 899,
+        lastName: 'Роль',
+        firstName: 'Пустая',
+        middleName: '',
+        fullName: 'Роль Пустая',
+        url: 'https://maxima-library.com/p/899',
+        matchedRole: '   ',
+        isPrimaryRole: false,
+      },
+    ];
+
+    const legacyFlatItems: MaximaPersonItem[] = [
+      {
+        id: 901,
+        lastName: 'Старый',
+        firstName: 'Сервер',
+        middleName: '',
+        fullName: 'Старый Сервер',
+        url: 'https://maxima-library.com/p/901',
+      },
+    ];
+
+    await mountDescription({
+      enabled: true,
+      onSearch: (p) => {
+        if (p.kind !== 'person') return { ok: true, page: 0, hasMore: false, items: [] };
+        if (p.lastName === 'Страничнов') {
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: p.page === 0,
+            items: p.page === 0 ? page0Items : page1Items,
+          };
+        }
+        if (p.lastName === 'ВсеРоли') {
+          return { ok: true, page: 0, hasMore: false, items: allRoleItems };
+        }
+        return { ok: true, page: 0, hasMore: false, items: legacyFlatItems };
+      },
+    });
+
+    vi.useFakeTimers();
+    const lastInput = screen.getByTestId('description-author-0-last');
+
+    // 1. Multi-page section split: page 0 renders 30 options + 1 divider; page 1 starts with continued divider + 5 options.
+    fireEvent.change(lastInput, { target: { value: 'Страничнов' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const page0List = screen.getByTestId('description-author-0-lookup-list');
+    expect(page0List.querySelectorAll('[role="option"]')).toHaveLength(30);
+    expect(page0List.querySelectorAll('[role="presentation"]')).toHaveLength(1);
+    expect(screen.getByTestId('description-author-0-lookup-next')).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    const page1List = screen.getByTestId('description-author-0-lookup-list');
+    expect(page1List.children[0]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-divider-illustrator',
+    );
+    expect(page1List.querySelectorAll('[role="option"]')).toHaveLength(5);
+    expect(screen.getByTestId('description-author-0-lookup-next')).toBeDisabled();
+
+    // Previous page returns cleanly to page 0 with 2 primary authors + divider + 28 illustrators (T022).
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-prev'));
+    });
+    const backPage0List = screen.getByTestId('description-author-0-lookup-list');
+    expect(backPage0List.querySelectorAll('[role="option"]')).toHaveLength(30);
+    expect(backPage0List.children[0]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-item-701',
+    );
+    expect(backPage0List.children[2]).toHaveAttribute(
+      'data-testid',
+      'description-author-0-lookup-divider-illustrator',
+    );
+
+    // 2. All 9 localized labels in en, ru, uk + trimmed raw fallback for '  proofreader  ' + no empty divider for '   '.
+    fireEvent.change(lastInput, { target: { value: 'ВсеРоли' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const allRolesList = screen.getByTestId('description-author-0-lookup-list');
+    expect(allRolesList.querySelectorAll('[role="presentation"]')).toHaveLength(10);
+    const blankRoleRow = screen.getByTestId('description-author-0-lookup-item-899');
+    expect(blankRoleRow).toHaveAttribute('data-dimmed', 'true');
+    expect(blankRoleRow).toHaveAttribute('data-section-role', '');
+    const expectedByLang: Record<'en' | 'ru' | 'uk', Record<string, string>> = {
+      en: {
+        author: 'Authors',
+        translator: 'Translators',
+        illustrator: 'Illustrators',
+        editor: 'Editors',
+        compiler: 'Compilers',
+        designer: 'Designers',
+        commentator: 'Commentators',
+        abouttheauthor: 'About the author',
+        none: 'No role yet',
+        proofreader: 'proofreader',
+      },
+      ru: {
+        author: 'Авторы',
+        translator: 'Переводчики',
+        illustrator: 'Иллюстраторы',
+        editor: 'Редакторы',
+        compiler: 'Составители',
+        designer: 'Оформители',
+        commentator: 'Комментаторы',
+        abouttheauthor: 'Написано об авторе',
+        none: 'Без роли',
+        proofreader: 'proofreader',
+      },
+      uk: {
+        author: 'Автори',
+        translator: 'Перекладачі',
+        illustrator: 'Ілюстратори',
+        editor: 'Редактори',
+        compiler: 'Упорядники',
+        designer: 'Оформлювачі',
+        commentator: 'Коментатори',
+        abouttheauthor: 'Написано про автора',
+        none: 'Без ролі',
+        proofreader: 'proofreader',
+      },
+    };
+    for (const lang of ['en', 'ru', 'uk'] as const) {
+      await act(async () => {
+        await changeLanguage(lang);
+      });
+      for (const [slug, label] of Object.entries(expectedByLang[lang])) {
+        expect(screen.getByTestId(`description-author-0-lookup-divider-${slug}`)).toHaveTextContent(
+          label,
+        );
+      }
+    }
+    await act(async () => {
+      await changeLanguage('en');
+    });
+
+    // 3. Legacy flat v2 server response without matchedRole/isPrimaryRole renders cleanly with 0 dividers.
+    fireEvent.change(lastInput, { target: { value: 'Старый' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const legacyList = screen.getByTestId('description-author-0-lookup-list');
+    expect(legacyList.querySelectorAll('[role="presentation"]')).toHaveLength(0);
+    expect(screen.getByTestId('description-author-0-lookup-item-901')).toHaveAttribute(
+      'data-dimmed',
+      'false',
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-item-901'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#901');
   });
 });

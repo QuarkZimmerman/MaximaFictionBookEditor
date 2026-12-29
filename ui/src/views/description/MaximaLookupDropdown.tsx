@@ -7,6 +7,7 @@
  * before focus leaves the input.
  */
 
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { tip } from '@/app/tooltips';
@@ -29,6 +30,12 @@ export interface MaximaLookupDropdownItem<T = unknown> {
   meta?: string;
   url: string;
   highlight?: MaximaLookupRowHighlight;
+  /** Secondary role slug when this row belongs to a dimmed non-primary section (feature 030). */
+  sectionKey?: string;
+  /** Localized header shown on the dimmed divider above this secondary section (feature 030). */
+  sectionLabel?: string;
+  /** True when the entry belongs to a dimmed secondary role section (feature 030). */
+  dimmed?: boolean;
   data: T;
 }
 
@@ -78,6 +85,27 @@ export function MaximaLookupDropdown<T>({
   onClose,
 }: MaximaLookupDropdownProps<T>) {
   const { t } = useTranslation();
+  const listRef = useRef<HTMLUListElement | null>(null);
+  // Skip auto-scrolling when activeIndex changed from pointer hover so the list never jumps under the cursor.
+  const pointerHighlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      pointerHighlightRef.current = false;
+      return;
+    }
+    if (loading || items.length === 0) return;
+    if (pointerHighlightRef.current) {
+      pointerHighlightRef.current = false;
+      return;
+    }
+    const option = listRef.current?.querySelector<HTMLElement>(
+      `[role="option"][data-item-index="${activeIndex}"]`,
+    );
+    if (option && typeof option.scrollIntoView === 'function') {
+      option.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, items.length, loading, open]);
 
   if (!open) return null;
 
@@ -85,6 +113,75 @@ export function MaximaLookupDropdown<T>({
     // Prevent input blur before clicks on tabs, items, pagination, or external links register.
     event.preventDefault();
   };
+
+  const renderedRows: ReactNode[] = [];
+  let currentSectionKey: string | null = null;
+  items.forEach((item, idx) => {
+    if (item.dimmed && item.sectionKey) {
+      if (item.sectionKey !== currentSectionKey) {
+        renderedRows.push(
+          <li
+            key={`divider-${item.sectionKey}-${idx}`}
+            role="presentation"
+            className="mfbe-ml-section-divider"
+            data-testid={`${testIdPrefix}-divider-${item.sectionKey}`}
+            data-section-role={item.sectionKey}
+            onMouseDown={keepFocus}
+          >
+            <span className="mfbe-ml-section-divider-label">
+              {item.sectionLabel ?? item.sectionKey}
+            </span>
+          </li>,
+        );
+        currentSectionKey = item.sectionKey;
+      }
+    } else if (!item.dimmed) {
+      currentSectionKey = null;
+    }
+
+    const isHighlighted = idx === activeIndex;
+    const markClass =
+      item.highlight && item.highlight !== 'none' ? ` is-mark-${item.highlight}` : '';
+    const secondaryClass = item.dimmed ? ' is-secondary-role' : '';
+    renderedRows.push(
+      <li
+        {...tip(t('tip.settings.maximaLookup.pickItem'))}
+        key={`${item.id}-${item.sectionKey ?? 'primary'}-${idx}`}
+        role="option"
+        aria-selected={isHighlighted}
+        className={`mfbe-ml-item${isHighlighted ? ' is-active' : ''}${secondaryClass}${markClass}`}
+        data-testid={`${testIdPrefix}-item-${item.id}`}
+        data-section-role={item.sectionKey ?? ''}
+        data-dimmed={item.dimmed ? 'true' : 'false'}
+        data-item-index={idx}
+        data-highlight={item.highlight ?? 'none'}
+        onMouseEnter={() => {
+          if (idx === activeIndex) return;
+          pointerHighlightRef.current = true;
+          onHighlightIndex(idx);
+        }}
+        onClick={() => onPick(item)}
+      >
+        <div className="mfbe-ml-item-main">
+          <span className="mfbe-ml-item-title">{item.title}</span>
+          <span className="mfbe-ml-item-id">[{item.id}]</span>
+          {item.meta && <span className="mfbe-ml-item-meta">{item.meta}</span>}
+          {item.subtitle && <div className="mfbe-ml-item-subtitle">{item.subtitle}</div>}
+        </div>
+        {item.url && (
+          <span
+            className="mfbe-ml-item-link"
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={keepFocus}
+          >
+            <ExternalLink url={item.url} rpc={rpc} testId={`${testIdPrefix}-item-link-${item.id}`}>
+              {t('maximaLibrary.lookup.openOnSiteShort')}
+            </ExternalLink>
+          </span>
+        )}
+      </li>,
+    );
+  });
 
   return (
     <div
@@ -140,47 +237,13 @@ export function MaximaLookupDropdown<T>({
           {t('maximaLibrary.lookup.noMatches')}
         </div>
       ) : (
-        <ul className="mfbe-ml-dropdown-list" role="listbox" data-testid={`${testIdPrefix}-list`}>
-          {items.map((item, idx) => {
-            const isHighlighted = idx === activeIndex;
-            const markClass =
-              item.highlight && item.highlight !== 'none' ? ` is-mark-${item.highlight}` : '';
-            return (
-              <li
-                {...tip(t('tip.settings.maximaLookup.pickItem'))}
-                key={`${item.id}-${idx}`}
-                role="option"
-                aria-selected={isHighlighted}
-                className={`mfbe-ml-item${isHighlighted ? ' is-active' : ''}${markClass}`}
-                data-testid={`${testIdPrefix}-item-${item.id}`}
-                data-highlight={item.highlight ?? 'none'}
-                onMouseEnter={() => onHighlightIndex(idx)}
-                onClick={() => onPick(item)}
-              >
-                <div className="mfbe-ml-item-main">
-                  <span className="mfbe-ml-item-title">{item.title}</span>
-                  <span className="mfbe-ml-item-id">[{item.id}]</span>
-                  {item.meta && <span className="mfbe-ml-item-meta">{item.meta}</span>}
-                  {item.subtitle && <div className="mfbe-ml-item-subtitle">{item.subtitle}</div>}
-                </div>
-                {item.url && (
-                  <span
-                    className="mfbe-ml-item-link"
-                    onClick={(e) => e.stopPropagation()}
-                    onMouseDown={keepFocus}
-                  >
-                    <ExternalLink
-                      url={item.url}
-                      rpc={rpc}
-                      testId={`${testIdPrefix}-item-link-${item.id}`}
-                    >
-                      {t('maximaLibrary.lookup.openOnSiteShort')}
-                    </ExternalLink>
-                  </span>
-                )}
-              </li>
-            );
-          })}
+        <ul
+          ref={listRef}
+          className="mfbe-ml-dropdown-list"
+          role="listbox"
+          data-testid={`${testIdPrefix}-list`}
+        >
+          {renderedRows}
         </ul>
       )}
 

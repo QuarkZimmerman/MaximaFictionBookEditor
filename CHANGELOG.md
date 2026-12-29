@@ -3,7 +3,7 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.0.19 - 2026-12-29
+## 0.0.19 - unreleased
 
 ### In short
 
@@ -13,6 +13,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Unobstructed OCR canvas overlays, hover/toggle clean-scan view, and full-width localized dropdowns
 - Automatic OCR bullet recognition, Titles/Subtitles, semantic roles, and Bold/Italic/Sup/Sub
 - Schema v4 OCR projects with Word-style Verification Pane and Font Training style calibration
+- Role-grouped Maxima Library person autocomplete across author and contributor roles
 
 ### Added
 
@@ -27,6 +28,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   - **Geometric Italic, Bold, Superscript & Subscript Detection**: detects Bold, Italic, Superscript, and Subscript natively from scan geometry (and from Poppler PDF text layers) in both Automatic PDF OCR and Manual OCR, with strict punctuation and Latin/Cyrillic descender exclusion and independent toggles in *Settings -> OCR* (*Auto-detect italic and bold formatting*, *Auto-detect superscript and subscript*).
   - **Word-Style Rich Verification Pane & Font Training Calibration**: upgraded Verification Pane area cards and Font Training sample lines to a lightweight 4-mark ProseMirror inline editor with Word-style **B** (`Ctrl+B`), **I** (`Ctrl+I`), **x²**, and **x₂** buttons (mutually exclusive `sup`/`sub`, Undo/Redo, `Edited` protection on style-only changes, preserved spellcheck and uncertain-word highlights, whole-line toggle when selection is empty in Font Training), computing per-font style calibration metrics displayed in the Before-vs-After review.
   - **`.fb2ocr` Schema v4 & Rich FB2 2.1 Assembly**: persists semantic roles, inline style spans, and per-font style calibration in `.fb2ocr` v4 (upgrading v1–v3 seamlessly and rejecting v5+ cleanly); *Generate FB2…* emits schema-valid nested `<section><title>`, `<subtitle>`, `<cite>`, `<epigraph>` (with safe mid-section fallback to `<cite>` + warning), `<poem><stanza><v>`, and nested `<strong>`/`<emphasis>`/`<sup>`/`<sub>`, plus a *Link superscript footnote numbers* option (`Settings -> ocrEditor.linkSuperscriptNotes`). `File -> Export` remains strictly disabled in Manual OCR mode.
+- **Role-Grouped Maxima Library Person Autocomplete**: extended Maxima Library Lookup Service v2 person autocomplete across all eight Title info contributor roles (Authors, Translators, and Other persons) to request role-prioritized grouping (`groupByRole: true` on Lookup v2), listing matching people from the active role first in normal styling followed by dimmed localized secondary role sections (with *Authors* first for non-Author roles and *No role yet* for linkless records at the bottom), keyboard navigation that skips non-selectable section dividers, continuous person-row pagination across section splits, authentic Light/Dark dropdown theme styling, and graceful flat fallback for older Lookup v2 servers.
 
 ### Fixed
 

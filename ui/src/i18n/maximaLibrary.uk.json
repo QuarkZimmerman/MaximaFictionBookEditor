@@ -97,6 +97,17 @@
         "makers": "Серії учасників",
         "byPublisher": "За видавництвом"
       },
+      "personRoles": {
+        "author": "Автори",
+        "translator": "Перекладачі",
+        "illustrator": "Ілюстратори",
+        "editor": "Редактори",
+        "compiler": "Упорядники",
+        "designer": "Оформлювачі",
+        "commentator": "Коментатори",
+        "abouttheauthor": "Написано про автора",
+        "none": "Без ролі"
+      },
       "subseriesIn": "(підсерія у «{{parent}}»)",
       "booksCount": "Книг: {{count}}",
       "linkedTo": "Видавництва: {{names}}",

@@ -4,7 +4,8 @@
  * (feature 021, FR-013..FR-017, contracts/lookup-v2.md §2 & §4).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -71,6 +72,25 @@ function meetsPersonThreshold(lastName: string, firstName: string): boolean {
   );
 }
 
+const KNOWN_PERSON_MATCHED_ROLES = new Set<string>([
+  'author',
+  'translator',
+  'illustrator',
+  'editor',
+  'compiler',
+  'designer',
+  'commentator',
+  'abouttheauthor',
+  'none',
+]);
+
+function formatPersonRoleSectionLabel(t: TFunction, matchedRole: string): string {
+  if (KNOWN_PERSON_MATCHED_ROLES.has(matchedRole)) {
+    return t(`maximaLibrary.lookup.personRoles.${matchedRole}`);
+  }
+  return matchedRole;
+}
+
 function formatPersonTitle(item: MaximaPersonItem): string {
   if (item.fullName && item.fullName.trim().length > 0) return item.fullName.trim();
   return formatPersonDisplayName({
@@ -109,10 +129,32 @@ export function useMaximaPersonLookup({
   const [openScope, setOpenScope] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [items, setItems] = useState<MaximaLookupDropdownItem<MaximaPersonItem>[]>([]);
+  const [rawItems, setRawItems] = useState<MaximaPersonItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+
+  const items = useMemo<MaximaLookupDropdownItem<MaximaPersonItem>[]>(
+    () =>
+      rawItems.map((item) => {
+        const isSecondary = item.isPrimaryRole === false;
+        const matchedRole = typeof item.matchedRole === 'string' ? item.matchedRole.trim() : '';
+        return {
+          id: item.id,
+          title: formatPersonTitle(item),
+          url: item.url ?? '',
+          ...(isSecondary ? { dimmed: true } : {}),
+          ...(isSecondary && matchedRole.length > 0
+            ? {
+                sectionKey: matchedRole,
+                sectionLabel: formatPersonRoleSectionLabel(t, matchedRole),
+              }
+            : {}),
+          data: item,
+        };
+      }),
+    [rawItems, t],
+  );
 
   const dropdownOpen = active && !readOnly && openScope === scopeKey;
   const searchFieldKey = `${rowPath}:search`;
@@ -182,6 +224,7 @@ export function useMaximaPersonLookup({
             role,
             lastName: trimmedLast,
             firstName: trimmedFirst,
+            groupByRole: true,
             page: pg,
             pageSize: PERSON_LOOKUP_PAGE_SIZE,
           })
@@ -198,19 +241,13 @@ export function useMaximaPersonLookup({
               setErrorMessage(
                 formatLookupErrorMessage(t, res.code, res.retryAfterSeconds, res.message),
               );
-              setItems([]);
+              setRawItems([]);
               setHasMore(false);
               return;
             }
             session.clearBanner();
             const raw = (res.items ?? []) as MaximaPersonItem[];
-            const mapped: MaximaLookupDropdownItem<MaximaPersonItem>[] = raw.map((item) => ({
-              id: item.id,
-              title: formatPersonTitle(item),
-              url: item.url ?? '',
-              data: item,
-            }));
-            setItems(mapped);
+            setRawItems(raw);
             setHasMore(Boolean(res.hasMore));
             setActiveIndex(0);
           })
@@ -221,7 +258,7 @@ export function useMaximaPersonLookup({
             session.recordError('offline', msg);
             session.registerRetryAction(() => run(trimmedLast, trimmedFirst, pg));
             setErrorMessage(formatLookupErrorMessage(t, 'offline', undefined, msg));
-            setItems([]);
+            setRawItems([]);
             setHasMore(false);
           });
       };

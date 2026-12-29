@@ -29,11 +29,33 @@ export interface RecordedMaximaLookupRequest {
   timestampMs: number;
 }
 
+type MockPersonRole =
+  | 'author'
+  | 'translator'
+  | 'illustrator'
+  | 'editor'
+  | 'compiler'
+  | 'designer'
+  | 'commentator'
+  | 'abouttheauthor';
+
+const CANONICAL_PERSON_ROLES: readonly MockPersonRole[] = [
+  'author',
+  'translator',
+  'illustrator',
+  'editor',
+  'compiler',
+  'designer',
+  'commentator',
+  'abouttheauthor',
+];
+
 interface MockPerson {
   id: number;
   lastName: string;
   firstName: string;
   middleName: string;
+  roles: MockPersonRole[];
 }
 
 interface MockAuthorSeries {
@@ -65,22 +87,122 @@ function normalizeSearch(value: string): string {
   return value.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
 }
 
+function comparePersons(a: MockPerson, b: MockPerson): number {
+  const byLast = a.lastName.localeCompare(b.lastName, 'ru');
+  if (byLast !== 0) return byLast;
+  const byFirst = a.firstName.localeCompare(b.firstName, 'ru');
+  if (byFirst !== 0) return byFirst;
+  const byMiddle = a.middleName.localeCompare(b.middleName, 'ru');
+  if (byMiddle !== 0) return byMiddle;
+  return a.id - b.id;
+}
+
 function createCatalog() {
   const persons: MockPerson[] = [
-    { id: 101, lastName: 'Толстой', firstName: 'Лев', middleName: 'Николаевич' },
-    { id: 102, lastName: 'Толстой', firstName: 'Алексей', middleName: 'Николаевич' },
-    { id: 103, lastName: 'Толстой', firstName: 'Лев', middleName: '' },
-    { id: 104, lastName: 'Ван Гог', firstName: 'Винсент', middleName: '' },
-    { id: 105, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович' },
-    { id: 106, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович' },
-    { id: 107, lastName: 'Первомайский', firstName: 'Аркадий', middleName: 'Петрович' },
-    { id: 108, lastName: 'Билибин', firstName: 'Иван', middleName: 'Яковлевич' },
-    { id: 109, lastName: 'Редакторов', firstName: 'Сергей', middleName: '' },
-    { id: 110, lastName: 'Составителев', firstName: 'Пётр', middleName: '' },
-    { id: 111, lastName: 'Оформителев', firstName: 'Олег', middleName: '' },
-    { id: 112, lastName: 'Комментаторов', firstName: 'Денис', middleName: '' },
-    { id: 113, lastName: 'Биографов', firstName: 'Антон', middleName: '' },
-    { id: 114, lastName: '', firstName: 'Аристотель', middleName: '' },
+    { id: 101, lastName: 'Толстой', firstName: 'Лев', middleName: 'Николаевич', roles: ['author'] },
+    {
+      id: 102,
+      lastName: 'Толстой',
+      firstName: 'Алексей',
+      middleName: 'Николаевич',
+      roles: ['author'],
+    },
+    { id: 103, lastName: 'Толстой', firstName: 'Лев', middleName: '', roles: ['author'] },
+    { id: 104, lastName: 'Ван Гог', firstName: 'Винсент', middleName: '', roles: ['author'] },
+    { id: 105, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович', roles: ['author'] },
+    { id: 106, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович', roles: ['author'] },
+    {
+      id: 107,
+      lastName: 'Первомайский',
+      firstName: 'Аркадий',
+      middleName: 'Петрович',
+      roles: ['translator'],
+    },
+    {
+      id: 108,
+      lastName: 'Билибин',
+      firstName: 'Иван',
+      middleName: 'Яковлевич',
+      roles: ['illustrator'],
+    },
+    { id: 109, lastName: 'Редакторов', firstName: 'Сергей', middleName: '', roles: ['editor'] },
+    { id: 110, lastName: 'Составителев', firstName: 'Пётр', middleName: '', roles: ['compiler'] },
+    { id: 111, lastName: 'Оформителев', firstName: 'Олег', middleName: '', roles: ['designer'] },
+    {
+      id: 112,
+      lastName: 'Комментаторов',
+      firstName: 'Денис',
+      middleName: '',
+      roles: ['commentator'],
+    },
+    {
+      id: 113,
+      lastName: 'Биографов',
+      firstName: 'Антон',
+      middleName: '',
+      roles: ['abouttheauthor'],
+    },
+    { id: 114, lastName: '', firstName: 'Аристотель', middleName: '', roles: ['author'] },
+    // Feature 030 role-grouped person fixtures across all 8 roles + linkless ('none') + first-name-only.
+    { id: 601, lastName: 'Группиров', firstName: 'Автор', middleName: '', roles: ['author'] },
+    {
+      id: 602,
+      lastName: 'Группиров',
+      firstName: 'Универсал',
+      middleName: '',
+      roles: ['author', 'illustrator', 'editor'],
+    },
+    {
+      id: 603,
+      lastName: 'Группиров',
+      firstName: 'Переводчик',
+      middleName: '',
+      roles: ['translator'],
+    },
+    {
+      id: 604,
+      lastName: 'Группиров',
+      firstName: 'Двухрольный',
+      middleName: 'Борисович',
+      roles: ['illustrator', 'editor'],
+    },
+    {
+      id: 605,
+      lastName: 'Группиров',
+      firstName: 'Составитель',
+      middleName: '',
+      roles: ['compiler'],
+    },
+    {
+      id: 606,
+      lastName: 'Группиров',
+      firstName: 'Оформитель',
+      middleName: '',
+      roles: ['designer'],
+    },
+    {
+      id: 607,
+      lastName: 'Группиров',
+      firstName: 'Комментатор',
+      middleName: '',
+      roles: ['commentator'],
+    },
+    {
+      id: 608,
+      lastName: 'Группиров',
+      firstName: 'Биограф',
+      middleName: '',
+      roles: ['abouttheauthor'],
+    },
+    { id: 609, lastName: 'Группиров', firstName: 'Безрольный', middleName: '', roles: [] },
+    { id: 610, lastName: '', firstName: 'Группомир', middleName: '', roles: ['illustrator'] },
+    {
+      id: 611,
+      lastName: 'Тольковторичный',
+      firstName: 'Иллюстратор',
+      middleName: '',
+      roles: ['illustrator'],
+    },
   ];
   for (let i = 1; i <= 35; i += 1) {
     const num = String(i).padStart(2, '0');
@@ -89,6 +211,19 @@ function createCatalog() {
       lastName: 'Пагинаторов',
       firstName: `Имя${num}`,
       middleName: '',
+      roles: ['author'],
+    });
+  }
+  // Multi-page section-spanning fixture: 2 authors + 33 illustrators (page 0 = 2 authors + 28 illustrators,
+  // page 1 = remaining 5 illustrators starting inside the dimmed Illustrators section).
+  for (let i = 1; i <= 35; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 700 + i,
+      lastName: 'Страничнов',
+      firstName: `Человек${num}`,
+      middleName: '',
+      roles: i <= 2 ? ['author'] : ['illustrator'],
     });
   }
 
@@ -152,6 +287,7 @@ export class MockMaximaLookupServer {
   private mode: MockMaximaErrorMode = 'ok';
   private retryAfterSeconds = 5;
   private delayMs = 0;
+  private legacyFlatPersonSearch = false;
   private readonly requests_: RecordedMaximaLookupRequest[] = [];
   private readonly catalog = createCatalog();
 
@@ -177,6 +313,11 @@ export class MockMaximaLookupServer {
 
   setDelayMs(ms: number): void {
     this.delayMs = ms;
+  }
+
+  /** Simulates an older Lookup v2 server that ignores groupByRole and omits matchedRole/isPrimaryRole. */
+  setLegacyFlatPersonSearch(enabled: boolean): void {
+    this.legacyFlatPersonSearch = enabled;
   }
 
   resetRequests(): void {
@@ -358,23 +499,22 @@ export class MockMaximaLookupServer {
         : 30;
 
     if (task === 'search') {
-      if (
-        [
-          'author',
-          'translator',
-          'illustrator',
-          'editor',
-          'compiler',
-          'designer',
-          'commentator',
-          'abouttheauthor',
-        ].includes(role)
-      ) {
+      if (CANONICAL_PERSON_ROLES.includes(role as MockPersonRole)) {
+        if (parsed.groupByRole !== undefined && typeof parsed.groupByRole !== 'boolean') {
+          this.sendJson(res, 400, {
+            id: replyId,
+            code: 'invalid_request',
+            err: 'groupByRole must be a boolean',
+          });
+          return;
+        }
+        const primaryRole = role as MockPersonRole;
+        const groupByRole = parsed.groupByRole === true && !this.legacyFlatPersonSearch;
         const qLast = normalizeSearch(typeof parsed.lastName === 'string' ? parsed.lastName : '');
         const qFirst = normalizeSearch(
           typeof parsed.firstName === 'string' ? parsed.firstName : '',
         );
-        const matched = this.catalog.persons
+        const filtered = this.catalog.persons
           .filter((p) => {
             const pLast = normalizeSearch(p.lastName);
             const pFirst = normalizeSearch(p.firstName);
@@ -382,14 +522,59 @@ export class MockMaximaLookupServer {
             if (qFirst.length > 0 && !pFirst.includes(qFirst)) return false;
             return qLast.length > 0 || qFirst.length > 0;
           })
-          .map((p) => ({
-            id: p.id,
-            lastName: p.lastName,
-            firstName: p.firstName,
-            middleName: p.middleName,
-            fullName: buildPersonFullName(p),
-            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+          .sort(comparePersons);
+
+        const toBaseRecord = (p: MockPerson) => ({
+          id: p.id,
+          lastName: p.lastName,
+          firstName: p.firstName,
+          middleName: p.middleName,
+          fullName: buildPersonFullName(p),
+          url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+        });
+
+        let matched: Array<Record<string, unknown>>;
+        if (!groupByRole) {
+          matched = filtered.map(toBaseRecord);
+        } else {
+          const primaryMatches = filtered.filter((p) => p.roles.includes(primaryRole));
+          const primaryIds = new Set(primaryMatches.map((p) => p.id));
+          matched = primaryMatches.map((p) => ({
+            ...toBaseRecord(p),
+            matchedRole: primaryRole,
+            isPrimaryRole: true,
           }));
+
+          const secondaryOrder: MockPersonRole[] = [];
+          if (primaryRole !== 'author') {
+            secondaryOrder.push('author');
+          }
+          for (const candidate of CANONICAL_PERSON_ROLES) {
+            if (candidate !== primaryRole && candidate !== 'author') {
+              secondaryOrder.push(candidate);
+            }
+          }
+          for (const secRole of secondaryOrder) {
+            for (const p of filtered) {
+              if (!primaryIds.has(p.id) && p.roles.includes(secRole)) {
+                matched.push({
+                  ...toBaseRecord(p),
+                  matchedRole: secRole,
+                  isPrimaryRole: false,
+                });
+              }
+            }
+          }
+          for (const p of filtered) {
+            if (!primaryIds.has(p.id) && p.roles.length === 0) {
+              matched.push({
+                ...toBaseRecord(p),
+                matchedRole: 'none',
+                isPrimaryRole: false,
+              });
+            }
+          }
+        }
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
         this.sendJson(res, 200, {
           id: replyId,

@@ -8,6 +8,7 @@
 #include <mfbe/core_server.hpp>
 #include <mfbe/maxima_lookup_url.hpp>
 #include <mfbe/platform.hpp>
+#include <mfbe/version.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -158,6 +159,84 @@ TEST_CASE("maximaLookup RPC enforces test gate, encrypted persistence, paging, a
         REQUIRE(mock_site.request_count() == 1);
         const json sent_body = json::parse(mock_site.requests().front().body);
         CHECK(sent_body["recordsPerSearch"] == 3);
+
+        // 7b. Feature 030: app.info reports apiMinor >= 27, groupByRole forwards to Lookup v2,
+        // preserves matchedRole/isPrimaryRole (including repeated multi-secondary IDs and 'none'),
+        // slices strictly by person entries, handles legacy flat responses, and rejects non-bools.
+        const json app_info = ws.call("app.info", json::object());
+        REQUIRE(app_info.contains("result"));
+        CHECK(app_info["result"]["apiMinor"] == version::kApiMinor);
+        CHECK(version::kApiMinor >= 27);
+
+        mock_site.clear_requests();
+        mock_site.enqueue(test::ScriptedResponse::json(
+            200,
+            R"({"id":"","code":"","err":"","returned":4,"items":[
+                {"id":601,"lastName":"Группиров","firstName":"Автор","middleName":"","fullName":"Группиров Автор","url":"http://127.0.0.1/a/601","matchedRole":"author","isPrimaryRole":true},
+                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","matchedRole":"illustrator","isPrimaryRole":false},
+                {"id":604,"lastName":"Группиров","firstName":"Двухрольный","middleName":"","fullName":"Группиров Двухрольный","url":"http://127.0.0.1/a/604","matchedRole":"editor","isPrimaryRole":false},
+                {"id":609,"lastName":"Группиров","firstName":"Безрольный","middleName":"","fullName":"Группиров Безрольный","url":"http://127.0.0.1/a/609","matchedRole":"none","isPrimaryRole":false}
+            ]})"));
+        const json grouped_sr = ws.call("maximaLookup.search",
+                                        json{{"kind", "person"},
+                                             {"role", "author"},
+                                             {"lastName", "Групп"},
+                                             {"firstName", ""},
+                                             {"groupByRole", true},
+                                             {"page", 0},
+                                             {"pageSize", 3}});
+        REQUIRE(grouped_sr.contains("result"));
+        REQUIRE(grouped_sr["result"]["ok"] == true);
+        CHECK(grouped_sr["result"]["hasMore"] == true);
+        REQUIRE(grouped_sr["result"]["items"].size() == 3);
+        CHECK(grouped_sr["result"]["items"][0]["matchedRole"] == "author");
+        CHECK(grouped_sr["result"]["items"][0]["isPrimaryRole"] == true);
+        CHECK(grouped_sr["result"]["items"][1]["id"] == 604);
+        CHECK(grouped_sr["result"]["items"][1]["matchedRole"] == "illustrator");
+        CHECK(grouped_sr["result"]["items"][1]["isPrimaryRole"] == false);
+        CHECK(grouped_sr["result"]["items"][2]["id"] == 604);
+        CHECK(grouped_sr["result"]["items"][2]["matchedRole"] == "editor");
+        CHECK(grouped_sr["result"]["items"][2]["isPrimaryRole"] == false);
+        REQUIRE(mock_site.request_count() == 1);
+        const json grouped_body = json::parse(mock_site.requests().front().body);
+        CHECK(grouped_body["groupByRole"] == true);
+        CHECK(grouped_body["recordsPerSearch"] == 4);
+
+        // Legacy v2 server omitting matchedRole/isPrimaryRole passes through cleanly.
+        mock_site.clear_requests();
+        mock_site.enqueue(test::ScriptedResponse::json(
+            200,
+            R"({"id":"","code":"","err":"","returned":1,"items":[
+                {"id":101,"lastName":"Толстой","firstName":"Лев","middleName":"","fullName":"Толстой Лев","url":"http://127.0.0.1/a/101"}
+            ]})"));
+        const json legacy_sr = ws.call("maximaLookup.search",
+                                       json{{"kind", "person"},
+                                            {"role", "author"},
+                                            {"lastName", "Тол"},
+                                            {"firstName", ""},
+                                            {"groupByRole", true},
+                                            {"page", 0},
+                                            {"pageSize", 30}});
+        REQUIRE(legacy_sr.contains("result"));
+        REQUIRE(legacy_sr["result"]["ok"] == true);
+        CHECK(legacy_sr["result"]["hasMore"] == false);
+        REQUIRE(legacy_sr["result"]["items"].size() == 1);
+        CHECK_FALSE(legacy_sr["result"]["items"][0].contains("matchedRole"));
+        CHECK_FALSE(legacy_sr["result"]["items"][0].contains("isPrimaryRole"));
+
+        // Non-boolean groupByRole rejected locally without hitting upstream server.
+        mock_site.clear_requests();
+        const json invalid_group = ws.call("maximaLookup.search",
+                                           json{{"kind", "person"},
+                                                {"role", "author"},
+                                                {"lastName", "Тол"},
+                                                {"firstName", ""},
+                                                {"groupByRole", "yes"},
+                                                {"page", 0}});
+        REQUIRE(invalid_group.contains("result"));
+        CHECK(invalid_group["result"]["ok"] == false);
+        CHECK(invalid_group["result"]["code"] == "invalid_request");
+        CHECK(mock_site.request_count() == 0);
 
         // 8. Enabled exists returns matchedIds for persons.
         mock_site.enqueue(
