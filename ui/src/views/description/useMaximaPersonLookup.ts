@@ -53,6 +53,7 @@ export interface UseMaximaPersonLookupResult {
   activeIndex: number;
   page: number;
   hasMore: boolean;
+  totalPages: number | null;
   setActiveIndex: (index: number) => void;
   handleNameChange: (part: 'firstName' | 'middleName' | 'lastName', value: string) => void;
   handleSearchFieldFocus: () => void;
@@ -133,6 +134,7 @@ export function useMaximaPersonLookup({
   const [activeIndex, setActiveIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
 
   const items = useMemo<MaximaLookupDropdownItem<MaximaPersonItem>[]>(
     () =>
@@ -176,6 +178,11 @@ export function useMaximaPersonLookup({
     setOpenScope(null);
     setLoading(false);
     setErrorMessage(null);
+    setRawItems([]);
+    setActiveIndex(0);
+    setPage(0);
+    setHasMore(false);
+    setTotalPages(null);
   }, [clearTimer, searchFieldKey, session]);
 
   // Cancel timers and invalidate in-flight RPCs on lock, disable, role change, or unmount.
@@ -246,12 +253,20 @@ export function useMaximaPersonLookup({
               );
               setRawItems([]);
               setHasMore(false);
+              setTotalPages(null);
               return;
             }
             session.clearBanner();
             const raw = (res.items ?? []) as MaximaPersonItem[];
             setRawItems(raw);
             setHasMore(Boolean(res.hasMore));
+            setTotalPages(
+              typeof res.totalPages === 'number' &&
+                Number.isInteger(res.totalPages) &&
+                res.totalPages >= 0
+                ? res.totalPages
+                : null,
+            );
             setActiveIndex(0);
           })
           .catch((err) => {
@@ -263,6 +278,7 @@ export function useMaximaPersonLookup({
             setErrorMessage(formatLookupErrorMessage(t, 'offline', undefined, msg));
             setRawItems([]);
             setHasMore(false);
+            setTotalPages(null);
           });
       };
 
@@ -369,7 +385,10 @@ export function useMaximaPersonLookup({
       const nextLast = part === 'lastName' ? value : names.lastName;
       const nextFirst = part === 'firstName' ? value : names.firstName;
       clearTimer();
+      session?.invalidateField(searchFieldKey);
       setPage(0);
+      setHasMore(false);
+      setTotalPages(null);
 
       if (!meetsPersonThreshold(nextLast, nextFirst)) {
         closeDropdown();
@@ -391,6 +410,7 @@ export function useMaximaPersonLookup({
       names.firstName,
       names.lastName,
       rowPath,
+      searchFieldKey,
       session,
     ],
   );
@@ -517,6 +537,7 @@ export function useMaximaPersonLookup({
     activeIndex,
     page,
     hasMore,
+    totalPages,
     setActiveIndex,
     handleNameChange,
     handleSearchFieldFocus,

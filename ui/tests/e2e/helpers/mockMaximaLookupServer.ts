@@ -65,27 +65,77 @@ interface MockAuthorSeries {
   parentId?: number;
   authorIds: number[];
   makerIds: number[];
+  hasBooks?: boolean;
 }
 
 interface MockPublisher {
   id: number;
   name: string;
+  shortDescription?: string;
   bookCount: number;
 }
 
 interface MockPublisherSeries {
   id: number;
   name: string;
-  publishers: Array<{ id: number; name: string }>;
+  publishers: Array<{ id: number; name: string; shortDescription?: string }>;
+  unset?: boolean;
   text: string;
+  hasBooks?: boolean;
 }
 
 function buildPersonFullName(p: MockPerson): string {
   return [p.lastName, p.firstName, p.middleName].filter((part) => part.length > 0).join(' ');
 }
 
+function buildPersonDisplayName(p: MockPerson): string {
+  const firstMiddle = [p.firstName, p.middleName].filter((part) => part.length > 0).join(' ');
+  if (p.lastName && firstMiddle) return `${p.lastName}, ${firstMiddle}`;
+  return p.lastName || firstMiddle;
+}
+
 function normalizeSearch(value: string): string {
   return value.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
+}
+
+function normalizeCatalogKey(value: string): string {
+  return normalizeSearch(value).replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function rankNormalized4Tier<T extends { id: number; name: string }>(
+  items: readonly T[],
+  rawQuery: string,
+): T[] {
+  const trimmed = rawQuery.trim();
+  if (trimmed.length === 0) {
+    return [...items].sort((a, b) => a.name.localeCompare(b.name, 'ru') || a.id - b.id);
+  }
+  const qRaw = normalizeSearch(trimmed);
+  const qNorm = normalizeCatalogKey(trimmed);
+
+  const scored: Array<{ item: T; tier: number }> = [];
+  for (const item of items) {
+    const raw = normalizeSearch(item.name);
+    const norm = normalizeCatalogKey(item.name);
+    let tier = -1;
+    if (raw.startsWith(qRaw)) {
+      tier = 0;
+    } else if (qNorm.length > 0 && norm.startsWith(qNorm)) {
+      tier = 1;
+    } else if (raw.includes(qRaw)) {
+      tier = 2;
+    } else if (qNorm.length > 0 && norm.includes(qNorm)) {
+      tier = 3;
+    }
+    if (tier >= 0) {
+      scored.push({ item, tier });
+    }
+  }
+  scored.sort(
+    (a, b) =>
+      a.tier - b.tier || a.item.name.localeCompare(b.item.name, 'ru') || a.item.id - b.item.id,
+  );
+  return scored.map((entry) => entry.item);
 }
 
 function comparePersons(a: MockPerson, b: MockPerson): number {
@@ -332,6 +382,28 @@ function createCatalog() {
     });
   }
 
+  // Feature 032 exact-30 and 62-item person pagination fixtures.
+  for (let i = 1; i <= 30; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 900 + i,
+      lastName: 'Точнотридцатов',
+      firstName: `Имя${num}`,
+      middleName: '',
+      roles: ['author'],
+    });
+  }
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 9400 + i,
+      lastName: 'Шестьдесятдвов',
+      firstName: `Имя${num}`,
+      middleName: '',
+      roles: ['author'],
+    });
+  }
+
   const authorSeries: MockAuthorSeries[] = [
     { id: 301, name: 'Война и мир (цикл)', authorIds: [101], makerIds: [] },
     { id: 302, name: 'Война и мир: Тома', parentId: 301, authorIds: [101], makerIds: [] },
@@ -340,14 +412,82 @@ function createCatalog() {
     { id: 305, name: 'Общая серия фантастики', authorIds: [], makerIds: [] },
     { id: 306, name: 'Серия биографа', authorIds: [], makerIds: [113] },
     { id: 307, name: 'Совместная серия', authorIds: [101], makerIds: [107] },
+    // Feature 032 Author Series disambiguation, multi-level ancestors, zero-book, normalized & XSS fixtures.
+    { id: 3101, name: 'Звёздные войны. Приключения', authorIds: [101], makerIds: [] },
+    {
+      id: 3102,
+      name: 'Звездные войны: становление Империи',
+      parentId: 3101,
+      authorIds: [101],
+      makerIds: [],
+    },
+    {
+      id: 3103,
+      name: 'Войны клонов',
+      parentId: 3102,
+      authorIds: [801, 802, 803, 804, 805],
+      makerIds: [],
+      hasBooks: true,
+    },
+    { id: 3104, name: 'Войны клонов', authorIds: [101], makerIds: [], hasBooks: false },
+    { id: 3105, name: 'ПустаяУникальная', authorIds: [101], makerIds: [], hasBooks: false },
+    {
+      id: 3106,
+      name: 'ПодсерияБезКниг',
+      parentId: 3102,
+      authorIds: [101],
+      makerIds: [],
+      hasBooks: false,
+    },
+    { id: 3107, name: 'S.T.A.L.K.E.R.', authorIds: [101], makerIds: [] },
+    { id: 3108, name: 'Я — вор в законе', authorIds: [101], makerIds: [] },
+    { id: 3110, name: 'Корень <script>alert("anc")</script>', authorIds: [101], makerIds: [] },
+    { id: 3109, name: 'ОпаснаяСерия', parentId: 3110, authorIds: [811], makerIds: [] },
+    { id: 3111, name: 'ОпаснаяСерия', authorIds: [810], makerIds: [] },
+    { id: 3112, name: '---ТиреСерия---', authorIds: [101], makerIds: [] },
   ];
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    authorSeries.push({
+      id: 3400 + i,
+      name: `СерияЛистание ${num}`,
+      authorIds: i <= 5 ? [101] : [],
+      makerIds: [],
+    });
+  }
 
   const publishers: MockPublisher[] = [
     { id: 401, name: 'АСТ', bookCount: 15420 },
     { id: 402, name: 'Эксмо', bookCount: 22105 },
     { id: 403, name: 'Наука', bookCount: 4100 },
     { id: 404, name: 'Наука', bookCount: 85 },
+    // Feature 032 publisher shortDescription, normalized, XSS & pagination fixtures.
+    { id: 410, name: 'Прогресс', shortDescription: 'Москва', bookCount: 1450 },
+    { id: 411, name: 'Прогресс', shortDescription: 'Киев', bookCount: 220 },
+    { id: 412, name: 'Прогресс-БезЗаметки', bookCount: 15 },
+    {
+      id: 413,
+      name: 'Harper-Collins',
+      shortDescription: 'UK & US <script>alert(1)</script>',
+      bookCount: 800,
+    },
+    {
+      id: 414,
+      name: '«АСТ-Пресс»',
+      shortDescription:
+        'российское издательство с длинным описанием (Москва, 1991–2026, учебная книга)',
+      bookCount: 95,
+    },
+    { id: 415, name: '---ТиреИздат---', bookCount: 3 },
   ];
+  for (let i = 1; i <= 30; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publishers.push({ id: 4300 + i, name: `ИздатТочно30 ${num}`, bookCount: i });
+  }
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publishers.push({ id: 4400 + i, name: `ИздатЛистание ${num}`, bookCount: i });
+  }
 
   const publisherSeries: MockPublisherSeries[] = [
     {
@@ -380,7 +520,86 @@ function createCatalog() {
       publishers: [{ id: 402, name: 'Эксмо' }],
       text: '',
     },
+    // Feature 032 Publisher Series disambiguation, linked notes/URLs, legacy ?, unset, 0 books & normalized fixtures.
+    {
+      id: 5101,
+      name: 'Ужастики',
+      publishers: [
+        { id: 410, name: 'Прогресс', shortDescription: 'Москва' },
+        { id: 401, name: 'АСТ' },
+      ],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
+    {
+      id: 5102,
+      name: 'Ужастики',
+      publishers: [],
+      unset: false,
+      text: 'АСТ <script>x</script>',
+      hasBooks: false,
+    },
+    {
+      id: 5103,
+      name: 'Ужастики',
+      publishers: [],
+      unset: true,
+      text: 'Игнорировать',
+      hasBooks: false,
+    },
+    {
+      id: 5104,
+      name: 'РедкаяСерия',
+      publishers: [{ id: 410, name: 'Прогресс', shortDescription: 'Москва' }],
+      unset: false,
+      text: '',
+      hasBooks: false,
+    },
+    {
+      id: 5105,
+      name: 'НаследиеСерия',
+      publishers: [],
+      unset: false,
+      text: 'Росмэн',
+      hasBooks: true,
+    },
+    {
+      id: 5106,
+      name: 'БезИздателяСерия',
+      publishers: [],
+      unset: true,
+      text: 'СтарыйТекст',
+      hasBooks: true,
+    },
+    {
+      id: 5107,
+      name: 'S.T.A.L.K.E.R. Издат',
+      publishers: [{ id: 401, name: 'АСТ' }],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
+    {
+      id: 5108,
+      name: '---ТиреИздСерия---',
+      publishers: [{ id: 401, name: 'АСТ' }],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
   ];
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publisherSeries.push({
+      id: 5400 + i,
+      name: `ИздСерияЛист ${num}`,
+      publishers: i <= 4 ? [{ id: 401, name: 'АСТ' }] : [],
+      unset: i > 4,
+      text: '',
+      hasBooks: true,
+    });
+  }
 
   return { persons, authorSeries, publishers, publisherSeries };
 }
@@ -394,6 +613,7 @@ export class MockMaximaLookupServer {
   private delayMs = 0;
   private legacyFlatPersonSearch = false;
   private omitPersonShortDescription = false;
+  private legacyV2Mode = false;
   private readonly requests_: RecordedMaximaLookupRequest[] = [];
   private readonly catalog = createCatalog();
 
@@ -429,6 +649,11 @@ export class MockMaximaLookupServer {
   /** Simulates an older Lookup v2 server that omits shortDescription on person search items. */
   setOmitPersonShortDescription(enabled: boolean): void {
     this.omitPersonShortDescription = enabled;
+  }
+
+  /** Simulates an older Lookup v2 server omitting all Feature 032 fields (pagination totals, publisher notes, series disambiguation). */
+  setLegacyV2Mode(enabled: boolean): void {
+    this.legacyV2Mode = enabled;
   }
 
   resetRequests(): void {
@@ -694,94 +919,169 @@ export class MockMaximaLookupServer {
           }
         }
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'series') {
-        const qName = normalizeSearch(
-          typeof parsed.seriesName === 'string' ? parsed.seriesName : '',
-        );
+        const rawQuery = typeof parsed.seriesName === 'string' ? parsed.seriesName : '';
         const narrow = typeof parsed.narrow === 'string' ? parsed.narrow : 'all';
         const excludedId =
           typeof parsed.excludedSeriesId === 'number' ? parsed.excludedSeriesId : null;
         const authorIds = this.resolvePersonIds(parsed.authorIds, parsed.authorNames);
         const makerIds = this.resolvePersonIds(parsed.makerIds, parsed.makerNames);
 
-        const matched = this.catalog.authorSeries
-          .filter((s) => {
-            if (excludedId !== null && s.id === excludedId) return false;
-            const byAuthors = s.authorIds.some((id) => authorIds.has(id));
-            const byMakers =
-              s.authorIds.some((id) => makerIds.has(id)) ||
-              s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
-            if (narrow === 'authors' && !byAuthors) return false;
-            if (narrow === 'makers' && !byMakers) return false;
-            if (qName.length > 0 && !normalizeSearch(s.name).includes(qName)) return false;
-            return true;
-          })
-          .map((s) => {
-            const byAuthors = s.authorIds.some((id) => authorIds.has(id));
-            const byMakers =
-              s.authorIds.some((id) => makerIds.has(id)) ||
-              s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
-            const parent =
-              s.parentId !== undefined
-                ? this.catalog.authorSeries.find((p) => p.id === s.parentId)
-                : undefined;
-            return {
-              id: s.id,
-              name: s.name,
-              authors: byAuthors,
-              makers: byMakers,
-              url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${s.id}`,
-              ...(parent ? { parent: { id: parent.id, name: parent.name } } : {}),
-            };
-          });
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.authorSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
+
+        const eligible = this.catalog.authorSeries.filter((s) => {
+          if (excludedId !== null && s.id === excludedId) return false;
+          const byAuthors = s.authorIds.some((id) => authorIds.has(id));
+          const byMakers =
+            s.authorIds.some((id) => makerIds.has(id)) ||
+            s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
+          if (narrow === 'authors' && !byAuthors) return false;
+          if (narrow === 'makers' && !byMakers) return false;
+          return true;
+        });
+
+        const ranked = rankNormalized4Tier(eligible, rawQuery);
+        const matched = ranked.map((s) => {
+          const byAuthors = s.authorIds.some((id) => authorIds.has(id));
+          const byMakers =
+            s.authorIds.some((id) => makerIds.has(id)) ||
+            s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
+          const parent =
+            s.parentId !== undefined
+              ? this.catalog.authorSeries.find((p) => p.id === s.parentId)
+              : undefined;
+          const base: Record<string, unknown> = {
+            id: s.id,
+            name: s.name,
+            authors: byAuthors,
+            makers: byMakers,
+            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${s.id}`,
+            ...(parent ? { parent: { id: parent.id, name: parent.name } } : {}),
+          };
+          if (!this.legacyV2Mode) {
+            const normKey = normalizeCatalogKey(s.name);
+            const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
+            const hasBooks = s.hasBooks !== false;
+            base.isDuplicateName = isDuplicateName;
+            base.hasBooks = hasBooks;
+
+            const ancestors: Array<{ id: number; name: string; url: string }> = [];
+            const visited = new Set<number>([s.id]);
+            let curParentId = s.parentId;
+            while (curParentId !== undefined && !visited.has(curParentId)) {
+              visited.add(curParentId);
+              const anc = this.catalog.authorSeries.find((cand) => cand.id === curParentId);
+              if (!anc) break;
+              ancestors.unshift({
+                id: anc.id,
+                name: anc.name,
+                url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${anc.id}`,
+              });
+              curParentId = anc.parentId;
+            }
+            if (ancestors.length > 0) {
+              base.ancestors = ancestors;
+            }
+
+            if (isDuplicateName && hasBooks && s.authorIds.length > 0) {
+              const resolvedAuthors = s.authorIds
+                .map((aid) => this.catalog.persons.find((p) => p.id === aid))
+                .filter((p): p is MockPerson => Boolean(p))
+                .sort(comparePersons);
+              if (resolvedAuthors.length > 0) {
+                base.seriesAuthors = resolvedAuthors.slice(0, 3).map((p) => ({
+                  id: p.id,
+                  lastName: p.lastName,
+                  firstName: p.firstName,
+                  middleName: p.middleName,
+                  displayName: buildPersonDisplayName(p),
+                  ...(p.shortDescription && p.shortDescription.trim().length > 0
+                    ? { shortDescription: p.shortDescription.trim() }
+                    : {}),
+                  url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+                }));
+                base.totalAuthorCount = resolvedAuthors.length;
+              }
+            }
+          }
+          return base;
+        });
+
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'publisher') {
-        const qName = normalizeSearch(
-          typeof parsed.publisherName === 'string' ? parsed.publisherName : '',
-        );
-        const matched = this.catalog.publishers
-          .filter((p) => qName.length > 0 && normalizeSearch(p.name).includes(qName))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            bookCount: p.bookCount,
-            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
-          }));
+        const rawQuery = typeof parsed.publisherName === 'string' ? parsed.publisherName : '';
+        const ranked =
+          rawQuery.trim().length > 0 ? rankNormalized4Tier(this.catalog.publishers, rawQuery) : [];
+        const matched = ranked.map((p) => ({
+          id: p.id,
+          name: p.name,
+          ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+            ? { shortDescription: p.shortDescription.trim() }
+            : {}),
+          bookCount: p.bookCount,
+          url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+        }));
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'publisherseries') {
-        const qName = normalizeSearch(
-          typeof parsed.seriesName === 'string' ? parsed.seriesName : '',
-        );
+        const rawQuery = typeof parsed.seriesName === 'string' ? parsed.seriesName : '';
         const restrict = parsed.restrict === true;
         const pubIds = new Set<number>(
           Array.isArray(parsed.publisherIds)
@@ -796,37 +1096,74 @@ export class MockMaximaLookupServer {
             : [],
         );
 
-        const matched = this.catalog.publisherSeries
-          .map((s) => {
-            const linked = s.publishers.some(
-              (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
-            );
-            const nameMatch =
-              !linked &&
-              s.text.trim().length > 0 &&
-              Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
-            return { s, linked, nameMatch };
-          })
-          .filter(({ s, linked, nameMatch }) => {
-            if (restrict && !linked && !nameMatch) return false;
-            if (qName.length > 0 && !normalizeSearch(s.name).includes(qName)) return false;
-            return true;
-          })
-          .map(({ s, linked, nameMatch }) => ({
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.publisherSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
+
+        const eligible = this.catalog.publisherSeries.filter((s) => {
+          const linked = s.publishers.some(
+            (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
+          );
+          const nameMatch =
+            !linked &&
+            !s.unset &&
+            s.text.trim().length > 0 &&
+            Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+          if (restrict && !linked && !nameMatch) return false;
+          return true;
+        });
+
+        const ranked = rankNormalized4Tier(eligible, rawQuery);
+        const matched = ranked.map((s) => {
+          const linked = s.publishers.some(
+            (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
+          );
+          const nameMatch =
+            !linked &&
+            !s.unset &&
+            s.text.trim().length > 0 &&
+            Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+          const normKey = normalizeCatalogKey(s.name);
+          const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
+          return {
             id: s.id,
             name: s.name,
-            publishers: s.publishers,
+            publishers: s.publishers.map((p) => ({
+              id: p.id,
+              name: p.name,
+              ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+                ? { shortDescription: p.shortDescription.trim() }
+                : {}),
+              ...(!this.legacyV2Mode
+                ? {
+                    url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+                  }
+                : {}),
+            })),
+            ...(!this.legacyV2Mode ? { unset: Boolean(s.unset) } : {}),
             text: s.text,
             linked,
             nameMatch,
+            ...(!this.legacyV2Mode ? { isDuplicateName, hasBooks: s.hasBooks !== false } : {}),
             url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisherseries&id=${s.id}`,
-          }));
+          };
+        });
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
@@ -884,6 +1221,9 @@ export class MockMaximaLookupServer {
           .map((p) => ({
             id: p.id,
             name: p.name,
+            ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+              ? { shortDescription: p.shortDescription.trim() }
+              : {}),
             bookCount: p.bookCount,
             url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
           }));
@@ -905,6 +1245,11 @@ export class MockMaximaLookupServer {
                 .map((s) => normalizeSearch(s))
             : [],
         );
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.publisherSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
         const items = this.catalog.publisherSeries
           .filter((s) => s.name.trim().toLocaleLowerCase('ru') === qName.toLocaleLowerCase('ru'))
           .map((s) => {
@@ -913,15 +1258,31 @@ export class MockMaximaLookupServer {
             );
             const nameMatch =
               !linked &&
+              !s.unset &&
               s.text.trim().length > 0 &&
               Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+            const normKey = normalizeCatalogKey(s.name);
+            const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
             return {
               id: s.id,
               name: s.name,
-              publishers: s.publishers,
+              publishers: s.publishers.map((p) => ({
+                id: p.id,
+                name: p.name,
+                ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+                  ? { shortDescription: p.shortDescription.trim() }
+                  : {}),
+                ...(!this.legacyV2Mode
+                  ? {
+                      url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+                    }
+                  : {}),
+              })),
+              ...(!this.legacyV2Mode ? { unset: Boolean(s.unset) } : {}),
               text: s.text,
               linked,
               nameMatch,
+              ...(!this.legacyV2Mode ? { isDuplicateName, hasBooks: s.hasBooks !== false } : {}),
               url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisherseries&id=${s.id}`,
             };
           });

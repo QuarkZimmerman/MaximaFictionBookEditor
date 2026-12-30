@@ -83,6 +83,7 @@
       "prevPage": "Назад",
       "nextPage": "Далі",
       "pageLabel": "Сторінка {{page}}",
+      "pageOfTotal": "Сторінка {{page}} із {{totalPages}}",
       "close": "Закрити",
       "openOnSiteShort": "Сайт",
       "openOnSiteTitle": "Відкрити запис на сайті Maxima Library",
@@ -108,9 +109,11 @@
         "abouttheauthor": "Написано про автора",
         "none": "Без ролі"
       },
-      "subseriesIn": "(підсерія у «{{parent}}»)",
+      "zeroBooks": "0 книг",
+      "seriesAuthorsMore": "і ще {{count}}",
+      "subseriesInPrefix": "Підсерія в",
       "booksCount": "Книг: {{count}}",
-      "linkedTo": "Видавництва: {{names}}",
+      "publisherPrefix": "Видавництво:",
       "banner": {
         "retry": "Повторити",
         "openSettings": "Налаштування...",

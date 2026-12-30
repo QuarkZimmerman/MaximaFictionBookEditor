@@ -83,6 +83,7 @@
       "prevPage": "Previous",
       "nextPage": "Next",
       "pageLabel": "Page {{page}}",
+      "pageOfTotal": "Page {{page}} of {{totalPages}}",
       "close": "Close",
       "openOnSiteShort": "Site",
       "openOnSiteTitle": "Open record on Maxima Library",
@@ -108,9 +109,11 @@
         "abouttheauthor": "About the author",
         "none": "No role yet"
       },
-      "subseriesIn": "(subseries in {{parent}})",
+      "zeroBooks": "0 books",
+      "seriesAuthorsMore": "and {{count}} more",
+      "subseriesInPrefix": "Subseries in",
       "booksCount": "Books: {{count}}",
-      "linkedTo": "Linked to: {{names}}",
+      "publisherPrefix": "Publisher:",
       "banner": {
         "retry": "Retry",
         "openSettings": "Settings...",

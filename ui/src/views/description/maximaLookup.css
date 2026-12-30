@@ -1,4 +1,4 @@
-/* Maxima Library Lookup Service v2 autocomplete, role dividers, short descriptions, badges, and banner (features 021, 030, 031). */
+/* Maxima Library Lookup Service v2 autocomplete, role dividers, short descriptions, series disambiguation hints, pagination, badges, and banner (features 021, 030, 031, 032). */
 
 .mfbe-ml-anchor {
   position: relative;
@@ -228,10 +228,40 @@
   font-weight: 500;
 }
 
-.mfbe-ml-item-short-desc {
+.mfbe-ml-item-short-desc,
+.mfbe-ml-item-inline-hint {
   color: var(--mfbe-color-fg-muted, #6b6b6b);
   font-weight: 400;
   overflow-wrap: anywhere;
+}
+
+.mfbe-ml-inline-link {
+  color: #005a9e;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.mfbe-ml-inline-link:hover {
+  text-decoration: underline;
+}
+
+.mfbe-ml-inline-note {
+  color: var(--mfbe-color-fg-muted, #6b6b6b);
+  font-weight: 400;
+}
+
+/* Keep muted hints and subtitles above WCAG 2.1 AA contrast over Light tinted series highlights. */
+.mfbe-ml-item.is-mark-linked .mfbe-ml-item-inline-hint,
+.mfbe-ml-item.is-mark-linked .mfbe-ml-inline-note,
+.mfbe-ml-item.is-mark-linked .mfbe-ml-item-subtitle,
+.mfbe-ml-item.is-mark-authors .mfbe-ml-item-inline-hint,
+.mfbe-ml-item.is-mark-authors .mfbe-ml-inline-note,
+.mfbe-ml-item.is-mark-makers .mfbe-ml-item-inline-hint,
+.mfbe-ml-item.is-mark-makers .mfbe-ml-inline-note,
+.mfbe-ml-item.is-mark-nameMatch .mfbe-ml-item-inline-hint,
+.mfbe-ml-item.is-mark-nameMatch .mfbe-ml-inline-note,
+.mfbe-ml-item.is-mark-nameMatch .mfbe-ml-item-subtitle {
+  color: #555555;
 }
 
 .mfbe-ml-item-id {
@@ -288,6 +318,10 @@
   cursor: pointer;
 }
 
+.mfbe-ml-close-btn {
+  margin-left: auto;
+}
+
 .mfbe-ml-banner {
   display: flex;
   align-items: center;
@@ -336,9 +370,32 @@
   background: rgba(255, 193, 7, 0.18);
 }
 
-/* Keep dimmed short descriptions above WCAG AA contrast over Dark hover/active tint while softer than --mfbe-color-fg. */
+/* Keep dimmed short descriptions, inline hints, subtitles, and inline links above WCAG 2.1 AA contrast over Dark hover/active/highlighted row tints while softer than --mfbe-color-fg. */
 [data-theme='dark'] .mfbe-ml-item:hover .mfbe-ml-item-short-desc,
 [data-theme='dark'] .mfbe-ml-item.is-active .mfbe-ml-item-short-desc,
-[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-item-short-desc {
+[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-item-short-desc,
+[data-theme='dark'] .mfbe-ml-item:hover .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item.is-active .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item:hover .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item.is-active .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item:hover .mfbe-ml-item-subtitle,
+[data-theme='dark'] .mfbe-ml-item.is-active .mfbe-ml-item-subtitle,
+[data-theme='dark'] .mfbe-ml-item:focus-within .mfbe-ml-item-subtitle,
+[data-theme='dark'] .mfbe-ml-item.is-mark-linked .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item.is-mark-linked .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item.is-mark-linked .mfbe-ml-item-subtitle,
+[data-theme='dark'] .mfbe-ml-item.is-mark-authors .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item.is-mark-authors .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item.is-mark-makers .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item.is-mark-makers .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item.is-mark-nameMatch .mfbe-ml-item-inline-hint,
+[data-theme='dark'] .mfbe-ml-item.is-mark-nameMatch .mfbe-ml-inline-note,
+[data-theme='dark'] .mfbe-ml-item.is-mark-nameMatch .mfbe-ml-item-subtitle {
   color: #b8c4ce;
+}
+
+[data-theme='dark'] .mfbe-ml-inline-link {
+  color: #82c8ff;
 }

@@ -33,6 +33,8 @@ inline constexpr int kApiVersion = 1;
 // feature 030 = 27 (Role-Grouped Person Autocomplete for Maxima Library Lookup v2:
 // specs/030-person-role-autocomplete/contracts/rpc-api.md),
 // feature 031 = 28 (Person Short Description Display in Maxima Library Autocomplete:
-// specs/031-person-short-description/contracts/rpc-api.md).
-inline constexpr int kApiMinor = 28;
+// specs/031-person-short-description/contracts/rpc-api.md),
+// feature 032 = 29 (Maxima Library Lookup v2 Disambiguation, Normalized Matching, and Uniform Pagination:
+// specs/032-lookup-v2-disambiguation-paging/contracts/rpc-api.md).
+inline constexpr int kApiMinor = 29;
 }  // namespace mfbe::version

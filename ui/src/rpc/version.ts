@@ -7,7 +7,11 @@
 export const RPC_API_VERSION = 1;
 /**
  * Additive contract revision within RPC_API_VERSION (`app.info().apiMinor`; absent = 0). The
- * revision this UI was written for (28 since feature 031: `MaximaPersonItem` optional
+ * revision this UI was written for (29 since feature 032: `MaximaLookupSearchResult` optional
+ * `total`/`totalPages`, `MaximaPublisherItem` optional `shortDescription`,
+ * `MaximaAuthorSeriesItem` optional `isDuplicateName`/`hasBooks`/`ancestors`/`seriesAuthors`/`totalAuthorCount`,
+ * and `MaximaPublisherSeriesItem` optional `publishers[].{shortDescription,url}`/`unset`/`isDuplicateName`/`hasBooks`;
+ * 28 since feature 031: `MaximaPersonItem` optional
  * `shortDescription`; 27 since feature 030: `maximaLookup.search` `kind: 'person'`
  * optional `groupByRole` and `MaximaPersonItem` optional `matchedRole`/`isPrimaryRole`;
  * 26 since feature 029: `app.info.appImage`, extended
@@ -63,4 +67,4 @@ export const RPC_API_VERSION = 1;
  * and requires >= 5 since feature 006 (`AI_REQUIRED_API_MINOR` in `ui/src/ai/index.ts`; 4
  * before).
  */
-export const RPC_API_MINOR = 28;
+export const RPC_API_MINOR = 29;

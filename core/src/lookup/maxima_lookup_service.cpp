@@ -2,6 +2,7 @@
 #include <mfbe/maxima_lookup_url.hpp>
 
 #include <algorithm>
+#include <limits>
 
 namespace mfbe::lookup {
 
@@ -514,12 +515,35 @@ void MaximaLookupService::dispatch_search(const json& params,
             return;
         }
         json items = call.payload["items"];
-        const bool has_more = static_cast<int>(items.size()) > page_size;
-        if (has_more) {
+        const bool lookahead_has_more = static_cast<int>(items.size()) > page_size;
+        if (lookahead_has_more) {
             items.erase(items.begin() + page_size, items.end());
         }
-        respond(
-            json{{"ok", true}, {"page", page}, {"hasMore", has_more}, {"items", std::move(items)}});
+        bool has_more = lookahead_has_more;
+        json out{{"ok", true}, {"page", page}, {"items", std::move(items)}};
+        if (auto it = call.payload.find("total");
+            it != call.payload.end() && it->is_number_integer()) {
+            const std::int64_t max_safe_total =
+                std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(page_size);
+            const std::int64_t total =
+                it->is_number_unsigned()
+                    ? static_cast<std::int64_t>(std::min<std::uint64_t>(
+                          it->get<std::uint64_t>(), static_cast<std::uint64_t>(max_safe_total)))
+                    : std::min<std::int64_t>(it->get<std::int64_t>(), max_safe_total);
+            if (total >= 0) {
+                const std::int64_t total_pages =
+                    total > 0 ? (total + page_size - 1) / page_size : 0;
+                const std::int64_t first_record = req_body.value<std::int64_t>("firstRecord", 0);
+                // Recompute against MFBE's display page_size rather than trusting server totalPages
+                // because build_search_request sends recordsPerSearch = page_size + 1 for legacy v2
+                // lookahead compatibility.
+                has_more = (first_record + static_cast<std::int64_t>(out["items"].size())) < total;
+                out["total"] = total;
+                out["totalPages"] = total_pages;
+            }
+        }
+        out["hasMore"] = has_more;
+        respond(std::move(out));
     });
 }
 

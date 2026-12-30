@@ -21,7 +21,7 @@ The integration is **disabled by default**. Offline editing and saving always co
 2. Tick **Enable Maxima Library integration** and keep the default HTTPS **Maxima Library domain** (`https://www.maxima-library.com`) or enter your server address.
 3. Click **Open Maxima Library token settings** to generate a personal read-only Lookup Access Token on the site, then paste it into **Access Token**.
 4. Click **Test integration** and wait for verification to succeed, then click **Apply** or **OK** to save.
-5. In `Description` view, type in author/role, series, or publisher fields to browse live suggestions, switch series filter tabs (`All`, `Authors' series`, `Makers' series`, `By publisher`), and select a matching record. Person suggestions for **Authors**, **Translators**, and **Other persons** prioritize people who have previously appeared in the edited role first, followed by dimmed secondary role sections (with **Authors** first for non-Author roles) and **No role yet** for linkless records at the bottom. When a catalog person has a short disambiguating description, it is shown dimmed in round brackets right after their name inside the dropdown only (it helps tell identical names apart and is never written into the FB2 document).
+5. In `Description` view, type in supported Title info or Paper Book fields to browse suggestions, disambiguation hints, filter tabs, and multi-page lists (see **Maxima Library Autocomplete and Disambiguation** for dropdown details).
 
 ## Options {#options}
 
@@ -34,5 +34,5 @@ The integration is **disabled by default**. Offline editing and saving always co
 ## Tips {#tips}
 
 - If the server is offline, rate-limited, or returns a temporary error, a status banner offers **Retry**, **Settings...**, or **Dismiss** while normal offline editing continues.
-- Click **Site** beside any dropdown match to open that catalog record on Maxima Library in your web browser.
+- Click **Site** (or any clickable author, ancestor series, or publisher link inside a dropdown row) to open that catalog page in your web browser without closing the list.
 - If a saved encrypted token becomes unreadable on another machine, paste a fresh token and click **Test integration**.

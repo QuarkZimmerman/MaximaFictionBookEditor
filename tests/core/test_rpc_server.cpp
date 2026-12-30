@@ -185,8 +185,8 @@ TEST_CASE("server: app.info / settings round trip / notifications over WebSocket
     // feature 014 = 12, feature 015 = 13, feature 016 = 14, feature 017 = 15, feature 018 = 16,
     // feature 019 = 17, feature 020 = 18, feature 021 = 19, feature 022 = 20, feature 023 = 21,
     // feature 024 = 22, feature 025 = 23, feature 026 = 24, feature 027/028 = 25, feature 029 = 26,
-    // feature 030 = 27, feature 031 = 28.
-    CHECK(r["apiMinor"] == 28);
+    // feature 030 = 27, feature 031 = 28, feature 032 = 29.
+    CHECK(r["apiMinor"] == 29);
     CHECK(r["apiMinor"] == version::kApiMinor);
     CHECK(r["platform"].is_string());
     CHECK(r["uiLanguage"] == "system");

@@ -26,9 +26,11 @@ export type MaximaLookupRowHighlight = 'none' | 'authors' | 'makers' | 'linked' 
 export interface MaximaLookupDropdownItem<T = unknown> {
   id: number;
   title: string;
-  /** Optional plain-text catalog disambiguation note rendered dimmed in brackets after title (feature 031). */
+  /** Optional plain-text catalog disambiguation note rendered dimmed in brackets after title (features 031, 032). */
   shortDescription?: string;
-  subtitle?: string;
+  /** Optional rich dimmed inline single-bracket hint rendered immediately after title (feature 032). */
+  inlineHint?: ReactNode;
+  subtitle?: ReactNode;
   meta?: string;
   url: string;
   highlight?: MaximaLookupRowHighlight;
@@ -54,6 +56,8 @@ export interface MaximaLookupDropdownProps<T> {
   activeIndex: number;
   page: number;
   hasMore: boolean;
+  /** Exact total pages computed against display pageSize; null/undefined falls back to legacy `Page X`. */
+  totalPages?: number | null;
   tabs?: readonly MaximaLookupTabOption[];
   activeTabId?: string;
   rpc: RpcClient | null;
@@ -76,6 +80,7 @@ export function MaximaLookupDropdown<T>({
   activeIndex,
   page,
   hasMore,
+  totalPages = null,
   tabs,
   activeTabId,
   rpc,
@@ -190,9 +195,19 @@ export function MaximaLookupDropdown<T>({
               {` (${trimmedShortDesc})`}
             </span>
           )}
+          {item.inlineHint !== undefined && item.inlineHint !== null && (
+            <span
+              className="mfbe-ml-item-inline-hint"
+              data-testid={`${testIdPrefix}-item-hint-${item.id}`}
+            >
+              {item.inlineHint}
+            </span>
+          )}
           <span className="mfbe-ml-item-id">[{item.id}]</span>
           {item.meta && <span className="mfbe-ml-item-meta">{item.meta}</span>}
-          {item.subtitle && <div className="mfbe-ml-item-subtitle">{item.subtitle}</div>}
+          {item.subtitle !== undefined && item.subtitle !== null && item.subtitle !== '' && (
+            <div className="mfbe-ml-item-subtitle">{item.subtitle}</div>
+          )}
         </div>
         {item.url && (
           <span
@@ -208,6 +223,16 @@ export function MaximaLookupDropdown<T>({
       </li>,
     );
   });
+
+  const hasExactTotals =
+    typeof totalPages === 'number' && Number.isInteger(totalPages) && totalPages >= 0;
+  const showPager =
+    !loading &&
+    !errorMessage &&
+    !typeToSearchPrompt &&
+    !disambiguationPrompt &&
+    items.length > 0 &&
+    (hasExactTotals ? totalPages > 1 : page > 0 || hasMore);
 
   return (
     <div
@@ -274,35 +299,39 @@ export function MaximaLookupDropdown<T>({
       )}
 
       <div className="mfbe-ml-dropdown-footer">
-        <div className="mfbe-ml-pager">
-          <button
-            {...tip(t('tip.settings.maximaLookup.prevPage'))}
-            type="button"
-            className="mfbe-ml-btn"
-            disabled={loading || page <= 0}
-            data-testid={`${testIdPrefix}-prev`}
-            onClick={onPrevPage}
-          >
-            {t('maximaLibrary.lookup.prevPage')}
-          </button>
-          <span className="mfbe-ml-page-label" data-testid={`${testIdPrefix}-page`}>
-            {t('maximaLibrary.lookup.pageLabel', { page: page + 1 })}
-          </span>
-          <button
-            {...tip(t('tip.settings.maximaLookup.nextPage'))}
-            type="button"
-            className="mfbe-ml-btn"
-            disabled={loading || !hasMore}
-            data-testid={`${testIdPrefix}-next`}
-            onClick={onNextPage}
-          >
-            {t('maximaLibrary.lookup.nextPage')}
-          </button>
-        </div>
+        {showPager && (
+          <div className="mfbe-ml-pager">
+            <button
+              {...tip(t('tip.settings.maximaLookup.prevPage'))}
+              type="button"
+              className="mfbe-ml-btn"
+              disabled={loading || page <= 0}
+              data-testid={`${testIdPrefix}-prev`}
+              onClick={onPrevPage}
+            >
+              {t('maximaLibrary.lookup.prevPage')}
+            </button>
+            <span className="mfbe-ml-page-label" data-testid={`${testIdPrefix}-page`}>
+              {hasExactTotals
+                ? t('maximaLibrary.lookup.pageOfTotal', { page: page + 1, totalPages })
+                : t('maximaLibrary.lookup.pageLabel', { page: page + 1 })}
+            </span>
+            <button
+              {...tip(t('tip.settings.maximaLookup.nextPage'))}
+              type="button"
+              className="mfbe-ml-btn"
+              disabled={loading || !hasMore}
+              data-testid={`${testIdPrefix}-next`}
+              onClick={onNextPage}
+            >
+              {t('maximaLibrary.lookup.nextPage')}
+            </button>
+          </div>
+        )}
         <button
           {...tip(t('tip.settings.maximaLookup.close'))}
           type="button"
-          className="mfbe-ml-btn"
+          className="mfbe-ml-btn mfbe-ml-close-btn"
           data-testid={`${testIdPrefix}-close`}
           onClick={onClose}
         >

@@ -491,7 +491,7 @@ describe('Description view Maxima Library lookup (T022, T027, T042)', () => {
     );
     const subItem = screen.getByTestId('description-sequence-0-lookup-item-302');
     expect(subItem).toHaveAttribute('data-highlight', 'makers');
-    expect(subItem).toHaveTextContent('(subseries in Мир Полдня)');
+    expect(subItem).toHaveTextContent('(Subseries in Мир Полдня)');
 
     // Picking item 301 binds mlseriesid, resets tab on close, and moves focus to number input!
     await act(async () => {
@@ -2161,5 +2161,1320 @@ describe('Person short description display in Maxima Library autocomplete (featu
       fireEvent.click(screen.getByTestId('description-author-0-lookup-item-903'));
     });
     expect(screen.getByTestId('description-author-0-lookup-confirmed')).toHaveTextContent('#903');
+  });
+});
+
+describe('Feature 032: Lookup v2 disambiguation, normalized matching, and uniform pagination', () => {
+  it('US1: renders Author Series single-bracket disambiguation (0 books, top-3 clickable authors + [note] + overflow, clickable root->parent ancestors, legacy fallback) across tabs and picks clean name', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.authors = [
+      {
+        firstName: 'Лев',
+        middleName: 'Николаевич',
+        lastName: 'Толстой',
+        homePages: [],
+        emails: [],
+      },
+    ];
+    doc.description.titleInfo.sequences = [{ name: '', children: [] }];
+    doc.description.customInfo = [{ infoType: 'mlauthorid', text: '101 Толстой Лев Николаевич' }];
+
+    const seriesItems: MaximaAuthorSeriesItem[] = [
+      {
+        id: 3101,
+        name: 'Уникальная серия',
+        authors: true,
+        makers: false,
+        url: 'https://maxima-library.com/s/3101',
+        isDuplicateName: false,
+        hasBooks: true,
+      },
+      {
+        id: 3102,
+        name: 'Войны клонов',
+        authors: false,
+        makers: true,
+        url: 'https://maxima-library.com/s/3102',
+        isDuplicateName: true,
+        hasBooks: true,
+        ancestors: [
+          {
+            id: 47096,
+            name: 'Звёздные войны. Приключения',
+            url: 'https://maxima-library.com/s/47096',
+          },
+          {
+            id: 760,
+            name: 'Звездные войны: становление Империи',
+            url: 'https://maxima-library.com/s/760',
+          },
+        ],
+        seriesAuthors: [
+          {
+            id: 1201,
+            lastName: 'Зан',
+            firstName: 'Тимоти',
+            middleName: '',
+            displayName: 'Зан, Тимоти',
+            shortDescription: 'фантаст',
+            url: 'https://maxima-library.com/a/1201',
+          },
+          {
+            id: 1202,
+            lastName: 'Лусено',
+            firstName: 'Джеймс',
+            middleName: '',
+            displayName: 'Лусено, Джеймс',
+            url: 'https://maxima-library.com/a/1202',
+          },
+          {
+            id: 1203,
+            lastName: 'Трэвисс',
+            firstName: 'Карен',
+            middleName: '',
+            displayName: 'Трэвисс, Карен',
+            url: 'javascript:alert(1)',
+          },
+        ],
+        totalAuthorCount: 5,
+      },
+      {
+        id: 3103,
+        name: 'Войны клонов',
+        authors: false,
+        makers: false,
+        url: 'https://maxima-library.com/s/3103',
+        isDuplicateName: true,
+        hasBooks: false,
+        // Even if server erroneously sends authors on an empty series, UI MUST show 0 books instead.
+        seriesAuthors: [
+          {
+            id: 9999,
+            lastName: 'Недолжен',
+            firstName: 'Показываться',
+            middleName: '',
+            displayName: 'Недолжен, Показываться',
+            url: 'https://maxima-library.com/a/9999',
+          },
+        ],
+        totalAuthorCount: 1,
+      },
+      {
+        id: 3104,
+        name: 'Пустая подсерия',
+        authors: false,
+        makers: false,
+        url: 'https://maxima-library.com/s/3104',
+        isDuplicateName: false,
+        hasBooks: false,
+        ancestors: [
+          { id: 47096, name: 'Корень', url: 'https://maxima-library.com/s/47096' },
+          { id: 760, name: 'Родитель' },
+        ],
+      },
+      {
+        id: 3105,
+        name: 'Устаревшая подсерия',
+        authors: false,
+        makers: false,
+        url: 'https://maxima-library.com/s/3105',
+        parent: { id: 10, name: 'Старый родитель' },
+      },
+    ];
+
+    const { store, services, openedUrls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind === 'authorSeries') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            total: seriesItems.length,
+            totalPages: 1,
+            items: seriesItems,
+          };
+        }
+        return { ok: true, page: 0, hasMore: false, total: 0, totalPages: 0, items: [] };
+      },
+    });
+
+    vi.useFakeTimers();
+    const seqInput = screen.getByTestId('description-sequence-0-name');
+    fireEvent.change(seqInput, { target: { value: 'Войны' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    // Unique populated top-level series has no inline disambiguation brackets.
+    expect(screen.queryByTestId('description-sequence-0-lookup-item-hint-3101')).toBeNull();
+
+    // Duplicate populated multi-level sub-series combines clickable authors, [note], overflow, and clickable root -> parent chain in ONE bracket.
+    const hint3102 = screen.getByTestId('description-sequence-0-lookup-item-hint-3102');
+    expect(hint3102.textContent).toBe(
+      ' (Зан, Тимоти [фантаст]; Лусено, Джеймс; Трэвисс, Карен; and 2 more; Subseries in Звёздные войны. Приключения → Звездные войны: становление Империи)',
+    );
+    expect(hint3102.textContent).not.toContain('((');
+
+    // Unsafe javascript: URL on author 1203 renders as plain text, not an <a> link.
+    expect(screen.queryByTestId('description-sequence-0-lookup-item-3102-author-1203')).toBeNull();
+
+    // Clicking embedded author link and ancestor link opens app.openUrl without selecting row or closing dropdown.
+    fireEvent.click(screen.getByTestId('description-sequence-0-lookup-item-3102-author-1201'));
+    fireEvent.click(screen.getByTestId('description-sequence-0-lookup-item-3102-ancestor-47096'));
+    expect(openedUrls).toEqual([
+      'https://maxima-library.com/a/1201',
+      'https://maxima-library.com/s/47096',
+    ]);
+    expect(screen.getByTestId('description-sequence-0-lookup-dropdown')).toBeInTheDocument();
+    expect(seqInput).toHaveValue('Войны');
+
+    // Zero-book duplicate shows (0 books) and never shows authors.
+    const hint3103 = screen.getByTestId('description-sequence-0-lookup-item-hint-3103');
+    expect(hint3103.textContent).toBe(' (0 books)');
+    expect(hint3103.textContent).not.toContain('Недолжен');
+
+    // Zero-book sub-series combines (0 books; Subseries in Корень → Родитель), with missing URL on Родитель as plain text.
+    const hint3104 = screen.getByTestId('description-sequence-0-lookup-item-hint-3104');
+    expect(hint3104.textContent).toBe(' (0 books; Subseries in Корень → Родитель)');
+    expect(
+      screen.getByTestId('description-sequence-0-lookup-item-3104-ancestor-47096').tagName,
+    ).toBe('A');
+    expect(screen.queryByTestId('description-sequence-0-lookup-item-3104-ancestor-760')).toBeNull();
+
+    // Legacy v2 server sending only parent.name falls back cleanly to single-bracket (Subseries in ...).
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-3105').textContent).toBe(
+      ' (Subseries in Старый родитель)',
+    );
+
+    // Switching to Authors' series tab still displays unified single-bracket hints.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-sequence-0-lookup-tab-authors'));
+    });
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-3102')).toBeInTheDocument();
+
+    // Clicking hint text (outside links) selects ONLY the clean series name, binds mlseriesid, focuses volume number, and supports 1-step Undo/Redo.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-sequence-0-lookup-item-hint-3102'));
+    });
+    expect(seqInput).toHaveValue('Войны клонов');
+    expect(document.activeElement).toBe(screen.getByTestId('description-sequence-0-number'));
+    expect(screen.getByTestId('description-sequence-0-lookup-confirmed')).toHaveTextContent(
+      '#3102',
+    );
+    const savedSeqs = store.getState().document?.description.titleInfo.sequences ?? [];
+    expect(savedSeqs[0]?.name).toBe('Войны клонов');
+    const customInfo = store.getState().document?.description.customInfo ?? [];
+    expect(JSON.stringify(customInfo)).not.toContain('Тимоти');
+    expect(JSON.stringify(customInfo)).not.toContain('Subseries');
+
+    await act(async () => {
+      services.undo.undo();
+    });
+    expect(screen.getByTestId('description-sequence-0-name')).toHaveValue('Войны');
+    expect(screen.queryByTestId('description-sequence-0-lookup-confirmed')).toBeNull();
+    await act(async () => {
+      services.undo.redo();
+    });
+    expect(screen.getByTestId('description-sequence-0-name')).toHaveValue('Войны клонов');
+    expect(screen.getByTestId('description-sequence-0-lookup-confirmed')).toHaveTextContent(
+      '#3102',
+    );
+  });
+
+  it('US2: renders Publisher shortDescription (dropdown-only) and all 12 Publisher Series classification states in search and blur disambiguation', async () => {
+    const doc = fakeDocument();
+    doc.description.publishInfo = { sequences: [{ name: '', children: [] }] };
+
+    const publishers: MaximaPublisherItem[] = [
+      {
+        id: 410,
+        name: 'Прогресс',
+        shortDescription: 'Москва',
+        bookCount: 1450,
+        url: 'https://maxima-library.com/p/410',
+      },
+      {
+        id: 411,
+        name: 'Прогресс',
+        shortDescription: 'Киев',
+        bookCount: 220,
+        url: 'https://maxima-library.com/p/411',
+      },
+      {
+        id: 412,
+        name: 'Прогресс',
+        shortDescription: '   ',
+        bookCount: 10,
+        url: 'https://maxima-library.com/p/412',
+      },
+    ];
+
+    const pubSeriesAll12: MaximaPublisherSeriesItem[] = [
+      // 1. dup, linked, populated
+      {
+        id: 5001,
+        name: 'Ужастики',
+        publishers: [
+          {
+            id: 410,
+            name: 'Прогресс',
+            shortDescription: 'Москва',
+            url: 'https://maxima-library.com/p/410',
+          },
+          { id: 401, name: 'АСТ', url: 'https://maxima-library.com/p/401' },
+        ],
+        unset: false,
+        text: '',
+        linked: true,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5001',
+      },
+      // 2. dup, linked, empty
+      {
+        id: 5002,
+        name: 'Ужастики',
+        publishers: [
+          {
+            id: 410,
+            name: 'Прогресс',
+            shortDescription: 'Москва',
+            url: 'https://maxima-library.com/p/410',
+          },
+        ],
+        unset: false,
+        text: '',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5002',
+      },
+      // 3. dup, unlinked, populated
+      {
+        id: 5003,
+        name: 'Ужастики',
+        publishers: [],
+        unset: false,
+        text: 'Росмэн',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5003',
+      },
+      // 4. dup, unlinked, empty
+      {
+        id: 5004,
+        name: 'Ужастики',
+        publishers: [],
+        unset: false,
+        text: 'Росмэн',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5004',
+      },
+      // 5. dup, unset, empty (must suppress legacy text)
+      {
+        id: 5005,
+        name: 'Ужастики',
+        publishers: [],
+        unset: true,
+        text: 'Скрыть',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5005',
+      },
+      // 6. dup, unset, populated
+      {
+        id: 5006,
+        name: 'Ужастики',
+        publishers: [],
+        unset: true,
+        text: 'Скрыть',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: true,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5006',
+      },
+      // 7. non-dup, linked, populated
+      {
+        id: 5007,
+        name: 'УникСвязь',
+        publishers: [
+          {
+            id: 410,
+            name: 'Прогресс',
+            shortDescription: 'Москва',
+            url: 'https://maxima-library.com/p/410',
+          },
+          { id: 401, name: 'АСТ' },
+        ],
+        unset: false,
+        text: '',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5007',
+      },
+      // 8. non-dup, linked, empty
+      {
+        id: 5008,
+        name: 'УникСвязьПуст',
+        publishers: [
+          {
+            id: 410,
+            name: 'Прогресс',
+            shortDescription: 'Москва',
+            url: 'https://maxima-library.com/p/410',
+          },
+        ],
+        unset: false,
+        text: '',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5008',
+      },
+      // 9. non-dup, unlinked, populated
+      {
+        id: 5009,
+        name: 'УникНаследие',
+        publishers: [],
+        unset: false,
+        text: 'Росмэн',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5009',
+      },
+      // 10. non-dup, unlinked, empty
+      {
+        id: 5010,
+        name: 'УникНаследиеПуст',
+        publishers: [],
+        unset: false,
+        text: 'Росмэн',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5010',
+      },
+      // 11. non-dup, unset, empty
+      {
+        id: 5011,
+        name: 'УникБезИздПуст',
+        publishers: [],
+        unset: true,
+        text: 'Скрыть',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: false,
+        url: 'https://maxima-library.com/ps/5011',
+      },
+      // 12. non-dup, unset, populated
+      {
+        id: 5012,
+        name: 'УникБезИзд',
+        publishers: [],
+        unset: true,
+        text: 'Скрыть',
+        linked: false,
+        nameMatch: false,
+        isDuplicateName: false,
+        hasBooks: true,
+        url: 'https://maxima-library.com/ps/5012',
+      },
+    ];
+
+    const { store, openedUrls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind === 'publisher') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            total: publishers.length,
+            totalPages: 1,
+            items: publishers,
+          };
+        }
+        if (p.kind === 'publisherSeries') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: false,
+            total: pubSeriesAll12.length,
+            totalPages: 1,
+            items: pubSeriesAll12,
+          };
+        }
+        return { ok: true, page: 0, hasMore: false, total: 0, totalPages: 0, items: [] };
+      },
+      onExists: (p) => {
+        if (p.kind === 'publisher') {
+          return { ok: true, kind: 'publisher', items: publishers.slice(0, 2) };
+        }
+        if (p.kind === 'publisherSeries') {
+          return { ok: true, kind: 'publisherSeries', items: pubSeriesAll12.slice(1, 4) };
+        }
+        return { ok: true, kind: 'person', matchedIds: [] };
+      },
+    });
+
+    vi.useFakeTimers();
+    const pubInput = screen.getByTestId('description-publish-publisher');
+    fireEvent.change(pubInput, { target: { value: 'Прогресс' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+
+    // Publisher search shows dimmed (short description) and omits whitespace-only description.
+    expect(
+      screen.getByTestId('description-publish-publisher-lookup-item-short-desc-410').textContent,
+    ).toBe(' (Москва)');
+    expect(
+      screen.getByTestId('description-publish-publisher-lookup-item-short-desc-411').textContent,
+    ).toBe(' (Киев)');
+    expect(
+      screen.queryByTestId('description-publish-publisher-lookup-item-short-desc-412'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId('description-publish-publisher-lookup-item-412').textContent,
+    ).not.toContain('()');
+
+    // Blur disambiguation for exact homonym publishers also shows dimmed (short description).
+    await act(async () => {
+      fireEvent.blur(pubInput);
+    });
+    expect(screen.getByTestId('description-publish-publisher-lookup-disambiguation')).toBeVisible();
+    expect(
+      screen.getByTestId('description-publish-publisher-lookup-item-short-desc-411').textContent,
+    ).toBe(' (Киев)');
+    // Clicking the dimmed note populates ONLY clean publisher name; confirmed row & model never contain 'Киев'.
+    await act(async () => {
+      fireEvent.click(
+        screen.getByTestId('description-publish-publisher-lookup-item-short-desc-411'),
+      );
+    });
+    expect(pubInput).toHaveValue('Прогресс');
+    expect(store.getState().document?.description.publishInfo?.publisher).toBe('Прогресс');
+    expect(screen.getByTestId('description-publish-info-form').textContent).not.toContain('Киев');
+
+    // Publisher Series: verify all 12 classification matrix rows.
+    const psInput = screen.getByTestId('description-publish-sequence-0-name');
+    fireEvent.change(psInput, { target: { value: 'Ужастики' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+
+    const row = (id: number) =>
+      screen.getByTestId(`description-publish-sequence-0-lookup-item-${id}`);
+    const hint = (id: number) =>
+      screen.queryByTestId(`description-publish-sequence-0-lookup-item-hint-${id}`);
+    const sub = (id: number) => row(id).querySelector('.mfbe-ml-item-subtitle');
+
+    // 1..6: Duplicate rows (single-bracket hint, redundant Publisher: tail omitted).
+    expect(hint(5001)?.textContent).toBe(' (Прогресс [Москва] | АСТ)');
+    expect(sub(5001)).toBeNull();
+    expect(hint(5002)?.textContent).toBe(' (Прогресс [Москва], 0 books)');
+    expect(sub(5002)).toBeNull();
+    expect(hint(5003)?.textContent).toBe(' (Росмэн?)');
+    expect(sub(5003)).toBeNull();
+    expect(hint(5004)?.textContent).toBe(' (Росмэн?, 0 books)');
+    expect(sub(5004)).toBeNull();
+    expect(hint(5005)?.textContent).toBe(' (0 books)');
+    expect(hint(5005)?.textContent).not.toContain('Скрыть');
+    expect(sub(5005)).toBeNull();
+    expect(hint(5006)).toBeNull();
+    expect(sub(5006)).toBeNull();
+
+    // 7..12: Non-duplicate rows (site-aligned Publisher: tail with clickable links (note) or legacy ?).
+    expect(hint(5007)).toBeNull();
+    expect(sub(5007)?.textContent).toBe('Publisher: Прогресс (Москва) | АСТ');
+    expect(
+      screen.getByTestId('description-publish-sequence-0-lookup-item-5007-publisher-410').tagName,
+    ).toBe('A');
+    expect(
+      screen.queryByTestId('description-publish-sequence-0-lookup-item-5007-publisher-401'),
+    ).toBeNull();
+    expect(hint(5008)?.textContent).toBe(' (0 books)');
+    expect(sub(5008)?.textContent).toBe('Publisher: Прогресс (Москва)');
+    expect(hint(5009)).toBeNull();
+    expect(sub(5009)?.textContent).toBe('Publisher: Росмэн?');
+    expect(hint(5010)?.textContent).toBe(' (0 books)');
+    expect(sub(5010)?.textContent).toBe('Publisher: Росмэн?');
+    expect(hint(5011)?.textContent).toBe(' (0 books)');
+    expect(sub(5011)).toBeNull();
+    expect(hint(5012)).toBeNull();
+    expect(sub(5012)).toBeNull();
+
+    // Clicking linked publisher opens app.openUrl without selecting row or closing dropdown.
+    fireEvent.click(
+      screen.getByTestId('description-publish-sequence-0-lookup-item-5001-publisher-410'),
+    );
+    expect(openedUrls).toContain('https://maxima-library.com/p/410');
+    expect(screen.getByTestId('description-publish-sequence-0-lookup-dropdown')).toBeVisible();
+
+    // Blur disambiguation on Publisher Series renders the same rich hints and hides pager.
+    await act(async () => {
+      fireEvent.blur(psInput);
+    });
+    expect(
+      screen.getByTestId('description-publish-sequence-0-lookup-disambiguation'),
+    ).toBeVisible();
+    expect(screen.queryByTestId('description-publish-sequence-0-lookup-page')).toBeNull();
+    expect(hint(5003)?.textContent).toBe(' (Росмэн?)');
+
+    // Picking inserts ONLY the clean stored series name (zero brackets or '?').
+    await act(async () => {
+      fireEvent.click(row(5003));
+    });
+    expect(psInput).toHaveValue('Ужастики');
+    expect(store.getState().document?.description.publishInfo?.sequences[0]?.name).toBe('Ужастики');
+  });
+
+  it('US3: displays uniform Page X of Y across all 4 entities, hides pager on single-page/exact-30/empty/blur lists, resets on tab switch, and supports legacy Page X fallback', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.authors = [
+      { firstName: 'Лев', middleName: '', lastName: 'Толстой', homePages: [], emails: [] },
+    ];
+    doc.description.titleInfo.sequences = [{ name: '', children: [] }];
+    doc.description.customInfo = [{ infoType: 'mlauthorid', text: '101 Толстой Лев' }];
+    doc.description.publishInfo = { publisher: 'АСТ', sequences: [{ name: '', children: [] }] };
+
+    const makePersons = (count: number, start: number): MaximaPersonItem[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: start + idx,
+        lastName: 'Странич',
+        firstName: `И${idx + 1}`,
+        middleName: '',
+        fullName: `Странич И${idx + 1}`,
+        url: `https://maxima-library.com/a/${start + idx}`,
+      }));
+
+    await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind === 'person') {
+          if (p.lastName === 'Ровно30') {
+            return {
+              ok: true,
+              page: 0,
+              hasMore: false,
+              total: 30,
+              totalPages: 1,
+              items: makePersons(30, 1000),
+            };
+          }
+          if (p.lastName === 'Ровно60') {
+            return {
+              ok: true,
+              page: p.page,
+              hasMore: p.page === 0,
+              total: 60,
+              totalPages: 2,
+              items: makePersons(30, 1100 + p.page * 30),
+            };
+          }
+          if (p.lastName === 'Наследие') {
+            return {
+              ok: true,
+              page: p.page,
+              hasMore: p.page === 0,
+              items: makePersons(p.page === 0 ? 30 : 4, 1200 + p.page * 30),
+            };
+          }
+          if (p.lastName === 'Пусто') {
+            return { ok: true, page: 0, hasMore: false, total: 0, totalPages: 0, items: [] };
+          }
+          // 62 items -> 3 pages
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: p.page < 2,
+            total: 62,
+            totalPages: 3,
+            items: makePersons(p.page === 2 ? 2 : 30, 1300 + p.page * 30),
+          };
+        }
+        if (p.kind === 'authorSeries') {
+          const isNarrow = p.narrow === 'authors';
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: !isNarrow && p.page < 2,
+            total: isNarrow ? 4 : 62,
+            totalPages: isNarrow ? 1 : 3,
+            items: [
+              {
+                id: 3500 + p.page,
+                name: `Серия ${p.page}`,
+                authors: isNarrow,
+                makers: false,
+                url: 'https://maxima-library.com/s/3500',
+              },
+            ],
+          };
+        }
+        if (p.kind === 'publisher') {
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: p.page < 2,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 4500 + p.page,
+                name: `Издатель ${p.page}`,
+                bookCount: 5,
+                url: 'https://maxima-library.com/p/4500',
+              },
+            ],
+          };
+        }
+        // publisherSeries
+        const isPubTab = p.restrict === true;
+        return {
+          ok: true,
+          page: p.page,
+          hasMore: !isPubTab && p.page < 1,
+          total: isPubTab ? 2 : 60,
+          totalPages: isPubTab ? 1 : 2,
+          items: [
+            {
+              id: 5500 + p.page,
+              name: `ИздСерия ${p.page}`,
+              publishers: [{ id: 401, name: 'АСТ' }],
+              text: '',
+              linked: isPubTab,
+              nameMatch: false,
+              url: 'https://maxima-library.com/ps/5500',
+            },
+          ],
+        };
+      },
+    });
+
+    vi.useFakeTimers();
+    const authorLast = screen.getByTestId('description-author-0-last');
+
+    // 62-item Persons -> Page 1 of 3 -> Page 2 of 3 -> Page 3 of 3 (no raw count 62).
+    fireEvent.change(authorLast, { target: { value: 'ШестьдесятДва' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 1 of 3');
+    expect(screen.getByTestId('description-author-0-lookup-page').textContent).not.toContain('62');
+    expect(screen.getByTestId('description-author-0-lookup-prev')).toBeDisabled();
+    expect(screen.getByTestId('description-author-0-lookup-next')).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 2 of 3');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 3 of 3');
+    expect(screen.getByTestId('description-author-0-lookup-prev')).toBeEnabled();
+    expect(screen.getByTestId('description-author-0-lookup-next')).toBeDisabled();
+
+    // Exact 30 items -> hides pager completely while Close stays visible.
+    fireEvent.change(authorLast, { target: { value: 'Ровно30' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+    expect(screen.queryByTestId('description-author-0-lookup-next')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-close')).toBeVisible();
+
+    // Exact 60 items -> Page 2 of 2 has Next disabled.
+    fireEvent.change(authorLast, { target: { value: 'Ровно60' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 1 of 2');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 2 of 2');
+    expect(screen.getByTestId('description-author-0-lookup-next')).toBeDisabled();
+
+    // 0 results -> pager hidden, Close visible.
+    fireEvent.change(authorLast, { target: { value: 'Пусто' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-close')).toBeVisible();
+
+    // Legacy v2 omitting totalPages -> falls back to Page 1 / Page 2.
+    fireEvent.change(authorLast, { target: { value: 'Наследие' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 1');
+    expect(screen.getByTestId('description-author-0-lookup-page').textContent).not.toContain('of');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-author-0-lookup-next'));
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 2');
+    fireEvent.click(screen.getByTestId('description-author-0-lookup-close'));
+
+    // Author Series: Page 1 of 3 on All -> switching to Authors' series tab hides pager (1 page).
+    const seqInput = screen.getByTestId('description-sequence-0-name');
+    fireEvent.change(seqInput, { target: { value: 'Лист' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-sequence-0-lookup-page')).toHaveTextContent(
+      'Page 1 of 3',
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-sequence-0-lookup-tab-authors'));
+    });
+    expect(screen.queryByTestId('description-sequence-0-lookup-page')).toBeNull();
+    fireEvent.click(screen.getByTestId('description-sequence-0-lookup-close'));
+
+    // Publisher: Page 1 of 3.
+    const pubInput = screen.getByTestId('description-publish-publisher');
+    fireEvent.change(pubInput, { target: { value: 'Издат' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId('description-publish-publisher-lookup-page')).toHaveTextContent(
+      'Page 1 of 3',
+    );
+    fireEvent.click(screen.getByTestId('description-publish-publisher-lookup-close'));
+
+    // Publisher Series: Page 1 of 2 on All -> By publisher hides pager (1 page).
+    const psInput = screen.getByTestId('description-publish-sequence-0-name');
+    fireEvent.change(psInput, { target: { value: 'ИздСерия' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId('description-publish-sequence-0-lookup-page')).toHaveTextContent(
+      'Page 1 of 2',
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-publish-sequence-0-lookup-tab-publisher'));
+    });
+    expect(screen.queryByTestId('description-publish-sequence-0-lookup-page')).toBeNull();
+  });
+
+  it('US4: preserves verbatim normalized queries & server order, escapes XSS safely, live-translates en/ru/uk labels, navigates keyboard cleanly with embedded links, and stays silent offline/Document/Source', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.sequences = [{ name: '', children: [] }];
+    doc.description.publishInfo = { sequences: [{ name: '', children: [] }] };
+    doc.description.srcTitleInfo = {
+      ...emptyTitleInfo(),
+      bookTitle: 'Src',
+      authors: [{ firstName: 'A', middleName: '', lastName: 'B', homePages: [], emails: [] }],
+      sequences: [{ name: '', children: [] }],
+    };
+
+    const { searchCalls, existsCalls } = await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind === 'publisher') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: true,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 902,
+                name: 'Z-LiteralFirst',
+                shortDescription: '<script>alert("pub")</script> & "quotes"',
+                bookCount: 10,
+                url: 'https://maxima-library.com/p/902',
+              },
+              {
+                id: 901,
+                name: 'A-NormalizedSecond',
+                shortDescription:
+                  'российское издательство с длинным названием и скобками (Москва, 1990–2026)',
+                bookCount: 5,
+                url: 'https://maxima-library.com/p/901',
+              },
+            ],
+          };
+        }
+        if (p.kind === 'authorSeries') {
+          return {
+            ok: true,
+            page: 0,
+            hasMore: true,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 9101,
+                name: 'S.T.A.L.K.E.R.',
+                authors: false,
+                makers: false,
+                isDuplicateName: true,
+                hasBooks: true,
+                ancestors: [
+                  {
+                    id: 9100,
+                    name: '<script>alert("anc")</script>',
+                    url: 'https://maxima-library.com/s/9100',
+                  },
+                ],
+                seriesAuthors: [
+                  {
+                    id: 9110,
+                    lastName: 'Автор',
+                    firstName: '<b>X</b>',
+                    middleName: '',
+                    displayName: 'Автор, <b>X</b>',
+                    shortDescription: '<img src=x onerror=alert(1)>',
+                    url: 'https://maxima-library.com/a/9110',
+                  },
+                ],
+                totalAuthorCount: 3,
+                url: 'https://maxima-library.com/s/9101',
+              },
+              {
+                id: 9102,
+                name: 'Пустая',
+                authors: false,
+                makers: false,
+                isDuplicateName: false,
+                hasBooks: false,
+                url: 'https://maxima-library.com/s/9102',
+              },
+            ],
+          };
+        }
+        return {
+          ok: true,
+          page: 0,
+          hasMore: false,
+          total: 1,
+          totalPages: 1,
+          items: [
+            {
+              id: 9201,
+              name: 'ИздСерия',
+              publishers: [],
+              unset: false,
+              text: '<script>alert("leg")</script>',
+              linked: false,
+              nameMatch: false,
+              isDuplicateName: false,
+              hasBooks: false,
+              url: 'https://maxima-library.com/ps/9201',
+            },
+          ],
+        };
+      },
+    });
+
+    vi.useFakeTimers();
+
+    // 1. Verbatim normalized queries & server ordering preserved; blur validation stays strictly exact.
+    const pubInput = screen.getByTestId('description-publish-publisher');
+    fireEvent.change(pubInput, { target: { value: '  HarperCollins  ' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(searchCalls[0]).toMatchObject({ kind: 'publisher', publisherName: 'HarperCollins' });
+    const pubOptions = screen
+      .getByTestId('description-publish-publisher-lookup-list')
+      .querySelectorAll('[role="option"]');
+    expect(pubOptions[0]).toHaveAttribute(
+      'data-testid',
+      'description-publish-publisher-lookup-item-902',
+    );
+    expect(pubOptions[1]).toHaveAttribute(
+      'data-testid',
+      'description-publish-publisher-lookup-item-901',
+    );
+    expect(
+      screen
+        .getByTestId('description-publish-publisher-lookup-dropdown')
+        .querySelectorAll('script'),
+    ).toHaveLength(0);
+    expect(
+      screen.getByTestId('description-publish-publisher-lookup-item-short-desc-902').textContent,
+    ).toBe(' (<script>alert("pub")</script> & "quotes")');
+
+    await act(async () => {
+      fireEvent.blur(pubInput);
+    });
+    expect(existsCalls[0]).toEqual({ kind: 'publisher', publisherName: 'HarperCollins' });
+
+    // 2. Author Series: punctuation query, XSS escaping, live ru/uk/en localization, keyboard nav with inline links.
+    const seqInput = screen.getByTestId('description-sequence-0-name');
+    fireEvent.change(seqInput, { target: { value: 'Я - вор' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(searchCalls.at(-1)).toMatchObject({ kind: 'authorSeries', seriesName: 'Я - вор' });
+    const seqDropdown = screen.getByTestId('description-sequence-0-lookup-dropdown');
+    expect(seqDropdown.querySelectorAll('script')).toHaveLength(0);
+    expect(seqDropdown.querySelectorAll('img')).toHaveLength(0);
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-9101').textContent).toBe(
+      ' (Автор, <b>X</b> [<img src=x onerror=alert(1)>]; and 2 more; Subseries in <script>alert("anc")</script>)',
+    );
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-9102').textContent).toBe(
+      ' (0 books)',
+    );
+    expect(screen.getByTestId('description-sequence-0-lookup-page')).toHaveTextContent(
+      'Page 1 of 3',
+    );
+
+    // Live language switching ru -> uk -> en updates all new labels immediately!
+    await act(async () => {
+      await changeLanguage('ru');
+    });
+    expect(
+      screen.getByTestId('description-sequence-0-lookup-item-hint-9101').textContent,
+    ).toContain('и ещё 2; Подсерия в серии');
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-9102').textContent).toBe(
+      ' (0 книг)',
+    );
+    expect(screen.getByTestId('description-sequence-0-lookup-page')).toHaveTextContent(
+      'Страница 1 из 3',
+    );
+
+    await act(async () => {
+      await changeLanguage('uk');
+    });
+    expect(
+      screen.getByTestId('description-sequence-0-lookup-item-hint-9101').textContent,
+    ).toContain('і ще 2; Підсерія в');
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-9102').textContent).toBe(
+      ' (0 книг)',
+    );
+    expect(screen.getByTestId('description-sequence-0-lookup-page')).toHaveTextContent(
+      'Сторінка 1 із 3',
+    );
+
+    // Keyboard ArrowDown -> ArrowUp -> Escape works cleanly with embedded links.
+    fireEvent.keyDown(seqInput, { key: 'ArrowDown' });
+    expect(screen.getByTestId('description-sequence-0-lookup-item-9102')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(seqInput, { key: 'ArrowUp' });
+    expect(screen.getByTestId('description-sequence-0-lookup-item-9101')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.keyDown(seqInput, { key: 'Escape' });
+    expect(screen.queryByTestId('description-sequence-0-lookup-dropdown')).toBeNull();
+
+    // 3. Publisher Series: punctuation-only query '---', XSS escaping, live Publisher: ru/uk/en prefix.
+    const psInput = screen.getByTestId('description-publish-sequence-0-name');
+    fireEvent.change(psInput, { target: { value: '---' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(searchCalls.at(-1)).toMatchObject({ kind: 'publisherSeries', seriesName: '---' });
+    const psItem = screen.getByTestId('description-publish-sequence-0-lookup-item-9201');
+    expect(psItem.querySelectorAll('script')).toHaveLength(0);
+    expect(psItem.querySelector('.mfbe-ml-item-subtitle')?.textContent).toBe(
+      'Видавництво: <script>alert("leg")</script>?',
+    );
+    await act(async () => {
+      await changeLanguage('ru');
+    });
+    expect(psItem.querySelector('.mfbe-ml-item-subtitle')?.textContent).toBe(
+      'Издательство: <script>alert("leg")</script>?',
+    );
+    await act(async () => {
+      await changeLanguage('en');
+    });
+    expect(psItem.querySelector('.mfbe-ml-item-subtitle')?.textContent).toBe(
+      'Publisher: <script>alert("leg")</script>?',
+    );
+    fireEvent.click(screen.getByTestId('description-publish-sequence-0-lookup-close'));
+
+    // 4. Source title info sequence stays completely offline/silent (0 lookup calls).
+    const beforeCalls = searchCalls.length;
+    const srcSeq = screen.getByTestId('description-sti-sequence-0-name');
+    fireEvent.change(srcSeq, { target: { value: 'STALKER' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(searchCalls.length).toBe(beforeCalls);
+  });
+
+  it('Convergence: hides stale pager during debounce across hooks, supports Makers tab / nested series / author fallback & integer bounds, and hides pager on loading/error/type-prompt', async () => {
+    const doc = fakeDocument();
+    doc.description.titleInfo.authors = [
+      { firstName: 'Лев', middleName: '', lastName: 'Толстой', homePages: [], emails: [] },
+    ];
+    doc.description.titleInfo.translators = [
+      { firstName: 'Аркадий', middleName: '', lastName: 'Первомайский', homePages: [], emails: [] },
+    ];
+    doc.description.titleInfo.sequences = [{ name: '', children: [] }];
+    doc.description.customInfo = [
+      { infoType: 'mlauthorid', text: '101 Толстой Лев' },
+      { infoType: 'mltranslatorid', text: '107 Первомайский Аркадий' },
+    ];
+    doc.description.publishInfo = { sequences: [{ name: '', children: [] }] };
+
+    let resolveDeferred: ((res: MaximaLookupSearchResult) => void) | null = null;
+
+    await mountDescription({
+      enabled: true,
+      document: doc,
+      onSearch: (p) => {
+        if (p.kind === 'person') {
+          if (p.lastName === 'Медленный') {
+            return new Promise<MaximaLookupSearchResult>((resolve) => {
+              resolveDeferred = resolve;
+            });
+          }
+          if (p.lastName === 'Ошибка') {
+            return { ok: false, code: 'server_error', message: 'Boom' };
+          }
+          if (p.lastName === 'Нецелый') {
+            return {
+              ok: true,
+              page: 0,
+              hasMore: true,
+              totalPages: 1.5,
+              items: [
+                {
+                  id: 7701,
+                  lastName: 'Нецелый',
+                  firstName: 'Тест',
+                  middleName: '',
+                  fullName: 'Нецелый Тест',
+                  url: 'https://maxima-library.com/a/7701',
+                },
+              ],
+            };
+          }
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: true,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 7700,
+                lastName: 'Дебаунс',
+                firstName: 'Один',
+                middleName: '',
+                fullName: 'Дебаунс Один',
+                url: 'https://maxima-library.com/a/7700',
+              },
+            ],
+          };
+        }
+        if (p.kind === 'publisher') {
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: true,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 7800,
+                name: 'ИздатДебаунс',
+                bookCount: 12,
+                url: 'https://maxima-library.com/p/7800',
+              },
+            ],
+          };
+        }
+        if (p.kind === 'authorSeries') {
+          return {
+            ok: true,
+            page: p.page,
+            hasMore: true,
+            total: 62,
+            totalPages: 3,
+            items: [
+              {
+                id: 7901,
+                name: 'ФильтрацияАвторов',
+                authors: false,
+                makers: true,
+                url: 'https://maxima-library.com/s/7901',
+                isDuplicateName: true,
+                hasBooks: true,
+                seriesAuthors: [
+                  // Leading empty entry must be filtered BEFORE slicing to 3 so 4th entry survives.
+                  {
+                    id: 1,
+                    lastName: '',
+                    firstName: '',
+                    middleName: '',
+                    displayName: '   ',
+                    url: 'https://maxima-library.com/a/1',
+                  },
+                  // Empty displayName falls back cleanly to lastName + firstName + middleName.
+                  {
+                    id: 2,
+                    lastName: 'Иванов',
+                    firstName: 'Пётр',
+                    middleName: 'Сергеевич',
+                    displayName: '',
+                    url: 'https://maxima-library.com/a/2',
+                  },
+                  {
+                    id: 3,
+                    lastName: 'Петров',
+                    firstName: 'Иван',
+                    middleName: '',
+                    displayName: 'Петров, Иван',
+                    url: 'https://maxima-library.com/a/3',
+                  },
+                  {
+                    id: 4,
+                    lastName: 'Сидоров',
+                    firstName: 'Олег',
+                    middleName: '',
+                    displayName: 'Сидоров, Олег',
+                    url: 'https://maxima-library.com/a/4',
+                  },
+                ],
+                // Non-integer totalAuthorCount must be ignored (never "and 1.5 more").
+                totalAuthorCount: 4.5,
+              },
+            ],
+          };
+        }
+        return { ok: true, page: 0, hasMore: false, total: 0, totalPages: 0, items: [] };
+      },
+    });
+
+    vi.useFakeTimers();
+
+    // 1. F1 regression: editing query during open multi-page dropdown hides stale pager during debounce (no legacy Page 1 flash).
+    const authorLast = screen.getByTestId('description-author-0-last');
+    fireEvent.change(authorLast, { target: { value: 'Дебаунс' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 1 of 3');
+    // Type another character -> before debounce fires, stale pager MUST be hidden (not flashing 'Page 1').
+    fireEvent.change(authorLast, { target: { value: 'Дебаунс2' } });
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+    expect(screen.queryByTestId('description-author-0-lookup-next')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-close')).toBeVisible();
+
+    // Non-integer totalPages (1.5) falls back to legacy Page 1.
+    fireEvent.change(authorLast, { target: { value: 'Нецелый' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-page')).toHaveTextContent('Page 1');
+    expect(screen.getByTestId('description-author-0-lookup-page').textContent).not.toContain('of');
+
+    // Loading state hides pager while Close stays visible; editing query mid-flight invalidates the stale response.
+    fireEvent.change(authorLast, { target: { value: 'Медленный' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-loading')).toBeVisible();
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-close')).toBeVisible();
+    fireEvent.change(authorLast, { target: { value: 'НовыйЗапрос' } });
+    await act(async () => {
+      resolveDeferred?.({
+        ok: true,
+        page: 0,
+        hasMore: true,
+        total: 90,
+        totalPages: 3,
+        items: [
+          {
+            id: 9999,
+            lastName: 'Устаревший',
+            firstName: 'Ответ',
+            middleName: '',
+            fullName: 'Устаревший Ответ',
+            url: 'https://maxima-library.com/p/9999',
+          },
+        ],
+      });
+    });
+    expect(screen.queryByTestId('description-author-0-lookup-item-9999')).toBeNull();
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+
+    // Error state hides pager while Close stays visible.
+    fireEvent.change(authorLast, { target: { value: 'Ошибка' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-author-0-lookup-error')).toBeVisible();
+    expect(screen.queryByTestId('description-author-0-lookup-page')).toBeNull();
+    expect(screen.getByTestId('description-author-0-lookup-close')).toBeVisible();
+    fireEvent.click(screen.getByTestId('description-author-0-lookup-close'));
+
+    // 2. Publisher debounce window also hides stale pager cleanly.
+    const pubInput = screen.getByTestId('description-publish-publisher');
+    fireEvent.change(pubInput, { target: { value: 'Издат' } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByTestId('description-publish-publisher-lookup-page')).toHaveTextContent(
+      'Page 1 of 3',
+    );
+    fireEvent.change(pubInput, { target: { value: 'Издат2' } });
+    expect(screen.queryByTestId('description-publish-publisher-lookup-page')).toBeNull();
+    fireEvent.click(screen.getByTestId('description-publish-publisher-lookup-close'));
+
+    // 3. Author Series: typeToSearchPrompt hides pager; Makers' series tab + filter-before-slice + empty-displayName fallback + non-integer totalAuthorCount ignored; debounce hides stale pager; nested sequence renders hints.
+    const seqInput = screen.getByTestId('description-sequence-0-name');
+    fireEvent.focus(seqInput);
+    expect(screen.getByTestId('description-sequence-0-lookup-type-prompt')).toBeVisible();
+    expect(screen.queryByTestId('description-sequence-0-lookup-page')).toBeNull();
+    expect(screen.getByTestId('description-sequence-0-lookup-close')).toBeVisible();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('description-sequence-0-lookup-tab-makers'));
+    });
+    expect(screen.getByTestId('description-sequence-0-lookup-item-hint-7901').textContent).toBe(
+      ' (Иванов Пётр Сергеевич; Петров, Иван; Сидоров, Олег)',
+    );
+    expect(screen.getByTestId('description-sequence-0-lookup-page')).toHaveTextContent(
+      'Page 1 of 3',
+    );
+    // Debounce on Author Series also clears stale pager immediately.
+    fireEvent.change(seqInput, { target: { value: 'Фильтр' } });
+    expect(screen.queryByTestId('description-sequence-0-lookup-page')).toBeNull();
+    fireEvent.click(screen.getByTestId('description-sequence-0-lookup-close'));
+
+    // Nested Author Series row renders Feature 032 single-bracket hints too.
+    fireEvent.click(screen.getByTestId('description-sequence-0-add-nested'));
+    const nestedInput = screen.getByTestId('description-sequence-0-0-name');
+    fireEvent.change(nestedInput, { target: { value: 'Фильтр' } });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('description-sequence-0-0-lookup-item-hint-7901').textContent).toBe(
+      ' (Иванов Пётр Сергеевич; Петров, Иван; Сидоров, Олег)',
+    );
   });
 });
