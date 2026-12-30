@@ -202,9 +202,23 @@
       "category": "getting-started",
       "order": 4,
       "contexts": ["global", "settings"],
-      "related": ["overview-and-modes", "settings-general", "description-metadata-editor"],
+      "related": [
+        "maxima-library-autocomplete",
+        "overview-and-modes",
+        "settings-general",
+        "description-metadata-editor"
+      ],
       "coversCommands": [],
       "coversSettings": ["settings.maximaLibrary"]
+    },
+    {
+      "id": "maxima-library-autocomplete",
+      "category": "getting-started",
+      "order": 5,
+      "contexts": ["fb2", "global"],
+      "related": ["maxima-library-integration", "description-metadata-editor"],
+      "coversCommands": [],
+      "coversSettings": []
     },
     {
       "id": "body-editing-basics",

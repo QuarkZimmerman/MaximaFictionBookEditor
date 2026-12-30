@@ -83,6 +83,7 @@
       "prevPage": "Previous",
       "nextPage": "Next",
       "pageLabel": "Page {{page}}",
+      "pageOfTotal": "Page {{page}} of {{totalPages}}",
       "close": "Close",
       "openOnSiteShort": "Site",
       "openOnSiteTitle": "Open record on Maxima Library",
@@ -97,9 +98,22 @@
         "makers": "Makers' series",
         "byPublisher": "By publisher"
       },
-      "subseriesIn": "(subseries in {{parent}})",
+      "personRoles": {
+        "author": "Authors",
+        "translator": "Translators",
+        "illustrator": "Illustrators",
+        "editor": "Editors",
+        "compiler": "Compilers",
+        "designer": "Designers",
+        "commentator": "Commentators",
+        "abouttheauthor": "About the author",
+        "none": "No role yet"
+      },
+      "zeroBooks": "0 books",
+      "seriesAuthorsMore": "and {{count}} more",
+      "subseriesInPrefix": "Subseries in",
       "booksCount": "Books: {{count}}",
-      "linkedTo": "Linked to: {{names}}",
+      "publisherPrefix": "Publisher:",
       "banner": {
         "retry": "Retry",
         "openSettings": "Settings...",

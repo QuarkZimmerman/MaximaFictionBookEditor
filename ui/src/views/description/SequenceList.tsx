@@ -157,10 +157,13 @@ function SequenceRow({
   const unnamed = issues.unnamedSequences.has(key);
   const numberInputRef = useRef<HTMLInputElement | null>(null);
 
+  const lookupTestPrefix = `${testPrefix}-${index}-lookup`;
+
   const lookup = useMaximaSequenceLookup({
     rowPath: key,
     mode: lookupMode,
     seriesName: sequence.name ?? '',
+    testIdPrefix: lookupTestPrefix,
     parentRowPath,
     onAfterPick: () => numberInputRef.current?.focus(),
   });
@@ -171,7 +174,6 @@ function SequenceRow({
       : lookup.active && lookup.status === 'unresolved'
         ? 'mfbe-ml-input-unresolved'
         : undefined;
-  const lookupTestPrefix = `${testPrefix}-${index}-lookup`;
 
   return (
     <div
@@ -231,6 +233,7 @@ function SequenceRow({
             activeIndex={lookup.activeIndex}
             page={lookup.page}
             hasMore={lookup.hasMore}
+            totalPages={lookup.totalPages}
             tabs={lookup.tabs}
             activeTabId={lookup.activeTabId}
             rpc={maximaLookup?.rpc ?? null}

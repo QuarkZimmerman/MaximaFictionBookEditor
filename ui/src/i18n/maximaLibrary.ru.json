@@ -83,6 +83,7 @@
       "prevPage": "Назад",
       "nextPage": "Далее",
       "pageLabel": "Страница {{page}}",
+      "pageOfTotal": "Страница {{page}} из {{totalPages}}",
       "close": "Закрыть",
       "openOnSiteShort": "Сайт",
       "openOnSiteTitle": "Открыть запись на сайте Maxima Library",
@@ -97,9 +98,22 @@
         "makers": "Серии участников",
         "byPublisher": "По издательству"
       },
-      "subseriesIn": "(подсерия в «{{parent}}»)",
+      "personRoles": {
+        "author": "Авторы",
+        "translator": "Переводчики",
+        "illustrator": "Иллюстраторы",
+        "editor": "Редакторы",
+        "compiler": "Составители",
+        "designer": "Оформители",
+        "commentator": "Комментаторы",
+        "abouttheauthor": "Написано об авторе",
+        "none": "Без роли"
+      },
+      "zeroBooks": "0 книг",
+      "seriesAuthorsMore": "и ещё {{count}}",
+      "subseriesInPrefix": "Подсерия в серии",
       "booksCount": "Книг: {{count}}",
-      "linkedTo": "Издательства: {{names}}",
+      "publisherPrefix": "Издательство:",
       "banner": {
         "retry": "Повторить",
         "openSettings": "Настройки...",

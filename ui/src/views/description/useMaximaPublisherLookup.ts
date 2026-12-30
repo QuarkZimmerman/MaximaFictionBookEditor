@@ -5,7 +5,7 @@
  * (feature 021, FR-019, FR-024, FR-026, contracts/lookup-v2.md §2 & §4).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { RowConfirmationStatus } from '@/features/lookup/descriptionLookupSession';
@@ -38,6 +38,7 @@ export interface UseMaximaPublisherLookupResult {
   activeIndex: number;
   page: number;
   hasMore: boolean;
+  totalPages: number | null;
   setActiveIndex: (index: number) => void;
   handleChange: (value: string) => void;
   handleFocus: () => void;
@@ -74,10 +75,28 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
   const [loading, setLoading] = useState(false);
   const [disambiguationPrompt, setDisambiguationPrompt] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [items, setItems] = useState<MaximaLookupDropdownItem<MaximaPublisherItem>[]>([]);
+  const [rawItems, setRawItems] = useState<MaximaPublisherItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+
+  const items = useMemo<MaximaLookupDropdownItem<MaximaPublisherItem>[]>(
+    () =>
+      rawItems.map((item) => {
+        const shortDescription =
+          typeof item.shortDescription === 'string' ? item.shortDescription.trim() : '';
+        return {
+          id: item.id,
+          title: item.name,
+          ...(shortDescription.length > 0 ? { shortDescription } : {}),
+          meta: t('maximaLibrary.lookup.booksCount', { count: item.bookCount }),
+          url: item.url ?? '',
+          data: item,
+        };
+      }),
+    [rawItems, t],
+  );
 
   const dropdownOpen = active && !readOnly && openRequested;
 
@@ -95,6 +114,11 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
     setLoading(false);
     setDisambiguationPrompt(false);
     setErrorMessage(null);
+    setRawItems([]);
+    setActiveIndex(0);
+    setPage(0);
+    setHasMore(false);
+    setTotalPages(null);
   }, [clearTimer, session]);
 
   useEffect(() => {
@@ -112,18 +136,6 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
       session?.invalidateField(EXISTS_KEY);
     };
   }, [clearTimer, session]);
-
-  const mapItems = useCallback(
-    (raw: readonly MaximaPublisherItem[]): MaximaLookupDropdownItem<MaximaPublisherItem>[] =>
-      raw.map((item) => ({
-        id: item.id,
-        title: item.name,
-        meta: t('maximaLibrary.lookup.booksCount', { count: item.bookCount }),
-        url: item.url ?? '',
-        data: item,
-      })),
-    [t],
-  );
 
   const executeSearch = useCallback(
     (query: string, targetPage: number) => {
@@ -171,13 +183,21 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
               setErrorMessage(
                 formatLookupErrorMessage(t, res.code, res.retryAfterSeconds, res.message),
               );
-              setItems([]);
+              setRawItems([]);
               setHasMore(false);
+              setTotalPages(null);
               return;
             }
             session.clearBanner();
-            setItems(mapItems((res.items ?? []) as MaximaPublisherItem[]));
+            setRawItems((res.items ?? []) as MaximaPublisherItem[]);
             setHasMore(Boolean(res.hasMore));
+            setTotalPages(
+              typeof res.totalPages === 'number' &&
+                Number.isInteger(res.totalPages) &&
+                res.totalPages >= 0
+                ? res.totalPages
+                : null,
+            );
             setActiveIndex(0);
           })
           .catch((err) => {
@@ -187,14 +207,15 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
             session.recordError('offline', msg);
             session.registerRetryAction(() => run(trimmed, pg));
             setErrorMessage(formatLookupErrorMessage(t, 'offline', undefined, msg));
-            setItems([]);
+            setRawItems([]);
             setHasMore(false);
+            setTotalPages(null);
           });
       };
 
       run(query, targetPage);
     },
-    [active, closeDropdown, mapItems, readOnly, rpc, session, t],
+    [active, closeDropdown, readOnly, rpc, session, t],
   );
 
   const runBlurExists = useCallback(
@@ -246,10 +267,11 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
                 url: null,
                 matchedName: trimmed,
               });
-              setItems(mapItems(matched));
+              setRawItems(matched);
               setActiveIndex(0);
               setPage(0);
               setHasMore(false);
+              setTotalPages(null);
               setDisambiguationPrompt(true);
               setErrorMessage(null);
               setLoading(false);
@@ -268,7 +290,7 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
 
       run(name);
     },
-    [active, controller, mapItems, readOnly, rpc, session],
+    [active, controller, readOnly, rpc, session],
   );
 
   const handleChange = useCallback(
@@ -277,9 +299,12 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
       if (!active) return;
 
       session?.invalidateField(EXISTS_KEY);
+      session?.invalidateField(SEARCH_KEY);
       session?.setPublisherState(null);
       clearTimer();
       setPage(0);
+      setHasMore(false);
+      setTotalPages(null);
       setDisambiguationPrompt(false);
 
       if (value.trim().length < PUBLISHER_LOOKUP_MIN_CHARS) {
@@ -376,6 +401,7 @@ export function useMaximaPublisherLookup(): UseMaximaPublisherLookupResult {
     activeIndex,
     page,
     hasMore,
+    totalPages,
     setActiveIndex,
     handleChange,
     handleFocus: openOnFocusOrClick,

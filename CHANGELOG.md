@@ -3,7 +3,7 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.0.19 - 2026-12-29
+## 0.0.19 - unreleased
 
 ### In short
 
@@ -13,6 +13,7 @@ All notable changes to Maxima Fiction Book Editor. The format follows
 - Unobstructed OCR canvas overlays, hover/toggle clean-scan view, and full-width localized dropdowns
 - Automatic OCR bullet recognition, Titles/Subtitles, semantic roles, and Bold/Italic/Sup/Sub
 - Schema v4 OCR projects with Word-style Verification Pane and Font Training style calibration
+- Maxima Library Lookup v2 role grouping, notes, series disambiguation, and Page X of Y paging
 
 ### Added
 
@@ -27,6 +28,10 @@ All notable changes to Maxima Fiction Book Editor. The format follows
   - **Geometric Italic, Bold, Superscript & Subscript Detection**: detects Bold, Italic, Superscript, and Subscript natively from scan geometry (and from Poppler PDF text layers) in both Automatic PDF OCR and Manual OCR, with strict punctuation and Latin/Cyrillic descender exclusion and independent toggles in *Settings -> OCR* (*Auto-detect italic and bold formatting*, *Auto-detect superscript and subscript*).
   - **Word-Style Rich Verification Pane & Font Training Calibration**: upgraded Verification Pane area cards and Font Training sample lines to a lightweight 4-mark ProseMirror inline editor with Word-style **B** (`Ctrl+B`), **I** (`Ctrl+I`), **x²**, and **x₂** buttons (mutually exclusive `sup`/`sub`, Undo/Redo, `Edited` protection on style-only changes, preserved spellcheck and uncertain-word highlights, whole-line toggle when selection is empty in Font Training), computing per-font style calibration metrics displayed in the Before-vs-After review.
   - **`.fb2ocr` Schema v4 & Rich FB2 2.1 Assembly**: persists semantic roles, inline style spans, and per-font style calibration in `.fb2ocr` v4 (upgrading v1–v3 seamlessly and rejecting v5+ cleanly); *Generate FB2…* emits schema-valid nested `<section><title>`, `<subtitle>`, `<cite>`, `<epigraph>` (with safe mid-section fallback to `<cite>` + warning), `<poem><stanza><v>`, and nested `<strong>`/`<emphasis>`/`<sup>`/`<sub>`, plus a *Link superscript footnote numbers* option (`Settings -> ocrEditor.linkSuperscriptNotes`). `File -> Export` remains strictly disabled in Manual OCR mode.
+- **Maxima Library Lookup v2 Role Grouping, Disambiguation Hints, Normalized Search & Uniform Pagination**:
+  - **Role-Grouped Person Autocomplete & Short Descriptions**: requests role-prioritized grouping (`groupByRole: true`) across all eight Title info contributor roles (Authors, Translators, and Other persons), showing primary-role matches first followed by dimmed localized secondary role sections (*Authors* first for non-Author roles, *No role yet* at the bottom), with optional catalog short descriptions rendered dimmed in round brackets right after each person's name inside the dropdown only (never written into form fields, confirmed rows, or FB2 files), keyboard navigation skipping dividers, and continuous person-row pagination.
+  - **Publisher Short Descriptions & Series Disambiguation Hints**: displays optional publisher short descriptions dimmed inline in both Publisher search and exact-name blur disambiguation (dropdown-only); upgrades Author Series autocomplete across all three tabs (`All`, `Authors' series`, `Makers' series`) and nested sequences with one unified dimmed bracketed hint combining localized `0 books` markers, up to 3 clickable series authors (with `[note]` and localized `and N more`), and clickable `Subseries in Root → … → Parent` full ancestor chains (with legacy immediate-parent fallback); upgrades Publisher Series autocomplete and blur disambiguation with clickable formally linked publishers (`[note]` in duplicate brackets, `(note)` in non-duplicate `Publisher:` / `Издательство:` / `Видавництво:` tails), non-clickable trailing `?` on unlinked legacy text, explicit `unset` suppression, localized `0 books` markers, and omitted redundant tails on duplicates.
+  - **Normalized Search Order Preservation & Uniform `Page X of Y` Pagination**: forwards punctuation-, dash-, quote-, space-, and `е`/`ё`-variant queries verbatim to preserve Lookup v2's 4-tier match-quality ranking while keeping blur validation strictly exact; computes exact `totalPages` and `hasMore` against MFBE's 30-item page size across all four entity dropdowns (`Persons`, `Author Series`, `Publisher`, `Publisher Series`), showing compact localized `Page X of Y` with disabled boundary buttons only when results span multiple pages (eliminating phantom `Next` buttons on exact page-size multiples, hiding the pager on single-page/empty/blur lists while keeping `Close` visible, and falling back cleanly to `Page X` on older Lookup v2 servers).
 
 ### Fixed
 

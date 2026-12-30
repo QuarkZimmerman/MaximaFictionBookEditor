@@ -76,6 +76,7 @@ TEST_CASE("Lookup v2 request builders enforce schema bounds and cross-field rule
     std::string err;
 
     // First-name-only person search is valid; pageSize 30 requests 31 for exact hasMore.
+    // Omitting groupByRole keeps the legacy v2 wire body without the field.
     REQUIRE(build_search_request(
         json{{"kind", "person"},
              {"role", "author"},
@@ -94,6 +95,63 @@ TEST_CASE("Lookup v2 request builders enforce schema bounds and cross-field rule
     CHECK(body["role"] == "author");
     CHECK(body["lastName"] == "");
     CHECK(body["firstName"] == "Аристотель");
+    CHECK_FALSE(body.contains("groupByRole"));
+
+    // Feature 030: groupByRole=true emits boolean true; groupByRole=false omits it; non-boolean fails.
+    REQUIRE(build_search_request(
+        json{{"kind", "person"},
+             {"role", "illustrator"},
+             {"lastName", "Иванов"},
+             {"firstName", ""},
+             {"groupByRole", true},
+             {"page", 0},
+             {"pageSize", 30}},
+        "corr-1b", body, page, page_size, err));
+    CHECK(body["role"] == "illustrator");
+    CHECK(body.contains("groupByRole"));
+    CHECK(body["groupByRole"] == true);
+
+    REQUIRE(build_search_request(
+        json{{"kind", "person"},
+             {"role", "illustrator"},
+             {"lastName", "Иванов"},
+             {"firstName", ""},
+             {"groupByRole", false},
+             {"page", 0},
+             {"pageSize", 30}},
+        "corr-1c", body, page, page_size, err));
+    CHECK_FALSE(body.contains("groupByRole"));
+
+    CHECK_FALSE(build_search_request(
+        json{{"kind", "person"},
+             {"role", "author"},
+             {"lastName", "Иванов"},
+             {"firstName", ""},
+             {"groupByRole", "true"}},
+        "corr-1d", body, page, page_size, err));
+    CHECK(err == "invalid groupByRole");
+
+    CHECK_FALSE(build_search_request(
+        json{{"kind", "person"},
+             {"role", "author"},
+             {"lastName", "Иванов"},
+             {"firstName", ""},
+             {"groupByRole", 1}},
+        "corr-1e", body, page, page_size, err));
+    CHECK(err == "invalid groupByRole");
+
+    // existsPersonRequest never forwards groupByRole.
+    json exists_body;
+    REQUIRE(build_exists_request(
+        json{{"kind", "person"},
+             {"role", "author"},
+             {"lastName", "Иванов"},
+             {"firstName", "Иван"},
+             {"middleName", ""},
+             {"groupByRole", true}},
+        "corr-ex-1", exists_body, err));
+    CHECK(exists_body["task"] == "exists");
+    CHECK_FALSE(exists_body.contains("groupByRole"));
 
     // Empty lastName AND empty firstName rejected.
     CHECK_FALSE(build_search_request(

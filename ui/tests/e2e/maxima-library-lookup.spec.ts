@@ -165,7 +165,9 @@ test.describe('Maxima Library Lookup Service v2 integration (feature 021)', () =
         clearToken: true,
       })
       .catch(() => {});
-    await core.rpc('settings.set', { patch: { view: { theme: 'system' } } }).catch(() => {});
+    await core
+      .rpc('settings.set', { patch: { view: { theme: 'system', uiLanguage: 'en' } } })
+      .catch(() => {});
   });
 
   test('@platform US1: Settings defaults, Apply/OK test gate, errors, tab-leave revert, Cancel mid-test, encrypted persistence across restart, zero plaintext leaks (T017)', async ({
@@ -637,7 +639,9 @@ test.describe('Maxima Library Lookup Service v2 integration (feature 021)', () =
       await page.keyboard.type(' ');
       await expect(page).toHaveTitle(/\*/);
     } finally {
-      await core.rpc('settings.set', { patch: { view: { theme: 'system' } } }).catch(() => {});
+      await core
+        .rpc('settings.set', { patch: { view: { theme: 'system', uiLanguage: 'en' } } })
+        .catch(() => {});
       await mock.stop();
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -739,6 +743,1233 @@ test.describe('Maxima Library Lookup Service v2 integration (feature 021)', () =
       // Zero plaintext token anywhere in dataDir or logs.
       assertNoPlaintextTokenInDir(core.dataDir!, VALID_TOKEN);
     } finally {
+      await mock.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Feature 030: Role-grouped person autocomplete across all 8 roles, dimmed dividers, keyboard skip, repeated entries, multi-page section splits, role switch, Light/Dark themes, en/ru/uk labels, and legacy flat fallback (T016)', async ({
+    page,
+    core,
+  }) => {
+    test.skip(!core.hasCore, 'requires real mfbe-core binary');
+    const mock = new MockMaximaLookupServer();
+    mock.setValidToken(VALID_TOKEN);
+    const baseUrl = await mock.start();
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-ml-030-'));
+
+    try {
+      await page.goto(core.baseURL);
+      await waitForStartupDocument(page);
+      await enableMaximaIntegration(page, baseUrl, VALID_TOKEN);
+      await showDescription(page);
+
+      // 1. Author search: groupByRole: true sent, primary Authors first (normal), then dimmed secondary roles + No role yet.
+      mock.resetRequests();
+      const authorLast = page.getByTestId('description-author-0-last');
+      await authorLast.fill('Группиров');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      const firstPersonReq = mock.requests.find((r) => r.body?.task === 'search');
+      expect(firstPersonReq?.body).toMatchObject({ role: 'author', groupByRole: true });
+
+      const authorList = page.getByTestId('description-author-0-lookup-list');
+      const orderedIds = await authorList.locator(':scope > li').evaluateAll((els) =>
+        els.map((el) => ({
+          testId: el.getAttribute('data-testid'),
+          role: el.getAttribute('role'),
+          section: el.getAttribute('data-section-role'),
+          dimmed: el.getAttribute('data-dimmed'),
+        })),
+      );
+      // Primary: #601 Автор, #602 Универсал (once — not repeated in illustrator/editor!).
+      // Secondary: Translators (#603), Illustrators (#604), Editors (#604), Compilers (#605),
+      // Designers (#606), Commentators (#607), About the author (#608), No role yet (#609).
+      expect(orderedIds.map((r) => r.testId)).toEqual([
+        'description-author-0-lookup-item-601',
+        'description-author-0-lookup-item-602',
+        'description-author-0-lookup-divider-translator',
+        'description-author-0-lookup-item-603',
+        'description-author-0-lookup-divider-illustrator',
+        'description-author-0-lookup-item-604',
+        'description-author-0-lookup-divider-editor',
+        'description-author-0-lookup-item-604',
+        'description-author-0-lookup-divider-compiler',
+        'description-author-0-lookup-item-605',
+        'description-author-0-lookup-divider-designer',
+        'description-author-0-lookup-item-606',
+        'description-author-0-lookup-divider-commentator',
+        'description-author-0-lookup-item-607',
+        'description-author-0-lookup-divider-abouttheauthor',
+        'description-author-0-lookup-item-608',
+        'description-author-0-lookup-divider-none',
+        'description-author-0-lookup-item-609',
+      ]);
+      expect(orderedIds[0]?.dimmed).toBe('false');
+      expect(orderedIds[2]?.role).toBe('presentation');
+      expect(orderedIds[3]?.dimmed).toBe('true');
+
+      // 2. Light & Dark theme visual styling checks on resting dimmed vs active dimmed rows and dropdown canvas.
+      await core.rpc('settings.set', { patch: { view: { theme: 'light' } } });
+      await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+      const dimmedEditor604 = authorList.locator(
+        '[data-testid="description-author-0-lookup-item-604"][data-section-role="editor"]',
+      );
+      const dimmedOpacityLight = await dimmedEditor604.evaluate((el) =>
+        Number.parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).opacity),
+      );
+      expect(dimmedOpacityLight).toBeLessThan(0.9);
+
+      // Clicking a non-selectable divider does nothing and leaves dropdown open (activeIndex stays 0).
+      await page.getByTestId('description-author-0-lookup-divider-illustrator').click();
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible();
+
+      // Keyboard ArrowDown skips dividers: 0 (#601) -> 1 (#602) -> 2 (#603) -> 3 (illus #604) -> 4 (editor #604).
+      // Then ArrowUp skips back over the editor divider to illus #604, and ArrowDown returns to editor #604.
+      const dimmedIllus604 = authorList.locator(
+        '[data-testid="description-author-0-lookup-item-604"][data-section-role="illustrator"]',
+      );
+      for (let step = 0; step < 4; step += 1) {
+        await authorLast.press('ArrowDown');
+      }
+      await expect(dimmedEditor604).toHaveAttribute('aria-selected', 'true');
+      await authorLast.press('ArrowUp');
+      await expect(dimmedIllus604).toHaveAttribute('aria-selected', 'true');
+      await authorLast.press('ArrowDown');
+      await expect(dimmedEditor604).toHaveAttribute('aria-selected', 'true');
+      const activeDimmedOpacity = await dimmedEditor604.evaluate((el) =>
+        Number.parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).opacity),
+      );
+      expect(activeDimmedOpacity).toBe(1);
+
+      // Switch to Dark theme and verify dropdown adopts dark surface background, resting-dimmed secondary rows
+      // stay muted (< 0.9 opacity), and active-dimmed rows brighten to full opacity (1) (US3/AC2, SC-004).
+      await core.rpc('settings.set', { patch: { view: { theme: 'dark' } } });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      const darkDropdownBg = await page
+        .getByTestId('description-author-0-lookup-dropdown')
+        .evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).backgroundColor);
+      expect(darkDropdownBg).toBe('rgb(30, 30, 30)');
+      const darkRestingDimmedOpacity = await dimmedIllus604.evaluate((el) =>
+        Number.parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).opacity),
+      );
+      expect(darkRestingDimmedOpacity).toBeLessThan(0.9);
+      const darkActiveDimmedOpacity = await dimmedEditor604.evaluate((el) =>
+        Number.parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).opacity),
+      );
+      expect(darkActiveDimmedOpacity).toBe(1);
+
+      // Clicking ExternalLink ("Site") on a dimmed secondary row opens its site page without picking or collapsing dropdown (US2/AC4).
+      const beforeSecondaryUrls = (await core.rpc<string[]>('test.openedUrls')).length;
+      await dimmedIllus604.getByTestId('description-author-0-lookup-item-link-604').click();
+      await expect
+        .poll(async () => (await core.rpc<string[]>('test.openedUrls')).slice(beforeSecondaryUrls))
+        .toContain(
+          `${baseUrl}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=604`,
+        );
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible();
+      await expect(authorLast).toHaveValue('Группиров');
+      // Hovering illus #604 while clicking its link moved activeIndex to 3; step down once back to editor #604 (index 4).
+      await authorLast.press('ArrowDown');
+      await expect(dimmedEditor604).toHaveAttribute('aria-selected', 'true');
+
+      // Switch UI language to Russian and Ukrainian to verify live localized divider labels, then restore English.
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'ru' } } });
+      await expect(page.getByTestId('description-author-0-lookup-divider-illustrator')).toHaveText(
+        'Иллюстраторы',
+      );
+      await expect(page.getByTestId('description-author-0-lookup-divider-none')).toHaveText(
+        'Без роли',
+      );
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'uk' } } });
+      await expect(page.getByTestId('description-author-0-lookup-divider-illustrator')).toHaveText(
+        'Ілюстратори',
+      );
+      await expect(page.getByTestId('description-author-0-lookup-divider-none')).toHaveText(
+        'Без ролі',
+      );
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'en', theme: 'light' } } });
+      await expect(page.getByTestId('description-author-0-lookup-divider-illustrator')).toHaveText(
+        'Illustrators',
+      );
+
+      // Press Enter to pick the second repeated appearance (editor #604) -> populates all 3 name parts, binds mlauthorid,
+      // and single-step Undo/Redo reverts/restores BOTH the picked name fields AND the mlauthorid badge together (US2/AC3).
+      await expect(dimmedEditor604).toHaveAttribute('aria-selected', 'true');
+      await authorLast.press('Enter');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('Двухрольный');
+      await expect(page.getByTestId('description-author-0-middle')).toHaveValue('Борисович');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#604');
+
+      await openMenu(page, 'edit', 'undo');
+      await expect(page.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('');
+      await expect(page.getByTestId('description-author-0-middle')).toHaveValue('');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+      await openMenu(page, 'edit', 'redo');
+      await expect(page.getByTestId('description-author-0-last')).toHaveValue('Группиров');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('Двухрольный');
+      await expect(page.getByTestId('description-author-0-middle')).toHaveValue('Борисович');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#604');
+
+      const savedGrouped = path.join(tmp, 'grouped-030.fb2');
+      const xml = await saveAsViaDialog(core, page, savedGrouped);
+      expect(xml).toContain(
+        '<custom-info info-type="mlauthorid">604 Группиров Двухрольный Борисович</custom-info>',
+      );
+
+      // Deduplicated blur exact-match confirmation for multi-secondary person #604.
+      await authorLast.fill('Группиров_');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+      await authorLast.fill('Группиров');
+      await page.getByTestId('description-book-title').click();
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#604');
+
+      // 3. Zero primary matches & first-name-only grouped search.
+      await authorLast.fill('Тольковторичный');
+      await page.getByTestId('description-author-0-first').fill('');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator(':scope > li').first(),
+      ).toHaveAttribute('data-testid', 'description-author-0-lookup-divider-illustrator');
+
+      await authorLast.fill('');
+      await page.getByTestId('description-author-0-first').fill('Группомир');
+      await expect(page.getByTestId('description-author-0-lookup-item-610')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(page.getByTestId('description-author-0-lookup-item-610')).toHaveAttribute(
+        'data-dimmed',
+        'true',
+      );
+      // Escape closes the grouped dropdown cleanly (US2/AC1).
+      await page.getByTestId('description-author-0-first').press('Escape');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toHaveCount(0);
+
+      // 4. Multi-page section-spanning pagination ("Страничнов": 2 authors + 33 illustrators).
+      await page.getByTestId('description-author-0-first').fill('');
+      await authorLast.fill('Страничнов');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(30);
+      await expect(
+        page.getByTestId('description-author-0-lookup-divider-illustrator'),
+      ).toBeVisible();
+      await expect(page.getByTestId('description-author-0-lookup-next')).toBeEnabled();
+      await page.getByTestId('description-author-0-lookup-next').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toContainText('2');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator(':scope > li').first(),
+      ).toHaveAttribute('data-testid', 'description-author-0-lookup-divider-illustrator');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(5);
+      await expect(page.getByTestId('description-author-0-lookup-next')).toBeDisabled();
+      // Previous returns cleanly from page 2 to page 1 with 30 person rows (US3/AC1).
+      await page.getByTestId('description-author-0-lookup-prev').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toContainText('1');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(30);
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator(':scope > li').first(),
+      ).toHaveAttribute('data-testid', 'description-author-0-lookup-item-701');
+      await page.getByTestId('description-author-0-lookup-close').click();
+
+      // 5. Non-Author roles (Translator + all 6 Other persons roles): primary first, Authors first among secondary sections.
+      await page.getByTestId('description-translator-add').click();
+      await page.getByTestId('description-translator-0-last').fill('Группиров');
+      await expect(page.getByTestId('description-translator-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      const translatorRows = await page
+        .getByTestId('description-translator-0-lookup-list')
+        .locator(':scope > li')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+      expect(translatorRows.slice(0, 4)).toEqual([
+        'description-translator-0-lookup-item-603',
+        'description-translator-0-lookup-divider-author',
+        'description-translator-0-lookup-item-601',
+        'description-translator-0-lookup-item-602',
+      ]);
+      await page.getByTestId('description-translator-0-lookup-close').click();
+
+      await page.getByTestId('description-role-add').click();
+      const roleSelect = page.getByTestId('description-role-0-role');
+      const roleLast = page.getByTestId('description-role-0-last');
+      const otherRoles: Array<[string, string, number]> = [
+        ['illustrator', 'illustrator', 602],
+        ['editor', 'editor', 602],
+        ['compiler', 'compiler', 605],
+        ['designer', 'designer', 606],
+        ['commentator', 'commentator', 607],
+        ['aboutTheAuthor', 'abouttheauthor', 608],
+      ];
+      for (const [uiRole, lookupRole, expectedPrimaryId] of otherRoles) {
+        await roleSelect.focus();
+        await roleSelect.selectOption(uiRole);
+        if ((await roleLast.inputValue()) === 'Группиров') {
+          await roleLast.click();
+        } else {
+          await roleLast.fill('Группиров');
+        }
+        await expect(page.getByTestId('description-role-0-lookup-dropdown')).toBeVisible({
+          timeout: 4000,
+        });
+        const firstDivider = page
+          .getByTestId('description-role-0-lookup-list')
+          .locator('[role="presentation"]')
+          .first();
+        await expect(firstDivider).toHaveAttribute(
+          'data-testid',
+          'description-role-0-lookup-divider-author',
+        );
+        await expect(
+          page
+            .getByTestId('description-role-0-lookup-list')
+            .locator(`[data-testid="description-role-0-lookup-item-${expectedPrimaryId}"]`),
+        ).toHaveAttribute('data-dimmed', 'false');
+        const req = [...mock.requests]
+          .reverse()
+          .find((r) => r.body?.task === 'search' && r.body?.role === lookupRole);
+        expect(req?.body?.groupByRole).toBe(true);
+        await page.getByTestId('description-role-0-lookup-close').click();
+      }
+
+      // 6. Role switch mid-flight discards stale reply for previous role.
+      await roleSelect.selectOption('illustrator');
+      mock.setDelayMs(800);
+      await roleLast.fill('Групп');
+      await expect(page.getByTestId('description-role-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await roleSelect.selectOption('editor');
+      await expect(page.getByTestId('description-role-0-lookup-dropdown')).toHaveCount(0);
+      await page.waitForTimeout(1000);
+      await expect(page.getByTestId('description-role-0-lookup-dropdown')).toHaveCount(0);
+      mock.setDelayMs(0);
+
+      // 7. Legacy Lookup v2 server mode omitting matchedRole/isPrimaryRole renders flat normal rows with 0 dividers.
+      mock.setLegacyFlatPersonSearch(true);
+      await authorLast.fill('Группир');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="presentation"]'),
+      ).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0-lookup-item-604')).toHaveAttribute(
+        'data-dimmed',
+        'false',
+      );
+      await page.getByTestId('description-author-0-lookup-item-601').click();
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#601');
+    } finally {
+      await core
+        .rpc('settings.set', { patch: { view: { theme: 'system', uiLanguage: 'en' } } })
+        .catch(() => {});
+      await mock.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Feature 031: Dimmed person short description in autocomplete across all 8 roles, wrapping, XSS safety, Light/Dark contrast, Undo/Redo, dropdown-only non-persistence, pagination, and legacy fallback (T012)', async ({
+    page,
+    core,
+  }) => {
+    test.skip(!core.hasCore, 'requires real mfbe-core binary');
+    const mock = new MockMaximaLookupServer();
+    mock.setValidToken(VALID_TOKEN);
+    const baseUrl = await mock.start();
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-ml-031-'));
+
+    try {
+      await page.goto(core.baseURL);
+      await waitForStartupDocument(page);
+      await enableMaximaIntegration(page, baseUrl, VALID_TOKEN);
+      await showDescription(page);
+
+      // 1. Homonyms, empty-description omission, multi-secondary repetition, 80-char wrapping, and XSS escaping.
+      const authorLast = page.getByTestId('description-author-0-last');
+      await authorLast.fill('Тезкин');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+
+      const list = page.getByTestId('description-author-0-lookup-list');
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-801')).toHaveText(
+        ' (писатель-фантаст)',
+      );
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-802')).toHaveText(
+        ' (историк)',
+      );
+      await expect(
+        page
+          .getByTestId('description-author-0-lookup-item-803')
+          .locator('.mfbe-ml-item-short-desc'),
+      ).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0-lookup-item-803')).not.toContainText(
+        '()',
+      );
+
+      // Repeated dimmed secondary appearances of #804 both show internal parentheses intact.
+      const illus804 = list.locator(
+        '[data-testid="description-author-0-lookup-item-804"][data-section-role="illustrator"]',
+      );
+      const editor804 = list.locator(
+        '[data-testid="description-author-0-lookup-item-804"][data-section-role="editor"]',
+      );
+      await expect(illus804.locator('.mfbe-ml-item-short-desc')).toHaveText(' (художник (США))');
+      await expect(editor804.locator('.mfbe-ml-item-short-desc')).toHaveText(' (художник (США))');
+
+      // 80-char multilingual description wraps cleanly without horizontal overflow or pushing Site off-screen.
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-810')).toHaveText(
+        ' (российский писатель-фантаст и историк науки (Санкт-Петербург, 1948–2020, мастер))',
+      );
+      const overflowCheck = await list.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        scriptCount: el.querySelectorAll('script').length,
+      }));
+      expect(overflowCheck.scrollWidth).toBeLessThanOrEqual(overflowCheck.clientWidth + 1);
+      expect(overflowCheck.scriptCount).toBe(0);
+      const dropdownBox = await page
+        .getByTestId('description-author-0-lookup-dropdown')
+        .boundingBox();
+      const longLinkBox = await page
+        .getByTestId('description-author-0-lookup-item-link-810')
+        .boundingBox();
+      expect(dropdownBox).not.toBeNull();
+      expect(longLinkBox).not.toBeNull();
+      expect(longLinkBox!.x + longLinkBox!.width).toBeLessThanOrEqual(
+        dropdownBox!.x + dropdownBox!.width + 1,
+      );
+
+      // XSS payload renders verbatim as escaped plain text.
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-811')).toHaveText(
+        ' (<script>alert("xss")</script> & "quotes")',
+      );
+
+      // 2. Light & Dark theme dimmed contrast (primary & dimmed secondary rows, resting & active).
+      await core.rpc('settings.set', { patch: { view: { theme: 'light' } } });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+      const lightPrimaryStyles = await page
+        .getByTestId('description-author-0-lookup-item-801')
+        .evaluate((el) => {
+          const cs = el.ownerDocument.defaultView!.getComputedStyle;
+          const title = el.querySelector('.mfbe-ml-item-title')!;
+          const desc = el.querySelector('.mfbe-ml-item-short-desc')!;
+          return {
+            titleColor: cs(title).color,
+            titleWeight: cs(title).fontWeight,
+            descColor: cs(desc).color,
+            descWeight: cs(desc).fontWeight,
+          };
+        });
+      expect(lightPrimaryStyles.titleColor).not.toBe(lightPrimaryStyles.descColor);
+      expect(lightPrimaryStyles.titleWeight).toBe('500');
+      expect(lightPrimaryStyles.descWeight).toBe('400');
+
+      await core.rpc('settings.set', { patch: { view: { theme: 'dark' } } });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      // Primary row #801 is resting (index 0 is #811 Безопасов alphabetically); check resting vs active Dark contrast.
+      const darkResting801 = await page
+        .getByTestId('description-author-0-lookup-item-801')
+        .evaluate((el) => {
+          const cs = el.ownerDocument.defaultView!.getComputedStyle;
+          return {
+            titleColor: cs(el.querySelector('.mfbe-ml-item-title')!).color,
+            descColor: cs(el.querySelector('.mfbe-ml-item-short-desc')!).color,
+          };
+        });
+      expect(darkResting801.titleColor).toBe('rgb(228, 228, 228)');
+      expect(darkResting801.descColor).toBe('rgb(157, 157, 157)');
+      const darkActive0 = await list
+        .locator('[role="option"]')
+        .first()
+        .evaluate((el) => {
+          const cs = el.ownerDocument.defaultView!.getComputedStyle;
+          return {
+            titleColor: cs(el.querySelector('.mfbe-ml-item-title')!).color,
+            descColor: cs(el.querySelector('.mfbe-ml-item-short-desc')!).color,
+          };
+        });
+      expect(darkActive0.titleColor).toBe('rgb(228, 228, 228)');
+      expect(darkActive0.descColor).toBe('rgb(184, 196, 206)');
+
+      // Secondary row #804 rests dimmed (< 0.9) and restores opacity 1 on hover with softer short-desc shade.
+      const darkSecRestingOpacity = await illus804.evaluate((el) =>
+        Number.parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).opacity),
+      );
+      expect(darkSecRestingOpacity).toBeLessThan(0.9);
+      await illus804.hover();
+      const darkSecActive = await illus804.evaluate((el) => {
+        const cs = el.ownerDocument.defaultView!.getComputedStyle;
+        return {
+          opacity: Number.parseFloat(cs(el).opacity),
+          titleColor: cs(el.querySelector('.mfbe-ml-item-title')!).color,
+          descColor: cs(el.querySelector('.mfbe-ml-item-short-desc')!).color,
+        };
+      });
+      expect(darkSecActive.opacity).toBe(1);
+      expect(darkSecActive.titleColor).toBe('rgb(228, 228, 228)');
+      expect(darkSecActive.descColor).toBe('rgb(184, 196, 206)');
+      await core.rpc('settings.set', { patch: { view: { theme: 'light' } } });
+
+      // 3. Site (ExternalLink) activation on a short-description row opens URL without picking/dismissing.
+      const beforeUrls = (await core.rpc<string[]>('test.openedUrls')).length;
+      await page.getByTestId('description-author-0-lookup-item-link-801').click();
+      await expect
+        .poll(async () => (await core.rpc<string[]>('test.openedUrls')).slice(beforeUrls))
+        .toContain(
+          `${baseUrl}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=801`,
+        );
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible();
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+
+      // 4. Direct click on '(писатель-фантаст)' picks #801 cleanly, keeps confirmed row & saved FB2 clean,
+      // and single-step Undo/Redo reverts and restores both name inputs and #801 badge.
+      await page.getByTestId('description-author-0-lookup-item-short-desc-801').click();
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0-last')).toHaveValue('Тезкин');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('Иван');
+      await expect(page.getByTestId('description-author-0-middle')).toHaveValue('');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#801');
+      await expect(
+        page.getByTestId('description-author-0').locator('.mfbe-ml-item-short-desc'),
+      ).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0')).not.toContainText('писатель-фантаст');
+
+      const saved031 = path.join(tmp, 'short-desc-031.fb2');
+      const xml = await saveAsViaDialog(core, page, saved031);
+      expect(xml).toContain('<custom-info info-type="mlauthorid">801 Тезкин Иван</custom-info>');
+      expect(xml).not.toContain('писатель-фантаст');
+
+      await openMenu(page, 'edit', 'undo');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+      await openMenu(page, 'edit', 'redo');
+      await expect(page.getByTestId('description-author-0-first')).toHaveValue('Иван');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#801');
+
+      // 5. Ambiguous exact-name homonym blur ('Тезкин Иван') does NOT auto-confirm; Escape closes dropdown.
+      await authorLast.fill('Тезкин_');
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+      await authorLast.fill('Тезкин');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await authorLast.press('Escape');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toHaveCount(0);
+      await page.getByTestId('description-book-title').click();
+      await page.waitForTimeout(300);
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toHaveCount(0);
+
+      // 6. All remaining 7 Title info roles display (short description) + Other persons role switch cancels dropdown.
+      await page.getByTestId('description-translator-add').click();
+      await page.getByTestId('description-translator-0-last').fill('Тезкин');
+      await expect(
+        page.getByTestId('description-translator-0-lookup-item-short-desc-805'),
+      ).toHaveText(' (переводчик с английского)', { timeout: 4000 });
+      await page.getByTestId('description-translator-0-lookup-close').click();
+
+      await page.getByTestId('description-role-add').click();
+      const roleSelect = page.getByTestId('description-role-0-role');
+      const roleLast = page.getByTestId('description-role-0-last');
+      const otherRoles: Array<[string, number, string]> = [
+        ['illustrator', 804, ' (художник (США))'],
+        ['editor', 804, ' (художник (США))'],
+        ['compiler', 806, ' (составитель антологий)'],
+        ['designer', 807, ' (дизайнер обложек)'],
+        ['commentator', 808, ' (литературовед)'],
+        ['aboutTheAuthor', 809, ' (биограф XX века)'],
+      ];
+      for (const [uiRole, expectedId, expectedText] of otherRoles) {
+        await roleSelect.focus();
+        await roleSelect.selectOption(uiRole);
+        if ((await roleLast.inputValue()) === 'Тезкин') {
+          await roleLast.click();
+        } else {
+          await roleLast.fill('Тезкин');
+        }
+        await expect(
+          page.getByTestId(`description-role-0-lookup-item-short-desc-${expectedId}`),
+        ).toHaveText(expectedText, { timeout: 4000 });
+        await page.getByTestId('description-role-0-lookup-close').click();
+      }
+      await roleLast.click();
+      await expect(page.getByTestId('description-role-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await roleSelect.selectOption('illustrator');
+      await expect(page.getByTestId('description-role-0-lookup-dropdown')).toHaveCount(0);
+
+      // 7. Multi-page Next/Previous pagination ('Листанов': 2 authors + 33 illustrators with short descriptions).
+      await page.getByTestId('description-author-0-first').fill('');
+      await authorLast.fill('Листанов');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(30);
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-831')).toHaveText(
+        ' (описание #01)',
+      );
+      await page.getByTestId('description-author-0-lookup-next').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toContainText('2');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(5);
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-861')).toHaveText(
+        ' (описание #31)',
+      );
+      await page.getByTestId('description-author-0-lookup-prev').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toContainText('1');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(30);
+      await expect(page.getByTestId('description-author-0-lookup-item-short-desc-831')).toHaveText(
+        ' (описание #01)',
+      );
+
+      // 8. Legacy server fallback omitting shortDescription (both grouped & flat modes).
+      mock.setOmitPersonShortDescription(true);
+      await authorLast.fill('Тезкин');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page
+          .getByTestId('description-author-0-lookup-dropdown')
+          .locator('.mfbe-ml-item-short-desc'),
+      ).toHaveCount(0);
+      mock.setLegacyFlatPersonSearch(true);
+      await authorLast.fill('Тезки');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page
+          .getByTestId('description-author-0-lookup-dropdown')
+          .locator('.mfbe-ml-item-short-desc'),
+      ).toHaveCount(0);
+      await page.getByTestId('description-author-0-lookup-item-801').click();
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#801');
+    } finally {
+      await core
+        .rpc('settings.set', { patch: { view: { theme: 'system', uiLanguage: 'en' } } })
+        .catch(() => {});
+      await mock.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Feature 032: adopts Lookup v2 series/publisher disambiguation, normalized search, and uniform Page X of Y paging across Light/Dark themes and en/ru/uk', async ({
+    page,
+    core,
+  }) => {
+    test.skip(!core.hasCore, 'requires real mfbe-core binary');
+    const mock = new MockMaximaLookupServer();
+    mock.setValidToken(VALID_TOKEN);
+    const baseUrl = await mock.start();
+    const tmp = mkdtempSync(path.join(tmpdir(), 'mfbe-ml-032-'));
+
+    try {
+      await page.goto(core.baseURL);
+      await waitForStartupDocument(page);
+      await enableMaximaIntegration(page, baseUrl, VALID_TOKEN);
+      await showDescription(page);
+
+      // Pick confirmed author #101 (Толстой Лев Николаевич) so Author Series tabs activate.
+      const authorLast = page.getByTestId('description-author-0-last');
+      await authorLast.fill('Толстой');
+      await expect(page.getByTestId('description-author-0-lookup-item-101')).toBeVisible({
+        timeout: 4000,
+      });
+      await page.getByTestId('description-author-0-lookup-item-101').click();
+      await expect(page.getByTestId('description-author-0-lookup-confirmed')).toContainText('#101');
+
+      // 1. US1: Author Series single-bracket disambiguation (authors + [note] + overflow + clickable root->parent ancestors + 0 books).
+      await page.getByTestId('description-sequence-add').click();
+      const seqInput = page.getByTestId('description-sequence-0-name');
+      await seqInput.fill('Войны клонов');
+      await expect(page.getByTestId('description-sequence-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      // Single-page result hides pager while Close remains visible (US3).
+      await expect(page.getByTestId('description-sequence-0-lookup-page')).toHaveCount(0);
+      await expect(page.getByTestId('description-sequence-0-lookup-close')).toBeVisible();
+
+      const hint3103 = page.getByTestId('description-sequence-0-lookup-item-hint-3103');
+      await expect(hint3103).toContainText('писатель-фантаст');
+      await expect(hint3103).toContainText('[писатель-фантаст]');
+      await expect(hint3103).toContainText('and 2 more');
+      await expect(hint3103).toContainText(
+        'Subseries in Звёздные войны. Приключения → Звездные войны: становление Империи',
+      );
+      await expect(page.getByTestId('description-sequence-0-lookup-item-hint-3104')).toHaveText(
+        ' (0 books)',
+      );
+
+      // Clicking embedded author and ancestor links opens external browser without selecting or collapsing dropdown.
+      const beforeLinks = (await core.rpc<string[]>('test.openedUrls')).length;
+      await page.getByTestId('description-sequence-0-lookup-item-3103-author-801').click();
+      await page.getByTestId('description-sequence-0-lookup-item-3103-ancestor-3101').click();
+      await expect
+        .poll(async () => (await core.rpc<string[]>('test.openedUrls')).slice(beforeLinks))
+        .toEqual(
+          expect.arrayContaining([
+            `${baseUrl}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=801`,
+            `${baseUrl}/index.php?option=com_maxlib&view=maxlibseries&id=3101`,
+          ]),
+        );
+      await expect(page.getByTestId('description-sequence-0-lookup-dropdown')).toBeVisible();
+      await expect(seqInput).toHaveValue('Войны клонов');
+
+      // Live language switching (ru -> uk -> en) updates 0 books, and N more, and Subseries in live.
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'ru' } } });
+      await expect(hint3103).toContainText('и ещё 2; Подсерия в серии');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-hint-3104')).toHaveText(
+        ' (0 книг)',
+      );
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'uk' } } });
+      await expect(hint3103).toContainText('і ще 2; Підсерія в');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-hint-3104')).toHaveText(
+        ' (0 книг)',
+      );
+      await core.rpc('settings.set', { patch: { view: { uiLanguage: 'en' } } });
+      await expect(hint3103).toContainText('and 2 more; Subseries in');
+
+      // Picking disambiguated Author Series writes ONLY clean name, binds mlseriesid, moves focus to number, and supports 1-step Undo/Redo.
+      await page.getByTestId('description-sequence-0-lookup-item-3103').click();
+      await expect(seqInput).toHaveValue('Войны клонов');
+      await expect(page.getByTestId('description-sequence-0-lookup-confirmed')).toContainText(
+        '#3103',
+      );
+      await expect(page.getByTestId('description-sequence-0-number')).toBeFocused();
+      await openMenu(page, 'edit', 'undo');
+      await expect(page.getByTestId('description-sequence-0-lookup-confirmed')).toHaveCount(0);
+      await openMenu(page, 'edit', 'redo');
+      await expect(page.getByTestId('description-sequence-0-lookup-confirmed')).toContainText(
+        '#3103',
+      );
+
+      // 2. US2: Publisher shortDescription (search + blur disambiguation, dropdown-only) & Publisher Series disambiguation.
+      const pubInput = page.getByTestId('description-publish-publisher');
+      await pubInput.fill('Прогресс');
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-item-short-desc-410'),
+      ).toHaveText(' (Москва)', { timeout: 4000 });
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-item-short-desc-411'),
+      ).toHaveText(' (Киев)');
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-item-short-desc-412'),
+      ).toHaveCount(0);
+
+      // Trigger exact-name blur disambiguation on 'Прогресс' -> shows notes, hides pager, clicking note fills clean name only.
+      await page.getByTestId('description-book-title').click();
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-disambiguation'),
+      ).toBeVisible({ timeout: 4000 });
+      await expect(page.getByTestId('description-publish-publisher-lookup-page')).toHaveCount(0);
+      await page.getByTestId('description-publish-publisher-lookup-item-short-desc-410').click();
+      await expect(pubInput).toHaveValue('Прогресс');
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-confirmed'),
+      ).toContainText('#410');
+      await expect(page.getByTestId('description-publish-info-form')).not.toContainText('Москва');
+
+      // Publisher Series: duplicate linked ([note]), duplicate legacy (?), duplicate unset (0 books), XSS escaped, non-duplicate Publisher: tail.
+      await page.getByTestId('description-publish-sequence-add').click();
+      const psInput = page.getByTestId('description-publish-sequence-0-name');
+      await psInput.fill('Ужастики');
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5101'),
+      ).toHaveText(' (Прогресс [Москва] | АСТ)', { timeout: 4000 });
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5102'),
+      ).toHaveText(' (АСТ <script>x</script>?, 0 books)');
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-dropdown').locator('script'),
+      ).toHaveCount(0);
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5103'),
+      ).toHaveText(' (0 books)');
+      // Redundant second-line subtitle omitted on duplicate publisher series.
+      await expect(
+        page
+          .getByTestId('description-publish-sequence-0-lookup-item-5101')
+          .locator('.mfbe-ml-item-subtitle'),
+      ).toHaveCount(0);
+
+      // Clicking linked publisher opens external browser without picking or dismissing dropdown.
+      const beforePubLinks = (await core.rpc<string[]>('test.openedUrls')).length;
+      await page
+        .getByTestId('description-publish-sequence-0-lookup-item-5101-publisher-410')
+        .click();
+      await expect
+        .poll(async () => (await core.rpc<string[]>('test.openedUrls')).slice(beforePubLinks))
+        .toContain(`${baseUrl}/index.php?option=com_maxlib&view=maxlibpublisher&id=410`);
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-dropdown'),
+      ).toBeVisible();
+
+      // Pick 'Ужастики' -> clean name only.
+      await page.getByTestId('description-publish-sequence-0-lookup-item-5101').click();
+      await expect(psInput).toHaveValue('Ужастики');
+
+      // Non-duplicate Publisher Series: site-aligned Publisher: prefix with clickable link (note) and legacy ?.
+      await psInput.fill('РедкаяСерия');
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5104'),
+      ).toHaveText(' (0 books)', { timeout: 4000 });
+      await expect(
+        page
+          .getByTestId('description-publish-sequence-0-lookup-item-5104')
+          .locator('.mfbe-ml-item-subtitle'),
+      ).toHaveText('Publisher: Прогресс (Москва)');
+
+      await psInput.fill('НаследиеСерия');
+      await expect(
+        page
+          .getByTestId('description-publish-sequence-0-lookup-item-5105')
+          .locator('.mfbe-ml-item-subtitle'),
+      ).toHaveText('Publisher: Росмэн?', { timeout: 4000 });
+
+      // Non-duplicate explicit unset Publisher Series omits both inline hint and Publisher: subtitle.
+      await psInput.fill('БезИздателяСерия');
+      await expect(page.getByTestId('description-publish-sequence-0-lookup-item-5106')).toBeVisible(
+        { timeout: 4000 },
+      );
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5106'),
+      ).toHaveCount(0);
+      await expect(
+        page
+          .getByTestId('description-publish-sequence-0-lookup-item-5106')
+          .locator('.mfbe-ml-item-subtitle'),
+      ).toHaveCount(0);
+      await page.getByTestId('description-publish-sequence-0-lookup-close').click();
+
+      // Save FB2 while Прогресс (#410) and Войны клонов (#3103) are confirmed; verify zero disambiguation text leaked into XML.
+      const savedPath = path.join(tmp, 'clean-032.fb2');
+      const xml = await saveAsViaDialog(core, page, savedPath);
+      expect(xml).toContain('name="Войны клонов"');
+      expect(xml).toContain('<publisher>Прогресс</publisher>');
+      expect(xml).not.toContain('Москва');
+      expect(xml).not.toContain('писатель-фантаст');
+      expect(xml).not.toContain('Subseries');
+      expect(xml).not.toContain('0 books');
+
+      // Publisher Series exact-name blur disambiguation (switch publisher away from Прогресс so 3 exact matches open disambiguation).
+      await pubInput.fill('');
+      await psInput.fill('Ужастики');
+      await page.getByTestId('description-book-title').click();
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-disambiguation'),
+      ).toBeVisible({ timeout: 4000 });
+      await expect(page.getByTestId('description-publish-sequence-0-lookup-page')).toHaveCount(0);
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5101'),
+      ).toHaveText(' (Прогресс [Москва] | АСТ)');
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5102'),
+      ).toHaveText(' (АСТ <script>x</script>?, 0 books)');
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-item-hint-5103'),
+      ).toHaveText(' (0 books)');
+      await page.getByTestId('description-publish-sequence-0-lookup-item-5101').click();
+      await expect(psInput).toHaveValue('Ужастики');
+
+      // 3. US3: Uniform Page X of Y pagination (62 items = 3 pages, exact-30 hides pager, tab switch resets).
+      // 62-item Author Series (while author #101 is bound): Page 1 of 3 on All -> Authors' series tab hides pager (5 items).
+      await seqInput.fill('СерияЛистание');
+      await expect(page.getByTestId('description-sequence-0-lookup-page')).toHaveText(
+        'Page 1 of 3',
+        { timeout: 4000 },
+      );
+      await page.getByTestId('description-sequence-0-lookup-tab-authors').click();
+      await expect(page.getByTestId('description-sequence-0-lookup-page')).toHaveCount(0);
+      await expect(
+        page.getByTestId('description-sequence-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(5);
+      await page.getByTestId('description-sequence-0-lookup-close').click();
+
+      // Exact-30 Persons hides pager completely (clear firstName from author #101 first).
+      await page.getByTestId('description-author-0-first').fill('');
+      await authorLast.fill('Точнотридцатов');
+      await expect(page.getByTestId('description-author-0-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(30);
+      await expect(page.getByTestId('description-author-0-lookup-page')).toHaveCount(0);
+      await expect(page.getByTestId('description-author-0-lookup-close')).toBeVisible();
+
+      // 62-item Persons -> Page 1 of 3 -> Page 2 of 3 -> Page 3 of 3 (Next disabled on page 3).
+      await authorLast.fill('Шестьдесятдвов');
+      await expect(page.getByTestId('description-author-0-lookup-page')).toHaveText('Page 1 of 3', {
+        timeout: 4000,
+      });
+      await expect(page.getByTestId('description-author-0-lookup-prev')).toBeDisabled();
+      await page.getByTestId('description-author-0-lookup-next').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toHaveText('Page 2 of 3');
+      await page.getByTestId('description-author-0-lookup-next').click();
+      await expect(page.getByTestId('description-author-0-lookup-page')).toHaveText('Page 3 of 3');
+      await expect(
+        page.getByTestId('description-author-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(2);
+      await expect(page.getByTestId('description-author-0-lookup-next')).toBeDisabled();
+      await page.getByTestId('description-author-0-lookup-close').click();
+
+      // Exact-30 Publisher hides pager; 62-item Publisher shows Page 1 of 3; Publisher Series 62-item -> By publisher hides pager.
+      await pubInput.fill('ИздатТочно30');
+      await expect(page.getByTestId('description-publish-publisher-lookup-dropdown')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(page.getByTestId('description-publish-publisher-lookup-page')).toHaveCount(0);
+      await pubInput.fill('ИздатЛистание');
+      await expect(page.getByTestId('description-publish-publisher-lookup-page')).toHaveText(
+        'Page 1 of 3',
+        { timeout: 4000 },
+      );
+      await page.getByTestId('description-publish-publisher-lookup-close').click();
+
+      // Pick АСТ (#401) and verify 62-item Publisher Series resets from Page 1 of 3 to hidden pager on By publisher tab.
+      await pubInput.fill('АСТ');
+      await expect(page.getByTestId('description-publish-publisher-lookup-item-401')).toBeVisible({
+        timeout: 4000,
+      });
+      await page.getByTestId('description-publish-publisher-lookup-item-401').click();
+      await psInput.fill('ИздСерияЛист');
+      await expect(page.getByTestId('description-publish-sequence-0-lookup-page')).toHaveText(
+        'Page 1 of 3',
+        { timeout: 4000 },
+      );
+      await page.getByTestId('description-publish-sequence-0-lookup-tab-publisher').click();
+      await expect(page.getByTestId('description-publish-sequence-0-lookup-page')).toHaveCount(0);
+      await expect(
+        page.getByTestId('description-publish-sequence-0-lookup-list').locator('[role="option"]'),
+      ).toHaveCount(4);
+      await page.getByTestId('description-publish-sequence-0-lookup-close').click();
+
+      // 4. US4: Punctuation-tolerant normalized search + exact blur + Dark theme legibility & no horizontal overflow.
+      await pubInput.fill('HarperCollins');
+      await expect(page.getByTestId('description-publish-publisher-lookup-item-413')).toBeVisible({
+        timeout: 4000,
+      });
+      await expect(
+        page.getByTestId('description-publish-publisher-lookup-item-short-desc-413'),
+      ).toHaveText(' (UK & US <script>alert(1)</script>)');
+      // Blurring 'HarperCollins' does NOT auto-confirm 'Harper-Collins' (exact-only blur validation).
+      await page.getByTestId('description-book-title').click();
+      await expect(page.getByTestId('description-publish-publisher-lookup-confirmed')).toHaveCount(
+        0,
+      );
+
+      // Normalized Author Series queries: STALKER, Я - вор, and punctuation-only ---.
+      await seqInput.fill('STALKER');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-3107')).toBeVisible({
+        timeout: 4000,
+      });
+      await seqInput.fill('Я - вор');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-3108')).toBeVisible({
+        timeout: 4000,
+      });
+      await seqInput.fill('---');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-3112')).toBeVisible({
+        timeout: 4000,
+      });
+
+      // Light & Dark theme wrapping and WCAG 2.1 AA (>= 4.5:1) contrast checks across resting, hovered,
+      // and active states for inline hints, inline notes, inline links, and Publisher: subtitles (SC-004, FR-011).
+      const measureRowContrasts = async (
+        dropdownTestId: string,
+        rowTestId: string,
+        selectors: string[],
+        siteLinkTestId?: string,
+      ) =>
+        page.getByTestId(dropdownTestId).evaluate(
+          (dropdown, { rowId, sels, siteId }) => {
+            const win = dropdown.ownerDocument.defaultView!;
+            const parseRgba = (color: string) => {
+              const m = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+              if (!m) return [0, 0, 0, 1];
+              return [
+                Number(m[1]),
+                Number(m[2]),
+                Number(m[3]),
+                m[4] === undefined ? 1 : Number(m[4]),
+              ];
+            };
+            const blend = (fg: number[], bg: number[]) => {
+              const a = fg[3]!;
+              return [
+                fg[0]! * a + bg[0]! * (1 - a),
+                fg[1]! * a + bg[1]! * (1 - a),
+                fg[2]! * a + bg[2]! * (1 - a),
+                1,
+              ];
+            };
+            const lum = (rgb: number[]) => {
+              const c = rgb.slice(0, 3).map((v) => {
+                const s = v / 255;
+                return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+              });
+              return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+            };
+            const ratio = (a: number[], b: number[]) => {
+              const l1 = lum(a);
+              const l2 = lum(b);
+              return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+            };
+            const bodyBg = parseRgba(
+              win.getComputedStyle(dropdown.ownerDocument.body).backgroundColor,
+            );
+            const dropBg = blend(parseRgba(win.getComputedStyle(dropdown).backgroundColor), bodyBg);
+            const row = dropdown.querySelector(`[data-testid="${rowId}"]`)!;
+            const rowBg = blend(parseRgba(win.getComputedStyle(row).backgroundColor), dropBg);
+            const contrasts: Record<string, number> = {};
+            for (const sel of sels) {
+              const el = row.querySelector(sel);
+              if (!el) {
+                contrasts[sel] = 0;
+                continue;
+              }
+              let effectiveOpacity = 1;
+              let cur: typeof el | null = el;
+              while (cur && cur !== dropdown) {
+                const op = Number(win.getComputedStyle(cur).opacity);
+                if (Number.isFinite(op)) effectiveOpacity *= op;
+                cur = cur.parentElement;
+              }
+              const rawFg = parseRgba(win.getComputedStyle(el).color);
+              const fg = blend(
+                [rawFg[0]!, rawFg[1]!, rawFg[2]!, rawFg[3]! * effectiveOpacity],
+                rowBg,
+              );
+              contrasts[sel] = ratio(fg, rowBg);
+            }
+            const list = dropdown.querySelector('.mfbe-ml-dropdown-list');
+            const dRect = dropdown.getBoundingClientRect();
+            const siteEl = siteId ? dropdown.querySelector(`[data-testid="${siteId}"]`) : null;
+            const lRect = siteEl?.getBoundingClientRect();
+            return {
+              hasHorizontalOverflow: list ? list.scrollWidth > list.clientWidth + 1 : true,
+              siteInsideDropdown: siteId
+                ? Boolean(lRect && lRect.right <= dRect.right + 1 && lRect.width > 0)
+                : true,
+              scriptCount: dropdown.querySelectorAll('script').length,
+              contrasts,
+            };
+          },
+          { rowId: rowTestId, sels: selectors, siteId: siteLinkTestId ?? null },
+        );
+
+      const checkThemeContrastAndLayout = async (theme: 'light' | 'dark') => {
+        await core.rpc('settings.set', { patch: { view: { theme } } });
+
+        // Author Series: #3109 (active idx 0) and #3111 (resting idx 1 -> hovered+active).
+        await seqInput.fill('ОпаснаяСерия');
+        const asRow3109 = page.getByTestId('description-sequence-0-lookup-item-3109');
+        const asRow3111 = page.getByTestId('description-sequence-0-lookup-item-3111');
+        await expect(asRow3109).toBeVisible({ timeout: 4000 });
+        await expect(asRow3111).toBeVisible({ timeout: 4000 });
+        await expect(asRow3109).toHaveAttribute('aria-selected', 'true');
+        await expect(asRow3111).toHaveAttribute('aria-selected', 'false');
+
+        const asSelectors = [
+          '.mfbe-ml-item-inline-hint',
+          '.mfbe-ml-inline-note',
+          '.mfbe-ml-inline-link',
+        ];
+        const asActive3109 = await measureRowContrasts(
+          'description-sequence-0-lookup-dropdown',
+          'description-sequence-0-lookup-item-3109',
+          asSelectors,
+          'description-sequence-0-lookup-item-link-3109',
+        );
+        expect(asActive3109.hasHorizontalOverflow).toBe(false);
+        expect(asActive3109.siteInsideDropdown).toBe(true);
+        expect(asActive3109.scriptCount).toBe(0);
+        for (const sel of asSelectors) {
+          expect(asActive3109.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+
+        const asResting3111 = await measureRowContrasts(
+          'description-sequence-0-lookup-dropdown',
+          'description-sequence-0-lookup-item-3111',
+          asSelectors,
+        );
+        for (const sel of asSelectors) {
+          expect(asResting3111.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+
+        await asRow3111.hover();
+        await expect(asRow3111).toHaveAttribute('aria-selected', 'true');
+        await expect(asRow3109).toHaveAttribute('aria-selected', 'false');
+        const asHovered3111 = await measureRowContrasts(
+          'description-sequence-0-lookup-dropdown',
+          'description-sequence-0-lookup-item-3111',
+          asSelectors,
+        );
+        const asResting3109 = await measureRowContrasts(
+          'description-sequence-0-lookup-dropdown',
+          'description-sequence-0-lookup-item-3109',
+          asSelectors,
+        );
+        for (const sel of asSelectors) {
+          expect(asHovered3111.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+          expect(asResting3109.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+        await page.getByTestId('description-sequence-0-lookup-close').click();
+
+        // Publisher Series (duplicate multi-row): #5101 (active -> resting) and #5102 (resting -> hovered+active).
+        await psInput.fill('Ужастики');
+        const psRow5101 = page.getByTestId('description-publish-sequence-0-lookup-item-5101');
+        const psRow5102 = page.getByTestId('description-publish-sequence-0-lookup-item-5102');
+        await expect(psRow5101).toBeVisible({ timeout: 4000 });
+        await expect(psRow5102).toBeVisible({ timeout: 4000 });
+        await expect(psRow5101).toHaveAttribute('aria-selected', 'true');
+        await expect(psRow5102).toHaveAttribute('aria-selected', 'false');
+
+        const psDupActive5101 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5101',
+          asSelectors,
+        );
+        for (const sel of asSelectors) {
+          expect(psDupActive5101.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+        const psDupResting5102 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5102',
+          ['.mfbe-ml-item-inline-hint'],
+        );
+        expect(psDupResting5102.contrasts['.mfbe-ml-item-inline-hint']).toBeGreaterThanOrEqual(4.5);
+
+        await psRow5102.hover();
+        await expect(psRow5102).toHaveAttribute('aria-selected', 'true');
+        await expect(psRow5101).toHaveAttribute('aria-selected', 'false');
+        const psDupHovered5102 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5102',
+          ['.mfbe-ml-item-inline-hint'],
+        );
+        expect(psDupHovered5102.contrasts['.mfbe-ml-item-inline-hint']).toBeGreaterThanOrEqual(4.5);
+        const psDupResting5101 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5101',
+          asSelectors,
+        );
+        for (const sel of asSelectors) {
+          expect(psDupResting5101.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+        await page.getByTestId('description-publish-sequence-0-lookup-close').click();
+
+        // Publisher Series (non-duplicate multi-row): #502 (active -> resting, legacy Publisher: subtitle)
+        // and #501 (resting -> hovered+active, linked Publisher: subtitle + inline link).
+        await psInput.fill('классика');
+        const psRow502 = page.getByTestId('description-publish-sequence-0-lookup-item-502');
+        const psRow501 = page.getByTestId('description-publish-sequence-0-lookup-item-501');
+        await expect(psRow502).toBeVisible({ timeout: 4000 });
+        await expect(psRow501).toBeVisible({ timeout: 4000 });
+        await expect(psRow502).toHaveAttribute('aria-selected', 'true');
+        await expect(psRow501).toHaveAttribute('aria-selected', 'false');
+
+        const psActive502 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-502',
+          ['.mfbe-ml-item-subtitle'],
+        );
+        expect(psActive502.contrasts['.mfbe-ml-item-subtitle']).toBeGreaterThanOrEqual(4.5);
+        const psResting501 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-501',
+          ['.mfbe-ml-item-subtitle', '.mfbe-ml-inline-link'],
+        );
+        expect(psResting501.contrasts['.mfbe-ml-item-subtitle']).toBeGreaterThanOrEqual(4.5);
+        expect(psResting501.contrasts['.mfbe-ml-inline-link']).toBeGreaterThanOrEqual(4.5);
+
+        await psRow501.hover();
+        await expect(psRow501).toHaveAttribute('aria-selected', 'true');
+        await expect(psRow502).toHaveAttribute('aria-selected', 'false');
+        const psHovered501 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-501',
+          ['.mfbe-ml-item-subtitle', '.mfbe-ml-inline-link'],
+        );
+        expect(psHovered501.contrasts['.mfbe-ml-item-subtitle']).toBeGreaterThanOrEqual(4.5);
+        expect(psHovered501.contrasts['.mfbe-ml-inline-link']).toBeGreaterThanOrEqual(4.5);
+        const psResting502 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-502',
+          ['.mfbe-ml-item-subtitle'],
+        );
+        expect(psResting502.contrasts['.mfbe-ml-item-subtitle']).toBeGreaterThanOrEqual(4.5);
+        await page.getByTestId('description-publish-sequence-0-lookup-close').click();
+
+        // Publisher Series (non-duplicate with 0 books inline hint + Publisher: linked note): #5104 active & hovered.
+        await psInput.fill('РедкаяСерия');
+        const psRow5104 = page.getByTestId('description-publish-sequence-0-lookup-item-5104');
+        await expect(psRow5104).toBeVisible({ timeout: 4000 });
+        const ps5104Selectors = [
+          '.mfbe-ml-item-inline-hint',
+          '.mfbe-ml-item-subtitle',
+          '.mfbe-ml-inline-note',
+          '.mfbe-ml-inline-link',
+        ];
+        const psActive5104 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5104',
+          ps5104Selectors,
+        );
+        expect(psActive5104.hasHorizontalOverflow).toBe(false);
+        for (const sel of ps5104Selectors) {
+          expect(psActive5104.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+        await psRow5104.hover();
+        const psHovered5104 = await measureRowContrasts(
+          'description-publish-sequence-0-lookup-dropdown',
+          'description-publish-sequence-0-lookup-item-5104',
+          ps5104Selectors,
+        );
+        for (const sel of ps5104Selectors) {
+          expect(psHovered5104.contrasts[sel]).toBeGreaterThanOrEqual(4.5);
+        }
+        await page.getByTestId('description-publish-sequence-0-lookup-close').click();
+      };
+
+      await checkThemeContrastAndLayout('light');
+      await checkThemeContrastAndLayout('dark');
+
+      // 5. Legacy Lookup v2 server fallback (omitting all Feature 032 fields).
+      mock.setLegacyV2Mode(true);
+      await seqInput.fill('СерияЛистание');
+      await expect(page.getByTestId('description-sequence-0-lookup-page')).toHaveText('Page 1', {
+        timeout: 4000,
+      });
+      await seqInput.fill('Войны клонов');
+      await expect(page.getByTestId('description-sequence-0-lookup-item-hint-3103')).toHaveText(
+        ' (Subseries in Звездные войны: становление Империи)',
+        { timeout: 4000 },
+      );
+      await page.getByTestId('description-sequence-0-lookup-close').click();
+    } finally {
+      await core
+        .rpc('settings.set', { patch: { view: { theme: 'system', uiLanguage: 'en' } } })
+        .catch(() => {});
       await mock.stop();
       rmSync(tmp, { recursive: true, force: true });
     }

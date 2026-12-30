@@ -202,11 +202,22 @@ bool build_search_request(const json& rpc_params, std::string_view correlation_i
             err_reason = "lastName or firstName required";
             return false;
         }
+        bool group_by_role = false;
+        if (const auto it = rpc_params.find("groupByRole"); it != rpc_params.end()) {
+            if (!it->is_boolean()) {
+                err_reason = "invalid groupByRole";
+                return false;
+            }
+            group_by_role = it->get<bool>();
+        }
         out_body["role"] = role;
         out_body["lastName"] = last_name;
         out_body["firstName"] = first_name;
         if (!middle_name.empty()) {
             out_body["middleName"] = middle_name;
+        }
+        if (group_by_role) {
+            out_body["groupByRole"] = true;
         }
         return true;
     }

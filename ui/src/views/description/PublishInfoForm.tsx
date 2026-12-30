@@ -68,6 +68,7 @@ export function PublishInfoForm() {
             activeIndex={publisherLookup.activeIndex}
             page={publisherLookup.page}
             hasMore={publisherLookup.hasMore}
+            totalPages={publisherLookup.totalPages}
             rpc={maximaLookup?.rpc ?? null}
             onHighlightIndex={publisherLookup.setActiveIndex}
             onPick={publisherLookup.handlePick}

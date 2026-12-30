@@ -316,7 +316,7 @@ export interface AppInfo {
   apiVersion: number;
   /**
    * Additive contract revision (feature 002: 1, feature 003: 2, feature 004: 3, feature 005:
-   * 4, ..., feature 029: 26); the UI accepts minor >= 1 and, with a core that answers no `serial`,
+   * 4, ..., feature 029: 26, feature 030: 27, feature 031: 28, feature 032: 29); the UI accepts minor >= 1 and, with a core that answers no `serial`,
    * switches views without mapping; the AI assistant requires >= 4 and registers nothing with an older core.
    */
   apiMinor: number;
@@ -3616,6 +3616,8 @@ export interface MaximaPersonNameFragment {
   middleName: string;
 }
 
+export type MaximaPersonMatchedRole = MaximaPersonRole | 'none';
+
 export type MaximaLookupSearchParams =
   | {
       kind: 'person';
@@ -3623,6 +3625,8 @@ export type MaximaLookupSearchParams =
       lastName: string;
       firstName: string;
       middleName?: string;
+      /** Requests Lookup Service v2 role-prioritized grouping (`apiMinor` 27). */
+      groupByRole?: boolean;
       page: number;
       pageSize?: number;
     }
@@ -3662,6 +3666,29 @@ export interface MaximaPersonItem {
   middleName: string;
   fullName: string;
   url: string;
+  /** Optional plain-text catalog disambiguation note (`apiMinor` 28; display-only in dropdown). */
+  shortDescription?: string;
+  /** Role section under which this person matched when `groupByRole: true` (`apiMinor` 27). */
+  matchedRole?: MaximaPersonMatchedRole | (string & {});
+  /** True when the entry matched the requested primary role; false for secondary/none sections. */
+  isPrimaryRole?: boolean;
+}
+
+export interface MaximaSeriesAncestor {
+  id: number;
+  name: string;
+  url?: string;
+}
+
+export interface MaximaSeriesDisambiguationAuthor {
+  id: number;
+  lastName: string;
+  firstName: string;
+  middleName: string;
+  displayName: string;
+  /** Optional plain-text catalog disambiguation note (`apiMinor` 29; display-only in dropdown). */
+  shortDescription?: string;
+  url?: string;
 }
 
 export interface MaximaAuthorSeriesItem {
@@ -3671,22 +3698,48 @@ export interface MaximaAuthorSeriesItem {
   makers: boolean;
   url: string;
   parent?: { id: number; name: string };
+  /** True when two or more live author series share the same normalized name catalog-wide (`apiMinor` 29). */
+  isDuplicateName?: boolean;
+  /** False when the series and live descendant sub-series hold zero visible books (`apiMinor` 29). */
+  hasBooks?: boolean;
+  /** Full live ancestor chain in strict root -> ... -> immediate parent order (`apiMinor` 29). */
+  ancestors?: MaximaSeriesAncestor[];
+  /** Up to 3 alphabetically ordered live authors for populated duplicate series (`apiMinor` 29). */
+  seriesAuthors?: MaximaSeriesDisambiguationAuthor[];
+  /** Total distinct live authors for this series (`apiMinor` 29). */
+  totalAuthorCount?: number;
 }
 
 export interface MaximaPublisherItem {
   id: number;
   name: string;
+  /** Optional plain-text catalog disambiguation note (`apiMinor` 29; display-only in dropdown). */
+  shortDescription?: string;
   bookCount: number;
   url: string;
+}
+
+export interface MaximaLinkedPublisher {
+  id: number;
+  name: string;
+  /** Optional plain-text catalog disambiguation note (`apiMinor` 29; display-only in dropdown). */
+  shortDescription?: string;
+  url?: string;
 }
 
 export interface MaximaPublisherSeriesItem {
   id: number;
   name: string;
-  publishers: Array<{ id: number; name: string }>;
+  publishers: MaximaLinkedPublisher[];
+  /** True when the series carries an explicit unset-publisher marker (`apiMinor` 29). */
+  unset?: boolean;
   text: string;
   linked: boolean;
   nameMatch: boolean;
+  /** True when two or more live publisher series share the same normalized name catalog-wide (`apiMinor` 29). */
+  isDuplicateName?: boolean;
+  /** False when the publisher series holds zero visible books (`apiMinor` 29). */
+  hasBooks?: boolean;
   url: string;
 }
 
@@ -3698,6 +3751,10 @@ export type MaximaLookupSearchResult<T = MaximaLookupSearchItem> =
       ok: true;
       page: number;
       hasMore: boolean;
+      /** Exact total matching catalog records across all pages (`apiMinor` 29; omitted on older v2 servers). */
+      total?: number;
+      /** Exact total pages computed against MFBE's display `pageSize` (`apiMinor` 29; omitted on older v2 servers). */
+      totalPages?: number;
       items: T[];
     }
   | {

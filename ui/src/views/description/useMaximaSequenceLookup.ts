@@ -30,6 +30,7 @@ import type {
   MaximaLookupTabOption,
 } from './MaximaLookupDropdown';
 import { formatLookupErrorMessage } from './maximaLookupMessages';
+import { buildAuthorSeriesInlineHint, buildPublisherSeriesHints } from './maximaLookupSeriesHints';
 import { getAtPath, setAtPath, type DescriptionForm } from './model';
 
 export type SequenceLookupMode = 'authorSeries' | 'publisherSeries';
@@ -132,6 +133,8 @@ export interface UseMaximaSequenceLookupOptions {
   rowPath: string;
   mode: SequenceLookupMode | undefined;
   seriesName: string;
+  /** Test-id prefix used for embedded author, ancestor, and linked-publisher links. */
+  testIdPrefix?: string;
   /** Row path of the parent `<sequence>` when nested under an Author Series row. */
   parentRowPath?: string;
   /** Callback invoked right after picking a series so caller can focus the volume number input. */
@@ -156,6 +159,7 @@ export interface UseMaximaSequenceLookupResult {
   activeIndex: number;
   page: number;
   hasMore: boolean;
+  totalPages: number | null;
   setActiveIndex: (index: number) => void;
   handleNameChange: (value: string) => void;
   handleFocus: () => void;
@@ -173,6 +177,7 @@ export function useMaximaSequenceLookup({
   rowPath,
   mode,
   seriesName,
+  testIdPrefix = 'sequence-lookup',
   parentRowPath,
   onAfterPick,
 }: UseMaximaSequenceLookupOptions): UseMaximaSequenceLookupResult {
@@ -294,10 +299,48 @@ export function useMaximaSequenceLookup({
   const [typeToSearchPrompt, setTypeToSearchPrompt] = useState(false);
   const [disambiguationPrompt, setDisambiguationPrompt] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [items, setItems] = useState<MaximaLookupDropdownItem<AnySeriesItem>[]>([]);
+  const [rawItems, setRawItems] = useState<AnySeriesItem[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+
+  const items = useMemo<MaximaLookupDropdownItem<AnySeriesItem>[]>(() => {
+    if (mode === 'authorSeries') {
+      return (rawItems as MaximaAuthorSeriesItem[]).map((item) => {
+        const highlight: MaximaLookupRowHighlight = item.authors
+          ? 'authors'
+          : item.makers
+            ? 'makers'
+            : 'none';
+        return {
+          id: item.id,
+          title: item.name,
+          inlineHint: buildAuthorSeriesInlineHint(item, rpc, testIdPrefix, t),
+          url: item.url ?? '',
+          highlight,
+          data: item,
+        };
+      });
+    }
+    return (rawItems as MaximaPublisherSeriesItem[]).map((item) => {
+      const highlight: MaximaLookupRowHighlight = item.linked
+        ? 'linked'
+        : item.nameMatch
+          ? 'nameMatch'
+          : 'none';
+      const { inlineHint, subtitle } = buildPublisherSeriesHints(item, rpc, testIdPrefix, t);
+      return {
+        id: item.id,
+        title: item.name,
+        inlineHint,
+        subtitle,
+        url: item.url ?? '',
+        highlight,
+        data: item,
+      };
+    });
+  }, [mode, rawItems, rpc, t, testIdPrefix]);
 
   const dropdownOpen = active && !readOnly && openRequested;
   const effectiveActiveTabId = dropdownOpen ? activeTabId : 'all';
@@ -321,6 +364,11 @@ export function useMaximaSequenceLookup({
     setTypeToSearchPrompt(false);
     setDisambiguationPrompt(false);
     setErrorMessage(null);
+    setRawItems([]);
+    setActiveIndex(0);
+    setPage(0);
+    setHasMore(false);
+    setTotalPages(null);
   }, [clearTimer, searchFieldKey, session]);
 
   useEffect(() => {
@@ -339,55 +387,6 @@ export function useMaximaSequenceLookup({
       session?.invalidateField(existsFieldKey);
     };
   }, [clearTimer, existsFieldKey, searchFieldKey, session]);
-
-  const mapAuthorSeriesItems = useCallback(
-    (raw: readonly MaximaAuthorSeriesItem[]): MaximaLookupDropdownItem<AnySeriesItem>[] =>
-      raw.map((item) => {
-        const highlight: MaximaLookupRowHighlight = item.authors
-          ? 'authors'
-          : item.makers
-            ? 'makers'
-            : 'none';
-        return {
-          id: item.id,
-          title: item.name,
-          subtitle: item.parent?.name
-            ? t('maximaLibrary.lookup.subseriesIn', { parent: item.parent.name })
-            : undefined,
-          url: item.url ?? '',
-          highlight,
-          data: item,
-        };
-      }),
-    [t],
-  );
-
-  const mapPublisherSeriesItems = useCallback(
-    (raw: readonly MaximaPublisherSeriesItem[]): MaximaLookupDropdownItem<AnySeriesItem>[] =>
-      raw.map((item) => {
-        const highlight: MaximaLookupRowHighlight = item.linked
-          ? 'linked'
-          : item.nameMatch
-            ? 'nameMatch'
-            : 'none';
-        const linkedNames = (item.publishers ?? []).map((p) => p.name).filter(Boolean);
-        let subtitle: string | undefined;
-        if (linkedNames.length > 0) {
-          subtitle = t('maximaLibrary.lookup.linkedTo', { names: linkedNames.join(' | ') });
-        } else if (item.text && item.text.trim().length > 0) {
-          subtitle = item.text.trim();
-        }
-        return {
-          id: item.id,
-          title: item.name,
-          subtitle,
-          url: item.url ?? '',
-          highlight,
-          data: item,
-        };
-      }),
-    [t],
-  );
 
   const executeSearch = useCallback(
     (query: string, tabId: string, targetPage: number) => {
@@ -409,9 +408,10 @@ export function useMaximaSequenceLookup({
             setLoading(false);
             setTypeToSearchPrompt(true);
             setErrorMessage(null);
-            setItems([]);
+            setRawItems([]);
             setPage(0);
             setHasMore(false);
+            setTotalPages(null);
           } else {
             closeDropdown();
           }
@@ -483,17 +483,21 @@ export function useMaximaSequenceLookup({
               setErrorMessage(
                 formatLookupErrorMessage(t, res.code, res.retryAfterSeconds, res.message),
               );
-              setItems([]);
+              setRawItems([]);
               setHasMore(false);
+              setTotalPages(null);
               return;
             }
             session.clearBanner();
-            const mapped =
-              mode === 'authorSeries'
-                ? mapAuthorSeriesItems((res.items ?? []) as MaximaAuthorSeriesItem[])
-                : mapPublisherSeriesItems((res.items ?? []) as MaximaPublisherSeriesItem[]);
-            setItems(mapped);
+            setRawItems((res.items ?? []) as AnySeriesItem[]);
             setHasMore(Boolean(res.hasMore));
+            setTotalPages(
+              typeof res.totalPages === 'number' &&
+                Number.isInteger(res.totalPages) &&
+                res.totalPages >= 0
+                ? res.totalPages
+                : null,
+            );
             setActiveIndex(0);
           })
           .catch((err) => {
@@ -503,8 +507,9 @@ export function useMaximaSequenceLookup({
             session.recordError('offline', msg);
             session.registerRetryAction(() => run(trimmed, effectiveTab, pg));
             setErrorMessage(formatLookupErrorMessage(t, 'offline', undefined, msg));
-            setItems([]);
+            setRawItems([]);
             setHasMore(false);
+            setTotalPages(null);
           });
       };
 
@@ -517,8 +522,6 @@ export function useMaximaSequenceLookup({
       authorContext.makerIds,
       authorContext.makerNames,
       closeDropdown,
-      mapAuthorSeriesItems,
-      mapPublisherSeriesItems,
       mode,
       parentSeriesId,
       publisherContext.publisherIds,
@@ -631,10 +634,11 @@ export function useMaximaSequenceLookup({
                 url: null,
                 matchedName: trimmed,
               });
-              setItems(mapPublisherSeriesItems(linkedItems));
+              setRawItems(linkedItems);
               setActiveIndex(0);
               setPage(0);
               setHasMore(false);
+              setTotalPages(null);
               setTypeToSearchPrompt(false);
               setDisambiguationPrompt(true);
               setErrorMessage(null);
@@ -655,10 +659,11 @@ export function useMaximaSequenceLookup({
                 url: null,
                 matchedName: trimmed,
               });
-              setItems(mapPublisherSeriesItems(allItems));
+              setRawItems(allItems);
               setActiveIndex(0);
               setPage(0);
               setHasMore(false);
+              setTotalPages(null);
               setTypeToSearchPrompt(false);
               setDisambiguationPrompt(true);
               setErrorMessage(null);
@@ -682,7 +687,6 @@ export function useMaximaSequenceLookup({
       active,
       controller,
       existsFieldKey,
-      mapPublisherSeriesItems,
       mode,
       parentSeriesId,
       publisherContext.publisherIds,
@@ -718,7 +722,10 @@ export function useMaximaSequenceLookup({
       }
 
       clearTimer();
+      session?.invalidateField(searchFieldKey);
       setPage(0);
+      setHasMore(false);
+      setTotalPages(null);
       setDisambiguationPrompt(false);
 
       const trimmed = value.trim();
@@ -730,8 +737,9 @@ export function useMaximaSequenceLookup({
           setLoading(false);
           setTypeToSearchPrompt(true);
           setErrorMessage(null);
-          setItems([]);
+          setRawItems([]);
           setHasMore(false);
+          setTotalPages(null);
         } else {
           closeDropdown();
         }
@@ -774,9 +782,10 @@ export function useMaximaSequenceLookup({
         setTypeToSearchPrompt(true);
         setDisambiguationPrompt(false);
         setErrorMessage(null);
-        setItems([]);
+        setRawItems([]);
         setPage(0);
         setHasMore(false);
+        setTotalPages(null);
       }
       return;
     }
@@ -796,6 +805,9 @@ export function useMaximaSequenceLookup({
     (tabId: string) => {
       if (!active || readOnly) return;
       clearTimer();
+      setPage(0);
+      setHasMore(false);
+      setTotalPages(null);
       const liveName = controller.currentForm
         ? String(getAtPath(controller.currentForm, `${rowPath}.name`) ?? '')
         : seriesName;
@@ -892,6 +904,7 @@ export function useMaximaSequenceLookup({
     activeIndex,
     page,
     hasMore,
+    totalPages,
     setActiveIndex,
     handleNameChange,
     handleFocus: openOnFocusOrClick,

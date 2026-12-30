@@ -227,6 +227,7 @@ function PersonRow({
               activeIndex={lookup.activeIndex}
               page={lookup.page}
               hasMore={lookup.hasMore}
+              totalPages={lookup.totalPages}
               rpc={maximaLookup?.rpc ?? null}
               onHighlightIndex={lookup.setActiveIndex}
               onPick={lookup.handlePick}

@@ -29,11 +29,34 @@ export interface RecordedMaximaLookupRequest {
   timestampMs: number;
 }
 
+type MockPersonRole =
+  | 'author'
+  | 'translator'
+  | 'illustrator'
+  | 'editor'
+  | 'compiler'
+  | 'designer'
+  | 'commentator'
+  | 'abouttheauthor';
+
+const CANONICAL_PERSON_ROLES: readonly MockPersonRole[] = [
+  'author',
+  'translator',
+  'illustrator',
+  'editor',
+  'compiler',
+  'designer',
+  'commentator',
+  'abouttheauthor',
+];
+
 interface MockPerson {
   id: number;
   lastName: string;
   firstName: string;
   middleName: string;
+  roles: MockPersonRole[];
+  shortDescription?: string;
 }
 
 interface MockAuthorSeries {
@@ -42,45 +65,287 @@ interface MockAuthorSeries {
   parentId?: number;
   authorIds: number[];
   makerIds: number[];
+  hasBooks?: boolean;
 }
 
 interface MockPublisher {
   id: number;
   name: string;
+  shortDescription?: string;
   bookCount: number;
 }
 
 interface MockPublisherSeries {
   id: number;
   name: string;
-  publishers: Array<{ id: number; name: string }>;
+  publishers: Array<{ id: number; name: string; shortDescription?: string }>;
+  unset?: boolean;
   text: string;
+  hasBooks?: boolean;
 }
 
 function buildPersonFullName(p: MockPerson): string {
   return [p.lastName, p.firstName, p.middleName].filter((part) => part.length > 0).join(' ');
 }
 
+function buildPersonDisplayName(p: MockPerson): string {
+  const firstMiddle = [p.firstName, p.middleName].filter((part) => part.length > 0).join(' ');
+  if (p.lastName && firstMiddle) return `${p.lastName}, ${firstMiddle}`;
+  return p.lastName || firstMiddle;
+}
+
 function normalizeSearch(value: string): string {
   return value.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
 }
 
+function normalizeCatalogKey(value: string): string {
+  return normalizeSearch(value).replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function rankNormalized4Tier<T extends { id: number; name: string }>(
+  items: readonly T[],
+  rawQuery: string,
+): T[] {
+  const trimmed = rawQuery.trim();
+  if (trimmed.length === 0) {
+    return [...items].sort((a, b) => a.name.localeCompare(b.name, 'ru') || a.id - b.id);
+  }
+  const qRaw = normalizeSearch(trimmed);
+  const qNorm = normalizeCatalogKey(trimmed);
+
+  const scored: Array<{ item: T; tier: number }> = [];
+  for (const item of items) {
+    const raw = normalizeSearch(item.name);
+    const norm = normalizeCatalogKey(item.name);
+    let tier = -1;
+    if (raw.startsWith(qRaw)) {
+      tier = 0;
+    } else if (qNorm.length > 0 && norm.startsWith(qNorm)) {
+      tier = 1;
+    } else if (raw.includes(qRaw)) {
+      tier = 2;
+    } else if (qNorm.length > 0 && norm.includes(qNorm)) {
+      tier = 3;
+    }
+    if (tier >= 0) {
+      scored.push({ item, tier });
+    }
+  }
+  scored.sort(
+    (a, b) =>
+      a.tier - b.tier || a.item.name.localeCompare(b.item.name, 'ru') || a.item.id - b.item.id,
+  );
+  return scored.map((entry) => entry.item);
+}
+
+function comparePersons(a: MockPerson, b: MockPerson): number {
+  const byLast = a.lastName.localeCompare(b.lastName, 'ru');
+  if (byLast !== 0) return byLast;
+  const byFirst = a.firstName.localeCompare(b.firstName, 'ru');
+  if (byFirst !== 0) return byFirst;
+  const byMiddle = a.middleName.localeCompare(b.middleName, 'ru');
+  if (byMiddle !== 0) return byMiddle;
+  return a.id - b.id;
+}
+
 function createCatalog() {
   const persons: MockPerson[] = [
-    { id: 101, lastName: 'Толстой', firstName: 'Лев', middleName: 'Николаевич' },
-    { id: 102, lastName: 'Толстой', firstName: 'Алексей', middleName: 'Николаевич' },
-    { id: 103, lastName: 'Толстой', firstName: 'Лев', middleName: '' },
-    { id: 104, lastName: 'Ван Гог', firstName: 'Винсент', middleName: '' },
-    { id: 105, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович' },
-    { id: 106, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович' },
-    { id: 107, lastName: 'Первомайский', firstName: 'Аркадий', middleName: 'Петрович' },
-    { id: 108, lastName: 'Билибин', firstName: 'Иван', middleName: 'Яковлевич' },
-    { id: 109, lastName: 'Редакторов', firstName: 'Сергей', middleName: '' },
-    { id: 110, lastName: 'Составителев', firstName: 'Пётр', middleName: '' },
-    { id: 111, lastName: 'Оформителев', firstName: 'Олег', middleName: '' },
-    { id: 112, lastName: 'Комментаторов', firstName: 'Денис', middleName: '' },
-    { id: 113, lastName: 'Биографов', firstName: 'Антон', middleName: '' },
-    { id: 114, lastName: '', firstName: 'Аристотель', middleName: '' },
+    { id: 101, lastName: 'Толстой', firstName: 'Лев', middleName: 'Николаевич', roles: ['author'] },
+    {
+      id: 102,
+      lastName: 'Толстой',
+      firstName: 'Алексей',
+      middleName: 'Николаевич',
+      roles: ['author'],
+    },
+    { id: 103, lastName: 'Толстой', firstName: 'Лев', middleName: '', roles: ['author'] },
+    { id: 104, lastName: 'Ван Гог', firstName: 'Винсент', middleName: '', roles: ['author'] },
+    { id: 105, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович', roles: ['author'] },
+    { id: 106, lastName: 'Дубль', firstName: 'Иван', middleName: 'Иванович', roles: ['author'] },
+    {
+      id: 107,
+      lastName: 'Первомайский',
+      firstName: 'Аркадий',
+      middleName: 'Петрович',
+      roles: ['translator'],
+    },
+    {
+      id: 108,
+      lastName: 'Билибин',
+      firstName: 'Иван',
+      middleName: 'Яковлевич',
+      roles: ['illustrator'],
+    },
+    { id: 109, lastName: 'Редакторов', firstName: 'Сергей', middleName: '', roles: ['editor'] },
+    { id: 110, lastName: 'Составителев', firstName: 'Пётр', middleName: '', roles: ['compiler'] },
+    { id: 111, lastName: 'Оформителев', firstName: 'Олег', middleName: '', roles: ['designer'] },
+    {
+      id: 112,
+      lastName: 'Комментаторов',
+      firstName: 'Денис',
+      middleName: '',
+      roles: ['commentator'],
+    },
+    {
+      id: 113,
+      lastName: 'Биографов',
+      firstName: 'Антон',
+      middleName: '',
+      roles: ['abouttheauthor'],
+    },
+    { id: 114, lastName: '', firstName: 'Аристотель', middleName: '', roles: ['author'] },
+    // Feature 030 role-grouped person fixtures across all 8 roles + linkless ('none') + first-name-only.
+    { id: 601, lastName: 'Группиров', firstName: 'Автор', middleName: '', roles: ['author'] },
+    {
+      id: 602,
+      lastName: 'Группиров',
+      firstName: 'Универсал',
+      middleName: '',
+      roles: ['author', 'illustrator', 'editor'],
+    },
+    {
+      id: 603,
+      lastName: 'Группиров',
+      firstName: 'Переводчик',
+      middleName: '',
+      roles: ['translator'],
+    },
+    {
+      id: 604,
+      lastName: 'Группиров',
+      firstName: 'Двухрольный',
+      middleName: 'Борисович',
+      roles: ['illustrator', 'editor'],
+    },
+    {
+      id: 605,
+      lastName: 'Группиров',
+      firstName: 'Составитель',
+      middleName: '',
+      roles: ['compiler'],
+    },
+    {
+      id: 606,
+      lastName: 'Группиров',
+      firstName: 'Оформитель',
+      middleName: '',
+      roles: ['designer'],
+    },
+    {
+      id: 607,
+      lastName: 'Группиров',
+      firstName: 'Комментатор',
+      middleName: '',
+      roles: ['commentator'],
+    },
+    {
+      id: 608,
+      lastName: 'Группиров',
+      firstName: 'Биограф',
+      middleName: '',
+      roles: ['abouttheauthor'],
+    },
+    { id: 609, lastName: 'Группиров', firstName: 'Безрольный', middleName: '', roles: [] },
+    { id: 610, lastName: '', firstName: 'Группомир', middleName: '', roles: ['illustrator'] },
+    {
+      id: 611,
+      lastName: 'Тольковторичный',
+      firstName: 'Иллюстратор',
+      middleName: '',
+      roles: ['illustrator'],
+    },
+    // Feature 031 short-description fixtures: exact homonyms, empty description, multi-secondary,
+    // all 8 roles, 80-char multilingual with internal parentheses, XSS payload, first-name-only.
+    {
+      id: 801,
+      lastName: 'Тезкин',
+      firstName: 'Иван',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'писатель-фантаст',
+    },
+    {
+      id: 802,
+      lastName: 'Тезкин',
+      firstName: 'Иван',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'историк',
+    },
+    { id: 803, lastName: 'Тезкин', firstName: 'Пётр', middleName: '', roles: ['author'] },
+    {
+      id: 804,
+      lastName: 'Тезкин',
+      firstName: 'Двухрольный',
+      middleName: 'Иванович',
+      roles: ['illustrator', 'editor'],
+      shortDescription: 'художник (США)',
+    },
+    {
+      id: 805,
+      lastName: 'Тезкин',
+      firstName: 'Переводчик',
+      middleName: '',
+      roles: ['translator'],
+      shortDescription: 'переводчик с английского',
+    },
+    {
+      id: 806,
+      lastName: 'Тезкин',
+      firstName: 'Составитель',
+      middleName: '',
+      roles: ['compiler'],
+      shortDescription: 'составитель антологий',
+    },
+    {
+      id: 807,
+      lastName: 'Тезкин',
+      firstName: 'Оформитель',
+      middleName: '',
+      roles: ['designer'],
+      shortDescription: 'дизайнер обложек',
+    },
+    {
+      id: 808,
+      lastName: 'Тезкин',
+      firstName: 'Комментатор',
+      middleName: '',
+      roles: ['commentator'],
+      shortDescription: 'литературовед',
+    },
+    {
+      id: 809,
+      lastName: 'Тезкин',
+      firstName: 'Биограф',
+      middleName: '',
+      roles: ['abouttheauthor'],
+      shortDescription: 'биограф XX века',
+    },
+    {
+      id: 810,
+      lastName: 'Тезкин',
+      firstName: 'Длинноописов',
+      middleName: '',
+      roles: ['author'],
+      shortDescription:
+        'российский писатель-фантаст и историк науки (Санкт-Петербург, 1948–2020, мастер)',
+    },
+    {
+      id: 811,
+      lastName: 'Тезкин',
+      firstName: 'Безопасов',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: '<script>alert("xss")</script> & "quotes"',
+    },
+    {
+      id: 812,
+      lastName: '',
+      firstName: 'Описамир',
+      middleName: '',
+      roles: ['author'],
+      shortDescription: 'первый-по-имени',
+    },
   ];
   for (let i = 1; i <= 35; i += 1) {
     const num = String(i).padStart(2, '0');
@@ -89,6 +354,53 @@ function createCatalog() {
       lastName: 'Пагинаторов',
       firstName: `Имя${num}`,
       middleName: '',
+      roles: ['author'],
+    });
+  }
+  // Multi-page section-spanning fixture: 2 authors + 33 illustrators (page 0 = 2 authors + 28 illustrators,
+  // page 1 = remaining 5 illustrators starting inside the dimmed Illustrators section).
+  for (let i = 1; i <= 35; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 700 + i,
+      lastName: 'Страничнов',
+      firstName: `Человек${num}`,
+      middleName: '',
+      roles: i <= 2 ? ['author'] : ['illustrator'],
+    });
+  }
+  // Feature 031 multi-page short-description fixture: 2 authors + 33 illustrators spanning 2 pages.
+  for (let i = 1; i <= 35; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 830 + i,
+      lastName: 'Листанов',
+      firstName: `Персона${num}`,
+      middleName: '',
+      roles: i <= 2 ? ['author'] : ['illustrator'],
+      ...(i % 2 === 1 ? { shortDescription: `описание #${num}` } : {}),
+    });
+  }
+
+  // Feature 032 exact-30 and 62-item person pagination fixtures.
+  for (let i = 1; i <= 30; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 900 + i,
+      lastName: 'Точнотридцатов',
+      firstName: `Имя${num}`,
+      middleName: '',
+      roles: ['author'],
+    });
+  }
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    persons.push({
+      id: 9400 + i,
+      lastName: 'Шестьдесятдвов',
+      firstName: `Имя${num}`,
+      middleName: '',
+      roles: ['author'],
     });
   }
 
@@ -100,14 +412,82 @@ function createCatalog() {
     { id: 305, name: 'Общая серия фантастики', authorIds: [], makerIds: [] },
     { id: 306, name: 'Серия биографа', authorIds: [], makerIds: [113] },
     { id: 307, name: 'Совместная серия', authorIds: [101], makerIds: [107] },
+    // Feature 032 Author Series disambiguation, multi-level ancestors, zero-book, normalized & XSS fixtures.
+    { id: 3101, name: 'Звёздные войны. Приключения', authorIds: [101], makerIds: [] },
+    {
+      id: 3102,
+      name: 'Звездные войны: становление Империи',
+      parentId: 3101,
+      authorIds: [101],
+      makerIds: [],
+    },
+    {
+      id: 3103,
+      name: 'Войны клонов',
+      parentId: 3102,
+      authorIds: [801, 802, 803, 804, 805],
+      makerIds: [],
+      hasBooks: true,
+    },
+    { id: 3104, name: 'Войны клонов', authorIds: [101], makerIds: [], hasBooks: false },
+    { id: 3105, name: 'ПустаяУникальная', authorIds: [101], makerIds: [], hasBooks: false },
+    {
+      id: 3106,
+      name: 'ПодсерияБезКниг',
+      parentId: 3102,
+      authorIds: [101],
+      makerIds: [],
+      hasBooks: false,
+    },
+    { id: 3107, name: 'S.T.A.L.K.E.R.', authorIds: [101], makerIds: [] },
+    { id: 3108, name: 'Я — вор в законе', authorIds: [101], makerIds: [] },
+    { id: 3110, name: 'Корень <script>alert("anc")</script>', authorIds: [101], makerIds: [] },
+    { id: 3109, name: 'ОпаснаяСерия', parentId: 3110, authorIds: [811], makerIds: [] },
+    { id: 3111, name: 'ОпаснаяСерия', authorIds: [810], makerIds: [] },
+    { id: 3112, name: '---ТиреСерия---', authorIds: [101], makerIds: [] },
   ];
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    authorSeries.push({
+      id: 3400 + i,
+      name: `СерияЛистание ${num}`,
+      authorIds: i <= 5 ? [101] : [],
+      makerIds: [],
+    });
+  }
 
   const publishers: MockPublisher[] = [
     { id: 401, name: 'АСТ', bookCount: 15420 },
     { id: 402, name: 'Эксмо', bookCount: 22105 },
     { id: 403, name: 'Наука', bookCount: 4100 },
     { id: 404, name: 'Наука', bookCount: 85 },
+    // Feature 032 publisher shortDescription, normalized, XSS & pagination fixtures.
+    { id: 410, name: 'Прогресс', shortDescription: 'Москва', bookCount: 1450 },
+    { id: 411, name: 'Прогресс', shortDescription: 'Киев', bookCount: 220 },
+    { id: 412, name: 'Прогресс-БезЗаметки', bookCount: 15 },
+    {
+      id: 413,
+      name: 'Harper-Collins',
+      shortDescription: 'UK & US <script>alert(1)</script>',
+      bookCount: 800,
+    },
+    {
+      id: 414,
+      name: '«АСТ-Пресс»',
+      shortDescription:
+        'российское издательство с длинным описанием (Москва, 1991–2026, учебная книга)',
+      bookCount: 95,
+    },
+    { id: 415, name: '---ТиреИздат---', bookCount: 3 },
   ];
+  for (let i = 1; i <= 30; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publishers.push({ id: 4300 + i, name: `ИздатТочно30 ${num}`, bookCount: i });
+  }
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publishers.push({ id: 4400 + i, name: `ИздатЛистание ${num}`, bookCount: i });
+  }
 
   const publisherSeries: MockPublisherSeries[] = [
     {
@@ -140,7 +520,86 @@ function createCatalog() {
       publishers: [{ id: 402, name: 'Эксмо' }],
       text: '',
     },
+    // Feature 032 Publisher Series disambiguation, linked notes/URLs, legacy ?, unset, 0 books & normalized fixtures.
+    {
+      id: 5101,
+      name: 'Ужастики',
+      publishers: [
+        { id: 410, name: 'Прогресс', shortDescription: 'Москва' },
+        { id: 401, name: 'АСТ' },
+      ],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
+    {
+      id: 5102,
+      name: 'Ужастики',
+      publishers: [],
+      unset: false,
+      text: 'АСТ <script>x</script>',
+      hasBooks: false,
+    },
+    {
+      id: 5103,
+      name: 'Ужастики',
+      publishers: [],
+      unset: true,
+      text: 'Игнорировать',
+      hasBooks: false,
+    },
+    {
+      id: 5104,
+      name: 'РедкаяСерия',
+      publishers: [{ id: 410, name: 'Прогресс', shortDescription: 'Москва' }],
+      unset: false,
+      text: '',
+      hasBooks: false,
+    },
+    {
+      id: 5105,
+      name: 'НаследиеСерия',
+      publishers: [],
+      unset: false,
+      text: 'Росмэн',
+      hasBooks: true,
+    },
+    {
+      id: 5106,
+      name: 'БезИздателяСерия',
+      publishers: [],
+      unset: true,
+      text: 'СтарыйТекст',
+      hasBooks: true,
+    },
+    {
+      id: 5107,
+      name: 'S.T.A.L.K.E.R. Издат',
+      publishers: [{ id: 401, name: 'АСТ' }],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
+    {
+      id: 5108,
+      name: '---ТиреИздСерия---',
+      publishers: [{ id: 401, name: 'АСТ' }],
+      unset: false,
+      text: '',
+      hasBooks: true,
+    },
   ];
+  for (let i = 1; i <= 62; i += 1) {
+    const num = String(i).padStart(2, '0');
+    publisherSeries.push({
+      id: 5400 + i,
+      name: `ИздСерияЛист ${num}`,
+      publishers: i <= 4 ? [{ id: 401, name: 'АСТ' }] : [],
+      unset: i > 4,
+      text: '',
+      hasBooks: true,
+    });
+  }
 
   return { persons, authorSeries, publishers, publisherSeries };
 }
@@ -152,6 +611,9 @@ export class MockMaximaLookupServer {
   private mode: MockMaximaErrorMode = 'ok';
   private retryAfterSeconds = 5;
   private delayMs = 0;
+  private legacyFlatPersonSearch = false;
+  private omitPersonShortDescription = false;
+  private legacyV2Mode = false;
   private readonly requests_: RecordedMaximaLookupRequest[] = [];
   private readonly catalog = createCatalog();
 
@@ -177,6 +639,21 @@ export class MockMaximaLookupServer {
 
   setDelayMs(ms: number): void {
     this.delayMs = ms;
+  }
+
+  /** Simulates an older Lookup v2 server that ignores groupByRole and omits matchedRole/isPrimaryRole. */
+  setLegacyFlatPersonSearch(enabled: boolean): void {
+    this.legacyFlatPersonSearch = enabled;
+  }
+
+  /** Simulates an older Lookup v2 server that omits shortDescription on person search items. */
+  setOmitPersonShortDescription(enabled: boolean): void {
+    this.omitPersonShortDescription = enabled;
+  }
+
+  /** Simulates an older Lookup v2 server omitting all Feature 032 fields (pagination totals, publisher notes, series disambiguation). */
+  setLegacyV2Mode(enabled: boolean): void {
+    this.legacyV2Mode = enabled;
   }
 
   resetRequests(): void {
@@ -358,23 +835,22 @@ export class MockMaximaLookupServer {
         : 30;
 
     if (task === 'search') {
-      if (
-        [
-          'author',
-          'translator',
-          'illustrator',
-          'editor',
-          'compiler',
-          'designer',
-          'commentator',
-          'abouttheauthor',
-        ].includes(role)
-      ) {
+      if (CANONICAL_PERSON_ROLES.includes(role as MockPersonRole)) {
+        if (parsed.groupByRole !== undefined && typeof parsed.groupByRole !== 'boolean') {
+          this.sendJson(res, 400, {
+            id: replyId,
+            code: 'invalid_request',
+            err: 'groupByRole must be a boolean',
+          });
+          return;
+        }
+        const primaryRole = role as MockPersonRole;
+        const groupByRole = parsed.groupByRole === true && !this.legacyFlatPersonSearch;
         const qLast = normalizeSearch(typeof parsed.lastName === 'string' ? parsed.lastName : '');
         const qFirst = normalizeSearch(
           typeof parsed.firstName === 'string' ? parsed.firstName : '',
         );
-        const matched = this.catalog.persons
+        const filtered = this.catalog.persons
           .filter((p) => {
             const pLast = normalizeSearch(p.lastName);
             const pFirst = normalizeSearch(p.firstName);
@@ -382,103 +858,230 @@ export class MockMaximaLookupServer {
             if (qFirst.length > 0 && !pFirst.includes(qFirst)) return false;
             return qLast.length > 0 || qFirst.length > 0;
           })
-          .map((p) => ({
+          .sort(comparePersons);
+
+        const toBaseRecord = (p: MockPerson) => {
+          const shortDesc =
+            !this.omitPersonShortDescription && typeof p.shortDescription === 'string'
+              ? p.shortDescription.trim()
+              : '';
+          return {
             id: p.id,
             lastName: p.lastName,
             firstName: p.firstName,
             middleName: p.middleName,
             fullName: buildPersonFullName(p),
             url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+            ...(shortDesc.length > 0 ? { shortDescription: shortDesc } : {}),
+          };
+        };
+
+        let matched: Array<Record<string, unknown>>;
+        if (!groupByRole) {
+          matched = filtered.map(toBaseRecord);
+        } else {
+          const primaryMatches = filtered.filter((p) => p.roles.includes(primaryRole));
+          const primaryIds = new Set(primaryMatches.map((p) => p.id));
+          matched = primaryMatches.map((p) => ({
+            ...toBaseRecord(p),
+            matchedRole: primaryRole,
+            isPrimaryRole: true,
           }));
+
+          const secondaryOrder: MockPersonRole[] = [];
+          if (primaryRole !== 'author') {
+            secondaryOrder.push('author');
+          }
+          for (const candidate of CANONICAL_PERSON_ROLES) {
+            if (candidate !== primaryRole && candidate !== 'author') {
+              secondaryOrder.push(candidate);
+            }
+          }
+          for (const secRole of secondaryOrder) {
+            for (const p of filtered) {
+              if (!primaryIds.has(p.id) && p.roles.includes(secRole)) {
+                matched.push({
+                  ...toBaseRecord(p),
+                  matchedRole: secRole,
+                  isPrimaryRole: false,
+                });
+              }
+            }
+          }
+          for (const p of filtered) {
+            if (!primaryIds.has(p.id) && p.roles.length === 0) {
+              matched.push({
+                ...toBaseRecord(p),
+                matchedRole: 'none',
+                isPrimaryRole: false,
+              });
+            }
+          }
+        }
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'series') {
-        const qName = normalizeSearch(
-          typeof parsed.seriesName === 'string' ? parsed.seriesName : '',
-        );
+        const rawQuery = typeof parsed.seriesName === 'string' ? parsed.seriesName : '';
         const narrow = typeof parsed.narrow === 'string' ? parsed.narrow : 'all';
         const excludedId =
           typeof parsed.excludedSeriesId === 'number' ? parsed.excludedSeriesId : null;
         const authorIds = this.resolvePersonIds(parsed.authorIds, parsed.authorNames);
         const makerIds = this.resolvePersonIds(parsed.makerIds, parsed.makerNames);
 
-        const matched = this.catalog.authorSeries
-          .filter((s) => {
-            if (excludedId !== null && s.id === excludedId) return false;
-            const byAuthors = s.authorIds.some((id) => authorIds.has(id));
-            const byMakers =
-              s.authorIds.some((id) => makerIds.has(id)) ||
-              s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
-            if (narrow === 'authors' && !byAuthors) return false;
-            if (narrow === 'makers' && !byMakers) return false;
-            if (qName.length > 0 && !normalizeSearch(s.name).includes(qName)) return false;
-            return true;
-          })
-          .map((s) => {
-            const byAuthors = s.authorIds.some((id) => authorIds.has(id));
-            const byMakers =
-              s.authorIds.some((id) => makerIds.has(id)) ||
-              s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
-            const parent =
-              s.parentId !== undefined
-                ? this.catalog.authorSeries.find((p) => p.id === s.parentId)
-                : undefined;
-            return {
-              id: s.id,
-              name: s.name,
-              authors: byAuthors,
-              makers: byMakers,
-              url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${s.id}`,
-              ...(parent ? { parent: { id: parent.id, name: parent.name } } : {}),
-            };
-          });
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.authorSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
+
+        const eligible = this.catalog.authorSeries.filter((s) => {
+          if (excludedId !== null && s.id === excludedId) return false;
+          const byAuthors = s.authorIds.some((id) => authorIds.has(id));
+          const byMakers =
+            s.authorIds.some((id) => makerIds.has(id)) ||
+            s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
+          if (narrow === 'authors' && !byAuthors) return false;
+          if (narrow === 'makers' && !byMakers) return false;
+          return true;
+        });
+
+        const ranked = rankNormalized4Tier(eligible, rawQuery);
+        const matched = ranked.map((s) => {
+          const byAuthors = s.authorIds.some((id) => authorIds.has(id));
+          const byMakers =
+            s.authorIds.some((id) => makerIds.has(id)) ||
+            s.makerIds.some((id) => makerIds.has(id) || authorIds.has(id));
+          const parent =
+            s.parentId !== undefined
+              ? this.catalog.authorSeries.find((p) => p.id === s.parentId)
+              : undefined;
+          const base: Record<string, unknown> = {
+            id: s.id,
+            name: s.name,
+            authors: byAuthors,
+            makers: byMakers,
+            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${s.id}`,
+            ...(parent ? { parent: { id: parent.id, name: parent.name } } : {}),
+          };
+          if (!this.legacyV2Mode) {
+            const normKey = normalizeCatalogKey(s.name);
+            const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
+            const hasBooks = s.hasBooks !== false;
+            base.isDuplicateName = isDuplicateName;
+            base.hasBooks = hasBooks;
+
+            const ancestors: Array<{ id: number; name: string; url: string }> = [];
+            const visited = new Set<number>([s.id]);
+            let curParentId = s.parentId;
+            while (curParentId !== undefined && !visited.has(curParentId)) {
+              visited.add(curParentId);
+              const anc = this.catalog.authorSeries.find((cand) => cand.id === curParentId);
+              if (!anc) break;
+              ancestors.unshift({
+                id: anc.id,
+                name: anc.name,
+                url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibseries&id=${anc.id}`,
+              });
+              curParentId = anc.parentId;
+            }
+            if (ancestors.length > 0) {
+              base.ancestors = ancestors;
+            }
+
+            if (isDuplicateName && hasBooks && s.authorIds.length > 0) {
+              const resolvedAuthors = s.authorIds
+                .map((aid) => this.catalog.persons.find((p) => p.id === aid))
+                .filter((p): p is MockPerson => Boolean(p))
+                .sort(comparePersons);
+              if (resolvedAuthors.length > 0) {
+                base.seriesAuthors = resolvedAuthors.slice(0, 3).map((p) => ({
+                  id: p.id,
+                  lastName: p.lastName,
+                  firstName: p.firstName,
+                  middleName: p.middleName,
+                  displayName: buildPersonDisplayName(p),
+                  ...(p.shortDescription && p.shortDescription.trim().length > 0
+                    ? { shortDescription: p.shortDescription.trim() }
+                    : {}),
+                  url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibbookslist&layout=author&id=${p.id}`,
+                }));
+                base.totalAuthorCount = resolvedAuthors.length;
+              }
+            }
+          }
+          return base;
+        });
+
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'publisher') {
-        const qName = normalizeSearch(
-          typeof parsed.publisherName === 'string' ? parsed.publisherName : '',
-        );
-        const matched = this.catalog.publishers
-          .filter((p) => qName.length > 0 && normalizeSearch(p.name).includes(qName))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            bookCount: p.bookCount,
-            url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
-          }));
+        const rawQuery = typeof parsed.publisherName === 'string' ? parsed.publisherName : '';
+        const ranked =
+          rawQuery.trim().length > 0 ? rankNormalized4Tier(this.catalog.publishers, rawQuery) : [];
+        const matched = ranked.map((p) => ({
+          id: p.id,
+          name: p.name,
+          ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+            ? { shortDescription: p.shortDescription.trim() }
+            : {}),
+          bookCount: p.bookCount,
+          url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+        }));
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
       }
 
       if (role === 'publisherseries') {
-        const qName = normalizeSearch(
-          typeof parsed.seriesName === 'string' ? parsed.seriesName : '',
-        );
+        const rawQuery = typeof parsed.seriesName === 'string' ? parsed.seriesName : '';
         const restrict = parsed.restrict === true;
         const pubIds = new Set<number>(
           Array.isArray(parsed.publisherIds)
@@ -493,37 +1096,74 @@ export class MockMaximaLookupServer {
             : [],
         );
 
-        const matched = this.catalog.publisherSeries
-          .map((s) => {
-            const linked = s.publishers.some(
-              (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
-            );
-            const nameMatch =
-              !linked &&
-              s.text.trim().length > 0 &&
-              Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
-            return { s, linked, nameMatch };
-          })
-          .filter(({ s, linked, nameMatch }) => {
-            if (restrict && !linked && !nameMatch) return false;
-            if (qName.length > 0 && !normalizeSearch(s.name).includes(qName)) return false;
-            return true;
-          })
-          .map(({ s, linked, nameMatch }) => ({
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.publisherSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
+
+        const eligible = this.catalog.publisherSeries.filter((s) => {
+          const linked = s.publishers.some(
+            (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
+          );
+          const nameMatch =
+            !linked &&
+            !s.unset &&
+            s.text.trim().length > 0 &&
+            Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+          if (restrict && !linked && !nameMatch) return false;
+          return true;
+        });
+
+        const ranked = rankNormalized4Tier(eligible, rawQuery);
+        const matched = ranked.map((s) => {
+          const linked = s.publishers.some(
+            (p) => pubIds.has(p.id) || pubNames.has(normalizeSearch(p.name)),
+          );
+          const nameMatch =
+            !linked &&
+            !s.unset &&
+            s.text.trim().length > 0 &&
+            Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+          const normKey = normalizeCatalogKey(s.name);
+          const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
+          return {
             id: s.id,
             name: s.name,
-            publishers: s.publishers,
+            publishers: s.publishers.map((p) => ({
+              id: p.id,
+              name: p.name,
+              ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+                ? { shortDescription: p.shortDescription.trim() }
+                : {}),
+              ...(!this.legacyV2Mode
+                ? {
+                    url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+                  }
+                : {}),
+            })),
+            ...(!this.legacyV2Mode ? { unset: Boolean(s.unset) } : {}),
             text: s.text,
             linked,
             nameMatch,
+            ...(!this.legacyV2Mode ? { isDuplicateName, hasBooks: s.hasBooks !== false } : {}),
             url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisherseries&id=${s.id}`,
-          }));
+          };
+        });
         const page = matched.slice(firstRecord, firstRecord + recordsPerSearch);
+        const pagination = this.legacyV2Mode
+          ? {}
+          : {
+              total: matched.length,
+              totalPages: matched.length > 0 ? Math.ceil(matched.length / recordsPerSearch) : 0,
+              hasMore: firstRecord + page.length < matched.length,
+            };
         this.sendJson(res, 200, {
           id: replyId,
           code: '',
           err: '',
           returned: page.length,
+          ...pagination,
           items: page,
         });
         return;
@@ -581,6 +1221,9 @@ export class MockMaximaLookupServer {
           .map((p) => ({
             id: p.id,
             name: p.name,
+            ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+              ? { shortDescription: p.shortDescription.trim() }
+              : {}),
             bookCount: p.bookCount,
             url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
           }));
@@ -602,6 +1245,11 @@ export class MockMaximaLookupServer {
                 .map((s) => normalizeSearch(s))
             : [],
         );
+        const dupCounts = new Map<string, number>();
+        for (const s of this.catalog.publisherSeries) {
+          const key = normalizeCatalogKey(s.name);
+          if (key) dupCounts.set(key, (dupCounts.get(key) ?? 0) + 1);
+        }
         const items = this.catalog.publisherSeries
           .filter((s) => s.name.trim().toLocaleLowerCase('ru') === qName.toLocaleLowerCase('ru'))
           .map((s) => {
@@ -610,15 +1258,31 @@ export class MockMaximaLookupServer {
             );
             const nameMatch =
               !linked &&
+              !s.unset &&
               s.text.trim().length > 0 &&
               Array.from(pubNames).some((pn) => normalizeSearch(s.text).includes(pn));
+            const normKey = normalizeCatalogKey(s.name);
+            const isDuplicateName = normKey.length > 0 && (dupCounts.get(normKey) ?? 0) >= 2;
             return {
               id: s.id,
               name: s.name,
-              publishers: s.publishers,
+              publishers: s.publishers.map((p) => ({
+                id: p.id,
+                name: p.name,
+                ...(!this.legacyV2Mode && p.shortDescription && p.shortDescription.trim().length > 0
+                  ? { shortDescription: p.shortDescription.trim() }
+                  : {}),
+                ...(!this.legacyV2Mode
+                  ? {
+                      url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisher&id=${p.id}`,
+                    }
+                  : {}),
+              })),
+              ...(!this.legacyV2Mode ? { unset: Boolean(s.unset) } : {}),
               text: s.text,
               linked,
               nameMatch,
+              ...(!this.legacyV2Mode ? { isDuplicateName, hasBooks: s.hasBooks !== false } : {}),
               url: `${this.baseUrl_}/index.php?option=com_maxlib&view=maxlibpublisherseries&id=${s.id}`,
             };
           });
