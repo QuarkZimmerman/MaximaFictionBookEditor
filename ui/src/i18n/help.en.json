@@ -21,6 +21,7 @@
       "allCategories": "All topics",
       "categoriesLabel": "Help categories",
       "topicsLabel": "Matching topics",
+      "detailLabel": "Topic content",
       "topicCount_one": "{{count}} topic",
       "topicCount_other": "{{count}} topics",
       "noResults": "No help topics match your search.",

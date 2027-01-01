@@ -21,6 +21,7 @@
       "allCategories": "Все разделы",
       "categoriesLabel": "Категории справки",
       "topicsLabel": "Найденные темы",
+      "detailLabel": "Содержание темы",
       "topicCount_one": "{{count}} тема",
       "topicCount_few": "{{count}} темы",
       "topicCount_many": "{{count}} тем",

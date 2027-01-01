@@ -8,12 +8,31 @@
   flex-direction: column;
 }
 
+.mfbe-help-dialog .mfbe-dialog-title,
+.mfbe-help-dialog .mfbe-dialog-buttons {
+  flex: 0 0 auto;
+}
+
+.mfbe-help-dialog .mfbe-dialog-buttons {
+  border-top: 1px solid var(--mfbe-color-border);
+}
+
 .mfbe-help-dialog .mfbe-dialog-body {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 0;
+  overflow: hidden;
+}
+
+/* Dialog wraps children in .mfbe-dialog-content; constrain it as a flex column so
+   .mfbe-help-layout receives a bounded height instead of expanding to full content height. */
+.mfbe-help-dialog .mfbe-dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 
@@ -38,6 +57,11 @@
   font: inherit;
 }
 
+.mfbe-help-search:focus-visible {
+  outline: 2px solid var(--mfbe-color-accent, #0078d4);
+  outline-offset: -1px;
+}
+
 .mfbe-help-count {
   flex: 0 0 auto;
   font-size: 0.88em;
@@ -50,14 +74,49 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 185px 240px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .mfbe-help-categories,
 .mfbe-help-topics,
 .mfbe-help-detail {
+  --mfbe-help-scrollbar-thumb: var(--mfbe-color-fg-muted, #6b6b6b);
+  --mfbe-help-scrollbar-track: transparent;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mfbe-help-scrollbar-thumb) var(--mfbe-help-scrollbar-track);
   padding: 8px;
+}
+
+@supports not (scrollbar-color: auto) {
+  .mfbe-help-categories,
+  .mfbe-help-topics,
+  .mfbe-help-detail {
+    scrollbar-width: auto;
+  }
+
+  .mfbe-help-categories::-webkit-scrollbar,
+  .mfbe-help-topics::-webkit-scrollbar,
+  .mfbe-help-detail::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .mfbe-help-categories::-webkit-scrollbar-thumb,
+  .mfbe-help-topics::-webkit-scrollbar-thumb,
+  .mfbe-help-detail::-webkit-scrollbar-thumb {
+    background: var(--mfbe-help-scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  .mfbe-help-categories::-webkit-scrollbar-track,
+  .mfbe-help-topics::-webkit-scrollbar-track,
+  .mfbe-help-detail::-webkit-scrollbar-track {
+    background: var(--mfbe-help-scrollbar-track);
+  }
 }
 
 .mfbe-help-categories {
@@ -78,6 +137,7 @@
 
 .mfbe-help-cat-btn,
 .mfbe-help-topic-btn {
+  flex: 0 0 auto;
   width: 100%;
   text-align: left;
   padding: 6px 8px;
@@ -101,6 +161,14 @@
   font-weight: 600;
 }
 
+.mfbe-help-cat-btn:focus-visible,
+.mfbe-help-topic-btn:focus-visible,
+.mfbe-help-related-btn:focus-visible,
+.mfbe-help-detail:focus-visible {
+  outline: 2px solid var(--mfbe-color-accent, #0078d4);
+  outline-offset: -2px;
+}
+
 .mfbe-help-topic-title {
   display: block;
   font-size: 0.94em;
@@ -121,6 +189,8 @@
   color: var(--mfbe-color-fg);
   padding: 14px 18px;
   line-height: 1.5;
+  overflow-x: auto;
+  overflow-wrap: break-word;
 }
 
 .mfbe-help-detail-title {

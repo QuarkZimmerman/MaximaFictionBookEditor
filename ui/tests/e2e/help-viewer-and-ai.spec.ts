@@ -56,6 +56,73 @@ test.describe('Feature 028 US2 — Offline Built-in Help & AI Help Lookup', () =
       await expect(page.getByTestId('help-topic-title')).toContainText(/Batch/i);
     }
 
+    // Verify independent scrolling (mouse wheel + keyboard) and pane-to-pane Tab navigation.
+    await page.getByTestId('help-category-manual-ocr').click();
+    const transformsItem = page.getByTestId('help-topic-item-manual-ocr-page-transforms');
+    await expect(transformsItem).toBeVisible();
+    await transformsItem.click();
+    await expect(page.getByTestId('help-topic-title')).toContainText(/Page Transforms/i);
+
+    const topicList = page.getByTestId('help-topic-list');
+    const topicDetail = page.getByTestId('help-topic-detail');
+
+    const topicListMetrics = await topicList.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(topicListMetrics.scrollHeight).toBeGreaterThan(topicListMetrics.clientHeight);
+
+    const detailMetrics = await topicDetail.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(detailMetrics.scrollHeight).toBeGreaterThan(detailMetrics.clientHeight);
+
+    // Mouse wheel scrolls the middle topics pane and right content pane independently.
+    const topicBox = (await topicList.boundingBox())!;
+    await page.mouse.move(topicBox.x + topicBox.width / 2, topicBox.y + topicBox.height / 2);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => topicList.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    const detailBox = (await topicDetail.boundingBox())!;
+    await page.mouse.move(detailBox.x + detailBox.width / 2, detailBox.y + detailBox.height / 2);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => topicDetail.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    // Tab moves section-to-section (Search -> Categories -> Topics -> Content -> Related -> Close).
+    await page.getByTestId('help-search-input').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', 'help-category-manual-ocr');
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute(
+      'data-testid',
+      'help-topic-item-manual-ocr-page-transforms',
+    );
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', 'help-topic-detail');
+
+    // Keyboard navigation scrolls detail pane (Home / PageDown / ArrowDown / End).
+    await page.keyboard.press('Home');
+    await expect.poll(() => topicDetail.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => topicDetail.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', /^help-related-/);
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', 'help-dialog-button-close');
+    await page.keyboard.press('Tab');
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', 'help-search-input');
+
+    // Arrow navigation inside Topics switches topic and resets detail scroll to top.
+    await page.getByTestId('help-topic-item-manual-ocr-page-transforms').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('help-topic-item-manual-ocr-scan-cleanup')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect.poll(() => topicDetail.evaluate((el) => el.scrollTop)).toBe(0);
+
     // Close dialog via Close button, then re-open via F1 hotkey.
     await page.getByTestId('help-dialog-button-close').click();
     await expect(dialog).toHaveCount(0);
