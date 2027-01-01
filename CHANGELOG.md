@@ -3,6 +3,16 @@
 All notable changes to Maxima Fiction Book Editor. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.0.20 - unreleased
+
+### In short
+
+- Independent pane scrolling, mouse-wheel, and keyboard/Tab navigation in Built-in Help
+
+### Fixed
+
+- **Built-in Help Dialog Scrolling & Keyboard Navigation**: constrained `.mfbe-dialog-content` and the 3-pane help grid inside the Help dialog so Categories, Topics, and Topic Content each scroll independently with visible theme-aware scrollbars and mouse-wheel support whenever content overflows, reset topic content scroll to top on topic change, replaced item-by-item `Tab` stepping with roving-tabindex pane-to-pane `Tab`/`Shift+Tab` navigation (`Search` -> `Categories` -> `Topics` -> `Topic Content` -> `Related Topics` -> `Close`), and added full keyboard navigation (`ArrowUp`/`ArrowDown`/`PageUp`/`PageDown`/`Home`/`End`, `Space`/`Shift+Space` in content, `ArrowLeft`/`ArrowRight` across panes and related topic links).
+
 ## 0.0.19 - 2026-12-30
 
 ### In short

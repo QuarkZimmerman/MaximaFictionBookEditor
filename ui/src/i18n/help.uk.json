@@ -21,6 +21,7 @@
       "allCategories": "Усі розділи",
       "categoriesLabel": "Категорії довідки",
       "topicsLabel": "Знайдені теми",
+      "detailLabel": "Зміст теми",
       "topicCount_one": "{{count}} тема",
       "topicCount_few": "{{count}} теми",
       "topicCount_many": "{{count}} тем",

@@ -7,7 +7,14 @@
  * splitting — zero HTML injection or `dangerouslySetInnerHTML`.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { tip } from '@/app/tooltips';
@@ -26,6 +33,20 @@ import {
 
 import './HelpDialog.css';
 import { renderSafeInlineText } from './renderInlineText';
+
+const DETAIL_LINE_SCROLL_PX = 48;
+const FALLBACK_LIST_PAGE_STEP = 5;
+
+function computeListPageStep(container: HTMLElement | null, item: HTMLElement | null): number {
+  if (container && item && container.clientHeight > 0 && item.offsetHeight > 0) {
+    return Math.max(1, Math.floor(container.clientHeight / item.offsetHeight) - 1);
+  }
+  return FALLBACK_LIST_PAGE_STEP;
+}
+
+function scrollIntoViewNearest(element: HTMLElement | null | undefined): void {
+  element?.scrollIntoView?.({ block: 'nearest' });
+}
 
 export interface HelpDialogProps {
   initialTopicId?: string;
@@ -47,6 +68,17 @@ export function HelpDialog({
   const [query, setQuery] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(initialTopicId ?? null);
   const [topic, setTopic] = useState<HelpTopicChunk | null>(null);
+  const [relatedFocus, setRelatedFocus] = useState<{ topicId: string | null; index: number }>({
+    topicId: null,
+    index: 0,
+  });
+
+  const categoriesRef = useRef<HTMLElement>(null);
+  const topicsRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const categoryBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const topicBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const relatedBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +99,9 @@ export function HelpDialog({
     };
   }, [initialContext, language]);
 
+  const categoryIds = useMemo(() => ['all', ...categories.map((cat) => cat.id)], [categories]);
+  const activeCategoryId = categoryIds.includes(selectedCategory) ? selectedCategory : 'all';
+
   const entryById = useMemo(() => {
     const map = new Map<string, HelpIndexEntry>();
     for (const e of entries) map.set(e.id, e);
@@ -74,7 +109,7 @@ export function HelpDialog({
   }, [entries]);
 
   const visibleEntries = useMemo(() => {
-    const categoryArg = selectedCategory === 'all' ? undefined : selectedCategory;
+    const categoryArg = activeCategoryId === 'all' ? undefined : activeCategoryId;
     const result = rankHelpIndex(entries, categories, {
       ...(query.trim() ? { query } : {}),
       ...(categoryArg ? { category: categoryArg } : {}),
@@ -86,7 +121,7 @@ export function HelpDialog({
     return result.matches
       .map((m) => entryById.get(m.id))
       .filter((e): e is HelpIndexEntry => e !== undefined);
-  }, [categories, entries, entryById, initialContext, language, query, selectedCategory]);
+  }, [activeCategoryId, categories, entries, entryById, initialContext, language, query]);
 
   const activeTopicId = useMemo(() => {
     if (visibleEntries.length === 0) return selectedTopicId;
@@ -107,13 +142,219 @@ export function HelpDialog({
     };
   }, [activeTopicId, language]);
 
-  const activeTopic = activeTopicId && topic?.id === activeTopicId ? topic : null;
+  useEffect(() => {
+    if (detailRef.current) {
+      detailRef.current.scrollTop = 0;
+      detailRef.current.scrollLeft = 0;
+    }
+  }, [activeTopicId]);
 
-  const jumpToRelated = (relatedId: string) => {
+  useEffect(() => {
+    scrollIntoViewNearest(categoryBtnRefs.current.get(activeCategoryId));
+  }, [activeCategoryId]);
+
+  useEffect(() => {
+    if (!activeTopicId) return;
+    scrollIntoViewNearest(topicBtnRefs.current.get(activeTopicId));
+  }, [activeTopicId, activeCategoryId, query]);
+
+  const activeTopic = activeTopicId && topic?.id === activeTopicId ? topic : null;
+  const relatedIds = activeTopic?.related ?? [];
+  const safeRelatedIndex =
+    relatedIds.length > 0 && relatedFocus.topicId === activeTopicId
+      ? Math.min(relatedFocus.index, relatedIds.length - 1)
+      : 0;
+
+  const focusCategory = useCallback((catId: string) => {
+    const btn = categoryBtnRefs.current.get(catId);
+    btn?.focus();
+    scrollIntoViewNearest(btn);
+  }, []);
+
+  const focusTopic = useCallback((topicId: string) => {
+    const btn = topicBtnRefs.current.get(topicId);
+    btn?.focus();
+    scrollIntoViewNearest(btn);
+  }, []);
+
+  const jumpToRelated = useCallback((relatedId: string) => {
     setQuery('');
     setSelectedCategory('all');
     setSelectedTopicId(relatedId);
-  };
+    setRelatedFocus({ topicId: relatedId, index: 0 });
+    // Keep keyboard focus on the topic reader when the clicked related pill unmounts.
+    detailRef.current?.focus();
+  }, []);
+
+  const handleSearchKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+        return;
+      }
+      if ((event.key === 'ArrowDown' || event.key === 'Enter') && visibleEntries.length > 0) {
+        const targetId = activeTopicId ?? visibleEntries[0]!.id;
+        event.preventDefault();
+        focusTopic(targetId);
+      }
+    },
+    [activeTopicId, focusTopic, visibleEntries],
+  );
+
+  const handleCategoryKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        if (visibleEntries.length > 0) {
+          focusTopic(activeTopicId ?? visibleEntries[0]!.id);
+        } else {
+          detailRef.current?.focus();
+        }
+        return;
+      }
+      const currentIndex = Math.max(0, categoryIds.indexOf(activeCategoryId));
+      const activeBtn = categoryBtnRefs.current.get(activeCategoryId) ?? null;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowDown') {
+        nextIndex = Math.min(categoryIds.length - 1, currentIndex + 1);
+      } else if (event.key === 'ArrowUp') {
+        nextIndex = Math.max(0, currentIndex - 1);
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = categoryIds.length - 1;
+      } else if (event.key === 'PageDown') {
+        const step = computeListPageStep(categoriesRef.current, activeBtn);
+        nextIndex = Math.min(categoryIds.length - 1, currentIndex + step);
+      } else if (event.key === 'PageUp') {
+        const step = computeListPageStep(categoriesRef.current, activeBtn);
+        nextIndex = Math.max(0, currentIndex - step);
+      }
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const nextId = categoryIds[nextIndex]!;
+      setSelectedCategory(nextId);
+      focusCategory(nextId);
+    },
+    [activeCategoryId, activeTopicId, categoryIds, focusCategory, focusTopic, visibleEntries],
+  );
+
+  const handleTopicKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        focusCategory(activeCategoryId);
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        detailRef.current?.focus();
+        return;
+      }
+      if (visibleEntries.length === 0) return;
+      const foundIndex = visibleEntries.findIndex((entry) => entry.id === activeTopicId);
+      const currentIndex = foundIndex >= 0 ? foundIndex : 0;
+      const activeBtn =
+        (activeTopicId ? topicBtnRefs.current.get(activeTopicId) : undefined) ?? null;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowDown') {
+        nextIndex = Math.min(visibleEntries.length - 1, currentIndex + 1);
+      } else if (event.key === 'ArrowUp') {
+        nextIndex = Math.max(0, currentIndex - 1);
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = visibleEntries.length - 1;
+      } else if (event.key === 'PageDown') {
+        const step = computeListPageStep(topicsRef.current, activeBtn);
+        nextIndex = Math.min(visibleEntries.length - 1, currentIndex + step);
+      } else if (event.key === 'PageUp') {
+        const step = computeListPageStep(topicsRef.current, activeBtn);
+        nextIndex = Math.max(0, currentIndex - step);
+      }
+      if (nextIndex === null) return;
+      event.preventDefault();
+      const nextId = visibleEntries[nextIndex]!.id;
+      setSelectedTopicId(nextId);
+      focusTopic(nextId);
+    },
+    [activeCategoryId, activeTopicId, focusCategory, focusTopic, visibleEntries],
+  );
+
+  const handleDetailKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      // Let interactive descendants (related topic buttons) handle their own arrow/space keys.
+      if (event.target !== event.currentTarget) return;
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const el = event.currentTarget;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const pageStep = Math.max(DETAIL_LINE_SCROLL_PX, Math.floor(el.clientHeight * 0.85));
+
+      if (event.key === ' ') {
+        event.preventDefault();
+        el.scrollTop = event.shiftKey
+          ? Math.max(0, el.scrollTop - pageStep)
+          : Math.min(maxScroll, el.scrollTop + pageStep);
+        return;
+      }
+      if (event.shiftKey) return;
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        el.scrollTop = Math.min(maxScroll, el.scrollTop + DETAIL_LINE_SCROLL_PX);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        el.scrollTop = Math.max(0, el.scrollTop - DETAIL_LINE_SCROLL_PX);
+      } else if (event.key === 'PageDown') {
+        event.preventDefault();
+        el.scrollTop = Math.min(maxScroll, el.scrollTop + pageStep);
+      } else if (event.key === 'PageUp') {
+        event.preventDefault();
+        el.scrollTop = Math.max(0, el.scrollTop - pageStep);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        el.scrollTop = 0;
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        el.scrollTop = maxScroll;
+      } else if (event.key === 'ArrowLeft') {
+        if (el.scrollLeft > 0) {
+          event.preventDefault();
+          el.scrollLeft = Math.max(0, el.scrollLeft - DETAIL_LINE_SCROLL_PX);
+        } else if (visibleEntries.length > 0) {
+          event.preventDefault();
+          focusTopic(activeTopicId ?? visibleEntries[0]!.id);
+        }
+      }
+    },
+    [activeTopicId, focusTopic, visibleEntries],
+  );
+
+  const handleRelatedKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.ctrlKey || event.altKey || event.metaKey || relatedIds.length === 0) return;
+      let nextIndex: number | null = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIndex = Math.min(relatedIds.length - 1, safeRelatedIndex + 1);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        nextIndex = Math.max(0, safeRelatedIndex - 1);
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = relatedIds.length - 1;
+      }
+      if (nextIndex === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setRelatedFocus({ topicId: activeTopicId, index: nextIndex });
+      const nextBtn = relatedBtnRefs.current[nextIndex];
+      nextBtn?.focus();
+      scrollIntoViewNearest(nextBtn);
+    },
+    [activeTopicId, relatedIds.length, safeRelatedIndex],
+  );
 
   return (
     <Dialog
@@ -135,6 +376,7 @@ export function HelpDialog({
           placeholder={t('dialog.help.searchPlaceholder')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={handleSearchKeyDown}
         />
         {query ? (
           <button
@@ -154,16 +396,23 @@ export function HelpDialog({
 
       <div className="mfbe-help-layout">
         <nav
+          ref={categoriesRef}
           className="mfbe-help-categories"
           aria-label={t('dialog.help.categoriesLabel')}
           data-testid="help-category-list"
+          onKeyDown={handleCategoryKeyDown}
         >
           <button
             {...tip(t('tip.help.category'))}
+            ref={(el) => {
+              if (el) categoryBtnRefs.current.set('all', el);
+              else categoryBtnRefs.current.delete('all');
+            }}
             type="button"
             className="mfbe-help-cat-btn"
             data-testid="help-category-all"
-            aria-pressed={selectedCategory === 'all'}
+            tabIndex={activeCategoryId === 'all' ? 0 : -1}
+            aria-pressed={activeCategoryId === 'all'}
             onClick={() => setSelectedCategory('all')}
           >
             {t('dialog.help.allCategories')}
@@ -172,10 +421,15 @@ export function HelpDialog({
             <button
               {...tip(t('tip.help.category'))}
               key={cat.id}
+              ref={(el) => {
+                if (el) categoryBtnRefs.current.set(cat.id, el);
+                else categoryBtnRefs.current.delete(cat.id);
+              }}
               type="button"
               className="mfbe-help-cat-btn"
               data-testid={`help-category-${cat.id}`}
-              aria-pressed={selectedCategory === cat.id}
+              tabIndex={activeCategoryId === cat.id ? 0 : -1}
+              aria-pressed={activeCategoryId === cat.id}
               onClick={() => setSelectedCategory(cat.id)}
             >
               {cat.title}
@@ -184,10 +438,12 @@ export function HelpDialog({
         </nav>
 
         <div
+          ref={topicsRef}
           className="mfbe-help-topics"
           role="region"
           aria-label={t('dialog.help.topicsLabel')}
           data-testid="help-topic-list"
+          onKeyDown={handleTopicKeyDown}
         >
           {visibleEntries.length === 0 ? (
             <p className="mfbe-help-empty" data-testid="help-no-results">
@@ -198,9 +454,14 @@ export function HelpDialog({
               <button
                 {...tip(t('tip.help.topic'))}
                 key={entry.id}
+                ref={(el) => {
+                  if (el) topicBtnRefs.current.set(entry.id, el);
+                  else topicBtnRefs.current.delete(entry.id);
+                }}
                 type="button"
                 className="mfbe-help-topic-btn"
                 data-testid={`help-topic-item-${entry.id}`}
+                tabIndex={activeTopicId === entry.id ? 0 : -1}
                 aria-pressed={activeTopicId === entry.id}
                 onClick={() => setSelectedTopicId(entry.id)}
               >
@@ -211,7 +472,14 @@ export function HelpDialog({
           )}
         </div>
 
-        <article className="mfbe-help-detail" data-testid="help-topic-detail">
+        <article
+          ref={detailRef}
+          className="mfbe-help-detail"
+          tabIndex={0}
+          aria-label={t('dialog.help.detailLabel')}
+          data-testid="help-topic-detail"
+          onKeyDown={handleDetailKeyDown}
+        >
           {!activeTopic ? (
             <p className="mfbe-help-empty">{t('dialog.help.emptyState')}</p>
           ) : (
@@ -268,16 +536,21 @@ export function HelpDialog({
               {activeTopic.related.length > 0 ? (
                 <section className="mfbe-help-section" data-testid="help-section-related">
                   <h3>{t('dialog.help.sectionRelated')}</h3>
-                  <div className="mfbe-help-related-list">
-                    {activeTopic.related.map((relId) => {
+                  <div className="mfbe-help-related-list" onKeyDown={handleRelatedKeyDown}>
+                    {activeTopic.related.map((relId, idx) => {
                       const target = entryById.get(relId);
                       return (
                         <button
                           {...tip(t('tip.help.related'))}
                           key={relId}
+                          ref={(el) => {
+                            relatedBtnRefs.current[idx] = el;
+                          }}
                           type="button"
                           className="mfbe-help-related-btn"
                           data-testid={`help-related-${relId}`}
+                          tabIndex={idx === safeRelatedIndex ? 0 : -1}
+                          onFocus={() => setRelatedFocus({ topicId: activeTopicId, index: idx })}
                           onClick={() => jumpToRelated(relId)}
                         >
                           {target?.title ?? relId}

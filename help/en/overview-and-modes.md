@@ -38,3 +38,4 @@ The `File` menu handles creating, opening, saving, and validating books across t
 - Saving over a file creates a `<name>.bak` backup copy beside it by default (adjustable in `Tools > Settings... > Other`).
 - Books opened from a ZIP archive always trigger **Save As** on save so other files inside the archive are never overwritten silently.
 - If a file has broken XML, the editor offers **Repair and open** (in memory, leaving disk untouched until you save) or **Open in Source view** for manual repair.
+- In **Help Contents** (`F1`), press `Tab`/`Shift+Tab` to move between panes, arrow/`PgUp`/`PgDn`/`Home`/`End` keys or the mouse wheel inside each pane, and `Left`/`Right` across panes.
